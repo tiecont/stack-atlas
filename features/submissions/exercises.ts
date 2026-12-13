@@ -1,4 +1,4 @@
-import type { CreateSubmissionInput } from '@/lib/api/client';
+import { DEFAULT_SUBMISSION_LIMITS, type CreateSubmissionInput } from '@/lib/api/client';
 
 export const EXERCISE_TRACKS = [
   'Fundamentals',
@@ -1387,5 +1387,6 @@ export function buildSubmissionInput(
       entryPackage: exercise.entryPackage,
       testFiles: [{ path: 'solution_test.go', content: exercise.testFileContent }],
     },
+    limits: { ...DEFAULT_SUBMISSION_LIMITS },
   };
 }

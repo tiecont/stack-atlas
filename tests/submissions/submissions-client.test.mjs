@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, createApiClient } from '../../lib/api/client.ts';
+import { ApiError, DEFAULT_SUBMISSION_LIMITS, createApiClient } from '../../lib/api/client.ts';
 import {
   GO_PRACTICE_EXERCISES,
   buildSubmissionInput,
@@ -65,6 +65,7 @@ test('createSubmission sends validated Go payload with Idempotency-Key and parse
     requests[0].body.graderSpec.testFiles.map((file) => file.path),
     ['solution_test.go'],
   );
+  assert.deepEqual(requests[0].body.limits, DEFAULT_SUBMISSION_LIMITS);
 });
 
 test('createSubmission rejects unsafe file paths, path collisions, and flag-like entry packages', async () => {
@@ -228,4 +229,48 @@ test('describeSubmissionError maps Problem Details statuses and service handles 
   });
   assert.equal(polled.timedOut, false);
   assert.equal(polled.submission.status, 'PASSED');
+});
+
+test('submissions client parses canonical API responses using id and validates limits bounds', async () => {
+  const { submissionId: canonicalId, ...restSubmission } = validSubmission;
+  const apiShapeSubmission = { ...restSubmission, id: canonicalId };
+
+  const client = createApiClient('https://api.example.test/api/v1/', async (url, options) => {
+    const pathname = new URL(String(url)).pathname;
+    if (pathname.endsWith('/submissions') && options.method === 'POST') {
+      return new Response(JSON.stringify(apiShapeSubmission), { status: 201 });
+    }
+    if (pathname.endsWith('/submissions') && options.method === 'GET') {
+      return new Response(JSON.stringify({ items: [apiShapeSubmission], limit: 20, offset: 0 }), {
+        status: 200,
+      });
+    }
+    return new Response(JSON.stringify(apiShapeSubmission), { status: 200 });
+  });
+
+  const exercise = GO_PRACTICE_EXERCISES[0];
+  const baseInput = buildSubmissionInput(exercise, exercise.starterSolutionContent);
+  const created = await client.createSubmission(baseInput);
+  assert.equal(created.submissionId, canonicalId);
+
+  const page = await client.listSubmissions({ limit: 10 });
+  assert.equal(page.items[0].submissionId, canonicalId);
+
+  const fetched = await client.getSubmission(canonicalId);
+  assert.equal(fetched.submissionId, canonicalId);
+
+  await assert.rejects(
+    client.createSubmission({
+      ...baseInput,
+      limits: { ...DEFAULT_SUBMISSION_LIMITS, timeoutMs: 500 },
+    }),
+    TypeError,
+  );
+  await assert.rejects(
+    client.createSubmission({
+      ...baseInput,
+      limits: { ...DEFAULT_SUBMISSION_LIMITS, memoryMb: 4096 },
+    }),
+    TypeError,
+  );
 });

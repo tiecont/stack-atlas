@@ -39,12 +39,29 @@ export type SubmissionTestSummary = {
   failed: number;
 };
 
+export type SubmissionLimits = {
+  timeoutMs: number;
+  memoryMb: number;
+  cpuMillicores: number;
+  pidsLimit: number;
+  maxOutputBytes: number;
+};
+
+export const DEFAULT_SUBMISSION_LIMITS: Readonly<SubmissionLimits> = Object.freeze({
+  timeoutMs: 15_000,
+  memoryMb: 256,
+  cpuMillicores: 1_000,
+  pidsLimit: 64,
+  maxOutputBytes: 65_536,
+});
+
 export type CreateSubmissionInput = {
   exerciseId: string;
   exerciseVersion: string;
   runtime: SubmissionRuntime;
   sourceFiles: SubmissionFile[];
   graderSpec: SubmissionGraderSpec;
+  limits?: SubmissionLimits;
 };
 
 export type CreateSubmissionOptions = {
@@ -247,7 +264,34 @@ function validateSubmissionId(value: unknown): string {
   return id;
 }
 
-function validateCreateSubmissionInput(input: CreateSubmissionInput): CreateSubmissionInput {
+const SUBMISSION_LIMIT_BOUNDS = Object.freeze({
+  timeoutMs: [1_000, 30_000],
+  memoryMb: [64, 1_024],
+  cpuMillicores: [100, 2_000],
+  pidsLimit: [8, 128],
+  maxOutputBytes: [1_024, 1_048_576],
+} as const);
+
+function validateSubmissionLimits(value: unknown): SubmissionLimits {
+  if (!isRecord(value)) {
+    throw new TypeError('limits must be an object.');
+  }
+  const validated = {} as Record<keyof SubmissionLimits, number>;
+  for (const [key, [min, max]] of Object.entries(SUBMISSION_LIMIT_BOUNDS) as Array<
+    [keyof SubmissionLimits, readonly [number, number]]
+  >) {
+    const raw = value[key];
+    if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < min || raw > max) {
+      throw new TypeError(`limits.${key} must be an integer between ${min} and ${max}.`);
+    }
+    validated[key] = raw;
+  }
+  return validated;
+}
+
+function validateCreateSubmissionInput(
+  input: CreateSubmissionInput,
+): CreateSubmissionInput & { limits: SubmissionLimits } {
   if (!isRecord(input)) {
     throw new TypeError('Submission payload must be an object.');
   }
@@ -266,6 +310,7 @@ function validateCreateSubmissionInput(input: CreateSubmissionInput): CreateSubm
   }
   const sourceFiles = validateSubmissionFiles(input.sourceFiles, 'sourceFiles');
   const graderSpec = validateGraderSpec(input.graderSpec, sourceFiles);
+  const limits = validateSubmissionLimits(input.limits ?? DEFAULT_SUBMISSION_LIMITS);
 
   return {
     exerciseId,
@@ -273,6 +318,7 @@ function validateCreateSubmissionInput(input: CreateSubmissionInput): CreateSubm
     runtime: 'go',
     sourceFiles,
     graderSpec,
+    limits,
   };
 }
 
@@ -366,8 +412,9 @@ export function parseSubmission(value: unknown): Submission {
   if (!isRecord(value)) {
     throw new TypeError('Submission response must be an object.');
   }
+  const rawSubmissionId = value['submissionId'] ?? value['id'];
   const submissionId = validateBoundedIdentifier(
-    value['submissionId'],
+    rawSubmissionId,
     'submission.submissionId',
     MAX_SUBMISSION_ID_LENGTH,
   );
