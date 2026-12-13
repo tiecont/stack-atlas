@@ -77,6 +77,7 @@ export function SiteHeader() {
           <Link href={sitePath('/paths/')}>Learning Paths</Link>
           <Link href={sitePath('/topics/')}>Topics</Link>
           <Link href={sitePath('/articles/')}>Articles</Link>
+          <Link href={sitePath('/practice/')}>Practice</Link>
           <SearchDialog />
           <Link href={sitePath('/login/')}>Sign in</Link>
           <ThemeToggle />

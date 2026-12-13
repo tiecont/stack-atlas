@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 import {
   ArticleHeader,
   ArticleNavigation,
@@ -13,6 +13,7 @@ import { BlockRenderer, isContentBlock } from '@/features/content-renderer';
 import { ArticlePathTracker } from '@/features/progress/components/learning-progress';
 import { SiteShell } from '@/components/site-shell';
 import {
+  getPublishedArticleRedirect,
   getPublishedContent,
   type PublishedContent,
 } from '@/features/content/public-content.service';
@@ -64,8 +65,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ArticlePage({ params, searchParams }: Props) {
   const [{ domain, slug }, query] = await Promise.all([params, searchParams]);
-  const content = await getPublishedContent(routeSlug(domain, slug));
-  if (!content) notFound();
+  const articleSlug = routeSlug(domain, slug);
+  const content = await getPublishedContent(articleSlug);
+  if (!content) {
+    const redirectTarget = await getPublishedArticleRedirect(articleSlug);
+    if (redirectTarget) permanentRedirect(redirectTarget);
+    notFound();
+  }
 
   const catalog = loadCatalog();
   const article = sourceArticleFor(content, catalog);
@@ -195,6 +201,16 @@ export default async function ArticlePage({ params, searchParams }: Props) {
                       Open {getLab(lab)?.title ?? lab} lab guide
                     </a>
                   ))}
+                </div>
+              </section>
+            )}
+            {(article?.domain ?? domain) === 'golang' && (
+              <section className="article-related">
+                <h2>Interactive Go Practice</h2>
+                <div>
+                  <Link className="related-link" href={sitePath('/practice/')}>
+                    Open Go Practice Workspace
+                  </Link>
                 </div>
               </section>
             )}
