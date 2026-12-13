@@ -11,11 +11,71 @@ const exampleFiles = exampleRuntimeFiles();
 const privateLabFiles = unregisteredRuntimeFiles('labs', labs);
 const privateExampleFiles = unregisteredRuntimeFiles('examples', examples);
 
+function resolveApiConnectOrigin(): string | null {
+  const configured = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3000/api/v1/';
+  try {
+    const parsed = new URL(configured);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.origin;
+    }
+  } catch {
+    // Ignore malformed build-time URL; runtime/API client validates it explicitly.
+  }
+  return null;
+}
+
+export function buildContentSecurityPolicy(isDev = process.env.NODE_ENV === 'development'): string {
+  const connectSources = ["'self'"];
+  const apiOrigin = resolveApiConnectOrigin();
+  if (apiOrigin) connectSources.push(apiOrigin);
+
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' blob: data: https:",
+    "font-src 'self' data:",
+    `connect-src ${connectSources.join(' ')}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+export function buildStaticSecurityHeaders(
+  isDev = process.env.NODE_ENV === 'development',
+): Array<{ key: string; value: string }> {
+  return [
+    { key: 'Content-Security-Policy', value: buildContentSecurityPolicy(isDev) },
+    { key: 'X-Frame-Options', value: 'DENY' },
+    { key: 'X-Content-Type-Options', value: 'nosniff' },
+    { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+    {
+      key: 'Permissions-Policy',
+      value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()',
+    },
+  ];
+}
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   trailingSlash: true,
   output: 'standalone',
   basePath: process.env.NEXT_PUBLIC_BASE_PATH || process.env.BASE_PATH || '',
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: buildStaticSecurityHeaders(),
+      },
+      {
+        source: '/admin/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+    ];
+  },
   outputFileTracingIncludes: {
     '/': ['./content/**/*.yaml', './content/**/*.html'],
     '/topics': ['./content/**/*.yaml', './content/**/*.html'],
