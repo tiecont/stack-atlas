@@ -89,6 +89,31 @@ const server = createServer((request, response) => {
     return;
   }
 
+  if (url.pathname === '/api/v1/content/catalog') {
+    response.writeHead(200, {
+      'cache-control': 'public, max-age=60, stale-while-revalidate=300',
+      'content-type': 'application/json',
+    });
+    response.end(
+      JSON.stringify({
+        schema_version: 1,
+        redirects: [
+          {
+            source: '/articles/golang/old-types-zero-values/',
+            destination: '/articles/golang/types-zero-values/',
+            kind: 'article',
+          },
+          {
+            source: '/articles/golang/unsafe-external-redirect/',
+            destination: 'https://evil.example/phish',
+            kind: 'article',
+          },
+        ],
+      }),
+    );
+    return;
+  }
+
   const prefix = '/api/v1/content/';
   if (url.pathname.startsWith(prefix)) {
     let slug;

@@ -6,8 +6,16 @@ import type { ContentDocumentV1 } from '@/features/content-renderer';
 const PUBLIC_CONTENT_REVALIDATE_SECONDS = 60;
 const PUBLIC_CONTENT_TIMEOUT_MS = 3_500;
 const MAX_PUBLIC_SEARCH_RESULTS = 20;
+const MAX_CATALOG_REDIRECTS = 10_000;
 const CONTENT_SLUG_PATTERN = /^articles\/[a-z0-9-]+\/[a-z0-9-]+$/;
+const CANONICAL_ARTICLE_ROUTE_PATTERN = /^\/articles\/[a-z0-9-]+\/[a-z0-9-]+\/?$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type CatalogRedirect = {
+  source: string;
+  destination: string;
+  kind: 'article' | 'path-module';
+};
 
 export type PublishedContent = {
   contentId: string;
@@ -89,7 +97,76 @@ export function createPublicContentService(client: ContentApiClient) {
     return items;
   }
 
-  return Object.freeze({ getPublishedContent, searchPublishedContent });
+  async function getPublishedArticleRedirect(slug: string): Promise<string | null> {
+    if (!isPublicArticleSlug(slug)) return null;
+
+    let payload: unknown;
+    try {
+      payload = await client.get('content/catalog', {
+        cache: 'force-cache',
+        next: {
+          revalidate: PUBLIC_CONTENT_REVALIDATE_SECONDS,
+          tags: ['published-content-v1', 'published-content-catalog'],
+        },
+        signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
+      });
+    } catch {
+      return null;
+    }
+
+    const redirects = parseCatalogRedirects(payload);
+    if (!redirects) return null;
+
+    const sourceWithSlash = `/${slug}/`;
+    const sourceWithoutSlash = `/${slug}`;
+    const match = redirects.find(
+      (entry) =>
+        entry.kind === 'article' &&
+        (entry.source === sourceWithSlash || entry.source === sourceWithoutSlash),
+    );
+    if (!match) return null;
+
+    const target = safeRedirectTarget(match.destination);
+    if (!target || target === sourceWithSlash) return null;
+    return target;
+  }
+
+  return Object.freeze({
+    getPublishedContent,
+    getPublishedArticleRedirect,
+    searchPublishedContent,
+  });
+}
+
+export function safeRedirectTarget(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 512) return null;
+  if (
+    /[\u0000-\u0020\u007f]/.test(value) ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\')
+  ) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value, 'https://stack-atlas.invalid');
+  } catch {
+    return null;
+  }
+  if (
+    parsed.origin !== 'https://stack-atlas.invalid' ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0
+  ) {
+    return null;
+  }
+  if (!CANONICAL_ARTICLE_ROUTE_PATTERN.test(parsed.pathname)) return null;
+  const segments = parsed.pathname.split('/');
+  if (segments.some((segment) => segment === '.' || segment === '..')) return null;
+  return parsed.pathname.endsWith('/') ? parsed.pathname : `${parsed.pathname}/`;
 }
 
 export function contentSlugCacheTag(slug: string): string {
@@ -207,6 +284,30 @@ function parsePublishedContentSearch(value: unknown): PublishedContentSearchItem
   return items;
 }
 
+function parseCatalogRedirects(value: unknown): CatalogRedirect[] | null {
+  if (!isRecord(value)) return null;
+  if ('schema_version' in value && value['schema_version'] !== 1) return null;
+  const rawRedirects = value['redirects'];
+  if (!Array.isArray(rawRedirects) || rawRedirects.length > MAX_CATALOG_REDIRECTS) return null;
+
+  const redirects: CatalogRedirect[] = [];
+  for (const entry of rawRedirects) {
+    if (!isRecord(entry)) return null;
+    const source = entry['source'];
+    const destination = entry['destination'];
+    const kind = entry['kind'];
+    if (
+      !isBoundedString(source, 512) ||
+      !isBoundedString(destination, 512) ||
+      (kind !== 'article' && kind !== 'path-module')
+    ) {
+      return null;
+    }
+    redirects.push({ source, destination, kind });
+  }
+  return redirects;
+}
+
 function isBoundedString(value: unknown, maxLength: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength;
 }
@@ -233,4 +334,5 @@ const defaultApiBaseUrl =
 const publicContentService = createPublicContentService(createApiClient(defaultApiBaseUrl));
 
 export const getPublishedContent = publicContentService.getPublishedContent;
+export const getPublishedArticleRedirect = publicContentService.getPublishedArticleRedirect;
 export const searchPublishedContent = publicContentService.searchPublishedContent;

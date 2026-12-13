@@ -5,6 +5,7 @@ import {
   contentSlugCacheTag,
   createPublicContentService,
   PublicContentUnavailableError,
+  safeRedirectTarget,
 } from './public-content.service';
 
 const contentId = '00000000-0000-4000-8000-000000000001';
@@ -153,4 +154,74 @@ test('rejects unsafe search destinations and oversized search inputs', async () 
   await assert.rejects(service.searchPublishedContent('unsafe'), PublicContentUnavailableError);
   await assert.rejects(service.searchPublishedContent('x'.repeat(161)), TypeError);
   assert.equal(mock.calls.length, 1);
+});
+
+test('resolves canonical article redirects from the catalog and validates safe targets', async () => {
+  const mock = clientReturning({
+    schema_version: 1,
+    redirects: [
+      {
+        source: '/articles/golang/old-zero-values/',
+        destination: '/articles/golang/types-zero-values/',
+        kind: 'article',
+      },
+      {
+        source: '/season-01-fundamentals/index.html',
+        destination: '/paths/golang-backend/#module-go-fundamentals',
+        kind: 'path-module',
+      },
+      {
+        source: '/articles/golang/external-target/',
+        destination: 'https://evil.example/articles/golang/types-zero-values/',
+        kind: 'article',
+      },
+      {
+        source: '/articles/golang/protocol-relative/',
+        destination: '//evil.example/articles/golang/types-zero-values/',
+        kind: 'article',
+      },
+      {
+        source: '/articles/golang/self-loop/',
+        destination: '/articles/golang/self-loop/',
+        kind: 'article',
+      },
+    ],
+  });
+  const service = createPublicContentService(mock.client);
+
+  assert.equal(
+    await service.getPublishedArticleRedirect('articles/golang/old-zero-values'),
+    '/articles/golang/types-zero-values/',
+  );
+  assert.equal(mock.calls[0]?.path, 'content/catalog');
+  assert.equal(await service.getPublishedArticleRedirect('articles/golang/external-target'), null);
+  assert.equal(await service.getPublishedArticleRedirect('articles/golang/protocol-relative'), null);
+  assert.equal(await service.getPublishedArticleRedirect('articles/golang/self-loop'), null);
+  assert.equal(await service.getPublishedArticleRedirect('articles/golang/unmapped'), null);
+  assert.equal(await service.getPublishedArticleRedirect('../private'), null);
+
+  assert.equal(safeRedirectTarget('/articles/golang/types-zero-values'), '/articles/golang/types-zero-values/');
+  assert.equal(safeRedirectTarget('https://evil.example/articles/golang/types-zero-values/'), null);
+  assert.equal(safeRedirectTarget('//evil.example/articles/golang/types-zero-values/'), null);
+  assert.equal(safeRedirectTarget('/articles/golang/../admin/'), null);
+  assert.equal(safeRedirectTarget('/articles/golang/foo?next=1'), null);
+  assert.equal(safeRedirectTarget('/admin/'), null);
+});
+
+test('fails safely to null when catalog redirects are unavailable or malformed', async () => {
+  const unavailable = createPublicContentService({
+    get: async () => {
+      throw new ApiError(503, { type: 'about:blank', title: 'Unavailable', status: 503 });
+    },
+  });
+  assert.equal(
+    await unavailable.getPublishedArticleRedirect('articles/golang/old-zero-values'),
+    null,
+  );
+
+  const malformed = createPublicContentService(clientReturning({ schema_version: 2, redirects: [] }).client);
+  assert.equal(
+    await malformed.getPublishedArticleRedirect('articles/golang/old-zero-values'),
+    null,
+  );
 });
