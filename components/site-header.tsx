@@ -1,54 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { SearchDialog } from '@/features/search/components/search-dialog';
 import { sitePath } from '@/lib/site-path';
-
-function themeSnapshot(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
-}
-
-function subscribeTheme(listener: () => void): () => void {
-  window.addEventListener('stack-atlas:theme-change', listener);
-  return () => window.removeEventListener('stack-atlas:theme-change', listener);
-}
-
-function ThemeToggle() {
-  const dark = useSyncExternalStore(subscribeTheme, themeSnapshot, () => false);
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem('stack-atlas-theme') === 'dark';
-      if (saved) document.documentElement.dataset.theme = 'dark';
-      else delete document.documentElement.dataset.theme;
-      window.dispatchEvent(new Event('stack-atlas:theme-change'));
-    } catch {
-      // Keep the default light theme when storage is unavailable.
-    }
-  }, []);
-  const toggle = () => {
-    const next = !dark;
-    if (next) document.documentElement.dataset.theme = 'dark';
-    else delete document.documentElement.dataset.theme;
-    window.dispatchEvent(new Event('stack-atlas:theme-change'));
-    try {
-      window.localStorage.setItem('stack-atlas-theme', next ? 'dark' : 'light');
-    } catch {
-      // Theme still changes for this page view.
-    }
-  };
-  return (
-    <button
-      className="theme-toggle"
-      type="button"
-      data-theme-toggle
-      onClick={toggle}
-      aria-label="Switch color theme"
-    >
-      {dark ? 'Light mode' : 'Dark mode'}
-    </button>
-  );
-}
+import { ThemeToggle } from './theme-toggle';
 
 export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);

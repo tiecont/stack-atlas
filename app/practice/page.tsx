@@ -9,20 +9,26 @@ export const metadata: Metadata = {
     'Write and test Go solutions against sandboxed go test suites in the Stack Atlas learner workspace.',
 };
 
-export default function PracticePage() {
+type PracticePageProps = {
+  searchParams: Promise<{ exercise?: string }>;
+};
+
+export default async function PracticePage({ searchParams }: PracticePageProps) {
+  const { exercise } = await searchParams;
+
   return (
     <SiteShell>
-      <main id="main" className="page-shell">
+      <main id="main" className="page-shell page-shell-wide">
         <Breadcrumbs items={[{ label: 'Practice' }]} />
         <header className="page-intro">
           <span className="eyebrow">Go Execution Sandbox</span>
           <h1>Go Practice Workspace</h1>
           <p>
-            Edit starter Go packages, submit your solution with an idempotent request key, and
-            inspect live test results from the sandboxed execution runner.
+            Solve 18 curated Go engineering challenges across Fundamentals, Interfaces &amp; Errors,
+            Concurrency, and Systems &amp; Backend against the sandboxed execution runner.
           </p>
         </header>
-        <SubmissionWorkspace />
+        <SubmissionWorkspace initialExerciseId={exercise} />
       </main>
     </SiteShell>
   );

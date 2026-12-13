@@ -152,3 +152,17 @@ test('auth screens, metadata endpoints, health, and not-found route respond', as
   const learnerAdminRoute = await request.get('/admin/');
   expect(learnerAdminRoute.status()).toBe(404);
 });
+
+test('home hero links to Go IDE and theme toggle persists dark/light mode', async ({ page }) => {
+  await page.goto('/');
+  const ideLink = page.getByRole('link', { name: /Open Go IDE/ });
+  await expect(ideLink).toHaveAttribute('href', '/practice/');
+
+  const toggle = page.locator('[data-theme-toggle]');
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});

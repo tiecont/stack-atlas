@@ -112,6 +112,13 @@ test('Go practice workspace is keyboard accessible and polls QUEUED -> RUNNING -
   await editor.focus();
   await expect(editor).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(editor).toHaveValue(/^\tpackage practice/);
+  await page.getByRole('button', { name: 'Reset starter' }).click();
+  await expect(editor).toHaveValue(/^package practice/);
+
+  await editor.focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
   const submitButton = page.getByRole('button', { name: 'Run & Submit Go Code' });
   await expect(submitButton).toBeFocused();
   await page.keyboard.press('Enter');
@@ -176,7 +183,58 @@ test('navigation and Go articles link cleanly to the Go Practice Workspace', asy
   await page.goto('/articles/golang/types-zero-values/');
   const practiceLink = page.getByRole('link', { name: 'Open Go Practice Workspace' });
   await expect(practiceLink).toHaveAttribute('href', '/practice/');
+  const challengeLink = page.getByRole('link', { name: /Challenge:/ });
+  await expect(challengeLink).toHaveAttribute('href', /\/practice\/\?exercise=/);
   await practiceLink.click();
   await expect(page).toHaveURL(/\/practice\/$/);
   await expect(page.getByRole('heading', { name: 'Go Practice Workspace' })).toBeVisible();
+});
+
+test('Go Practice IDE supports ?exercise= deep-linking, track filtering, hints, and Ctrl+Enter submit', async ({
+  page,
+}) => {
+  await mockSubmissionsApi(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname.endsWith('/api/v1/submissions')) {
+      return { status: 200, body: { items: [], nextCursor: null } };
+    }
+    if (method === 'POST' && pathname.endsWith('/api/v1/submissions')) {
+      return {
+        status: 201,
+        body: {
+          ...baseSubmission,
+          exerciseId: 'go-worker-pool',
+          status: 'PASSED',
+          exitCode: 0,
+          stdout: '--- PASS: TestProcessPool (0.02s)\nok\tstackatlas.local/practice\t0.021s\n',
+          durationMs: 42,
+          testSummary: { total: 1, passed: 1, failed: 0 },
+          completedAt: '2026-12-12T10:00:02.000Z',
+        },
+      };
+    }
+    return {
+      status: 404,
+      problem: true,
+      body: { type: 'about:blank', title: 'Not found', status: 404 },
+    };
+  });
+
+  await page.goto('/practice/?exercise=go-worker-pool');
+  await expect(page.getByRole('heading', { name: 'Worker Pool Fan-Out' })).toBeVisible();
+  const editor = page.getByLabel(/Solution file \(solution\.go\)/);
+  await expect(editor).toHaveValue(/func ProcessPool/);
+
+  // Hints accordion toggles cleanly
+  await page.getByText(/Hints \(2\)/).click();
+  await expect(page.getByText(/atomic\.Int64/)).toBeVisible();
+
+  // Ctrl+Enter submits solution
+  await editor.focus();
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('All tests passed')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('code').filter({ hasText: /^TestProcessPool$/ })).toBeVisible();
+
+  // Track filter narrows exercise explorer
+  await page.getByRole('button', { name: 'Systems & Backend', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Middleware Chain/ })).toBeVisible();
 });

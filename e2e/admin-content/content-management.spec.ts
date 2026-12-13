@@ -6,6 +6,57 @@ type ApiMock = (method: string, path: string, search: URLSearchParams, body: unk
 
 const publishedItem = makeItem('content-1', 'revision-2', 'revision-1', 'PUBLISHED');
 
+test('admin overview renders KPI cards, quick actions, and recent content activity', async ({
+  page,
+}) => {
+  await mockAdminApi(page, (method, path) => {
+    if (method === 'GET' && path === 'admin/content') {
+      return {
+        status: 200,
+        body: {
+          items: [publishedItem, makeItem('content-draft', 'revision-draft', null, 'DRAFT')],
+          nextCursor: null,
+        },
+      };
+    }
+    if (method === 'GET' && path.includes('/revisions/')) {
+      const revisionId = path.split('/').at(-1) ?? '';
+      return {
+        status: 200,
+        body: makeRevision(
+          revisionId,
+          revisionId === 'revision-draft' ? 'Draft Systems Note' : 'Systems Architecture',
+          1,
+        ),
+      };
+    }
+    return notFound();
+  });
+
+  await page.goto('/admin/');
+  await expect(page.getByRole('heading', { name: 'Content Operations', level: 1 })).toBeVisible();
+  await expect(page.getByText('Total Items')).toBeVisible();
+  await expect(page.getByRole('link', { name: /New article/ }).first()).toHaveAttribute(
+    'href',
+    '/admin/content/new/',
+  );
+  await expect(page.getByRole('link', { name: 'Systems Architecture' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Draft Systems Note' })).toBeVisible();
+});
+
+test('admin overview surfaces 401 sign-in recovery CTA gracefully', async ({ page }) => {
+  await mockAdminApi(page, (method, path) => {
+    if (method === 'GET' && path === 'admin/content') {
+      return problem(401, 'Unauthorized', 'A valid session is required.');
+    }
+    return notFound();
+  });
+
+  await page.goto('/admin/');
+  await expect(page.getByRole('heading', { name: 'Sign in required' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login/');
+});
+
 test('content list shows API records and applies status and text filters', async ({ page }) => {
   const requestedStatuses: string[] = [];
   await mockAdminApi(page, (method, path, search) => {

@@ -21,6 +21,7 @@ import { loadCatalog, pathSequence } from '@/lib/content/loader';
 import { canonicalUrl } from '@/lib/content/urls';
 import { getLab } from '@/lib/labs/registry';
 import { sitePath } from '@/lib/site-path';
+import { recommendPracticeExercise } from '@/features/submissions/exercises';
 
 type Props = {
   params: Promise<{ domain: string; slug: string }>;
@@ -204,16 +205,28 @@ export default async function ArticlePage({ params, searchParams }: Props) {
                 </div>
               </section>
             )}
-            {(article?.domain ?? domain) === 'golang' && (
-              <section className="article-related">
-                <h2>Interactive Go Practice</h2>
-                <div>
-                  <Link className="related-link" href={sitePath('/practice/')}>
-                    Open Go Practice Workspace
-                  </Link>
-                </div>
-              </section>
-            )}
+            {(article?.domain ?? domain) === 'golang' &&
+              (() => {
+                const recommended = recommendPracticeExercise(slug);
+                return (
+                  <section className="article-related">
+                    <h2>Interactive Go Practice</h2>
+                    <div>
+                      <Link className="related-link" href={sitePath('/practice/')}>
+                        Open Go Practice Workspace
+                      </Link>
+                      <Link
+                        className="related-link"
+                        href={sitePath(
+                          `/practice/?exercise=${encodeURIComponent(recommended.exerciseId)}`,
+                        )}
+                      >
+                        Challenge: {recommended.title} ({recommended.difficulty})
+                      </Link>
+                    </div>
+                  </section>
+                );
+              })()}
             <PrerequisiteList articles={prerequisites} />
             {!hasDocumentRelatedBlock && <RelatedContent articles={related} />}
             {selectedPath && article && (

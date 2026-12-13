@@ -44,6 +44,7 @@ test('the explicit registry renders structured blocks as semantic React elements
   assert.match(html, /<ol><li><span>Second item<\/span><\/li><\/ol>/);
   assert.match(html, /<h2 id="overview">Overview<\/h2>/);
   assert.match(html, /<code data-language="go">fmt\.Println/);
+  assert.match(html, /content-code-copy/);
   assert.match(html, /content-callout-warning/);
   assert.match(html, /<img alt="A system diagram"/);
   assert.match(html, /<th scope="col">Layer<\/th>/);
