@@ -67,22 +67,60 @@ function clientReturning(value: unknown) {
   };
 }
 
-test('loads an encoded published slug with bounded, revision-aware caching', async () => {
+test('loads an encoded published slug with no-store freshness and request timeout', async () => {
   const mock = clientReturning(publishedContent);
   const service = createPublicContentService(mock.client);
 
   assert.deepEqual(await service.getPublishedContent(slug), publishedContent);
   assert.equal(mock.calls[0]?.path, 'content/articles%2Fgolang%2Ftypes-zero-values');
   assert.deepEqual(mock.calls[0]?.options, {
-    cache: 'force-cache',
-    next: {
-      revalidate: 60,
-      tags: ['published-content-v1', contentSlugCacheTag(slug)],
-    },
+    cache: 'no-store',
     signal: (mock.calls[0]?.options as { signal: AbortSignal }).signal,
   });
   assert.ok((mock.calls[0]?.options as { signal: AbortSignal }).signal instanceof AbortSignal);
   assert.ok(contentSlugCacheTag(slug).length < 80);
+});
+
+test('immediately reflects route moves from 200 to 404 and resolves the canonical redirect target', async () => {
+  const movedSlug = 'articles/golang/moved-zero-values';
+  const calls: Array<{ path: string; options: unknown }> = [];
+  let moved = false;
+
+  const service = createPublicContentService({
+    get: async (path: string, options?: unknown) => {
+      calls.push({ path, options });
+      if (path === `content/${encodeURIComponent(slug)}`) {
+        if (moved) {
+          throw new ApiError(404, { type: 'about:blank', title: 'Not found', status: 404 });
+        }
+        return publishedContent;
+      }
+      if (path === 'content/catalog') {
+        return {
+          schema_version: 1,
+          redirects: moved
+            ? [
+                {
+                  source: `/${slug}/`,
+                  destination: `/${movedSlug}/`,
+                  kind: 'article',
+                },
+              ]
+            : [],
+        };
+      }
+      throw new ApiError(404, { type: 'about:blank', title: 'Not found', status: 404 });
+    },
+  });
+
+  assert.deepEqual(await service.getPublishedContent(slug), publishedContent);
+  moved = true;
+
+  assert.equal(await service.getPublishedContent(slug), null);
+  assert.equal(await service.getPublishedArticleRedirect(slug), `/${movedSlug}/`);
+  assert.equal((calls[0]?.options as { cache?: string }).cache, 'no-store');
+  assert.equal((calls[1]?.options as { cache?: string }).cache, 'no-store');
+  assert.equal((calls[2]?.options as { cache?: string }).cache, 'no-store');
 });
 
 test('maps API 404 to missing content and never falls back to filesystem data', async () => {
@@ -194,6 +232,7 @@ test('resolves canonical article redirects from the catalog and validates safe t
     '/articles/golang/types-zero-values/',
   );
   assert.equal(mock.calls[0]?.path, 'content/catalog');
+  assert.equal((mock.calls[0]?.options as { cache?: string }).cache, 'no-store');
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/external-target'), null);
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/protocol-relative'), null);
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/self-loop'), null);

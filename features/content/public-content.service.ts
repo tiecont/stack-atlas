@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
+import { cache } from 'react';
 import { ApiError, createApiClient } from '@/lib/api/client';
 import { isContentBlock, parseContentDocumentV1 } from '@/features/content-renderer';
 import type { ContentDocumentV1 } from '@/features/content-renderer';
 
-const PUBLIC_CONTENT_REVALIDATE_SECONDS = 60;
 const PUBLIC_CONTENT_TIMEOUT_MS = 3_500;
 const MAX_PUBLIC_SEARCH_RESULTS = 20;
 const MAX_CATALOG_REDIRECTS = 10_000;
@@ -55,11 +55,7 @@ export function createPublicContentService(client: ContentApiClient) {
     let payload: unknown;
     try {
       payload = await client.get(`content/${encodeURIComponent(slug)}`, {
-        cache: 'force-cache',
-        next: {
-          revalidate: PUBLIC_CONTENT_REVALIDATE_SECONDS,
-          tags: ['published-content-v1', contentSlugCacheTag(slug)],
-        },
+        cache: 'no-store',
         signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
       });
     } catch (error) {
@@ -81,11 +77,7 @@ export function createPublicContentService(client: ContentApiClient) {
     let payload: unknown;
     try {
       payload = await client.get(`content/search?${params}`, {
-        cache: 'force-cache',
-        next: {
-          revalidate: PUBLIC_CONTENT_REVALIDATE_SECONDS,
-          tags: ['published-content-search', searchQueryCacheTag(normalizedQuery)],
-        },
+        cache: 'no-store',
         signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
       });
     } catch {
@@ -103,11 +95,7 @@ export function createPublicContentService(client: ContentApiClient) {
     let payload: unknown;
     try {
       payload = await client.get('content/catalog', {
-        cache: 'force-cache',
-        next: {
-          revalidate: PUBLIC_CONTENT_REVALIDATE_SECONDS,
-          tags: ['published-content-v1', 'published-content-catalog'],
-        },
+        cache: 'no-store',
         signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
       });
     } catch {
@@ -171,10 +159,6 @@ export function safeRedirectTarget(value: unknown): string | null {
 
 export function contentSlugCacheTag(slug: string): string {
   return `content-slug:${createHash('sha256').update(slug).digest('hex')}`;
-}
-
-function searchQueryCacheTag(query: string): string {
-  return `content-search:${createHash('sha256').update(query).digest('hex')}`;
 }
 
 function isPublicArticleSlug(value: string): boolean {
@@ -333,6 +317,6 @@ const defaultApiBaseUrl =
 
 const publicContentService = createPublicContentService(createApiClient(defaultApiBaseUrl));
 
-export const getPublishedContent = publicContentService.getPublishedContent;
+export const getPublishedContent = cache(publicContentService.getPublishedContent);
 export const getPublishedArticleRedirect = publicContentService.getPublishedArticleRedirect;
 export const searchPublishedContent = publicContentService.searchPublishedContent;
