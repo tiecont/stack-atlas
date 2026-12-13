@@ -165,7 +165,7 @@ esac
 assert_status 200 http://127.0.0.1:3012/admin/
 curl --fail --silent --show-error http://127.0.0.1:3012/admin/ \
   --output /tmp/stack-atlas-web-smoke-admin.html
-grep -q 'Content workspace' /tmp/stack-atlas-web-smoke-admin.html
+grep -q 'Content Operations' /tmp/stack-atlas-web-smoke-admin.html
 grep -q 'Administration' /tmp/stack-atlas-web-smoke-admin.html
 
 assert_status 200 http://127.0.0.1:3012/admin/content/
