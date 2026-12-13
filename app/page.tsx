@@ -70,6 +70,9 @@ export default function HomePage() {
                 <Link className="button button-primary" href={sitePath('/topics/')}>
                   Explore topics <span aria-hidden="true">→</span>
                 </Link>
+                <Link className="button button-secondary" href={sitePath('/practice/')}>
+                  Open Go IDE <span aria-hidden="true">→</span>
+                </Link>
                 <SearchTrigger>
                   Search the Atlas <kbd>/</kbd>
                 </SearchTrigger>
