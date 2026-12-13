@@ -408,7 +408,11 @@ export function SubmissionWorkspace({
                 </span>
                 <span className={styles.minutesBadge}>~{exercise.estimatedMinutes} min</span>
               </div>
-              <span className={styles.runtimePill}>Runtime: Go · {exercise.entryPackage}</span>
+              <span className={styles.runtimePill}>
+                {exercise.entryPackage === '.'
+                  ? 'Runtime: Go · Root package'
+                  : `Runtime: Go · ${exercise.entryPackage}`}
+              </span>
             </div>
 
             <h2 id="exercise-heading" className={styles.problemTitle}>
@@ -422,7 +426,17 @@ export function SubmissionWorkspace({
                 <summary className={styles.hintsSummary}>Hints ({exercise.hints.length})</summary>
                 <ol className={styles.hintsList}>
                   {exercise.hints.map((hint, index) => (
-                    <li key={index}>{hint}</li>
+                    <li key={index}>
+                      {hint.split(/(`[^`]+`)/g).map((part, partIndex) =>
+                        part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
+                          <code key={partIndex} className={styles.hintCode}>
+                            {part.slice(1, -1)}
+                          </code>
+                        ) : (
+                          part
+                        ),
+                      )}
+                    </li>
                   ))}
                 </ol>
               </details>
