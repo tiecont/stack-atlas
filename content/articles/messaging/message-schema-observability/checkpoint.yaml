@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-11-message-schema-observability
+article_slug: articles/messaging/message-schema-observability
+title: "Schema Evolution, Tracing và Observability Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-trace-context
+    prompt: "Why does distributed tracing break between an HTTP producer and an async message consumer unless trace/correlation metadata is explicitly carried in message headers or the envelope?"
+    prompt_vi: "Vì sao distributed tracing bị đứt đoạn giữa HTTP producer và async message consumer nếu không chủ động truyền trace/correlation metadata trong message header hoặc envelope?"
+    options:
+      - "OpenTelemetry collectors drop spans emitted by background Go goroutines unless they share an HTTP socket"
+      - "Message brokers strip TCP source ports required by tracing agents to stitch synchronous stack frames"
+      - "Producer and consumer run decoupled without a shared call stack, so header/envelope propagation is the only span link"
+      - "Async consumers only instantiate trace contexts after a message fails retries and enters the Dead Letter Queue"
+    options_vi:
+      - "Bộ thu thập OpenTelemetry tự bỏ qua các span phát từ goroutine nền trong Go nếu không dùng chung socket HTTP"
+      - "Message broker xóa mất cổng nguồn TCP vốn cần thiết để tracing agent nối lại các call stack đồng bộ"
+      - "Producer và consumer tách rời không chung call stack nên truyền metadata qua header/envelope là cầu nối span duy nhất"
+      - "Async consumer chỉ khởi tạo trace context sau khi một message trượt retry và rơi vào Dead Letter Queue"
+    correct_index: 2
+    explanation: "Unlike synchronous RPCs where context flows along an active call stack, async messaging decouples execution across time and services. Propagating traceparent/correlation IDs in message headers/envelopes preserves end-to-end visibility across retries and lag."
+    explanation_vi: "Khác với lời gọi đồng bộ dùng chung call stack, hệ thống bất đồng bộ tách rời producer và consumer theo cả không gian lẫn thời gian. Truyền trace/correlation context qua message header hoặc envelope giúp nối liền chuỗi xử lý khi debug sự cố."
+  - id: q2
+    section_anchor: 3-structured-logs
+    prompt: "To debug intermittent errors on an OrderCreated consumer, a developer logs full raw JSON payloads on every failure while skipping retry and DLQ dashboards. What two serious problems does this introduce?"
+    prompt_vi: "Để debug lỗi chập chờn trên OrderCreated consumer, lập trình viên in toàn bộ raw JSON payload ra log mỗi khi lỗi và không làm dashboard retry hay DLQ. Hai vấn đề nghiêm trọng nào phát sinh?"
+    options:
+      - "Logging raw JSON doubles broker disk footprint, while omitting retry metrics disables consumer ACKs"
+      - "Structured log fields break distributed trace propagation, and DLQ counts are redundant once publish rate is tracked"
+      - "Printing full payloads speeds up consumer polling too aggressively and overflows broker fetch buffers"
+      - "Full payloads leak PII/secrets (log structured event_id, type, key, consumer, attempt instead), and missing retry/DLQ/lag metrics hide failures"
+    options_vi:
+      - "In raw JSON làm tăng gấp đôi dung lượng đĩa trên broker, còn thiếu metric retry làm tắt cơ chế ACK của consumer"
+      - "Structured log làm đứt liên kết distributed trace, còn số lượng DLQ là dư thừa khi đã đo publish rate"
+      - "In toàn bộ payload làm consumer poll quá nhanh khiến tràn bộ đệm fetch trên message broker"
+      - "In cả payload dễ rò rỉ PII/secrets (chỉ nên log structured event_id, type, key, consumer, attempt), và thiếu metric retry/DLQ/lag làm mù sự cố"
+    correct_index: 3
+    explanation: "Production async observability rests on three pillars: propagated trace context, core metrics (publish/consume rates, processing latency, errors, retries, DLQ size, lag), and PII-safe structured logs carrying event_id, event_type, key, consumer name, and attempt count."
+    explanation_vi: "Observability chuẩn cho hệ thống async dựa trên ba trụ cột: trace context propagation, các metric cốt lõi (tốc độ gửi/nhận, độ trễ xử lý, lỗi, retry, DLQ size, lag) và structured log an toàn không in PII/secrets (chỉ log event_id, type, key, consumer name, attempt)."
+  - id: q3
+    section_anchor: 4-schema-compatibility
+    prompt: "Why does the article describe schema evolution as a 'deployment problem' rather than purely a data-modeling exercise?"
+    prompt_vi: "Vì sao bài viết mô tả schema evolution là một 'bài toán triển khai' (deployment problem) thay vì chỉ là công việc thiết kế cấu trúc dữ liệu?"
+    options:
+      - "Producers and consumers roll out independently over live backlogs, requiring additive fields, Tolerant Readers, and compatibility tooling"
+      - "Schema updates always require stopping the entire broker cluster and purging queued topics before deploying consumers"
+      - "JSON payload schemas can only be validated by Kubernetes admission controllers when consumer pods boot"
+      - "Schema registries automatically deploy matching consumer container images whenever a producer edits a field"
+    options_vi:
+      - "Producer và consumer deploy độc lập song song trên backlog sống, đòi hỏi trường additive, Tolerant Reader và kiểm tra compatibility"
+      - "Mọi cập nhật schema đều buộc dừng toàn bộ cụm broker và xóa sạch các topic đang chờ trước khi deploy consumer"
+      - "Schema của JSON payload chỉ có thể được kiểm tra bởi Kubernetes admission controller lúc pod consumer khởi động"
+      - "Schema registry tự động triển khai container image mới cho consumer mỗi khi producer sửa một trường dữ liệu"
+    correct_index: 0
+    explanation: "Independent deployment of microservices is impossible if schema changes require lockstep releases. Combining additive changes, Tolerant Readers, and formal compatibility checks (Protobuf/Avro/Schema Registry) keeps producer and consumer rollouts decoupled."
+    explanation_vi: "Các service không thể deploy độc lập nếu mỗi lần sửa schema lại phải phát hành đồng loạt. Kết hợp trường additive, consumer dạng Tolerant Reader và công cụ kiểm tra compatibility (Protobuf/Avro/Schema Registry) giúp rolling deployment diễn ra trơn tru."

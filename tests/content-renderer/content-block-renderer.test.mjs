@@ -43,13 +43,63 @@ test('the explicit registry renders structured blocks as semantic React elements
   assert.match(html, /<ul><li><span>First item<\/span><\/li><\/ul>/);
   assert.match(html, /<ol><li><span>Second item<\/span><\/li><\/ol>/);
   assert.match(html, /<h2 id="overview">Overview<\/h2>/);
-  assert.match(html, /<code data-language="go">fmt\.Println/);
+  assert.match(html, /<code data-language="go">fmt\.<span class="code-tok-func">Println<\/span>/);
   assert.match(html, /content-code-copy/);
+  assert.match(html, /Run in Scratchpad/);
   assert.match(html, /content-callout-warning/);
   assert.match(html, /<img alt="A system diagram"/);
   assert.match(html, /<th scope="col">Layer<\/th>/);
   assert.match(html, /content-divider/);
   assert.match(html, /Architecture guide/);
+  assert.match(html, /<figure class="content-diagram">/);
+  assert.match(html, /<svg[^>]*role="img"[^>]*aria-label="Control plane topology diagram"/);
+  assert.match(html, /Control Plane/);
+  assert.match(html, /<figcaption>Inline architecture SVG<\/figcaption>/);
+});
+
+test('diagram block validates strict SVG allowlist and rejects unsafe tags, handlers, styles, and external hrefs', () => {
+  const deeplyNestedSvg = `<svg viewBox="0 0 10 10">${'<g>'.repeat(33)}<rect width="1" height="1"/>${'</g>'.repeat(33)}</svg>`;
+  const unsafePayloads = [
+    '<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>',
+    '<svg viewBox="0 0 10 10"><foreignObject><body>bad</body></foreignObject></svg>',
+    '<svg viewBox="0 0 10 10"><a href="https://evil.test"><rect width="10" height="10"/></a></svg>',
+    '<svg viewBox="0 0 10 10"><image href="https://evil.test/x.png"/></svg>',
+    '<svg viewBox="0 0 10 10" onload="alert(1)"><rect width="10" height="10"/></svg>',
+    '<svg viewBox="0 0 10 10"><rect style="fill:url(javascript:alert(1))" width="10" height="10"/></svg>',
+    '<svg viewBox="0 0 10 10"><rect href="https://evil.test/x" width="10" height="10"/></svg>',
+    '<svg viewBox="0 0 10 10"><rect fill="url(https://evil.test/sprite.svg#x)" width="10" height="10"/></svg>',
+    '<svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10" marker-end="url(//evil.test/m#a)"/></svg>',
+    deeplyNestedSvg,
+    '<div><svg viewBox="0 0 10 10"></svg></div>',
+  ];
+
+  for (const [index, svg] of unsafePayloads.entries()) {
+    assert.equal(
+      isContentBlock({
+        id: `unsafe-diagram-${index}`,
+        type: 'diagram',
+        version: 1,
+        props: { format: 'svg', svg, alt: 'Unsafe diagram' },
+      }),
+      false,
+      `Expected unsafe SVG payload #${index} to be rejected`,
+    );
+  }
+
+  assert.equal(
+    isContentBlock({
+      id: 'safe-diagram',
+      type: 'diagram',
+      version: 1,
+      props: {
+        format: 'svg',
+        svg: '<svg viewBox="0 0 120 40"><defs><linearGradient id="g"><stop offset="0%" stop-color="#087f70"/></linearGradient></defs><rect x="2" y="2" width="116" height="36" fill="url(#g)"/><text x="60" y="24" text-anchor="middle">Safe</text></svg>',
+        alt: 'Safe gradient diagram',
+        caption: 'Allowed defs and gradient',
+      },
+    }),
+    true,
+  );
 });
 
 test('text is escaped when rendering a valid rich-text block', () => {

@@ -1,9 +1,88 @@
-<p class="lead">Cache thường được giới thiệu bằng một câu rất hấp dẫn: “đừng query database nữa”. Nhưng production cache không chỉ là tốc độ. Bạn đang tạo thêm một bản sao của dữ liệu, và từ khoảnh khắc đó hệ thống có thêm bài toán freshness, invalidation và failure.</p><h2 id="1-cache-n-m-u">1. Cache nằm ở đâu?</h2><p>Cache có thể nằm trong process, trong Redis, ở CDN hoặc ngay trong database buffer. Trong backend Go, hai tầng thường gặp nhất là local cache và distributed cache.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Một read path có cache"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một read path có cache</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Request</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Go API</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cache</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Database</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Response</text></svg><figcaption>Cache hit tránh downstream work; cache miss vẫn phải đi tới nguồn dữ liệu gốc.</figcaption></figure><h2 id="2-hit-v-miss">2. Hit và miss</h2><p><b>Cache hit</b>: key đã có và còn hợp lệ. <b>Cache miss</b>: phải đọc origin, rồi có thể populate cache cho lần sau.</p><pre><span class="code-label">go</span><code>value, err := cache.Get(ctx, key)
-if err == nil {
-    return value, nil
-}
+<p class="lead">Cache thường được giới thiệu bằng một câu rất hấp dẫn: “đừng query database nữa”. Nhưng production cache không chỉ là tốc độ. Ngay khi đưa một giá trị từ PostgreSQL lên Redis hay bộ nhớ RAM của process, bạn đang tạo thêm một bản sao (replica) không có giao dịch đồng bộ với dữ liệu gốc, và từ khoảnh khắc đó hệ thống phải quản trị thêm freshness, invalidation, eviction và chế độ suy giảm khi cache lỗi.</p>
 
-value, err = repo.Load(ctx, id)
-if err != nil { return Result{}, err }
-_ = cache.Set(ctx, key, value, 5*time.Minute)
-return value, nil</code></pre><h2 id="3-cache-kh-ng-ph-i-source-of-truth">3. Cache không phải source of truth</h2><p>Với cache-aside thông thường, PostgreSQL vẫn là source of truth. Cache có thể mất toàn bộ dữ liệu mà correctness lâu dài vẫn phục hồi được.</p><h2 id="4-cost-c-a-m-t-b-n-copy">4. Cost của một bản copy</h2><div class="callout note"><strong>Mental model</strong>Cache đổi latency lấy thêm state. Mỗi bản copy mới đều cần trả lời: khi nào tạo, khi nào hết hạn, khi nào xóa, và nếu stale thì có chấp nhận được không?</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Cache là bản sao, không phải phép thuật.</li><li>Hit ratio chỉ có ý nghĩa cùng với correctness.</li><li>Luôn xác định source of truth.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Chọn 3 endpoint trong một API và ghi rõ endpoint nào cache được, TTL dự kiến và hậu quả nếu dữ liệu stale 30 giây.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://redis.io/docs/latest/" target="_blank" rel="noopener">Redis documentation</a></li></ul></div>
+<h2 id="1-cache-n-m-u">1. Cache nằm ở đâu trong đường đi của request?</h2>
+<p>Một HTTP request trong backend Go có thể chạm qua nhiều lớp bộ nhớ đệm khác nhau: CDN ở lớp edge, local in-process cache nằm ngay trong heap của Go service, distributed cache như Redis/Valkey đặt cùng VPC, cho tới <code>shared_buffers</code> và OS page cache bên trong chính PostgreSQL. Mỗi tầng đánh đổi giữa độ trễ truy cập, dung lượng chia sẻ và chi phí đồng bộ.</p>
+<p>Trong hệ thống Go production, hai tầng mà kỹ sư ứng dụng kiểm soát trực tiếp nhất là <strong>local cache</strong> và <strong>distributed cache (Redis)</strong>. Local cache rút ngắn độ trễ xuống mức nano-giây đến micro-giây nhưng bị phân mảnh theo từng pod Kubernetes; Redis tốn thêm một vòng mạng TCP khoảng 0.3–1.5 ms trong cùng Availability Zone nhưng gom toàn bộ fleet về chung một không gian khóa và cung cấp cấu trúc dữ liệu phong phú.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Một read path có cache"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một read path có cache</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Request</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Go API</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cache</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Database</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Response</text></svg><figcaption>Cache hit tránh downstream work; cache miss vẫn phải đi tới nguồn dữ liệu gốc.</figcaption></figure>
+
+<h2 id="2-hit-v-miss">2. Hit, Miss và phép toán thực sự của Working Set</h2>
+<p><b>Cache hit</b> là khi khóa tồn tại, chưa quá hạn TTL và schema giải mã khớp với phiên bản code hiện tại. <b>Cache miss</b> buộc hệ thống đi xuống nguồn gốc (origin), chịu đủ chi phí truy vấn database cộng thêm một vòng ghi ngược lên cache. Vì vậy, cache chỉ mang lại lợi ích khi đường cong truy cập có <em>locality</em> mạnh — theo phân phối Zipf, khoảng 10–20% khóa nóng thường chiếm 80–90% lưu lượng đọc.</p>
+<p>Đoạn mã Go dưới đây minh họa đường đọc có gắn timeout riêng cho lớp cache và tách biệt lỗi miss với lỗi hạ tầng, thay vì nuốt mọi lỗi thành một nhánh chung:</p>
+<pre><code class="language-go">func (s *ProductService) GetProduct(ctx context.Context, id string) (Product, error) {
+	key := "product:v2:" + id
+
+	cacheCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	raw, err := s.rdb.Get(cacheCtx, key).Bytes()
+	cancel()
+
+	if err == nil {
+		var p Product
+		if uErr := json.Unmarshal(raw, &amp;p); uErr == nil {
+			s.metrics.CacheHit.Inc()
+			return p, nil
+		}
+		s.metrics.CacheCorrupt.Inc()
+	} else if errors.Is(err, redis.Nil) {
+		s.metrics.CacheMiss.Inc()
+	} else {
+		// Redis timeout/network error: fail-open sang DB nhưng ghi nhận metric riêng
+		s.metrics.CacheError.Inc()
+	}
+
+	p, err := s.repo.FindProduct(ctx, id)
+	if err != nil {
+		return Product{}, err
+	}
+
+	if payload, mErr := json.Marshal(p); mErr == nil {
+		writeCtx, wCancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		_ = s.rdb.Set(writeCtx, key, payload, 5*time.Minute).Err()
+		wCancel()
+	}
+	return p, nil
+}</code></pre>
+
+<h2 id="3-cache-kh-ng-ph-i-source-of-truth">3. Cache không phải source of truth</h2>
+<p>Với mô hình cache-aside tiêu chuẩn, PostgreSQL vẫn là nguồn chân lý duy nhất (source of truth). Một bài kiểm tra tư duy bắt buộc trong thiết kế là: <em>nếu toàn bộ cụm Redis bị <code>FLUSHALL</code> hoặc khởi động lại trắng dữ liệu ngay giữa giờ cao điểm, nghiệp vụ có mất dữ liệu giao dịch hay chỉ chậm tạm thời?</em> Nếu mất dữ liệu mà không thể dựng lại từ database hoặc event log, bạn không còn đang dùng cache nữa mà đang vận hành một in-memory database đòi hỏi chế độ persistence, replication và backup khác hoàn toàn.</p>
+<p>Việc phân tách rạch ròi vai trò của từng tầng bộ nhớ giúp tránh thiết kế nửa vời. Bảng sau so sánh các tầng lưu đệm phổ biến trên trục độ trễ, phạm vi chia sẻ và rủi ro dữ liệu cũ:</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Tầng cache</th><th>Độ trễ điển hình</th><th>Phạm vi chia sẻ</th><th>Rủi ro staleness &amp; mất dữ liệu</th><th>Phù hợp nhất cho</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>In-process (Go heap)</strong></td><td>100 ns – 5 µs</td><td>Chỉ trong 1 pod</td><td>Lệch dữ liệu giữa các pod; mất sạch khi restart</td><td>Config tĩnh, JWKS keys, lookup bảng nhỏ</td></tr>
+<tr><td><strong>Redis / Valkey</strong></td><td>0.3 – 1.5 ms (cùng AZ)</td><td>Toàn bộ service fleet</td><td>TTL stale, eviction khi chạm <code>maxmemory</code></td><td>User profile, session, feed, rate limit</td></tr>
+<tr><td><strong>CDN / HTTP Cache</strong></td><td>5 – 30 ms (edge POP)</td><td>Toàn cầu theo PoP</td><td>Khó purge tức thì diện rộng</td><td>Static asset, catalog công khai đọc nhiều</td></tr>
+<tr><td><strong>PostgreSQL Buffer Cache</strong></td><td>0.5 – 3 ms (hit RAM)</td><td>Nội bộ instance DB</td><td>Luôn nhất quán MVCC với transaction</td><td>Mọi query chuẩn trước khi cần thêm Redis</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="4-cost-c-a-m-t-b-n-copy">4. Chi phí thật của một bản copy</h2>
+<p>Mỗi khi nhân bản dữ liệu sang cache, bạn phải trả ba loại chi phí ẩn: bộ nhớ RAM (đắt hơn nhiều lần so với NVMe SSD của database), băng thông tuần tự hóa/giải mã (JSON/Protobuf allocation tạo áp lực lên Go GC), và độ phức tạp về tính nhất quán (consistency). Nếu truy vấn PostgreSQL đã có index tốt, chạy trong 1.2 ms và tải đọc chỉ ở mức vài trăm QPS, việc chèn Redis vào giữa đôi khi chỉ giảm được 0.4 ms nhưng tăng gấp đôi số điểm có thể lỗi và kéo theo hàng loạt bug cache cũ.</p>
+<div class="callout note"><strong>Mental model:</strong> Cache đổi latency và tải DB lấy thêm state phân tán. Trước khi thêm bất kỳ khóa cache nào, hãy trả lời trọn vẹn bốn câu hỏi: khóa được tạo ở đâu, sống bao lâu (TTL), ai chịu trách nhiệm vô hiệu hóa khi ghi, và người dùng thấy dữ liệu lệch tối đa bao nhiêu giây thì chấp nhận được?</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Phụ thuộc ẩn khiến DB sập khi cache lạnh (Cold Cache Collapse):</strong> Hệ thống chạy nhiều tháng với hit ratio 98%, khiến kỹ sư quên rằng tải gốc thực tế là 50× dung lượng PostgreSQL. Khi cụm Redis failover hoặc restart trắng, 100% request rơi xuống DB cùng lúc làm cạn connection pool và treo toàn bộ API. <em>Khắc phục:</em> chạy load test kịch bản cold-cache định kỳ, dùng singleflight + giới hạn concurrency xuống DB (semaphore/bulkhead) và cơ chế phục vụ stale ngắn hoặc shed load khi DB chạm ngưỡng.</li>
+<li><strong>Bơm Redis timeout kéo dài ăn hết request deadline:</strong> Dùng chung context deadline 5 giây của HTTP request cho lệnh <code>rdb.Get</code> mà không tách timeout ngắn (20–50 ms). Khi mạng tới Redis chập chờn hoặc node Redis bị block bởi lệnh <code>KEYS *</code>, goroutine treo hàng giây và không còn thời gian dự phòng để fallback xuống PostgreSQL. <em>Khắc phục:</em> đặt <code>ReadTimeout</code>/<code>WriteTimeout</code> chặt ở client (ví dụ 30–50 ms) kết hợp circuit breaker ngắt nhanh lớp cache.</li>
+<li><strong>Bẫy schema drift khi deploy rolling update:</strong> Phiên bản app v2 thêm trường bắt buộc hoặc đổi kiểu JSON nhưng vẫn dùng chung prefix khóa <code>product:42</code> với v1. Pod v1 đọc payload của v2 gây lỗi decode liên tục hoặc ghi đè cấu trúc thiếu trường lên cache. <em>Khắc phục:</em> gắn phiên bản schema ngay trong khóa (ví dụ <code>product:v2:42</code>) và chỉ chấp nhận thay đổi tương thích ngược.</li>
+</ul>
+<p><strong>Tín hiệu observability bắt buộc:</strong> tách riêng Prometheus counter cho <code>cache_requests_total{result="hit|miss|error|corrupt"}</code>, histogram độ trễ <code>cache_op_duration_seconds</code> theo từng lệnh, tỷ lệ <code>keyspace_hits / (keyspace_hits + keyspace_misses)</code> trên Redis, <code>evicted_keys</code> và QPS thực tế rơi xuống PostgreSQL.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chuẩn vận hành:</strong> Không bao giờ đưa cache vào critical path mà chưa xác định rõ chính sách khi Redis lỗi (fail-open xuống DB có giới hạn hay fail-closed trả lỗi 503) và chưa có metric tách biệt cache miss với cache error.</div>
+<ul class="checklist">
+<li>Xác minh nguồn chân lý (source of truth) là PostgreSQL; toàn bộ dữ liệu cache phải dựng lại được sau flush.</li>
+<li>Chỉ thêm lớp cache sau khi đo thực tế (EXPLAIN ANALYZE, p99 latency, DB CPU) chứng minh origin là nút cổ chai.</li>
+<li>Thiết lập timeout riêng cho thao tác cache nhỏ hơn nhiều so với request budget để luôn còn cửa sổ fallback.</li>
+<li>Định nghĩa freshness budget bằng con số cụ thể (ví dụ tối đa 30 giây stale) cùng phiên bản khóa <code>v1/v2</code>.</li>
+<li>Giám sát song song hit ratio, miss QPS xuống DB, cache error rate và <code>evicted_keys</code>.</li>
+</ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://redis.io/docs/latest/" target="_blank" rel="noopener">Redis documentation</a></li></ul></div>

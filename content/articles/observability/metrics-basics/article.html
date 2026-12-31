@@ -1,3 +1,126 @@
-<section id="counter"><h2>Counter</h2><p>Chỉ tăng: request_total, errors_total, jobs_processed_total.</p></section><section id="gauge"><h2>Gauge</h2><p>Tăng giảm: active_connections, queue_depth, goroutines.</p></section><section id="histogram"><h2>Histogram</h2><p>Phân bố: latency, payload size. Histogram cho phép quan sát p95/p99 theo bucket.</p><div class="diagram"><pre>requests_total -&gt; trend
-queue_depth    -&gt; state now
-latency_hist   -&gt; distribution</pre></div></section>
+<p class="lead">Chọn sai kiểu metric không chỉ làm biểu đồ sai lệch mà còn khiến hệ thống cảnh báo đánh lừa chính người vận hành: dùng Gauge để đếm request sẽ làm mất dữ liệu khi pod restart, còn lấy trung bình độ trễ bằng Gauge sẽ xóa sạch mọi tín hiệu nghẽn p99. Nắm vững <strong>Counter</strong>, <strong>Gauge</strong> và <strong>Histogram</strong> là điều kiện tiên quyết để đo lường trung thực.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Minh họa trực quan ba kiểu metric Prometheus: Counter tăng đơn điệu, Gauge dao động trạng thái hiện tại và Histogram phân bố bucket độ trễ">
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="14" y="18" width="194" height="164" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="111" y="38" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">1. COUNTER (Monotonic)</text>
+    <line x1="34" y1="126" x2="188" y2="126" stroke="#94a3b8" stroke-width="1"/>
+    <line x1="34" y1="54" x2="34" y2="126" stroke="#94a3b8" stroke-width="1"/>
+    <polyline points="36,122 68,112 100,96 130,72 132,122 162,102 186,78" fill="none" stroke="#0284c7" stroke-width="2.2"/>
+    <text x="131" y="64" text-anchor="middle" fill="#dc2626" font-size="9" font-weight="700">reset</text>
+    <text x="111" y="148" text-anchor="middle" fill="#0369a1" font-size="10">Chỉ tăng (rate / increase)</text>
+    <text x="111" y="164" text-anchor="middle" fill="#0369a1" font-size="9">http_requests_total</text>
+    <rect x="223" y="18" width="194" height="164" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="320" y="38" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">2. GAUGE (Instant State)</text>
+    <line x1="243" y1="126" x2="397" y2="126" stroke="#94a3b8" stroke-width="1"/>
+    <line x1="243" y1="54" x2="243" y2="126" stroke="#94a3b8" stroke-width="1"/>
+    <polyline points="245,104 272,72 300,96 330,62 362,110 395,84" fill="none" stroke="#0f766e" stroke-width="2.2"/>
+    <text x="320" y="148" text-anchor="middle" fill="#115e59" font-size="10">Tăng / giảm tự do (now)</text>
+    <text x="320" y="164" text-anchor="middle" fill="#115e59" font-size="9">db_pool_in_use_conns</text>
+    <rect x="432" y="18" width="194" height="164" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="529" y="38" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">3. HISTOGRAM (Buckets)</text>
+    <line x1="452" y1="126" x2="606" y2="126" stroke="#94a3b8" stroke-width="1"/>
+    <rect x="462" y="96" width="22" height="30" fill="#7c3aed"/>
+    <rect x="490" y="64" width="22" height="62" fill="#7c3aed"/>
+    <rect x="518" y="82" width="22" height="44" fill="#7c3aed"/>
+    <rect x="546" y="106" width="22" height="20" fill="#7c3aed"/>
+    <rect x="574" y="116" width="22" height="10" fill="#d97706"/>
+    <text x="585" y="111" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">p99</text>
+    <text x="529" y="148" text-anchor="middle" fill="#5b21b6" font-size="10">Phân bố &amp; gộp nhiều pod</text>
+    <text x="529" y="164" text-anchor="middle" fill="#5b21b6" font-size="9">request_duration_seconds</text>
+  </svg>
+  <figcaption>Counter theo dõi tốc độ sự kiện và tự bù khi pod reset; Gauge phản ánh trạng thái tức thời; Histogram giữ phân bố bucket để tính p95/p99 cộng gộp trên cả cụm.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Ngữ nghĩa toán học của Counter, Gauge và Histogram</h2>
+  <p><strong>Counter</strong> là bộ đếm tăng đơn điệu (chỉ tăng lên hoặc reset về 0 khi tiến trình khởi động lại). Bạn hiếm khi đọc giá trị thô của Counter; thay vào đó, hệ thống tính tốc độ theo thời gian bằng <code>rate()</code> hoặc tổng tăng trưởng bằng <code>increase()</code>, nhờ đó Prometheus tự động xử lý đúng các lần restart pod mà không tạo số âm giả. Counter luôn mang hậu tố <code>_total</code> (ví dụ <code>http_requests_total</code>, <code>payment_failures_total</code>).</p>
+  <p><strong>Gauge</strong> biểu diễn ảnh chụp trạng thái tức thời có thể lên xuống như <code>go_goroutines</code>, <code>kafka_consumer_lag</code> hay <code>db_pool_connections_in_use</code>. Đừng bao giờ dùng <code>rate()</code> lên Gauge; thay vào đó hãy quan sát giá trị tức thời, <code>max_over_time()</code> hoặc <code>avg_over_time()</code>. Cuối cùng, <strong>Histogram</strong> đếm số quan sát rơi vào từng ngưỡng bucket cộng dồn (<code>le</code>), kèm theo tổng giá trị (<code>_sum</code>) và tổng lượt (<code>_count</code>). Ưu điểm quyết định của Histogram so với Summary là các bucket có thể <strong>cộng gộp chính xác xuyên qua 50 replica</strong> trước khi tính phân vị p95/p99.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="metric-types-table">So sánh Counter, Gauge, Histogram và Summary</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kiểu Metric</th>
+        <th>Hành vi giá trị</th>
+        <th>Hàm PromQL chuẩn</th>
+        <th>Cộng gộp nhiều Pod?</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Counter</strong></td>
+        <td>Chỉ tăng (reset về 0 khi restart)</td>
+        <td><code>rate(m[5m])</code>, <code>increase(m[1h])</code></td>
+        <td>Có (<code>sum(rate(...))</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Gauge</strong></td>
+        <td>Tăng hoặc giảm tự do</td>
+        <td><code>max()</code>, <code>avg_over_time()</code>, <code>delta()</code></td>
+        <td>Có (<code>sum</code>, <code>max</code>, <code>avg</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Histogram</strong></td>
+        <td>Bucket cộng dồn + <code>_sum</code> + <code>_count</code></td>
+        <td><code>histogram_quantile(0.99, sum by (le) (rate(...)))</code></td>
+        <td><strong>Có</strong> (chuẩn cho microservice)</td>
+      </tr>
+      <tr>
+        <td><strong>Summary</strong></td>
+        <td>Tính sẵn quantile cục bộ trên từng pod</td>
+        <td>Đọc trực tiếp quantile theo instance</td>
+        <td><strong>Không</strong> (trung bình của các p99 là sai toán học)</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-metrics">
+  <h2 id="go-prometheus-metrics">Định nghĩa Counter, Gauge và Histogram đúng chuẩn trong Go</h2>
+  <p>Luôn dùng đơn vị cơ sở chuẩn SI (<code>_seconds</code>, <code>_bytes</code>) và chọn ranh giới bucket bám sát mục tiêu SLO của endpoint thay vì phó mặc hoàn toàn cho bộ bucket mặc định:</p>
+  <pre><code class="language-go">var (
+    httpRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
+        Name: "http_requests_total",
+        Help: "Total HTTP requests processed by route and status class.",
+    }, []string{"method", "route", "status_class"})
+
+    dbInUseConns = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+        Name: "db_pool_connections_in_use",
+        Help: "Current number of active PostgreSQL connections.",
+    }, func() float64 { return float64(db.Stats().InUse) })
+
+    httpDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+        Name:    "http_request_duration_seconds",
+        Help:    "HTTP request latency distribution in seconds.",
+        // Ranh giới bucket phủ chi tiết quanh SLO 200ms và tail 1s-5s
+        Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.2, 0.35, 0.5, 1, 2.5, 5},
+    }, []string{"method", "route"})
+)</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Lỗi hay gặp khiến Metric đánh lừa người vận hành</h2>
+  <ul>
+    <li><strong>Cộng trung bình các phân vị Summary giữa nhiều pod:</strong> tính <code>avg(http_latency_summary{quantile="0.99"})</code> qua 10 pod là hoàn toàn sai về mặt thống kê; luôn dùng Histogram (hoặc Prometheus Native Histogram) cho dịch vụ đa replica.</li>
+    <li><strong>Chọn bucket quá thưa quanh ngưỡng SLO:</strong> nếu SLO của bạn là p99 &lt; 250ms nhưng bucket nhảy thẳng từ <code>0.1</code> lên <code>0.5</code>, nội suy tuyến tính của <code>histogram_quantile</code> sẽ sai lệch nghiêm trọng.</li>
+    <li><strong>Đo đỉnh tải tức thời bằng Gauge rồi bỏ lỡ spike giữa hai lần scrape:</strong> một hàng đợi tăng vọt trong 2 giây rồi tụt xuống giữa chu kỳ scrape 15 giây có thể không bao giờ hiện lên trên Gauge; hãy bổ sung Counter cho sự kiện <code>queue_rejected_total</code> hoặc Histogram thời gian chờ.</li>
+    <li><strong>Nhân quá nhiều bucket với quá nhiều nhãn:</strong> một Histogram có 15 bucket nhân với 1.000 tổ hợp label sinh ra 17.000 time-series riêng lẻ, nhanh chóng ăn hết RAM của Prometheus.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Đặt tên theo quy ước đơn vị và hậu tố chuẩn</strong>Luôn ghi đơn vị cơ sở ngay trong tên metric (<code>_seconds</code>, <code>_bytes</code>), thêm <code>_total</code> cho mọi Counter, và giữ nhất quán kiểu đơn vị trên toàn tổ chức để mọi kỹ sư đọc dashboard mà không phải đoán con số là mili-giây hay giây.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist thiết kế Metrics cơ bản</h2>
+  <ul class="checklist">
+    <li>Dùng Counter (<code>_total</code>) cho mọi sự kiện đếm được; không dùng Gauge để đếm số request hay lỗi tích lũy.</li>
+    <li>Dùng <code>GaugeFunc</code> lấy trực tiếp trạng thái từ <code>sql.DB.Stats()</code>, độ sâu channel hoặc số kết nối mở thay vì tự <code>Inc/Dec</code> dễ lệch khi panic.</li>
+    <li>Dùng Histogram (hoặc Native Histogram) với bucket bố trí dày quanh ngưỡng SLO để tính p95/p99 cộng gộp toàn cluster.</li>
+    <li>Kiểm soát tích số <code>số bucket × số tổ hợp label</code> cho mỗi Histogram trước khi đưa lên production.</li>
+    <li>Ghi metric lỗi ngay cả trên đường trả lỗi sớm (timeout, 429, 500) để biểu đồ không bỏ sót các request thất bại nhanh.</li>
+  </ul>
+</section>

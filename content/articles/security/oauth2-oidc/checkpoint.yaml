@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-05-oauth2-oidc
+article_slug: articles/security/oauth2-oidc
+title: "OAuth 2.0 và OpenID Connect Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "How do OAuth 2.0 and OpenID Connect (OIDC) split responsibilities between Access Tokens and ID Tokens?"
+    prompt_vi: "OAuth 2.0 và OpenID Connect (OIDC) phân tách trách nhiệm giữa Access Token và ID Token như thế nào?"
+    options:
+      - "OAuth 2.0 handles delegated authorization via Access Tokens (aud = Resource API, with scopes), whereas OIDC adds identity via an ID Token JWT (aud = client_id, sub, nonce)"
+      - "OAuth 2.0 standardizes the user-identity ID Token JWT format, while OIDC adds API resource scopes through the Implicit Grant flow"
+      - "ID Tokens are sent as Bearer tokens to every Resource API because they carry API scopes, whereas Access Tokens stay strictly inside the browser"
+      - "OAuth 2.1 keeps Implicit and ROPC flows for mobile apps while limiting Authorization Code + PKCE (S256) strictly to backend-to-backend calls"
+    options_vi:
+      - "OAuth 2.0 lo ủy quyền truy cập tài nguyên qua Access Token (aud = Resource API, kèm scope), còn OIDC bổ sung lớp định danh qua ID Token JWT (aud = client_id, sub, nonce)"
+      - "OAuth 2.0 chuẩn hóa định dạng JWT nhận dạng người dùng (ID Token), còn OIDC bổ sung cơ chế ủy quyền scope cho API qua luồng Implicit Grant"
+      - "ID Token được gửi làm Bearer token tới mọi Resource API vì mang scope tài nguyên, còn Access Token chỉ dùng nội bộ trên trình duyệt"
+      - "OAuth 2.1 giữ lại Implicit và ROPC cho ứng dụng di động và chỉ dùng Authorization Code + PKCE (S256) cho gọi giữa các backend"
+    correct_index: 0
+    explanation: "OAuth 2.0 is a delegated authorization framework (Access Token scoped for Resource APIs), while OIDC layers identity on top (ID Token proving user authentication to the Client/BFF). Modern OAuth 2.1 mandates Authorization Code + PKCE (S256) and drops Implicit/ROPC."
+    explanation_vi: "OAuth 2.0 là framework ủy quyền (Access Token kèm scope cho Resource API), còn OIDC là lớp định danh chồng lên (ID Token chứng minh danh tính cho Client/BFF). OAuth 2.1 chuẩn hóa Authorization Code + PKCE (S256) và loại bỏ Implicit/ROPC."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A payment API checks JWKS signatures from the company IdP and maps users by the email claim, but skips aud verification and allows wildcard redirect_uri https://app.example.com/*. What attacks succeed?"
+    prompt_vi: "Một API thanh toán xác minh chữ ký JWKS từ IdP nội bộ và định danh user theo claim email, nhưng bỏ kiểm tra aud và mở wildcard redirect_uri https://app.example.com/*. Những tấn công nào có thể xảy ra?"
+    options:
+      - "Only clock-skew rejections because OIDC discovery locks aud to the Resource API automatically whenever ClientID is omitted"
+      - "Only JWKS cache exhaustion because email claims exceed the JWT header limit during Go oidc.IDTokenVerifier checks"
+      - "Only CORS preflight errors because wildcard redirect_uri disables state and nonce parameter generation on the IdP"
+      - "Confused Deputy using a low-privilege app's token from the same IdP, account takeover via mutable/unverified email instead of (iss, sub), and code theft via open redirect"
+    options_vi:
+      - "Chỉ bị từ chối do lệch đồng hồ vì OIDC discovery tự động khóa chặt aud theo URL của Resource API khi bỏ trống ClientID"
+      - "Chỉ gây cạn bộ đệm JWKS do claim email vượt quá giới hạn kích thước header JWT trong oidc.IDTokenVerifier của Go"
+      - "Chỉ phát sinh lỗi CORS preflight vì cấu hình wildcard redirect_uri tắt cơ chế sinh tham số state và nonce trên IdP"
+      - "Confused Deputy khi dùng token của ứng dụng ít quyền cùng IdP, chiếm tài khoản do email đổi hoặc chưa xác minh thay vì khóa (iss, sub), và đánh cắp authorization code qua open redirect"
+    correct_index: 3
+    explanation: "Omitting aud lets tokens issued for another app on the same IdP access your payment API (Confused Deputy). User identity must key on immutable (iss, sub) rather than email, and redirect_uri must use exact matching to block open-redirect code theft."
+    explanation_vi: "Thiếu kiểm tra aud cho phép dùng token của ứng dụng ít quyền khác cùng IdP vượt qua AuthN (Confused Deputy). Phải ánh xạ người dùng theo cặp bất biến (iss, sub) thay vì email, và đăng ký redirect_uri khớp chính xác để chặn open redirect cắp code."
+  - id: q3
+    section_anchor: "go-oidc-verifier"
+    prompt: "Why must a Go Resource Server reject ID Tokens as API Bearer tokens (verifying JWKS, iss, aud, exp/nbf, scope instead), and why do web apps prefer a BFF?"
+    prompt_vi: "Vì sao Go Resource Server phải từ chối dùng ID Token làm API Bearer Token (mà xác minh đủ JWKS, iss, aud, exp/nbf, scope) và ứng dụng web nên ưu tiên mô hình BFF?"
+    options:
+      - "ID Tokens are unsigned Base64 strings that fail JWKS checks, and a BFF puts Access Tokens into localStorage so APIs skip scope validation"
+      - "ID Tokens carry aud = client_id without resource scopes (leaking identity claims and breaking API isolation), while a BFF keeps Access/Refresh Tokens server-side behind HttpOnly cookies"
+      - "Checking aud at the Resource Server eliminates the need for state and PKCE during login, while a BFF replaces OIDC with direct password grants"
+      - "Scope validation applies only to Refresh Tokens, while passing ID Tokens to microservices avoids an extra JWKS verification call"
+    options_vi:
+      - "ID Token là chuỗi Base64 không chữ ký nên không xác minh được bằng JWKS, còn BFF lưu Access Token vào localStorage để API bỏ qua bước kiểm tra scope"
+      - "ID Token có aud = client_id và không mang scope ủy quyền tài nguyên (làm lộ danh tính thừa và phá tách quyền giữa API), còn BFF giữ Access/Refresh Token ở server và chỉ cấp HttpOnly cookie cho trình duyệt"
+      - "Xác minh aud tại Resource Server giúp bỏ hoàn toàn state và PKCE lúc đăng nhập, còn BFF thay OIDC bằng luồng gửi mật khẩu trực tiếp"
+      - "Kiểm tra scope chỉ áp dụng cho Refresh Token, còn truyền thẳng ID Token sang các microservice giúp bỏ được một bước kiểm tra JWKS"
+    correct_index: 1
+    explanation: "ID Tokens target client_id and lack resource authorization scopes, so sending them to backend APIs violates audience separation and leaks identity info. A BFF keeps Access and Refresh Tokens off the browser, exposing only HttpOnly cookies."
+    explanation_vi: "ID Token dành cho client_id và không mang scope tài nguyên; gửi nó sang các microservice làm lộ danh tính thừa và phá vỡ phân tách audience. BFF giữ token ở server và chỉ phát HttpOnly cookie giúp tránh lộ token trên trình duyệt."

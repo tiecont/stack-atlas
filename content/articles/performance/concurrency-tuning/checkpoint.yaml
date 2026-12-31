@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-12-concurrency-tuning
+article_slug: articles/performance/concurrency-tuning
+title: "Concurrency Tuning Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "According to the Universal Scalability Law (USL), why can spawning 50,000 unbounded goroutines collapse a Go service's throughput (retrograde scalability) to near-zero goodput even while burning 100% CPU?"
+    prompt_vi: "Theo Universal Scalability Law (USL), vì sao việc sinh 50.000 goroutine không giới hạn có thể kéo thông lượng của dịch vụ Go đi ngược xuống (retrograde scalability) tới mức goodput gần bằng 0 dù CPU chạy 100%?"
+    options:
+      - "Because Go's runtime hard-caps total goroutines at 10,000 and silently drops any goroutine spawned above that limit"
+      - "Because each goroutine requires 8 MB of initial stack space, causing immediate Linux swap thrashing at 50 goroutines"
+      - "Because beyond the saturation knee, contention (queuing on shared locks/DB pools) and coherency overhead (cross-core synchronization, false sharing, GC scanning a bloated heap) stretch runnable queues until requests exceed deadlines before completing"
+      - "Because goroutines cannot run in parallel across multiple CPU cores unless controlled by a buffered channel of size 100,000"
+    options_vi:
+      - "Vì runtime Go đặt trần cứng tối đa 10.000 goroutine và âm thầm vứt bỏ mọi goroutine sinh thêm vượt ngưỡng đó"
+      - "Vì mỗi goroutine tốn sẵn 8 MB stack khởi tạo nên chỉ cần 50 goroutine là hệ thống lập tức bị swap thrashing"
+      - "Vì khi vượt ngưỡng bão hòa, chi phí tranh chấp (contention chờ khóa/DB pool) và đồng bộ hóa (coherency giữa các nhân CPU, false sharing, quét GC trên heap phình to) kéo dài hàng đợi runnable khiến mọi request hết deadline trước khi kịp hoàn thành"
+      - "Vì goroutine không thể chạy song song trên nhiều nhân CPU nếu không đi qua một buffered channel kích thước 100.000"
+    correct_index: 2
+    explanation: "Goroutines start cheap (~2 KB), making unbounded fan-out deceptively easy. Under USL, contention and coherency costs eventually pull throughput downward while queueing time blows past request deadlines, turning 100% CPU into zero useful goodput."
+    explanation_vi: "Goroutine nhẹ (~2 KB ban đầu) khiến việc tạo không giới hạn rất dễ sa bẫy. Theo USL, khi vượt đỉnh bão hòa, chi phí contention và coherency kéo throughput tụt xuống còn thời gian xếp hàng vượt deadline khiến 100% CPU không tạo ra goodput hữu ích."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "To absorb downstream slowdowns, a developer places make(chan Job, 100000) in front of a worker pool. When the downstream slows by 2x, 100% of users start timing out even though workers stay busy. What phenomenon occurred, and what should replace the huge queue?"
+    prompt_vi: "Để \"giảm xóc\" khi downstream chậm, một lập trình viên đặt hàng đợi make(chan Job, 100000) trước worker pool. Khi downstream chậm đi gấp đôi, 100% người dùng đều bị timeout dù các worker vẫn làm việc hết công suất. Hiện tượng nào đã xảy ra và cần thay hàng đợi khổng lồ đó bằng cơ chế nào?"
+    options:
+      - "Bufferbloat: the huge queue hides overload briefly and pushes massive queueing delay onto every request so jobs expire before reaching a worker; use a short bounded queue with maxWait / TryAcquire load shedding (HTTP 429 or gRPC ResourceExhausted) to fail fast and protect the remaining traffic's SLO"
+      - "Channel starvation: Go channels larger than 1,024 elements deliver items in LIFO order; replace the channel with an unbounded slice protected by sync.Mutex"
+      - "Pool pinning: buffered channels leak goroutine stacks permanently; increase client timeouts to 10 minutes to drain the 100,000 jobs"
+      - "Dead-code elimination: the Go compiler removed the worker goroutines; switch to an unbuffered channel with no context timeout"
+    options_vi:
+      - "Hiện tượng Bufferbloat: hàng đợi quá dài chỉ giấu quá tải vài giây rồi dồn toàn bộ thời gian chờ vào p99 khiến mọi job hết deadline ngay lúc vừa ra khỏi hàng đợi; cần dùng hàng đợi ngắn có giới hạn maxWait / từ chối sớm bằng TryAcquire (HTTP 429 hoặc gRPC ResourceExhausted) để bảo vệ SLO cho phần lưu lượng còn lại"
+      - "Hiện tượng đói channel: channel Go lớn hơn 1.024 phần tử sẽ trả phần tử theo thứ tự LIFO; cần thay bằng slice vô hạn bọc trong sync.Mutex"
+      - "Hiện tượng pool pinning: buffered channel làm rò rỉ stack goroutine vĩnh viễn; cần tăng timeout phía client lên 10 phút để xử lý hết 100.000 job"
+      - "Hiện tượng xóa mã chết: trình biên dịch Go đã bỏ các worker goroutine; cần chuyển sang unbuffered channel không có context timeout"
+    correct_index: 0
+    explanation: "By Little's Law, allowing queues to grow unbounded when service rate drops guarantees every queued request exceeds its deadline (bufferbloat). Failing fast and shedding 20% excess load lets the healthy 80% meet SLO smoothly."
+    explanation_vi: "Theo định luật Little, khi tốc độ xử lý giảm mà để hàng đợi phình lớn sẽ làm toàn bộ request vượt deadline (bufferbloat). Từ chối sớm 20% tải dư thừa giúp 80% lưu lượng còn lại vẫn đạt SLO ổn định."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "How should you choose concurrency caps and Go limiting primitives across CPU-bound work, weighted heavy/light I/O tasks, and independent downstream services?"
+    prompt_vi: "Bạn nên chọn mức giới hạn concurrency và công cụ kiểm soát trong Go như thế nào cho tác vụ CPU-bound, tác vụ I/O có chi phí nặng/nhẹ khác nhau và các dịch vụ downstream độc lập?"
+    options:
+      - "Share a single global semaphore sized to 10x GOMAXPROCS across all CPU-bound work and all downstream services so every dependency shares capacity"
+      - "Keep CPU-bound workers near runtime.GOMAXPROCS(0) (aligned with container CPU limits), cap I/O-bound concurrency by downstream limits/RAM budget using tools like semaphore.Weighted (for cost-weighted Acquire) or errgroup.SetLimit, and isolate separate bulkhead limiters per downstream"
+      - "Set CPU-bound concurrency to 1,000 goroutines per core and leave I/O-bound fan-out unbounded because goroutines only use 2 KB each"
+      - "Use errgroup.Group without SetLimit so context cancellation alone limits in-flight concurrency before errors occur"
+    options_vi:
+      - "Dùng chung một semaphore toàn cục có kích thước gấp 10 lần GOMAXPROCS cho cả tác vụ CPU-bound lẫn mọi dịch vụ downstream để chia sẻ công suất"
+      - "Giữ số worker CPU-bound sát runtime.GOMAXPROCS(0) (khớp hạn mức CPU container), chặn concurrency I/O-bound theo năng lực downstream và ngân sách RAM bằng semaphore.Weighted (khi có trọng số chi phí) hoặc errgroup.SetLimit, đồng thời tách bulkhead riêng cho từng downstream độc lập"
+      - "Đặt concurrency cho tác vụ CPU-bound ở mức 1.000 goroutine mỗi nhân và để fan-out I/O không giới hạn vì mỗi goroutine chỉ tốn 2 KB"
+      - "Dùng errgroup.Group mà không gọi SetLimit vì chỉ riêng hủy context đã đủ giới hạn số request đang bay trước khi lỗi xảy ra"
+    correct_index: 1
+    explanation: "CPU-bound concurrency above GOMAXPROCS just adds context switching, while I/O concurrency is bounded by downstream pools and in-flight RAM. Separate per-downstream bulkheads prevent one degraded dependency from exhausting slots needed by core services."
+    explanation_vi: "Vượt quá GOMAXPROCS cho tác vụ CPU-bound chỉ tăng chuyển ngữ cảnh vô ích, còn tác vụ I/O bị chặn bởi pool downstream và RAM in-flight. Tách bulkhead riêng theo từng downstream ngăn một dịch vụ phụ chậm chiếm sạch slot của dịch vụ lõi."

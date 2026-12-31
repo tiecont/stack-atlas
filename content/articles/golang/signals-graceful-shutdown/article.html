@@ -1,15 +1,163 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>SIGTERM
-  |
-stop accepting traffic
-  |
-finish in-flight work
-  |
-close resources
-  |
-exit</pre></div></section><section id="go"><h2>Go</h2><pre><code>ctx, stop := signal.NotifyContext(
-    context.Background(),
-    syscall.SIGTERM,
-    syscall.SIGINT,
+<p class="lead">Mỗi lần deploy, scale-in hay node maintenance, hệ điều hành và Kubernetes gửi tín hiệu <code>SIGTERM</code> yêu cầu tiến trình dừng lại. Nếu Go service bỏ qua tín hiệu này — hoặc tệ hơn là đóng socket ngay lập tức trước khi load balancer kịp gỡ IP — người dùng sẽ hứng chịu chuỗi lỗi <code>502 Bad Gateway</code> và <code>connection reset</code> dù không hề có sự cố phần cứng.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Dòng thời gian graceful shutdown của Go service trên Kubernetes trong terminationGracePeriodSeconds">
+<defs>
+<marker id="gs-arr-rose" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#e11d48"/></marker>
+<marker id="gs-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="gs-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="gs-arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#475569"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Graceful Shutdown Timeline (terminationGracePeriodSeconds = 30s)</text>
+<line x1="24" y1="168" x2="612" y2="168" stroke="#64748b" stroke-width="2" marker-end="url(#gs-arr-slate)"/>
+<circle cx="34" cy="168" r="4" fill="#e11d48"/>
+<text x="34" y="185" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">t=0s</text>
+<circle cx="176" cy="168" r="4" fill="#d97706"/>
+<text x="176" y="185" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">t=5s</text>
+<circle cx="404" cy="168" r="4" fill="#0d9488"/>
+<text x="404" y="185" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">t=20s</text>
+<circle cx="516" cy="168" r="4" fill="#0284c7"/>
+<text x="516" y="185" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">t=25s</text>
+<circle cx="596" cy="168" r="4" fill="#e11d48"/>
+<text x="596" y="185" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">30s SIGKILL</text>
+<rect x="24" y="42" width="144" height="36" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.3"/>
+<text x="96" y="58" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">K8s Control Plane (Async)</text>
+<text x="96" y="71" text-anchor="middle" fill="#475569" font-size="8">Remove Pod from EndpointSlice</text>
+<rect x="24" y="92" width="144" height="58" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+<text x="96" y="111" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">1. Propagation Wait</text>
+<text x="96" y="126" text-anchor="middle" fill="#0f172a" font-size="9">/readyz -&gt; 503</text>
+<text x="96" y="140" text-anchor="middle" fill="#475569" font-size="8">Wait 5s (keep serving)</text>
+<line x1="168" y1="121" x2="188" y2="121" stroke="#d97706" stroke-width="1.6" marker-end="url(#gs-arr-amber)"/>
+<rect x="192" y="92" width="204" height="58" rx="7" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.8"/>
+<text x="294" y="111" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">2. srv.Shutdown(15s)</text>
+<text x="294" y="126" text-anchor="middle" fill="#0f172a" font-size="9">Close listener, drain keep-alive</text>
+<text x="294" y="140" text-anchor="middle" fill="#475569" font-size="8">Wait in-flight requests finish</text>
+<line x1="396" y1="121" x2="416" y2="121" stroke="#0d9488" stroke-width="1.6" marker-end="url(#gs-arr-teal)"/>
+<rect x="420" y="92" width="114" height="58" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>
+<text x="477" y="111" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">3. Cleanup (5s)</text>
+<text x="477" y="126" text-anchor="middle" fill="#0f172a" font-size="9">Flush OTel, DB</text>
+<text x="477" y="140" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Exit 0 before 30s</text>
+<rect x="546" y="92" width="76" height="58" rx="7" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4" stroke-dasharray="4,2"/>
+<text x="584" y="117" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Safety Margin</text>
+<text x="584" y="132" text-anchor="middle" fill="#9f1239" font-size="8">5s buffer</text>
+</svg>
+<figcaption>Tổng thời gian chờ rút endpoint, drain HTTP in-flight và đóng tài nguyên phải luôn nhỏ hơn terminationGracePeriodSeconds với một khoảng đệm an toàn trước SIGKILL.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-drain-va-signal">Race Condition lúc Terminate và Ngân sách Shutdown</h2>
+<p>Trên Kubernetes, ngay khi Pod chuyển sang trạng thái <code>Terminating</code>, hai luồng diễn ra <strong>song song và bất đồng bộ</strong>: một bên là control plane cập nhật <code>EndpointSlice</code>, <code>kube-proxy</code> và Ingress Controller để ngừng định tuyến traffic vào Pod; bên kia là kubelet gửi <code>SIGTERM</code> trực tiếp vào PID 1. Vì cập nhật mạng mất từ vài trăm mili-giây đến vài giây, nếu Go server gọi <code>srv.Shutdown</code> ngay tức khắc tại <code>t=0</code>, các gói tin vẫn đang trên đường tới Pod sẽ bị từ chối với lỗi <code>ECONNREFUSED</code>.</p>
+<p>Giải pháp chuẩn là chia ngân sách <code>terminationGracePeriodSeconds</code> (thường 30s) thành các pha rõ ràng: đầu tiên đặt cờ <code>isShuttingDown = true</code> để <code>/readyz</code> lập tức trả <code>503</code>, giữ server tiếp tục phục vụ thêm khoảng 3–5 giây (hoặc dùng <code>preStop</code> hook nếu có shell/endpoint) để load balancer rút sạch tuyến; sau đó mới gọi <code>srv.Shutdown(drainCtx)</code> ngừng nhận kết nối mới, chờ các request in-flight hoàn tất, và cuối cùng mới đóng worker, flush OpenTelemetry spans và đóng connection pool của database.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-pha-shutdown">Phân bổ Ngân sách thời gian cho từng pha Shutdown</h2>
+<table>
+<thead>
+<tr><th>Pha Shutdown</th><th>Cơ chế thực thi</th><th>Ngân sách gợi ý (Grace 30s)</th><th>Hậu quả nếu thiếu hoặc sai</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Readiness Propagation</strong></td><td>Đổi <code>/readyz</code> sang 503 + sleep trước khi shutdown</td><td>4–5 giây</td><td>502/ECONNREFUSED do kube-proxy/ALB chưa gỡ IP</td></tr>
+<tr><td><strong>HTTP Drain</strong></td><td><code>http.Server.Shutdown(ctx)</code></td><td>15 giây</td><td>Cắt ngang request đang ghi DB hoặc thanh toán</td></tr>
+<tr><td><strong>Worker &amp; Pool Cleanup</strong></td><td>Hủy worker context, flush OTel, <code>db.Close()</code></td><td>5 giây</td><td>Mất trace cuối, transaction treo, offset chưa commit</td></tr>
+<tr><td><strong>Safety Buffer</strong></td><td>Dư địa trước <code>SIGKILL</code> của kubelet</td><td>5 giây</td><td>Bị kill đột ngột, tạo zombie lock hoặc log cắt cụt</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-graceful-shutdown">Graceful Shutdown phối hợp Readiness và BaseContext</h2>
+<p>Lưu ý truyền <code>BaseContext</code> riêng (chỉ hủy khi quá hạn drain hoặc dùng cho background work) chứ không hủy trực tiếp request context ngay lúc nhận <code>SIGTERM</code>, để các request in-flight có đủ thời gian hoàn thành giao dịch:</p>
+<pre><code class="language-go">package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
+	"time"
 )
-defer stop()
-&lt;-ctx.Done()</code></pre></section><section id="budget"><h2>Budget</h2><p>Shutdown phải nằm trong termination grace period của platform.</p></section>
+
+func serveWithGracefulShutdown(
+	logger *slog.Logger,
+	mux http.Handler,
+	closeDeps func(context.Context) error,
+) error {
+	var shuttingDown atomic.Bool
+
+	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" &amp;&amp; shuttingDown.Load() {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+
+	srv := &amp;http.Server{
+		Addr:              ":8080",
+		Handler:           rootHandler,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			errCh &lt;- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := &lt;-errCh:
+		return err
+	case &lt;-sigCtx.Done():
+		logger.Info("received termination signal, starting drain")
+		shuttingDown.Store(true)
+
+		// Chờ EndpointSlice / Ingress rút IP khỏi backend pool.
+		time.Sleep(5 * time.Second)
+
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancelDrain()
+		if err := srv.Shutdown(drainCtx); err != nil {
+			logger.Error("http shutdown exceeded deadline", "err", err)
+			_ = srv.Close()
+		}
+
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelCleanup()
+		return closeDeps(cleanupCtx)
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp khi Shutdown</h2>
+<ul>
+<li><strong>Gọi <code>db.Close()</code> trước khi <code>srv.Shutdown()</code> kết thúc:</strong> Các HTTP request đang chạy dở lập tức nhận lỗi <code>sql: database is closed</code> giữa chừng, biến quá trình drain thành lỗi 500 hàng loạt.</li>
+<li><strong>Truyền chung <code>sigCtx</code> vào <code>BaseContext</code> của <code>http.Server</code>:</strong> Ngay khi có <code>SIGTERM</code>, toàn bộ truy vấn SQL của request in-flight bị hủy <code>context.Canceled</code> tức thì thay vì được hoàn tất trong giai đoạn drain.</li>
+<li><strong>Không đóng WebSocket / SSE / gRPC streaming connections:</strong> Hàm <code>http.Server.Shutdown</code> bỏ qua các kết nối đã bị hijack (như WebSocket), nên cần đăng ký callback qua <code>srv.RegisterOnShutdown</code> để chủ động phát tín hiệu đóng stream.</li>
+<li><strong>Vượt quá <code>terminationGracePeriodSeconds</code>:</strong> Nếu tổng thời gian sleep + drain + cleanup dài hơn giới hạn của Pod (mặc định 30s), kubelet gửi <code>SIGKILL</code> cắt ngang tiến trình không thể chặn được.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo thứ tự đóng tài nguyên:</strong> Luôn shutdown theo thứ tự ngược với lúc khởi động: đánh dấu not-ready, chờ rút tuyến mạng, ngừng nhận traffic vào (HTTP/gRPC/consumer), chờ công việc in-flight hoàn tất, rồi cuối cùng mới đóng outbound dependencies (DB pool, Redis, Kafka producer, OTel exporter).</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-shutdown">Checklist kiểm chứng Graceful Shutdown</h2>
+<ul class="checklist">
+<li>Đảm bảo Go binary là PID 1 trong container để nhận trực tiếp <code>SIGTERM</code> từ kubelet.</li>
+<li>Chuyển <code>/readyz</code> sang <code>503</code> ngay khi nhận tín hiệu và giữ một khoảng trễ propagation (3–5s) trước khi gọi <code>srv.Shutdown</code>.</li>
+<li>Đặt ngân sách <code>propagation + http_drain + deps_cleanup &lt;= terminationGracePeriodSeconds - 5s</code>.</li>
+<li>Xử lý rõ các kết nối dài hạn (SSE, WebSocket, gRPC stream) qua <code>RegisterOnShutdown</code> hoặc <code>GracefulStop</code>.</li>
+<li>Chạy load test liên tục trong lúc thực hiện <code>kubectl rollout restart</code> và xác nhận tỷ lệ lỗi 5xx/reset bằng 0.</li>
+</ul>
+</section>

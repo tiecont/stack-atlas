@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-14-context
+article_slug: articles/golang/context
+title: "Context Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "What three cross-cutting concerns is context.Context explicitly designed to carry across a Go service's call graph (HTTP handler -> Service -> DB/API)?"
+    prompt_vi: "context.Context được thiết kế chuyên biệt để mang theo ba loại thông tin nào xuyên suốt call graph (HTTP handler -> Service -> DB/API) trong Go?"
+    options:
+      - "Database connection pools, dependency injection containers, and mutable user session state"
+      - "Deadlines/timeouts, cancellation signals, and request-scoped metadata such as trace IDs"
+      - "Worker pool sizes, GOMAXPROCS overrides, and garbage collection pause targets per handler"
+      - "Retry backoff strategies, SQL transaction rollbacks, and TLS client certificate bundles"
+    options_vi:
+      - "Database connection pool, dependency injection container và trạng thái session người dùng có thể sửa"
+      - "Deadline/timeout, tín hiệu cancellation và request-scoped metadata như trace ID"
+      - "Kích thước worker pool, giá trị GOMAXPROCS riêng và mục tiêu thời gian dừng GC theo handler"
+      - "Chính sách retry backoff, cơ chế rollback SQL transaction và bộ chứng chỉ TLS phía client"
+    correct_index: 1
+    explanation: "Context propagates deadlines, cancellation signals across goroutines, and lightweight request-scoped metadata (like trace IDs) down the call tree so downstream work stops when a request ends."
+    explanation_vi: "Context mang deadline, tín hiệu hủy xuyên goroutine và metadata gắn theo request (như trace ID) đi dọc call graph để các lớp sau dừng sớm khi request kết thúc."
+  - id: q2
+    section_anchor: s5
+    prompt: "A high-QPS handler calls ctx, _ := context.WithTimeout(parent, 30*time.Second) for 5ms Redis lookups and ignores cancel. Under steady traffic, heap usage climbs before dropping every 30 seconds. Why?"
+    prompt_vi: "Một handler QPS cao gọi ctx, _ := context.WithTimeout(parent, 30*time.Second) cho truy vấn Redis 5ms nhưng bỏ qua hàm cancel. Dưới tải đều, heap tăng liên tục rồi mới tụt theo chu kỳ 30 giây. Vì sao?"
+    options:
+      - "context.WithTimeout holds the underlying Redis TCP socket open until the full 30-second deadline passes"
+      - "Discarding cancel instructs Go's runtime to promote the parent context into a permanent global root"
+      - "Each WithTimeout call spawns a dedicated OS thread that exits only when the 30-second timer expires"
+      - "Without defer cancel(), the child timer and parent-tree link remain pinned in RAM for the full 30s"
+    options_vi:
+      - "context.WithTimeout giữ mở kết nối TCP Redis bên dưới cho tới hết trọn 30 giây timeout"
+      - "Bỏ qua cancel khiến Go runtime nâng cấp parent context thành một root context tồn tại vĩnh viễn"
+      - "Mỗi lần gọi WithTimeout sinh một OS thread riêng chỉ thoát sau khi timer 30 giây hết hạn"
+      - "Thiếu defer cancel() khiến timer nội bộ và liên kết cây parent-child bị giữ trong RAM suốt đủ 30 giây"
+    correct_index: 3
+    explanation: "Always call defer cancel() whenever creating a cancellable or timed child context so its internal timer and parent reference are freed immediately once the 5ms operation finishes."
+    explanation_vi: "Luôn gọi defer cancel() ngay khi tạo child context có cancel/timeout để giải phóng timer và gỡ liên kết khỏi parent ngay khi thao tác 5ms hoàn thành."
+  - id: q3
+    section_anchor: s4
+    prompt: "Why do Go conventions require passing ctx as the first parameter instead of storing it on a long-lived struct, and discourage putting DB pools or optional arguments in context.Value?"
+    prompt_vi: "Vì sao quy ước Go yêu cầu truyền ctx làm tham số đầu tiên thay vì lưu vào struct sống lâu, và tránh đặt DB pool hay tham số tùy chọn vào context.Value?"
+    options:
+      - "Context scopes to one request lifecycle, and untyped context.Value hides dependencies and breaks type safety"
+      - "Embedding context.Context inside any struct triggers a Go compile error whenever interfaces are implemented"
+      - "context.Value accepts only string keys and string values, panicking if a struct pointer is stored"
+      - "Passing ctx first is mandated by the Go scheduler so the callee stays pinned to the caller's P"
+    options_vi:
+      - "Context gắn với vòng đời từng request, còn context.Value làm ẩn dependency và mất an toàn kiểu tĩnh"
+      - "Lưu context.Context trong struct gây lỗi biên dịch ngay khi struct đó triển khai một interface"
+      - "context.Value chỉ nhận khóa và giá trị kiểu string, sẽ panic ngay nếu truyền vào con trỏ struct"
+      - "Truyền ctx ở tham số đầu là điều kiện của Go scheduler để giữ hàm chạy đúng trên P của caller"
+    correct_index: 0
+    explanation: "Storing a request-scoped context in a long-lived struct mixes lifecycles across requests, while hiding required dependencies or business parameters in untyped context.Value obscures function contracts."
+    explanation_vi: "Lưu context theo request vào struct sống lâu làm lẫn lộn vòng đời giữa các request, còn nhét dependency hay tham số nghiệp vụ vào context.Value làm mờ hợp đồng API và mất kiểm tra kiểu lúc biên dịch."

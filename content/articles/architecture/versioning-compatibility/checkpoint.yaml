@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-07-versioning-compatibility
+article_slug: articles/architecture/versioning-compatibility
+title: "API Versioning và Backward Compatibility Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "expand-contract-va-tuong-thich"
+    prompt: "Why must renaming a column (name -> full_name) or evolving a JSON/Protobuf payload in a rolling Kubernetes deployment follow the 4-step Expand and Contract lifecycle?"
+    prompt_vi: "Vì sao việc đổi tên cột (name -> full_name) hay thay đổi cấu trúc payload JSON/Protobuf trong hệ thống rolling update trên Kubernetes bắt buộc phải đi qua quy trình 4 bước Expand and Contract?"
+    options:
+      - "Because Kubernetes pauses all live traffic automatically during rolling updates until schema migrations drop old columns"
+      - "Because Go's UpdateProfileRequest struct cannot serialize two fields with omitempty tags in the same binary"
+      - "Because Expand and Contract lets a team rename columns and remove old JSON keys in a single atomic release"
+      - "Because v1 and v2 pods run concurrently against the same API and database (requiring N-1 compatibility): (1) Expand with an optional/nullable field, (2) deploy Dual-Read consumers (ResolvedName) and backfill, (3) switch producers to write the new field until legacy metrics hit 0, and (4) Contract by dropping the old field in a separate later release"
+    options_vi:
+      - "Vì Kubernetes tự động tạm dừng toàn bộ lưu lượng đang chạy trong lúc rolling update cho đến khi migration xóa xong cột cũ"
+      - "Vì struct UpdateProfileRequest trong Go không thể tuần tự hóa đồng thời hai trường có thẻ omitempty trong cùng một binary"
+      - "Vì Expand and Contract cho phép đổi tên cột và xóa bỏ key JSON cũ gọn trong một lần release duy nhất"
+      - "Vì pod v1 và pod v2 cùng tồn tại song song trên một API và database (đòi hỏi tương thích ngược N-1): (1) Expand thêm trường optional/cột nullable, (2) deploy consumer Dual-Read (ResolvedName) và backfill, (3) chuyển producer ghi trường mới tới khi metric cũ về 0, rồi (4) Contract xóa trường/cột cũ ở đợt phát hành tách biệt sau đó"
+    correct_index: 3
+    explanation: "During rolling updates and canary rollouts (or across older mobile apps), v1 and v2 coexist simultaneously; separating additive expansion, dual-read/backfill, write cutover, and final contraction guarantees zero-downtime deploys and safe rollback."
+    explanation_vi: "Trong rolling update, canary (hay với mobile app cũ), v1 và v2 cùng chạy song song; tách riêng pha mở rộng additive, dual-read/backfill, chuyển ghi và thu gọn cuối cùng mới đảm bảo không downtime và rollback an toàn tức thì."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Removing Protobuf field 4 and reusing tag 4 for a different type silently corrupts messages, an internal JSON consumer using DisallowUnknownFields() fails when the producer adds an optional field, and running ALTER TABLE DROP COLUMN with a deploy triggers HTTP 500s. What fixes all three?"
+    prompt_vi: "Xóa field số 4 trong Protobuf rồi tái sử dụng số 4 cho kiểu mới gây hỏng giải mã ngầm, consumer JSON nội bộ bật DisallowUnknownFields() bị lỗi khi producer thêm trường optional mới, và chạy ALTER TABLE DROP COLUMN cùng lúc deploy gây tràn lỗi 500. Cách khắc phục chuẩn cho cả ba sự cố là gì?"
+    options:
+      - "Mark removed Protobuf tags with reserved 4; so they are never reused, follow Postel's Law by ignoring unknown fields in internal consumers (forward compatibility), and defer ALTER TABLE DROP COLUMN to a separate Contract release after all v1 pods have drained"
+      - "Enable DisallowUnknownFields() on every consumer, assign tag 4 to a string type, and run DROP COLUMN before deploying v2 pods"
+      - "Bump the API URL from /v1 to /v2 on every single optional field addition while keeping ALTER TABLE DROP COLUMN in the same release"
+      - "Disable buf breaking checks in CI so producers can change wire types in place without dual-read fallback code"
+    options_vi:
+      - "Khai báo reserved 4; trong Protobuf để không bao giờ tái sử dụng số thứ tự đã xóa, tuân thủ Postel's Law cho phép consumer nội bộ bỏ qua an toàn các trường lạ mới thêm (forward compatibility), và lùi ALTER TABLE DROP COLUMN sang đợt Contract tách biệt sau khi toàn bộ pod v1 đã tắt hẳn"
+      - "Bật DisallowUnknownFields() trên mọi consumer, gán lại số 4 cho kiểu chuỗi string và chạy DROP COLUMN trước khi deploy các pod v2"
+      - "Tăng phiên bản URL từ /v1 lên /v2 cho mọi lần thêm trường optional nhỏ nhưng vẫn chạy ALTER TABLE DROP COLUMN trong cùng bản phát hành"
+      - "Tắt kiểm tra buf breaking trong CI để producer có thể đổi trực tiếp kiểu dữ liệu tại chỗ mà không cần viết mã fallback dual-read"
+    correct_index: 0
+    explanation: "Reserving retired Protobuf tags prevents wire-format corruption, ignoring unknown fields preserves forward compatibility when producers upgrade before consumers, and delaying column drops until v1 pods exit prevents `SELECT` 500 spikes."
+    explanation_vi: "Đánh dấu `reserved` chặn hỏng dữ liệu wire-format của Protobuf, bỏ qua trường lạ giữ tính forward compatibility khi producer nâng cấp trước consumer, và lùi thao tác xóa cột sang đợt phát hành sau tránh lỗi 500 từ câu `SELECT` của pod v1."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-versioning"
+    prompt: "When should teams prefer Additive Evolution (without changing URLs) over URI Versioning (/v2/, /v3/), and how do you avoid maintaining legacy API versions forever?"
+    prompt_vi: "Khi nào đội ngũ nên ưu tiên Additive Evolution (không đổi URL) hơn URI Versioning (/v2/, /v3/), và làm sao tránh phải duy trì vĩnh viễn các phiên bản API cũ?"
+    options:
+      - "Always create a new /vN/ URI whenever a field is added, and keep /v1, /v2, and /v3 alive indefinitely without usage tracking"
+      - "Prefer Additive Evolution for backward-compatible changes to avoid maintaining parallel stacks, reserve /v2/ only for fundamental breaking model changes, and instrument deprecated fields/endpoints (such as returning usedLegacy metrics) with explicit Sunset timelines to prove traffic hit zero before removal"
+      - "Use Breaking In-Place updates on internal services because rolling deployments never run two versions simultaneously"
+      - "Delete deprecated endpoints on a fixed calendar date without checking legacy traffic metrics or CI OpenAPI/buf breaking diffs"
+    options_vi:
+      - "Luôn tạo một URI /vN/ mới mỗi khi thêm trường dữ liệu và duy trì song song /v1, /v2, /v3 vô thời hạn mà không cần đo lưu lượng sử dụng"
+      - "Ưu tiên Additive Evolution cho các thay đổi tương thích ngược để không phải gánh nhiều phiên bản song song, chỉ tạo /v2/ khi đổi lớn mô hình nghiệp vụ, đồng thời gắn metric đếm lưu lượng cũ (như cờ usedLegacy) kèm lộ trình Sunset rõ ràng để có bằng chứng traffic về 0 trước khi xóa"
+      - "Dùng cách sửa phá vỡ tại chỗ (Breaking In-Place) cho các service nội bộ vì rolling deploy không bao giờ chạy hai phiên bản cùng lúc"
+      - "Xóa thẳng các endpoint đã deprecated theo lịch định sẵn mà không cần đo metric lưu lượng cũ hay chạy kiểm tra breaking-change trong CI"
+    correct_index: 1
+    explanation: "Additive evolution prevents version sprawl, while reserving `/v2/` for true breaking redesigns and tracking deprecated usage metrics (`usedLegacy`) provides hard evidence to safely sunset old contracts."
+    explanation_vi: "Additive evolution giúp tránh phình to nhiều phiên bản song song, chỉ dùng `/v2/` khi thay đổi lớn mô hình, và gắn metric đếm lưu lượng deprecated (`usedLegacy`) tạo bằng chứng số liệu để thu hồi an toàn phiên bản cũ."

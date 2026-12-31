@@ -6,16 +6,25 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: microservices-architecture
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: microservices-boundaries
+prerequisites:
+- season-13-microservices-architecture-06-service-discovery-load-balancing
+related:
+- season-09-kafka-deep-dive-15-schema-evolution
+- season-13-microservices-architecture-08-observability-across-services
+- season-13-microservices-architecture-09-resilience-in-microservices
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/versioning-compatibility
 status: published
 url: /articles/architecture/versioning-compatibility/
 authors:
 - tiecont
 legacy_urls:
 - /season-13-microservices-architecture/07-versioning-compatibility.html
+created_at: '2026-03-04'
+updated_at: '2026-11-08'
 schema_version: 1

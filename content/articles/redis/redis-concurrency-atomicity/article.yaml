@@ -7,16 +7,23 @@ category: caching
 tags:
 - redis
 - caching
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: redis-caching
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: redis-caching-patterns
+prerequisites:
+- season-07-redis-caching-01-cache-mental-model
+related:
+- season-24-system-design-04-rate-limiter-design
+- season-07-redis-caching-11-redis-reliability-observability
+- season-07-redis-caching-12-cache-capstone
+checkpoint_id: articles/redis/redis-concurrency-atomicity
 status: published
 url: /articles/redis/redis-concurrency-atomicity/
 authors:
 - tiecont
 legacy_urls:
 - /season-07-redis-caching/10-redis-concurrency-atomicity.html
+created_at: '2025-07-16'
+updated_at: '2026-09-02'
 schema_version: 1

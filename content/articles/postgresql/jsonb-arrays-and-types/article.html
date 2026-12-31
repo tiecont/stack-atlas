@@ -1,1 +1,134 @@
-<p class="lead">PostgreSQL hỗ trợ JSONB, arrays, UUID, enum-like constraints và nhiều types mạnh. Nhưng flexible type không thay data modeling.</p><h2 id="1-jsonb-ph-h-p-metadata-bi-n-i">1. JSONB phù hợp metadata biến đổi</h2><p>Dùng khi shape thay đổi hoặc dữ liệu phụ không cần relational constraint sâu. Core fields cần query/join thường nên là columns rõ.</p><h2 id="2-index-jsonb-c-trade-off">2. Index JSONB có trade-off</h2><p>GIN index có thể giúp query containment/path, nhưng index lớn và write cost cao hơn.</p><h2 id="3-arrays">3. Arrays</h2><p>Arrays tiện cho small bounded attributes; relationship giữa entities thường vẫn phù hợp join table hơn.</p><h2 id="4-go-mapping">4. Go mapping</h2><p>Driver mapping và custom scan/value logic nên nằm ở persistence boundary.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>JSONB là công cụ, không escape hatch khỏi schema.</li><li>Index flexible types có cost.</li><li>Keep domain model intentional.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Chọn relational column vs JSONB cho job posting: salary, skills, metadata import, benefits.</div>
+<p class="lead">PostgreSQL cung cấp <code>JSONB</code>, mảng và UUID rất mạnh, nhưng kiểu linh hoạt chỉ nên bổ trợ cho mô hình quan hệ chứ không thay thế schema chặt và ràng buộc toàn vẹn.</p>
+
+<h2 id="1-jsonb-ph-h-p-metadata-bi-n-i">1. JSONB phù hợp metadata biến đổi</h2>
+<p>Các trường cốt lõi dùng để join, đặt khóa ngoại hoặc lọc thường xuyên (<code>company_id</code>, <code>salary_min</code>, <code>status</code>) cần là cột quan hệ tường minh. Hãy dành <code>JSONB</code> cho metadata biến đổi hoặc payload webhook. Lưu ý cơ chế <strong>TOAST</strong>: giá trị <code>JSONB</code> lớn hơn ~2KB bị nén và tách sang bảng TOAST riêng; mỗi lần <code>jsonb_set()</code> dù chỉ sửa một khóa nhỏ vẫn phải giải nén và ghi lại toàn bộ blob vào TOAST cùng WAL.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Cấu trúc lưu trữ Heap kết hợp TOAST cho JSONB và hai chiến lược đánh index GIN jsonb_path_ops hoặc B-tree biểu thức">
+    <defs>
+      <marker id="arr-jb" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc"/>
+    <text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Lưu trữ Heap + TOAST và đường dẫn Index cho JSONB</text>
+    <rect x="20" y="46" width="218" height="154" rx="10" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="129" y="68" text-anchor="middle" fill="#0c4a6e" font-size="12" font-weight="800">Heap Tuple (Bảng jobs)</text>
+    <rect x="34" y="80" width="190" height="26" rx="5" fill="#ffffff" stroke="#7dd3fc"/>
+    <text x="129" y="97" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">id, salary_min, status</text>
+    <rect x="34" y="114" width="190" height="26" rx="5" fill="#dcfce7" stroke="#4ade80"/>
+    <text x="129" y="131" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">skills: TEXT[] (Bounded)</text>
+    <rect x="34" y="148" width="190" height="36" rx="5" fill="#fef3c7" stroke="#f59e0b"/>
+    <text x="129" y="164" text-anchor="middle" fill="#92400e" font-size="11" font-weight="800">meta: JSONB (TOAST Ptr)</text>
+    <text x="129" y="178" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">&gt;2KB đẩy ra ngoài dòng</text>
+    <line x1="238" y1="166" x2="292" y2="166" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-jb)"/>
+    <rect x="298" y="134" width="184" height="66" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="390" y="156" text-anchor="middle" fill="#92400e" font-size="12" font-weight="800">TOAST Table</text>
+    <text x="390" y="174" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">Nén &amp; tách chunk 2KB</text>
+    <text x="390" y="190" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">jsonb_set = ghi lại toàn blob</text>
+    <line x1="238" y1="94" x2="292" y2="74" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-jb)"/>
+    <rect x="298" y="46" width="402" height="72" rx="10" fill="#f3e8ff" stroke="#c084fc" stroke-width="1.5"/>
+    <text x="499" y="66" text-anchor="middle" fill="#581c87" font-size="12" font-weight="800">Hai chiến lược Index JSONB</text>
+    <rect x="312" y="76" width="180" height="32" rx="6" fill="#ffffff" stroke="#a855f7"/>
+    <text x="402" y="96" text-anchor="middle" fill="#581c87" font-size="10" font-weight="700">GIN jsonb_path_ops (@&gt;)</text>
+    <rect x="506" y="76" width="180" height="32" rx="6" fill="#ffffff" stroke="#a855f7"/>
+    <text x="596" y="96" text-anchor="middle" fill="#581c87" font-size="10" font-weight="700">B-tree ((meta-&gt;&gt;'tier'))</text>
+    <rect x="496" y="134" width="204" height="66" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/>
+    <text x="598" y="156" text-anchor="middle" fill="#14532d" font-size="12" font-weight="800">Chọn đúng toán tử</text>
+    <text x="598" y="174" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">@&gt; dùng GIN hiệu quả</text>
+    <text x="598" y="190" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">-&gt;&gt; chỉ dùng B-tree biểu thức</text>
+  </svg>
+  <figcaption>Tách cột nóng sang dạng quan hệ, giữ JSONB ít thay đổi và chọn đúng GIN hoặc B-tree biểu thức.</figcaption>
+</figure>
+
+<h2 id="2-index-jsonb-c-trade-off">2. Index JSONB có trade-off</h2>
+<p>GIN mặc định (<code>jsonb_ops</code>) hỗ trợ <code>?</code>, <code>?|</code>, <code>?&amp;</code> và <code>@&gt;</code> nhưng kích thước lớn và ghi chậm. Nếu chủ yếu lọc chứa bằng <code>@&gt;</code>, hãy dùng <code>jsonb_path_ops</code> — nhỏ hơn 30–60% và nhanh hơn rõ rệt. Nếu chỉ lọc 1–2 khóa cố định, B-tree biểu thức vượt trội về chi phí ghi lẫn bộ nhớ.</p>
+<pre><span class="code-label">sql</span><code class="language-sql">CREATE INDEX CONCURRENTLY jobs_meta_path_gin
+ON jobs USING gin (meta jsonb_path_ops);
+
+CREATE INDEX CONCURRENTLY jobs_meta_source_idx
+ON jobs ((meta -&gt;&gt; 'source')) WHERE meta ? 'source';
+
+SELECT id, title FROM jobs
+WHERE meta @&gt; '{"remote": true, "level": "senior"}'::jsonb;</code></pre>
+
+<h2 id="3-arrays">3. Arrays</h2>
+<p><code>TEXT[]</code> kèm GIN tiện cho tập nhãn ngắn (5–20 kỹ năng) với <code>@&gt;</code> và <code>&amp;&amp;</code>, nhưng không đặt được khóa ngoại trên phần tử. Khi cần toàn vẹn tham chiếu hoặc thuộc tính riêng cho từng cạnh liên kết, hãy dùng bảng nối.</p>
+
+<h2 id="4-go-mapping">4. Go mapping</h2>
+<p>Với <code>pgx/v5</code>, struct có JSON tags ánh xạ thẳng sang <code>JSONB</code> và <code>[]string</code> sang <code>TEXT[]</code>. Giữ validation schema JSON ở persistence boundary thay vì đẩy map kiểu <code>any</code> vào domain.</p>
+<pre><span class="code-label">go</span><code class="language-go">type JobMeta struct {
+    Source string `json:"source"`
+    Remote bool   `json:"remote"`
+}
+_, err := pool.Exec(ctx,
+    `INSERT INTO jobs (title, skills, meta) VALUES ($1, $2, $3)`,
+    "Backend Engineer", []string{"go", "postgresql"}, meta)</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Cấu trúc</th>
+      <th>Ràng buộc / FK</th>
+      <th>Chi phí ghi &amp; Index</th>
+      <th>Toán tử chính</th>
+      <th>Phù hợp nhất</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Cột quan hệ</td>
+      <td>Đầy đủ (<code>FK</code>, <code>CHECK</code>)</td>
+      <td>Thấp nhất (B-tree)</td>
+      <td><code>=</code>, <code>&lt;</code>, <code>JOIN</code></td>
+      <td>Khóa nghiệp vụ, số liệu, trường ghi nhiều</td>
+    </tr>
+    <tr>
+      <td><code>JSONB</code> + <code>jsonb_ops</code></td>
+      <td>Hạn chế</td>
+      <td>Rất cao</td>
+      <td><code>?</code>, <code>?|</code>, <code>@&gt;</code></td>
+      <td>Kiểm tra tồn tại khóa động</td>
+    </tr>
+    <tr>
+      <td><code>JSONB</code> + <code>jsonb_path_ops</code></td>
+      <td>Hạn chế</td>
+      <td>Nhỏ hơn 30–60%</td>
+      <td><code>@&gt;</code>, <code>@?</code></td>
+      <td>Lọc đa thuộc tính trên metadata thưa</td>
+    </tr>
+    <tr>
+      <td><code>TEXT[]</code> + GIN</td>
+      <td>Không có FK phần tử</td>
+      <td>Trung bình</td>
+      <td><code>@&gt;</code>, <code>&amp;&amp;</code></td>
+      <td>Danh sách nhãn nhỏ, ít phần tử</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Bùng nổ WAL và phình TOAST vì cập nhật trường nóng trong JSONB lớn:</strong> Gọi <code>jsonb_set</code> trên cột <code>JSONB</code> 60KB buộc Postgres ghi lại trọn 60KB mỗi lần, đẩy WAL tăng gấp 20×. <em>Khắc phục:</em> tách trường hay đổi sang cột scalar riêng. <em>Giám sát:</em> chênh lệch <code>pg_total_relation_size</code> với <code>pg_relation_size</code> và WAL bytes/s.</li>
+    <li><strong>Lọc <code>-&gt;&gt;</code> nhưng chỉ có GIN gây Seq Scan:</strong> Biểu thức <code>meta -&gt;&gt; 'level' = 'senior'</code> không dùng được GIN nên quét toàn bảng. <em>Khắc phục:</em> đổi sang <code>meta @&gt; '{"level":"senior"}'::jsonb</code> hoặc tạo B-tree biểu thức. <em>Giám sát:</em> <code>pg_stat_user_tables.seq_tup_read</code> và <code>EXPLAIN</code>.</li>
+    <li><strong>Gai latency p99 do GIN <code>fastupdate</code> pending list:</strong> Request chạm ngưỡng <code>gin_pending_list_limit</code> (4MB) phải gánh toàn bộ chi phí flush vào cây GIN, gây khựng hàng trăm ms. <em>Khắc phục:</em> giảm giới hạn pending list hoặc tắt <code>fastupdate = off</code> trên bảng OLTP nhạy cảm độ trễ. <em>Giám sát:</em> p99 latency của <code>INSERT</code>/<code>UPDATE</code> và thời gian autovacuum.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Trường cần FK, lọc khoảng hoặc cập nhật liên tục đều tách thành cột quan hệ tường minh.</li>
+    <li>Index GIN trên <code>JSONB</code> ưu tiên <code>jsonb_path_ops</code> cho <code>@&gt;</code> và đã xác minh bằng <code>EXPLAIN</code>.</li>
+    <li>Kích thước <code>JSONB</code> được giới hạn và giám sát tốc độ phình TOAST định kỳ.</li>
+    <li>Đã đánh giá <code>fastupdate</code> / <code>gin_pending_list_limit</code> dưới tải ghi thực tế để tránh gai p99.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://www.postgresql.org/docs/current/datatype-json.html#JSON-INDEXING" target="_blank" rel="noopener">PostgreSQL JSONB Indexing</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/storage-toast.html" target="_blank" rel="noopener">PostgreSQL TOAST Storage</a></li>
+  </ul>
+</div>

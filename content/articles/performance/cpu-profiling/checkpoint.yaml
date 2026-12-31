@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-04-cpu-profiling
+article_slug: articles/performance/cpu-profiling
+title: "CPU Profiling với pprof Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "In go tool pprof CPU profiles (sampled at 100 Hz), OrderHandler shows cum = 72% and flat = 0.5%, while runtime.mallocgc and runtime.gcBgMarkWorker together account for 25% of total CPU samples. What do those two findings tell you?"
+    prompt_vi: "Trong CPU profile của go tool pprof (lấy mẫu 100 Hz), hàm OrderHandler có cum = 72% và flat = 0.5%, còn runtime.mallocgc cùng runtime.gcBgMarkWorker cộng lại chiếm 25% tổng số mẫu CPU. Hai dấu hiệu này nói lên điều gì?"
+    options:
+      - "OrderHandler itself has a tight arithmetic loop burning 72% CPU, and GC is idle so memory profiling is unnecessary"
+      - "100 Hz sampling is broken because flat must always exceed cum in any valid pprof profile"
+      - "OrderHandler is blocked waiting on PostgreSQL network sockets for 72% of its execution time"
+      - "OrderHandler is an orchestrator whose call tree drives 72% of CPU (mostly in callees, not itself), and >15–20% CPU in mallocgc/gcBgMarkWorker signals excessive heap allocation rate—so you should inspect alloc_space/alloc_objects next"
+    options_vi:
+      - "Bản thân OrderHandler có vòng lặp tính toán đốt trực tiếp 72% CPU, còn GC đang rảnh nên không cần xem memory profile"
+      - "Cơ chế lấy mẫu 100 Hz bị lỗi vì trong mọi pprof profile hợp lệ cột flat luôn phải lớn hơn cột cum"
+      - "OrderHandler đang bị chặn chờ socket mạng PostgreSQL trong 72% thời gian chạy"
+      - "OrderHandler là hàm điều phối có cả nhánh gọi chiếm 72% CPU (chủ yếu ở các hàm con chứ không phải chính nó), còn tỷ trọng >15–20% CPU ở mallocgc/gcBgMarkWorker báo hiệu tốc độ cấp phát heap quá cao—cần chuyển sang soi alloc_space/alloc_objects"
+    correct_index: 3
+    explanation: "Flat measures CPU spent directly inside a function; cum includes its callees. High cum + tiny flat marks a coordinator path, while high runtime.mallocgc / gcBgMarkWorker CPU points directly to allocation pressure rather than pure computation."
+    explanation_vi: "Flat đo CPU đốt trực tiếp trong chính hàm đó, còn cum cộng cả các hàm con nó gọi. Cum cao nhưng flat nhỏ cho thấy đó là hàm điều phối, còn tỷ trọng lớn ở runtime.mallocgc / gcBgMarkWorker chỉ rõ nút thắt là tốc độ cấp phát heap chứ không đơn thuần là thuật toán CPU."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "An engineer runs a 3-second CPU profile on a low-traffic pod to diagnose why a database-backed endpoint has 300ms p99 latency, and exposes _ \"net/http/pprof\" on the public http.DefaultServeMux for convenience. What critical pitfalls did they trigger?"
+    prompt_vi: "Một kỹ sư chụp 3 giây CPU profile trên một pod ít tải để tìm nguyên nhân endpoint gọi DB có p99 300ms, đồng thời import _ \"net/http/pprof\" gắn thẳng lên http.DefaultServeMux công khai cho tiện. Họ đã vướng phải những sai lầm nghiêm trọng nào?"
+    options:
+      - "CPU profiling adds 60% CPU overhead and crashes PostgreSQL connections whenever ?seconds=3 is passed"
+      - "A 3-second idle sample is statistically noisy (need >=30s under load), CPU profiling cannot see off-CPU DB socket or mutex waits (use block/mutex/trace instead), and exposing /debug/pprof/* publicly creates a DoS and internal-info leak risk"
+      - "net/http/pprof refuses to serve /debug/pprof/profile unless the handler is registered on the public ingress port"
+      - "CPU profiles only capture goroutines that hold a sync.Mutex, so idle pods always show 100% flat CPU"
+    options_vi:
+      - "CPU profiling gây tới 60% overhead CPU và làm đứt kết nối PostgreSQL mỗi khi truyền ?seconds=3"
+      - "Mẫu chụp 3 giây lúc ít tải quá ít dữ liệu nên bị nhiễu (cần tối thiểu 30 giây dưới tải ổn định), CPU profile không nhìn thấy thời gian chờ off-CPU trên socket DB hay mutex (cần block/mutex/trace), và mở /debug/pprof/* ra public gây rủi ro DoS cùng lộ thông tin nội bộ"
+      - "net/http/pprof từ chối phục vụ /debug/pprof/profile nếu không đăng ký trên cổng ingress công khai"
+      - "CPU profile chỉ ghi lại các goroutine đang giữ sync.Mutex nên pod nhàn rỗi luôn báo 100% flat CPU"
+    correct_index: 1
+    explanation: "CPU profiling only samples on-CPU goroutines (missing off-CPU DB/mutex waits), needs >=30s of steady load for statistically valid samples, and must always be mounted on a dedicated internal ServeMux (e.g., 127.0.0.1:6060), never public ingress."
+    explanation_vi: "CPU profiler chỉ lấy mẫu goroutine đang chạy trên CPU (bỏ qua chờ DB/mutex off-CPU), cần ít nhất 30 giây dưới tải ổn định để đủ mẫu và luôn phải đặt trên ServeMux nội bộ riêng (như 127.0.0.1:6060), tuyệt đối không mở ra public."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "Twenty different API routes call the same json.Unmarshal helper that dominates your Flame Graph, and after optimizing it you want objective proof of how much CPU shifted elsewhere. Which two pprof features solve these exact needs?"
+    prompt_vi: "Hai mươi API route khác nhau cùng gọi một hàm trợ giúp json.Unmarshal đang chiếm bề rộng lớn trên Flame Graph, và sau khi tối ưu bạn muốn bằng chứng khách quan xem CPU giảm bao nhiêu và nút thắt dịch chuyển đi đâu. Hai tính năng nào của pprof giải quyết đúng hai nhu cầu này?"
+    options:
+      - "Disable 19 routes in production temporarily, then eyeball two Flame Graph screenshots side by side"
+      - "Run runtime.SetBlockProfileRate(1) for route filtering and use /debug/pprof/cmdline to diff CPU profiles"
+      - "Attach pprof.Do(ctx, pprof.Labels(\"route\", route), ...) in middleware to filter the Flame Graph by API route, and use go tool pprof -diff_base=before.pb.gz after.pb.gz to subtract profiles and verify the new bottleneck"
+      - "Set GOGC=off while profiling so Flame Graphs group samples automatically by URL path"
+    options_vi:
+      - "Tạm tắt 19 route trên production rồi so sánh bằng mắt hai ảnh chụp màn hình Flame Graph đặt cạnh nhau"
+      - "Bật runtime.SetBlockProfileRate(1) để lọc theo route và dùng /debug/pprof/cmdline để trừ hai bản CPU profile"
+      - "Gắn pprof.Do(ctx, pprof.Labels(\"route\", route), ...) trong middleware để lọc Flame Graph theo từng API route, và dùng go tool pprof -diff_base=before.pb.gz after.pb.gz để trừ trực tiếp hai profile và xem nút thắt mới"
+      - "Đặt GOGC=off trong lúc chụp profile để Flame Graph tự động gom mẫu theo đường dẫn URL"
+    correct_index: 2
+    explanation: "pprof.Do with pprof.Labels tags CPU samples with route metadata so shared helpers like json.Unmarshal can be attributed per endpoint, while -diff_base computes an exact before/after delta and exposes the next bottleneck after optimization."
+    explanation_vi: "pprof.Do kết hợp pprof.Labels gắn nhãn route cho mẫu CPU giúp phân tách chi phí của hàm dùng chung như json.Unmarshal theo từng endpoint, còn -diff_base trừ trực tiếp trước/sau để định lượng mức giảm và lộ nút thắt kế tiếp."

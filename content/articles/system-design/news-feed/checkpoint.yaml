@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-08-news-feed
+article_slug: articles/system-design/news-feed
+title: "Design News Feed Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-bo-nho-feed-va-luong-hybrid"
+    prompt: "For a 50M-DAU News Feed (100k reads/s, 1k posts/s), how does the Hybrid model keep Redis RAM bounded while isolating celebrity write spikes?"
+    prompt_vi: "Với News Feed 50 triệu DAU (100k reads/s, 1k posts/s), mô hình Hybrid giữ RAM Redis gọn nhẹ và cô lập điểm nóng ghi của celebrity bằng cách nào?"
+    options:
+      - "Embed full post JSON, images, and like counters into every follower's Redis ZSET via pure fanout-on-write so reads avoid hydration lookups"
+      - "Run pure fanout-on-read for every author regardless of follower count, merging 2,000 followed timelines synchronously on every home-feed request"
+      - "Store compact (post_id, score) pointers (~16 B, max 500 ≈ 400 GB) in Redis ZSETs; push for regular authors (< 10k followers), pull celebrity outboxes (>= 10k) via errgroup, and batch-hydrate on read"
+      - "Bypass Redis completely and query PostgreSQL with a live JOIN across follows and posts ordered by timestamp on every feed load"
+    options_vi:
+      - "Nhúng đầy đủ JSON bài viết, ảnh và số lượt thích vào Redis ZSET của mọi follower theo fanout-on-write thuần để lúc đọc không phải hydrate"
+      - "Áp dụng fanout-on-read thuần cho mọi tác giả bất kể lượng follower, gom đồng bộ bài đăng từ 2,000 tài khoản trên mỗi lần tải bảng tin"
+      - "Chỉ lưu con trỏ gọn (post_id, score) (~16 B, tối đa 500 bài ≈ 400 GB) trong Redis ZSET; push cho tài khoản thường (< 10k follower), pull outbox của celebrity (>= 10k) song song bằng errgroup rồi batch-hydrate"
+      - "Bỏ qua Redis hoàn toàn và chạy trực tiếp câu SQL JOIN giữa bảng follows và bảng posts sắp theo thời gian ở mỗi lượt mở bảng tin"
+    correct_index: 2
+    explanation: "Pure fanout-on-write stalls on a 20M-follower celebrity (20M ZADDs), while pure fanout-on-read hits 200–600ms p99 for users following thousands of authors. Hybrid caps write fanout (<= 10k), stores tiny 16 B pointers in Redis ZSETs, and merges + hydrates in 50–120ms p99."
+    explanation_vi: "Fanout-on-write thuần tê liệt khi celebrity 20 triệu follower đăng bài (20 triệu lệnh ZADD), còn fanout-on-read thuần chậm 200–600ms khi follow nhiều người. Mô hình Hybrid chặn trên ghi (<= 10k), chỉ lưu con trỏ 16 B trong ZSET và hợp nhất + hydrate ổn định 50–120ms p99."
+  - id: q2
+    section_anchor: "diem-nong-va-su-co-khi-van-hanh-feed"
+    prompt: "Fanout wastes half of Redis RAM on 30M inactive users, LIMIT/OFFSET pagination repeats posts on page 2, and a viral post melts one Post Cache shard. What fixes all three?"
+    prompt_vi: "Fanout tốn hơn nửa RAM Redis cho 30 triệu tài khoản bỏ app, phân trang LIMIT/OFFSET bị lặp bài ở trang 2 và bài viral làm sập một shard Post Cache. Cách khắc phục cả ba là gì?"
+    options:
+      - "Raise the ZSET cap from 500 to 5,000 items, lock the feed table during pagination, and serve viral posts directly from PostgreSQL instead of Redis"
+      - "Turn off caching for celebrity posts, push to every registered user daily to keep caches warm, and return all 500 posts in one JSON response"
+      - "Delete inactive accounts permanently after 14 days, add Fixed Window rate limits on reads, and copy full post JSON into each follower's ZSET"
+      - "Push only to active followers (last_active < 14d) with lazy backfill for returners, paginate by stable cursor (before_score), and protect viral post keys via L1 cache + Redis replicas + singleflight"
+    options_vi:
+      - "Tăng giới hạn ZSET từ 500 lên 5,000 phần tử, khóa bảng feed lúc phân trang và phục vụ bài viral trực tiếp từ PostgreSQL thay vì Redis"
+      - "Tắt cache cho bài của celebrity, đẩy fanout cho mọi tài khoản đã đăng ký mỗi ngày để giữ ấm cache và trả trọn 500 bài trong một response"
+      - "Xóa vĩnh viễn tài khoản không hoạt động quá 14 ngày, áp Fixed Window rate limit khi đọc và nhúng JSON bài viết vào từng ZSET của follower"
+      - "Chỉ fanout cho follower hoạt động (last_active < 14 ngày) kèm lazy backfill khi quay lại, phân trang bằng cursor ổn định (before_score), và chặn bão hydrate bài viral bằng L1 cache + Redis replica + singleflight"
+    correct_index: 3
+    explanation: "Skipping dormant accounts (last_active >= 14d) with lazy backfill saves over half of Redis RAM and writes. Cursor pagination stops duplicate/skipped posts when new items arrive, and L1 local cache + Redis replicas + singleflight absorb viral post hydration storms."
+    explanation_vi: "Chỉ fanout cho follower có last_active < 14 ngày kèm lazy backfill tiết kiệm hơn nửa RAM và lượt ghi. Phân trang cursor ngăn lặp/nhảy bài khi có bài mới lên đầu, còn L1 cache + Redis replica + singleflight chống bão hydrate khóa viral."
+  - id: q3
+    section_anchor: "luong-gop-hybrid-va-hydrate-trong-go"
+    prompt: "Why should feed ZSETs hold only post_id pointers rather than full post payloads, and how does hydration handle deleted posts or muted/blocked authors?"
+    prompt_vi: "Vì sao Redis ZSET của feed chỉ nên lưu con trỏ post_id thay vì toàn bộ nội dung bài viết, và bước hydrate xử lý bài đã xóa hoặc tác giả bị chặn/mute ra sao?"
+    options:
+      - "Storing only post_id slashes RAM by orders of magnitude, keeps edits and like counts consistent instantly, and lets HydratePosts filter deleted/muted/blocked items in O(1) without scanning 10M ZSETs"
+      - "Embedding full post JSON in ZSETs uses less memory than 16 B pointers, while deleting a post requires scanning and running ZREM across all 10M follower ZSETs synchronously"
+      - "Keeping post_id pointers forces feed reads to skip ranking and deduplication, while muted authors disappear only once the 500-item ZSET overflows"
+      - "Hydration executes inside async Kafka Fanout Workers before the user opens the app, so likes and privacy edits propagate once per hour"
+    options_vi:
+      - "Chỉ lưu post_id giảm RAM hàng chục lần, giúp chỉnh sửa và lượt thích đồng nhất tức thì, đồng thời cho phép HydratePosts lọc bài đã xóa và tác giả bị chặn/mute trong O(1) mà không cần quét ngược 10 triệu ZSET"
+      - "Nhúng toàn bộ JSON bài viết vào ZSET tốn ít RAM hơn con trỏ 16 B, còn khi xóa bài phải chạy ZREM đồng bộ trên toàn bộ 10 triệu ZSET của follower"
+      - "Lưu con trỏ post_id buộc luồng đọc bỏ qua bước ranking và loại trùng, còn tác giả bị mute chỉ biến mất sau khi ZSET 500 phần tử tự đẩy trôi"
+      - "Bước hydrate chạy sẵn trong Kafka Fanout Worker trước lúc user mở app nên lượt thích và chỉnh sửa quyền riêng tư chỉ cập nhật mỗi giờ một lần"
+    correct_index: 0
+    explanation: "Decoupling lightweight feed indices from centralized Post/User hydration dramatically shrinks Redis RAM, keeps live counters/edits fresh, and filters deleted posts or muted/blocked authors in O(1) at read time without expensive O(followers) ZSET scans."
+    explanation_vi: "Tách chỉ mục post_id khỏi nội dung bài viết giảm mạnh RAM, phản ánh ngay chỉnh sửa và số lượt thích mới nhất, đồng thời lọc bỏ bài đã xóa hay tác giả bị mute/block ở bước hydrate với chi phí O(1) thay vì quét 10 triệu ZSET."

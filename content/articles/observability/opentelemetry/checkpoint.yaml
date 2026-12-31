@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-10-opentelemetry
+article_slug: articles/observability/opentelemetry
+title: "OpenTelemetry với Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why does OpenTelemetry strictly separate its API from its SDK in Go applications, and why should Go services export OTLP to an OpenTelemetry Collector instead of directly to a vendor SaaS endpoint?"
+    prompt_vi: "Vì sao OpenTelemetry tách chặt phần API khỏi SDK trong ứng dụng Go, và vì sao Go service nên đẩy OTLP tới OpenTelemetry Collector thay vì kết nối thẳng tới SaaS của nhà cung cấp?"
+    options:
+      - "Because Go cannot compile HTTP clients and gRPC clients in the same binary without a Collector sidecar"
+      - "Because OTel API requires bytecode injection at runtime in Go, whereas the SDK runs only inside the Collector"
+      - "Because OTel API only emits logs while the Collector generates all HTTP and database spans automatically without code changes"
+      - "Because libraries depend only on the lightweight zero-cost no-op API while main() wires the SDK once, and routing OTLP through a Collector centralizes batching, memory_limiter protection, PII scrubbing, tail sampling, and vendor switching without touching Go code"
+    options_vi:
+      - "Vì Go không thể biên dịch chung HTTP client và gRPC client trong cùng binary nếu thiếu Collector sidecar"
+      - "Vì OTel API cần tiêm bytecode lúc runtime trong Go, còn SDK chỉ chạy bên trong Collector"
+      - "Vì OTel API chỉ xuất log, còn Collector tự sinh toàn bộ span HTTP và database mà không cần sửa code"
+      - "Vì thư viện chỉ phụ thuộc vào API nhẹ (mặc định no-op gần như bằng 0) còn main() cấu hình SDK một lần, và đẩy OTLP qua Collector giúp tập trung batching, memory_limiter, lọc PII, tail sampling và đổi vendor mà không phải sửa mã nguồn Go"
+    correct_index: 3
+    explanation: "Decoupling API from SDK avoids vendor lock-in and makes unconfigured instrumentation near-zero overhead; offloading retries, PII scrubbing, batching, and backend routing to the OTel Collector keeps Go pods lean and portable."
+    explanation_vi: "Tách API khỏi SDK tránh vendor lock-in và giữ chi phí gần như bằng 0 khi chưa bật SDK; đẩy các tác vụ retry, lọc PII, gộp batch và định tuyến backend sang OTel Collector giúp pod Go gọn nhẹ và dễ chuyển đổi hạ tầng."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A team initializes an OpenTelemetry TracerProvider in Go with OTLP export, sees local spans inside each service, yet every downstream gRPC/HTTP hop starts a brand-new unrelated trace_id. Additionally, API latency spikes whenever the Collector hiccups. Which two misconfigurations explain both symptoms?"
+    prompt_vi: "Một nhóm khởi tạo TracerProvider của OpenTelemetry trong Go với OTLP exporter, thấy span nội bộ trong từng service nhưng mỗi chặng HTTP/gRPC phía sau lại sinh trace_id mới rời rạc; đồng thời độ trễ API tăng vọt mỗi khi Collector chập chờn. Hai lỗi cấu hình nào giải thích cả hai triệu chứng này?"
+    options:
+      - "Using gzip compression on OTLP and calling defer span.End() inside middleware"
+      - "Forgetting to call otel.SetTextMapPropagator(propagation.TraceContext{}) (Go OTel defaults to a no-op propagator) and using WithSyncer instead of WithBatcher so request goroutines block on network export"
+      - "Setting service.version in Resource attributes and calling tp.Shutdown(ctx) during SIGTERM"
+      - "Using otelhttp alongside custom business spans in the same TracerProvider"
+    options_vi:
+      - "Bật nén gzip trên OTLP và gọi defer span.End() bên trong middleware"
+      - "Quên đăng ký otel.SetTextMapPropagator(propagation.TraceContext{}) (OTel Go mặc định là no-op propagator) và dùng WithSyncer thay vì WithBatcher khiến goroutine xử lý request bị chặn chờ xuất mạng"
+      - "Đặt service.version trong Resource attributes và gọi tp.Shutdown(ctx) khi nhận SIGTERM"
+      - "Dùng kết hợp otelhttp với custom business span trong cùng một TracerProvider"
+    correct_index: 1
+    explanation: "OTel Go defaults to a no-op TextMapPropagator, breaking cross-service traceparent extraction/injection unless explicitly registered; WithSyncer exports synchronously on the request hot path, whereas WithBatcher exports asynchronously."
+    explanation_vi: "OTel Go mặc định dùng no-op TextMapPropagator nên không tự đọc/chèn header traceparent giữa các service nếu quên đăng ký; còn WithSyncer xuất đồng bộ chặn ngay luồng request, trong khi production bắt buộc dùng WithBatcher bất đồng bộ."
+  - id: q3
+    section_anchor: "instrumentation-comparison"
+    prompt: "When instrumenting a Go service with OpenTelemetry, why is naming a span `GET /users/918234` or creating a new child span on every tiny helper function an anti-pattern, and what should be done instead?"
+    prompt_vi: "Khi instrument Go service bằng OpenTelemetry, vì sao đặt tên span là `GET /users/918234` hoặc tạo child span cho từng hàm phụ nhỏ lại là anti-pattern, và nên làm gì thay thế?"
+    options:
+      - "OTel rejects numeric characters in span names; encode IDs in base64 inside the span name instead"
+      - "Child spans cannot be nested deeper than two levels in OTLP; flatten everything into root spans"
+      - "High-cardinality span names blow up operation aggregations and span-derived metrics, while micro-spans waste CPU/heap; use low-cardinality route templates (`GET /users/{id}`) at I/O or key business boundaries and record sub-steps via span.AddEvent() or span.SetAttributes()"
+      - "OpenTelemetry requires vendor-specific proprietary SDKs whenever a function executes under 5ms"
+    options_vi:
+      - "OTel từ chối ký tự số trong tên span; cần mã hóa ID sang base64 trong tên span thay thế"
+      - "Child span không được lồng sâu quá hai cấp trong OTLP; phải làm phẳng tất cả thành root span"
+      - "Tên span cardinality cao làm hỏng bảng tổng hợp operation và phình bộ nhớ metric sinh từ span, còn micro-span tốn CPU/heap; hãy dùng route template ổn định (`GET /users/{id}`) tại biên I/O hoặc bước nghiệp vụ lớn và ghi mốc nhỏ bằng span.AddEvent() hoặc span.SetAttributes()"
+      - "OpenTelemetry bắt buộc dùng SDK độc quyền của vendor mỗi khi hàm chạy dưới 5ms"
+    correct_index: 2
+    explanation: "Span names must stay low-cardinality (e.g., parameterized route templates) so operation summaries and spanmetrics stay bounded; reserve spans for I/O hops and meaningful business phases, using span attributes/events for finer milestones."
+    explanation_vi: "Tên span phải có cardinality thấp (như mẫu route tham số hóa) để tổng hợp operation và spanmetrics không bị phình nổ; chỉ tạo span tại ranh giới I/O hoặc giai đoạn nghiệp vụ có nghĩa, còn chi tiết nhỏ ghi bằng span attributes/events."

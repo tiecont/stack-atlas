@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-04-mutex
+article_slug: articles/golang/mutex
+title: "Mutex Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "How do Go's sync.Mutex normal mode and starvation mode balance throughput against tail latency?"
+    prompt_vi: "Hai chế độ normal mode và starvation mode của sync.Mutex trong Go cân bằng giữa throughput và tail latency như thế nào?"
+    options:
+      - "Normal mode lets arriving runners compete for cache locality; starvation mode (>1ms) hands off FIFO"
+      - "Normal mode enforces strict FIFO queuing on every call, while starvation mode rejects waiters after 1ms"
+      - "Normal mode permits concurrent readers alongside one writer, while starvation mode switches to spin locks"
+      - "Normal mode auto-unlocks during blocking syscalls, while starvation mode pins waiters to one OS thread"
+    options_vi:
+      - "Normal mode cho goroutine đang chạy tranh khóa để tận dụng cache; starvation mode (>1ms) trao FIFO"
+      - "Normal mode ép hàng đợi FIFO tuyệt đối mọi lúc, còn starvation mode từ chối waiter sau 1ms kèm lỗi"
+      - "Normal mode cho nhiều reader chạy cùng một writer, còn starvation mode chuyển sang spin lock thuần"
+      - "Normal mode tự mở khóa lúc gọi blocking syscall, còn starvation mode ghim waiter vào một OS thread"
+    correct_index: 0
+    explanation: "Normal mode maximizes throughput by letting a newly arriving running goroutine win the lock with warm CPU caches; if a waiter stalls for >1ms, starvation mode hands lock ownership directly FIFO to bound P99 tail latency."
+    explanation_vi: "Normal mode ưu tiên throughput bằng cách cho goroutine mới tới đang trên CPU giành khóa với cache nóng; khi một goroutine chờ quá 1ms, starvation mode chuyển sang trao quyền FIFO trực tiếp để cắt P99 latency."
+  - id: q2
+    section_anchor: s2
+    prompt: "A TokenCache holds c.mu.Lock() across a 200ms Auth HTTP call on cache misses. Under load, even fast cache hits stall and debug/pprof/mutex spikes. What is the root cause and fix?"
+    prompt_vi: "Một TokenCache giữ c.mu.Lock() xuyên suốt cuộc gọi Auth HTTP 200ms khi cache miss. Dưới tải, cả các cache hit cũng bị đứng và debug/pprof/mutex tăng vọt. Nguyên nhân và cách sửa là gì?"
+    options:
+      - "Open-coded defer leaks lock counters under load; replacing defer with runtime.UnlockOSThread fixes it"
+      - "Holding the lock over slow I/O causes lock convoying; unlock before HTTP and re-lock only for map access"
+      - "Go maps cannot share one mutex across reads and writes; migrating tokens to a slice removes blocking"
+      - "The outbound HTTP client shares TokenCache's internal lock; setting Client.Timeout to 0 unblocks hits"
+    options_vi:
+      - "Open-coded defer làm rò rỉ bộ đếm khóa dưới tải; thay defer bằng runtime.UnlockOSThread sẽ hết nghẽn"
+      - "Giữ khóa qua I/O chậm gây lock convoying; cần mở khóa trước khi gọi HTTP và chỉ khóa khi đọc/ghi map"
+      - "Map Go không dùng chung một mutex cho cả đọc và ghi được; đổi tokens sang slice sẽ hết chờ khóa"
+      - "HTTP client dùng chung khóa nội bộ với TokenCache; đặt Client.Timeout bằng 0 sẽ gỡ đứng cho cache hit"
+    correct_index: 1
+    explanation: "Holding a mutex across a 200ms network call serializes every handler and forces waiters into starvation mode; keep critical sections strictly in-memory by unlocking before I/O and re-locking only to store the fetched token."
+    explanation_vi: "Giữ mutex qua cuộc gọi mạng 200ms ép toàn bộ handler xếp hàng vào starvation mode; hãy chỉ giữ lock cho thao tác RAM siêu ngắn, mở khóa trước khi gọi HTTP rồi khóa lại lúc cập nhật kết quả."
+  - id: q3
+    section_anchor: s4
+    prompt: "Why must a struct containing sync.Mutex use pointer receivers (*Store), keep mu unexported instead of embedded, and never be copied after first use?"
+    prompt_vi: "Vì sao struct chứa sync.Mutex phải dùng pointer receiver (*Store), khai báo mu unexported thay vì embed trực tiếp, và không bao giờ copy sau lần dùng đầu tiên?"
+    options:
+      - "The Go compiler refuses to build any struct pairing an unexported sync.Mutex field with value receivers"
+      - "sync.Mutex requires explicit sync.NewMutex() initialization before pointer sharing becomes memory-safe"
+      - "Copying desynchronizes internal lock/waiter state (go vet copylocks), and embedding leaks Lock() publicly"
+      - "Embedding sync.Mutex disables Go's built-in re-entrant locking and makes nested method calls panic"
+    options_vi:
+      - "Trình biên dịch Go từ chối biên dịch mọi struct có trường sync.Mutex unexported đi cùng value receiver"
+      - "sync.Mutex bắt buộc phải khởi tạo qua sync.NewMutex() trước khi chia sẻ con trỏ an toàn bộ nhớ"
+      - "Copy làm lệch trạng thái khóa/waiter nội bộ (go vet copylocks), còn embed làm lộ Lock() ra public API"
+      - "Embed sync.Mutex tắt tính năng re-entrant lock có sẵn của Go khiến các lệnh gọi lồng nhau bị panic"
+    correct_index: 2
+    explanation: "sync.Mutex works at its zero value and is non-reentrant; copying a used mutex duplicates internal lock/waiter bits across divergent copies, while embedding exposes Lock()/Unlock() to external callers and breaks encapsulation."
+    explanation_vi: "sync.Mutex sẵn sàng dùng từ zero value và không re-entrant; copy sau lần dùng đầu tạo bản sao khóa lệch trạng thái, còn embed trực tiếp để code ngoài gọi store.Lock() phá vỡ đóng gói."

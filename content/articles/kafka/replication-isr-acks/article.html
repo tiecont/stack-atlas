@@ -1,1 +1,62 @@
-<p class="lead">Record “đã gửi” không đồng nghĩa “đã durable”. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="leader-va-replicas">Leader và replicas</h2><p>Mỗi partition có leader phục vụ write và các replica theo kịp leader. Tập replica đang theo kịp được gọi là ISR.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Replication path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Replication path</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Producer</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Leader</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 1</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 2</text></svg><figcaption>Durability phụ thuộc vào replication policy và acknowledgement.</figcaption></figure><h2 id="acks">acks</h2><p><code>acks=all</code> yêu cầu leader đợi điều kiện replication phù hợp trước khi xác nhận. Kết hợp với <code>min.insync.replicas</code> để đặt ngưỡng an toàn khi cluster suy giảm.</p><h2 id="availability-vs-durability">Availability vs durability</h2><p>Yêu cầu nhiều replica đồng bộ hơn tăng safety nhưng có thể từ chối write khi cluster mất replica. Đây là trade-off có chủ đích, không phải lỗi config.</p><h2 id="production-thinking">Production thinking</h2><p>Đừng hỏi “replication factor bao nhiêu là chuẩn?” mà hãy hỏi: chấp nhận mất bao nhiêu broker, RPO bao nhiêu, và khi thiếu replica thì muốn fail write hay tiếp tục?</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>RF, ISR và min ISR tạo durability envelope.</li><li>acks là contract giữa producer và cluster.</li><li>Safety cao hơn thường giảm availability khi cluster degraded.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Record “đã gửi” chưa đồng nghĩa “đã durable”. Độ bền dữ liệu trong Kafka được định hình bởi tổ hợp RF, ISR, <code>acks=all</code>, <code>min.insync.replicas</code> và chính sách bầu leader.</p>
+
+<h2 id="leader-va-replicas">Leader và replicas</h2>
+<p>Mỗi partition có một <strong>leader</strong> tiếp nhận lệnh ghi và các <strong>follower</strong> chủ động pull dữ liệu từ leader để sao chép. Tập các replica theo kịp leader trong cửa sổ <code>replica.lag.time.max.ms</code> (mặc định 30 giây) gọi là <strong>ISR (In-Sync Replicas)</strong>.</p>
+<p>Cần phân biệt hai mốc quan trọng trên đĩa: <strong>LEO (Log End Offset)</strong> là offset mới nhất trên từng replica, còn <strong>HW (High Watermark)</strong> là offset lớn nhất đã được <strong>toàn bộ thành viên trong ISR</strong> sao chép thành công. Consumer chỉ được đọc tối đa tới HW để không bao giờ nhìn thấy bản ghi chưa bền vững có nguy cơ bị cắt bỏ khi leader crash.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Replication path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Replication path</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Producer</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Leader</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 1</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 2</text></svg><figcaption>Durability phụ thuộc vào replication policy và acknowledgement.</figcaption></figure>
+
+<h2 id="acks">acks</h2>
+<p>Tham số <code>acks</code> là hợp đồng giữa producer và leader. Đặt <code>acks=all</code> (<code>-1</code>) buộc leader chờ mọi replica trong ISR xác nhận trước khi trả phản hồi và đẩy HW lên. Tuy nhiên, <code>acks=all</code> đứng một mình <strong>chưa đủ an toàn</strong>: nếu hai follower rớt mạng và <code>min.insync.replicas=1</code>, leader vẫn tự xác nhận một mình rồi làm mất dữ liệu nếu chính nó sập nguồn ngay sau đó.</p>
+
+<h2 id="availability-vs-durability">Availability vs durability</h2>
+<p>Cấu hình chuẩn cho dữ liệu quan trọng trên cụm 3 broker là bộ tứ: <code>replication.factor=3</code>, <code>min.insync.replicas=2</code>, <code>acks=all</code> và <code>unclean.leader.election.enable=false</code>. Tổ hợp này chịu được 1 broker chết mà vẫn ghi bình thường không mất dữ liệu; khi chết tới 2 broker, cụm chủ động từ chối lệnh ghi (<code>NOT_ENOUGH_REPLICAS</code>) để bảo vệ tính toàn vẹn thay vì đánh đổi dữ liệu.</p>
+
+<table>
+<thead>
+<tr><th>Tổ hợp cấu hình (RF=3)</th><th>Chịu lỗi broker (ghi)</th><th>Rủi ro mất dữ liệu</th><th>Độ trễ ghi</th><th>Phù hợp với</th></tr>
+</thead>
+<tbody>
+<tr><td><code>acks=0</code></td><td>2 (nhưng mù lỗi)</td><td>Rất cao</td><td>Thấp nhất</td><td>Metric/telemetry chấp nhận rơi gói</td></tr>
+<tr><td><code>acks=1</code></td><td>2</td><td>Cao nếu leader chết sớm</td><td>Thấp</td><td>Log phụ không yêu cầu RPO=0</td></tr>
+<tr><td><code>acks=all, minISR=1</code></td><td>2</td><td>Có khi ISR thu về 1</td><td>Trung bình</td><td>Tránh dùng cho dữ liệu giao dịch</td></tr>
+<tr><td><code>acks=all, minISR=2</code></td><td>1</td><td>Gần như bằng 0 (cần <code>unclean=false</code>)</td><td>Trung bình</td><td>Chuẩn production cho đơn hàng/tài chính</td></tr>
+<tr><td><code>acks=all, minISR=3</code></td><td>0 (chết 1 là dừng ghi)</td><td>Tối thiểu</td><td>Cao hơn</td><td>Hiếm dùng vì mất availability khi bảo trì</td></tr>
+</tbody>
+</table>
+
+<pre><code class="language-bash"># Áp dụng durability envelope chuẩn trên topic thanh toán
+kafka-configs.sh --bootstrap-server kafka-1:9092 --alter \
+  --entity-type topics --entity-name payments.ledger \
+  --add-config min.insync.replicas=2,unclean.leader.election.enable=false</code></pre>
+
+<pre><code class="language-go">// franz-go mặc định dùng AllISRAcks(); khai báo tường minh cho rõ contract
+client, err := kgo.NewClient(
+    kgo.SeedBrokers("kafka-1:9092", "kafka-2:9092", "kafka-3:9092"),
+    kgo.RequiredAcks(kgo.AllISRAcks()),
+    kgo.RecordDeliveryTimeout(30*time.Second),
+)</code></pre>
+
+<h2 id="production-thinking">Production thinking</h2>
+<p>Đừng chỉ nhớ máy móc <code>RF=3</code>. Hãy trải broker trên 3 AZ bằng <code>broker.rack</code> để bản sao không nằm chung một vùng lỗi, và xác định rõ RPO trước khi đánh đổi giữa safety với write availability.</p>
+
+<div class="callout warn"><strong>Tuyệt đối giữ <code>unclean.leader.election.enable=false</code> trên topic nghiệp vụ.</strong> Nếu bật cờ này, một follower tụt hậu ngoài ISR có thể lên làm leader khi toàn bộ ISR sập, gây mất âm thầm các bản ghi đã ACK và làm lệch offset của toàn bộ consumer đang chạy.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production điển hình</h2>
+<ul>
+<li><strong>Từ chối ghi diện rộng với <code>NOT_ENOUGH_REPLICAS</code> lúc bảo trì:</strong> Khởi động lại đồng thời 2/3 broker khiến số bản sao đồng bộ tụt dưới <code>min.insync.replicas=2</code>, mọi producer <code>acks=all</code> lỗi hàng loạt. <em>Khắc phục:</em> cấu hình <code>PodDisruptionBudget</code> (<code>maxUnavailable: 1</code>) và chỉ nâng cấp broker tiếp theo khi <code>UnderReplicatedPartitions == 0</code>. <em>Tín hiệu:</em> <code>kafka.server:type=ReplicaManager,name=UnderMinIsrPartitionCount</code>, <code>UnderReplicatedPartitions</code>, <code>OfflinePartitionsCount</code>.</li>
+<li><strong>ISR flapping kéo tăng p99 produce latency:</strong> GC pause dài hoặc nghẽn băng thông đĩa khiến follower liên tục trượt quá <code>replica.lag.time.max.ms</code>, bị loại rồi nhập lại ISR không ngừng. <em>Khắc phục:</em> tăng <code>num.replica.fetchers</code>, cách ly mạng replication và tối ưu I/O đĩa. <em>Tín hiệu:</em> <code>kafka.server:type=ReplicaManager,name=IsrShrinksPerSec</code>, <code>IsrExpandsPerSec</code>, <code>kafka.server:type=ReplicaFetcherManager,name=MaxLag</code>.</li>
+<li><strong>Mất giao dịch đã xác nhận do chạy <code>acks=1</code>:</strong> Leader ghi vào page cache, trả ACK cho producer rồi mất điện trước khi follower kịp pull batch đó; leader mới được bầu không có bản ghi này. <em>Khắc phục:</em> cưỡng chế <code>acks=all</code> + <code>min.insync.replicas=2</code> + <code>unclean.leader.election.enable=false</code>. <em>Tín hiệu:</em> <code>kafka.controller:type=KafkaController,name=UncleanLeaderElectionsPerSec</code>, <code>FailedProduceRequestsPerSec</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Áp dụng bộ bốn chuẩn: <code>RF=3</code>, <code>min.insync.replicas=2</code>, <code>acks=all</code>, <code>unclean.leader.election.enable=false</code>.</li>
+<li>Cấu hình <code>broker.rack</code> trải đều 3 AZ để tránh mất đồng thời nhiều replica.</li>
+<li>Rolling restart từng broker một sau khi xác nhận <code>UnderReplicatedPartitions == 0</code>.</li>
+<li>Đặt cảnh báo <code>IsrShrinksPerSec</code> và <code>UnderMinIsrPartitionCount</code> để phát hiện sớm suy giảm durability.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

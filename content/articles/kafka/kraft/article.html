@@ -1,1 +1,79 @@
-<p class="lead">Kafka hiện đại không cần ZooKeeper. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="metadata-plane">Metadata plane</h2><p>KRaft dùng Raft-based metadata quorum để quản lý cluster metadata và controller leadership. Data partitions vẫn là data plane riêng.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="KRaft metadata"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">KRaft metadata</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Brokers</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Controllers</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Metadata Log</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cluster State</text></svg><figcaption>Controller quorum quản lý metadata, không chở toàn bộ event data.</figcaption></figure><h2 id="controller-role">Controller role</h2><p>Controller xử lý metadata changes như broker registration, partition leadership và topic configuration. Controller failure khác với data partition leader failure.</p><h2 id="dedicated-vs-combined">Dedicated vs combined</h2><p>Cluster nhỏ/lab có thể combined roles; production lớn thường tách controller/broker roles để failure isolation rõ hơn.</p><h2 id="ops-implication">Ops implication</h2><p>KRaft giảm một external dependency nhưng không làm Kafka “stateless”. Metadata quorum vẫn cần sizing, quorum, disk và network reliability.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>KRaft là metadata consensus layer.</li><li>Controller và broker có responsibility khác nhau.</li><li>Bỏ ZooKeeper không bỏ operational complexity.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Từ Apache Kafka 4.0+, ZooKeeper bị loại bỏ hoàn toàn; toàn bộ trạng thái cụm chạy trên KRaft với Raft quorum nội bộ ghi vào <code>__cluster_metadata</code>, rút ngắn failover nhưng đòi hỏi kỷ luật vận hành quorum chặt chẽ.</p>
+
+<h2 id="metadata-plane">Metadata plane</h2>
+<p>KRaft thay thế cây znode rời rạc của ZooKeeper bằng một log đồng thuận duy nhất <code>__cluster_metadata</code> (single partition) lưu broker, topic, partition ISR, ACL và config. Cụm controller đóng vai trò Raft voters đồng thuận log này; các broker đóng vai trò observer kéo cập nhật về bộ nhớ cục bộ. Định kỳ controller tạo <strong>metadata snapshot</strong> để cắt gọn log và giúp node khởi động lại nạp trạng thái chỉ trong vài trăm mili-giây.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="KRaft metadata"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">KRaft metadata</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Brokers</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Controllers</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Metadata Log</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cluster State</text></svg><figcaption>Controller quorum quản lý metadata qua <code>__cluster_metadata</code>, tách biệt khỏi lưu lượng data plane.</figcaption></figure>
+
+<h2 id="controller-role">Controller role</h2>
+<p>Active Controller nhận heartbeat từ broker (<code>broker.session.timeout.ms</code>), quản lý ISR và partition leadership. Vì standby controller giữ sẵn bản sao metadata trong RAM, failover khi Active Controller sập chỉ mất vài trăm mili-giây đến vài giây. Với <strong>Dynamic Voters (KIP-853)</strong> trên Kafka 3.9+/4.x, bạn có thể thêm hoặc gỡ controller trực tuyến mà không cần sửa tĩnh <code>controller.quorum.voters</code> và restart toàn cụm:</p>
+
+<pre><span class="code-label">bash</span><code class="language-bash"># Kiểm tra leader và độ trễ replication của KRaft quorum
+kafka-metadata-quorum.sh --bootstrap-controller ctrl-1:9093 describe --status
+kafka-metadata-quorum.sh --bootstrap-controller ctrl-1:9093 describe --replication
+
+# Gỡ controller hỏng trực tuyến bằng KIP-853 Dynamic Voters (Kafka 4.x)
+kafka-metadata-quorum.sh --bootstrap-controller ctrl-1:9093 \
+  remove-controller --controller-id 2 --controller-directory-id &lt;DIR_UUID&gt;</code></pre>
+
+<h2 id="dedicated-vs-combined">Dedicated vs combined</h2>
+<p>Chế độ combined (<code>process.roles=broker,controller</code>) chỉ dùng cho lab/dev; production nên tách dedicated controller để bão I/O dữ liệu hay GC pause của broker không làm chậm fsync Raft:</p>
+
+<table>
+<thead>
+<tr>
+<th>Kiến trúc KRaft</th>
+<th>Chịu lỗi</th>
+<th>Cô lập I/O &amp; GC</th>
+<th>Độ trễ Raft</th>
+<th>Khuyến nghị</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Combined (3 nodes)</td>
+<td>1 node</td>
+<td>Kém (chung đĩa/JVM)</td>
+<td>Dao động theo tải</td>
+<td>Dev, staging</td>
+</tr>
+<tr>
+<td>3 Dedicated Controllers</td>
+<td>1 node (2/3)</td>
+<td>Tốt</td>
+<td>Thấp (1 RTT)</td>
+<td>Chuẩn production trên 3 AZ</td>
+</tr>
+<tr>
+<td>5 Dedicated Controllers</td>
+<td>2 nodes (3/5)</td>
+<td>Rất tốt</td>
+<td>Cao hơn nhẹ</td>
+<td>Cụm trọng yếu cần bảo trì online</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="ops-implication">Ops implication</h2>
+<p>Bỏ ZooKeeper giảm một hệ thống phụ thuộc nhưng không làm metadata thành stateless. Luôn dùng số lẻ voters (3 hoặc 5, tránh 2/4), trải đều qua các Availability Zone và đặt <code>metadata.log.dir</code> trên ổ SSD/NVMe riêng có độ trễ fsync ổn định.</p>
+
+<div class="callout warn"><strong>Mất quorum đóng băng toàn bộ control plane</strong>Khi quá nửa controller voters down cùng lúc, partition đang ổn định tạm đọc/ghi được nhưng mọi thao tác đổi leader, cập nhật ISR, tạo topic hay fence broker đều bị đóng băng cho tới khi quorum hồi phục.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Election storm do chung ổ đĩa với data log:</strong> Data partition bão hòa I/O làm fsync Raft vượt <code>controller.quorum.election.timeout.ms</code>, gây bầu chọn liên tục. <em>Khắc phục:</em> tách dedicated controller và volume NVMe riêng cho <code>metadata.log.dir</code>. <em>Tín hiệu:</em> <code>ActiveControllerCount</code> dao động và <code>append-records-rate</code> sụt mạnh.</li>
+<li><strong>Broker bị fence hàng loạt do GC pause hoặc nghẽn mạng:</strong> Broker lỡ heartbeat vượt <code>broker.session.timeout.ms</code> (9s), bị loại khỏi ISR gây bão leader election. <em>Khắc phục:</em> theo dõi GC pause và tách mạng riêng cho listener <code>CONTROLLER</code>. <em>Tín hiệu:</em> <code>FencedBrokerCount &gt; 0</code>, <code>UnfencedBrokerCount</code> giảm và <code>MetadataErrorCount</code>.</li>
+<li><strong>Quorum 3 node chạy khuyết 1 voter kéo dài:</strong> Một controller hỏng đĩa không được thay kịp; khi bảo trì node thứ hai cụm lập tức mất quorum. <em>Khắc phục:</em> alert khi số voter caught-up &lt; tổng số voter và thay bằng <code>kafka-metadata-quorum.sh</code>. <em>Tín hiệu:</em> <code>quorum-high-watermark</code> đứng yên và <code>last-caught-up-timestamp</code> lệch lớn.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Tách 3 hoặc 5 dedicated controllers trên nhiều AZ khỏi data brokers trong mọi cụm production.</li>
+<li>Cấp NVMe/SSD riêng cho <code>metadata.log.dir</code> để giữ fsync latency của Raft luôn thấp.</li>
+<li>Dùng Dynamic Voters (KIP-853) để thay thế controller hỏng không cần rolling restart cả cụm.</li>
+<li>Alert ngay khi <code>ActiveControllerCount != 1</code>, <code>FencedBrokerCount &gt; 0</code> hoặc voter tụt lag.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

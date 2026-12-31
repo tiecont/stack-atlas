@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-16-system-design-capstone
+article_slug: articles/system-design/system-design-capstone
+title: "Capstone: Design Global Marketplace Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "luong-xu-ly-giao-dich-idempotent-va-outbox-trong-go"
+    prompt: "In the Global Marketplace capstone (OrderService.PlaceOrder), how are idempotency, inventory reservation, order insert, and Kafka event publishing unified without dual-write drift?"
+    prompt_vi: "Trong bài Capstone Global Marketplace (OrderService.PlaceOrder), hệ thống gắn kết idempotency, đặt giữ tồn kho, tạo đơn và phát sự kiện Kafka thế nào để loại bỏ hoàn toàn lỗi dual-write?"
+    options:
+      - "Publish order.reserved.v1 to Kafka first, then begin a PostgreSQL transaction to reserve stock and insert the pending order record"
+      - "Commit the PostgreSQL order first, then synchronously call Elasticsearch, Email API, and Kafka inside the checkout handler before returning 201"
+      - "Skip PostgreSQL idempotency checks and rely solely on Kafka's exactly-once producer to deduplicate retried checkout calls"
+      - "Run FindByIdemKey, ReserveAtomic (409 if exhausted), InsertPending, and outbox.Enqueue(\"order.reserved.v1\") inside one PostgreSQL ACID transaction so Outbox Relay reliably feeds Kafka"
+    options_vi:
+      - "Phát sự kiện order.reserved.v1 lên Kafka trước, sau đó mới mở transaction PostgreSQL để đặt giữ kho và chèn đơn hàng"
+      - "Commit đơn hàng xuống PostgreSQL trước rồi gọi đồng bộ Elasticsearch, Email API và Kafka ngay trong HTTP handler trước khi trả 201"
+      - "Bỏ kiểm tra idempotency ở PostgreSQL và chỉ dựa vào Kafka producer exactly-once để chống trùng lặp khi checkout retry"
+      - "Gom FindByIdemKey, ReserveAtomic (trả 409 nếu hết hàng), InsertPending và outbox.Enqueue(\"order.reserved.v1\") vào đúng một transaction ACID của PostgreSQL để Outbox Relay đẩy sự kiện tin cậy sang Kafka"
+    correct_index: 3
+    explanation: "Transactional Outbox commits idempotency check, atomic inventory reservation, order creation, and outbox event insertion atomically in one PostgreSQL transaction, eliminating dual-write divergence when Outbox Relay publishes asynchronously to Kafka."
+    explanation_vi: "Transactional Outbox thực hiện kiểm tra idempotency, trừ kho nguyên tử, tạo đơn và chèn bảng outbox_events trong cùng một transaction PostgreSQL ACID, giúp Outbox Relay đẩy sang Kafka mà tuyệt đối không lệch dữ liệu kiểu dual-write."
+  - id: q2
+    section_anchor: "kich-ban-su-co-tong-the-chi-phi-va-headroom"
+    prompt: "During peak load (150k read / 5k write RPS), Search and Email slow to 3s, Kafka lag spikes, and an entire cloud region fails. Which safeguards preserve 99.99% core availability?"
+    prompt_vi: "Lúc cao điểm (150k read / 5k write RPS), Search và Email chậm lên 3 giây, Kafka lag phình lớn và cả một cloud region sập. Các cơ chế bảo vệ nào giữ lõi Marketplace đạt 99.99% availability?"
+    options:
+      - "Make listing writes call Elasticsearch synchronously for strong search consistency, run 3 regions at 90% steady CPU, and alert on every pod CPU spike"
+      - "Decouple Search/Notifications via Kafka + circuit breakers (cached hot-listing fallback, promo deferral), autoscale consumers via KEDA with bounded ES batches, keep 40% pre-provisioned regional headroom (< 55% steady load), and alert on SLO burn-rate with OTel trace_id"
+      - "Turn off load shedding and rate limits during regional failover while waiting 30 minutes for new cloud instances to provision from scratch"
+      - "Route CV/portfolio uploads back through Go app servers during Search outages and switch Payments to synchronous cross-region 2PC"
+    options_vi:
+      - "Cho luồng đăng tin gọi đồng bộ Elasticsearch để tìm kiếm nhất quán mạnh, chạy cả 3 vùng ở mức 90% CPU thường trực và cảnh báo mọi đợt tăng CPU pod"
+      - "Tách hoàn toàn Search/Notification qua Kafka + circuit breaker (fallback danh mục hot trên Redis/CDN, hoãn promo), autoscale consumer bằng KEDA kèm giới hạn batch ES, cấp sẵn 40% headroom xuyên 3 vùng (< 55% tải thường) và cảnh báo theo SLO burn-rate gắn OTel trace_id"
+      - "Tắt load shedding và rate limit khi failover vùng trong lúc chờ 30 phút để khởi tạo máy chủ cloud mới"
+      - "Đẩy luồng tải CV/portfolio đi qua Go app server khi Search lỗi và chuyển Payments sang giao dịch 2PC đồng bộ xuyên vùng"
+    correct_index: 1
+    explanation: "Kafka + circuit breakers + degraded modes isolate core checkout from slow secondary services; KEDA lag autoscaling with bounded batches protects ES; 40% pre-provisioned headroom across 3 regional cells absorbs instant region loss; and OTel trace_id + SLO burn-rate alerts eliminate noisy CPU alerts."
+    explanation_vi: "Kafka + circuit breaker + degraded mode bảo vệ lõi giao dịch khi dịch vụ phụ chậm; KEDA theo lag kèm giới hạn batch tránh đè sập ES; 40% headroom xuyên 3 vùng tế bào gánh ngay khi mất 1 vùng; còn trace_id OpenTelemetry và cảnh báo SLO burn-rate loại bỏ nhiễu."
+  - id: q3
+    section_anchor: "ma-tran-nhat-quan-slo-va-degraded-mode-theo-mien"
+    prompt: "Why does Global Marketplace assign distinct consistency contracts and degraded modes per subdomain instead of enforcing uniform strong consistency everywhere?"
+    prompt_vi: "Vì sao Global Marketplace áp dụng hợp đồng nhất quán và chế độ hạ cấp riêng cho từng subdomain thay vì áp nhất quán mạnh đồng loạt cho toàn nền tảng?"
+    options:
+      - "Uniform cross-region strong consistency across Search, CDN, and Notifications is faster than eventual consistency, so subdomain splits are purely organizational"
+      - "PostgreSQL read replicas absorb 70% of all marketplace read RPS while CDN and Redis are reserved strictly for payment ledger entries"
+      - "Tailoring each context—CDN/Redis (~70% reads), eventual Search (< 5s), local JWKS + 15m JWT for Identity, strong Home-Region Postgres for Orders/Inventory, and double-entry + T+1 recon for Payments—hits read/checkout SLOs with safe independent degradation"
+      - "Per-subdomain degraded modes allow Payments to disable idempotency checks and double-entry accounting whenever Identity DB experiences latency"
+    options_vi:
+      - "Áp nhất quán mạnh xuyên vùng cho cả Search, CDN và Notification thực tế nhanh hơn eventual consistency nên tách subdomain chỉ để chia team"
+      - "PostgreSQL read replicas hấp thụ 70% tổng lưu lượng đọc marketplace còn CDN và Redis chỉ dành riêng cho bút toán sổ cái thanh toán"
+      - "Tối ưu đúng từng miền—CDN/Redis (~70% đọc), Search eventual (< 5s), JWT 15m + local JWKS cho Identity, strong Home-Region Postgres cho Orders/Inventory và sổ kép + đối soát T+1 cho Payments—đạt đồng thời SLO đọc/checkout và hạ cấp độc lập an toàn"
+      - "Degraded mode theo từng miền cho phép Payments tắt kiểm tra idempotency và ghi sổ kép mỗi khi Identity DB có độ trễ cao"
+    correct_index: 2
+    explanation: "Imposing expensive linearizable consistency on eventually consistent subdomains (Listings/Search, Notifications) breaks latency and availability. Scoping strong/serializable guarantees strictly to Orders/Inventory and Payments while letting CDN/Redis absorb ~70% reads meets both SLOs and fault isolation."
+    explanation_vi: "Ép nhất quán mạnh đắt đỏ lên các miền chỉ cần eventual (Search, Notifications) sẽ phá vỡ độ trễ và độ sẵn sàng. Giới hạn nhất quán mạnh/serializable đúng chỗ cho Orders/Inventory và Payments cùng phễu đọc CDN/Redis (~70%) đáp ứng trọn SLO lẫn cô lập lỗi."

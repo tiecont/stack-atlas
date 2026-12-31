@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-07-isolation-levels
+article_slug: articles/postgresql/isolation-levels
+title: "Isolation Levels và Anomalies Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-read-committed
+    prompt: "Under PostgreSQL's default Read Committed isolation level, why can two identical SELECT statements inside the same transaction return different rows?"
+    prompt_vi: "Ở mức cô lập mặc định Read Committed của PostgreSQL, vì sao hai câu SELECT giống hệt nhau trong cùng một transaction lại có thể trả về dữ liệu khác nhau?"
+    options:
+      - "Read Committed permits dirty reads of uncommitted tuple versions written by other concurrent transactions."
+      - "Read Committed takes a fresh MVCC snapshot at the start of each statement, so rows committed by other transactions in between become visible."
+      - "Read Committed bypasses MVCC snapshot tracking and reads mutable heap pages directly without visibility checks."
+      - "Go's database/sql silently commits and starts a fresh transaction after every SELECT call unless FOR UPDATE is attached."
+    options_vi:
+      - "Read Committed cho phép dirty read đọc các phiên bản tuple chưa commit của các transaction đồng thời khác."
+      - "Read Committed lấy MVCC snapshot mới tại thời điểm bắt đầu từng câu lệnh, nên dữ liệu vừa được transaction khác commit ở giữa sẽ hiển thị ngay."
+      - "Read Committed bỏ qua theo dõi snapshot MVCC và đọc thẳng các trang heap đang thay đổi mà không kiểm tra visibility."
+      - "database/sql của Go âm thầm commit và mở transaction mới sau mỗi câu SELECT trừ khi có mệnh đề FOR UPDATE."
+    correct_index: 1
+    explanation: "PostgreSQL prevents dirty reads even in Read Committed, but acquires a fresh snapshot per statement rather than per transaction—causing non-repeatable reads when concurrent transactions commit between statements."
+    explanation_vi: "PostgreSQL không bao giờ cho phép dirty read ngay cả ở Read Committed, nhưng snapshot được lấy mới theo từng câu lệnh chứ không giữ suốt transaction nên câu SELECT sau có thể thấy thay đổi vừa commit."
+  - id: q2
+    section_anchor: 2-repeatable-read
+    prompt: "Two concurrent Go requests run in separate Read Committed transactions: both SELECT stock FROM products WHERE id = 7 (seeing stock = 1), check stock >= 1 in Go, and execute UPDATE products SET stock = 0 WHERE id = 7. Both succeed and oversell the last item. Why did transactions fail to stop this lost update?"
+    prompt_vi: "Hai request Go đồng thời chạy trong hai transaction Read Committed riêng biệt: cả hai đều SELECT stock (thấy 1), kiểm tra stock >= 1 ở Go rồi chạy UPDATE products SET stock = 0 WHERE id = 7. Cả hai đều thành công và bán lố hàng cuối. Vì sao có transaction rồi mà vẫn dính lost update?"
+    options:
+      - "Read Committed defers WAL durability until autovacuum compacts the page, so both transactions read stale disk blocks."
+      - "PostgreSQL ignores WHERE filters on concurrent UPDATE statements whenever two sessions modify the same primary key."
+      - "Repeatable Read automatically serializes both SELECTs in a wait queue without ever returning a serialization conflict error."
+      - "Plain SELECT takes no row lock and Read Committed is not serial execution; the second UPDATE overwrites the committed row without rechecking stock."
+    options_vi:
+      - "Read Committed trì hoãn durability của WAL tới khi autovacuum nén trang nên cả hai transaction đọc nhầm block cũ trên đĩa."
+      - "PostgreSQL bỏ qua điều kiện WHERE trên các lệnh UPDATE đồng thời khi hai phiên cùng sửa trên một khóa chính."
+      - "Repeatable Read tự động xếp hàng tuần tự cả hai câu SELECT mà không bao giờ trả về lỗi xung đột serialization."
+      - "SELECT thường không khóa dòng và Read Committed không chạy tuần tự; câu UPDATE sau áp dụng lên bản đã commit mà không kiểm tra lại stock."
+    correct_index: 3
+    explanation: "Wrapping read-check-write inside a Read Committed transaction does not serialize concurrent access. Prevent lost updates with an atomic predicate UPDATE (... SET stock = stock - 1 WHERE id = $1 AND stock >= 1), SELECT ... FOR UPDATE, or Repeatable Read/Serializable with retry."
+    explanation_vi: "Bọc đọc-kiểm-ghi trong transaction Read Committed không biến nó thành thực thi tuần tự. Chặn lost update bằng UPDATE nguyên tử có điều kiện (WHERE id = $1 AND stock >= 1), SELECT ... FOR UPDATE, hoặc Repeatable Read/Serializable kèm retry."
+  - id: q3
+    section_anchor: 3-serializable
+    prompt: "What operational contract must a Go backend adopt when upgrading a critical multi-row invariant transaction to PostgreSQL's Serializable isolation level?"
+    prompt_vi: "Một backend Go bắt buộc phải tuân thủ hợp đồng vận hành nào khi nâng một transaction bảo vệ invariant nhiều dòng lên mức cô lập Serializable của PostgreSQL?"
+    options:
+      - "Expect serialization failures (SQLSTATE 40001) and run bounded whole-transaction retries with backoff when SSI aborts unsafe interleavings."
+      - "Drop all secondary B-tree indexes on affected tables because Serializable Snapshot Isolation requires coarse table locks."
+      - "Configure MaxOpenConns = 1 globally because PostgreSQL refuses to run more than one Serializable transaction at a time."
+      - "Retry only the single failing SQL statement on the same open tx handle without rolling back earlier queries."
+    options_vi:
+      - "Coi lỗi serialization failure (SQLSTATE 40001) là bình thường và chạy retry toàn bộ transaction có giới hạn kèm backoff khi SSI abort xung đột."
+      - "Xóa toàn bộ B-tree index phụ trên các bảng liên quan vì Serializable Snapshot Isolation yêu cầu khóa thô toàn bảng."
+      - "Đặt MaxOpenConns = 1 toàn hệ thống vì PostgreSQL không cho chạy quá một transaction Serializable tại cùng thời điểm."
+      - "Chỉ chạy lại đúng một câu SQL vừa lỗi trên cùng handle tx đang mở mà không cần rollback các truy vấn trước đó."
+    correct_index: 0
+    explanation: "PostgreSQL implements Serializable via SSI (Serializable Snapshot Isolation): transactions still run concurrently, but when dependency cycles threaten serial equivalence, PostgreSQL aborts one transaction with 40001 so the app must retry the whole transaction."
+    explanation_vi: "PostgreSQL cài đặt Serializable bằng SSI: các transaction vẫn chạy song song, nhưng khi hình thành chu trình phụ thuộc không tương đương thứ tự tuần tự, PostgreSQL abort một transaction (40001) nên app phải retry cả transaction."

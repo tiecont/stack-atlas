@@ -6,16 +6,26 @@ domain: distributed-systems
 category: distributed-systems
 tags:
 - distributed-systems
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: distributed-systems
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-fundamentals
+prerequisites:
+- season-10-distributed-systems-12-idempotency-deduplication
+related:
+- season-20-distributed-data-11-distributed-locks
+- season-10-distributed-systems-14-failure-detection-split-brain
+- season-10-distributed-systems-15-distributed-transactions-preview
+exercises:
+- go-retry-backoff
+- js-circuit-breaker
+checkpoint_id: articles/distributed-systems/distributed-locks
 status: published
 url: /articles/distributed-systems/distributed-locks/
 authors:
 - tiecont
 legacy_urls:
 - /season-10-distributed-systems/13-distributed-locks.html
+created_at: '2025-11-28'
+updated_at: '2026-11-20'
 schema_version: 1

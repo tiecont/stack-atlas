@@ -8,16 +8,27 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-tuning-production
+prerequisites:
+- season-06-postgresql-with-go-17-retry-deadlock-serialization
+- season-06-postgresql-with-go-19-sqlc-repository-design
+related:
+- season-06-postgresql-with-go-18-pool-sizing-under-load
+labs:
+- postgres-deadlock-explain
+exercises:
+- sql-top-k-per-group
+- sql-cohort-retention
+checkpoint_id: articles/postgresql/postgres-capstone
 status: published
 url: /articles/postgresql/postgres-capstone/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/20-postgres-capstone.html
+created_at: '2025-06-16'
+updated_at: '2026-10-20'
 schema_version: 1

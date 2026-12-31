@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-05-saga-basics
+article_slug: articles/distributed-systems/saga-basics
+title: "Saga: Chuỗi Local Transaction Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "saga-anatomy"
+    prompt: "In Saga design, how do Compensatable, Pivot, and Retryable transactions divide a workflow, and why does a Saga's lack of Isolation (ACD instead of ACID) require Semantic Locks?"
+    prompt_vi: "Trong thiết kế Saga, ba loại bước Compensatable, Pivot và Retryable phân chia quy trình như thế nào, và vì sao việc Saga thiếu Isolation (chỉ có ACD thay vì ACID) đòi hỏi phải dùng Semantic Lock?"
+    options:
+      - "All steps before and after Pivot can be rolled back automatically by PostgreSQL `ROLLBACK`, and Semantic Locks are only used to lock Raft logs"
+      - "Pivot is the first step in every Saga, Compensatable steps run after Pivot, and Semantic Locks prevent local transactions from committing until the entire Saga completes"
+      - "Compensatable steps precede the Pivot and have explicit undo actions `C_i`; the Pivot is the go/no-go decision point (fail -> compensate backward, succeed -> drive forward); Retryable steps follow Pivot and must succeed via retries; because each local TX commits immediately, Semantic Locks (`PENDING`, TTL reservations) prevent concurrent sagas from causing Lost Updates or Dirty Reads on intermediate state"
+      - "Retryable steps are never persisted to disk, and Semantic Locks guarantee full serializable database isolation across microservices"
+    options_vi:
+      - "Mọi bước trước và sau Pivot đều tự động quay lui bằng lệnh `ROLLBACK` của PostgreSQL, còn Semantic Lock chỉ dùng để khóa log Raft"
+      - "Pivot luôn là bước đầu tiên của Saga, các bước Compensatable chạy sau Pivot, và Semantic Lock chặn mọi local transaction commit cho đến khi toàn bộ Saga xong"
+      - "Các bước Compensatable đứng trước Pivot và có hàm bù trừ `C_i` rõ ràng; Pivot là điểm quyết định (lỗi -> bù trừ ngược, thành công -> tiến tới); các bước Retryable đứng sau Pivot phải được thiết kế thành công qua retry; vì mỗi local TX commit ngay lập tức, Semantic Lock (`PENDING`, bảng giữ chỗ có TTL) giúp ngăn Lost Updates và Dirty Reads trên trạng thái trung gian"
+      - "Các bước Retryable không cần lưu đĩa, và Semantic Lock đảm bảo mức cô lập Serializable hoàn toàn giữa các microservice"
+    correct_index: 2
+    explanation: "Because each service commits its local ACID transaction immediately, intermediate state becomes visible to concurrent workflows (ACD without I). Structuring steps around a Pivot transaction and marking in-flight records with Semantic Locks (like `APPROVAL_PENDING` or TTL-bounded `inventory_reservations`) safely manages concurrent visibility."
+    explanation_vi: "Do mỗi service commit local ACID transaction ngay lập tức, trạng thái trung gian lộ ra cho các tiến trình khác (ACD thiếu I). Phân tách bước quanh Pivot Transaction và dùng Semantic Lock (như `APPROVAL_PENDING` hay `inventory_reservations` có `expires_at`) kiểm soát an toàn xung đột truy cập trung gian."
+  - id: q2
+    section_anchor: "isolation-countermeasures"
+    prompt: "In an async e-commerce Saga, a delayed Kafka consumer delivers `CancelReserve(order_1)` to Inventory Service BEFORE the original `Reserve(order_1)` arrives; in another incident, a network retry executes `CancelReserve(order_2)` twice and adds `+2` units back to stock instead of `+1`. What countermeasures prevent both anomalies?"
+    prompt_vi: "Trong một Saga thương mại điện tử bất đồng bộ, consumer bị trễ nhận lệnh bù trừ `CancelReserve(order_1)` tại Inventory Service TRƯỚC khi lệnh `Reserve(order_1)` tới; ở sự cố khác, retry mạng chạy `CancelReserve(order_2)` hai lần làm cộng tồn kho `+2` thay vì `+1`. Biện pháp đối phó nào ngăn chặn cả hai dị thường này?"
+    options:
+      - "Delete the `order_1` record permanently from the database upon cancel, and disable retries on all compensating commands"
+      - "Persist a cancellation tombstone (`CANCELLED`) in Inventory DB so any late-arriving `Reserve(order_1)` is immediately rejected (handling Out-of-order Compensation), and make every compensation strictly idempotent keyed by `(saga_id, step_id)` (preventing Non-idempotent Undo)"
+      - "Keep the entire Saga workflow inside a single Go function in RAM so messages can never arrive out of order"
+      - "Move `CancelReserve` to run after the Pivot Transaction so Inventory Service never needs to compensate"
+    options_vi:
+      - "Xóa cứng bản ghi `order_1` khỏi database bằng lệnh DELETE khi hủy, và tắt hoàn toàn retry cho mọi lệnh bù trừ"
+      - "Lưu bản ghi dấu hủy (tombstone `CANCELLED`) trong Inventory DB để lệnh `Reserve(order_1)` đến trễ bị từ chối ngay (chống Out-of-order Compensation), và thiết kế mọi hành động bù trừ idempotent theo khóa `(saga_id, step_id)` (chống Non-idempotent Undo)"
+      - "Chạy toàn bộ luồng Saga như một hàm Go tuần tự trong RAM để các thông điệp không bao giờ đến lệch thứ tự"
+      - "Đẩy bước `CancelReserve` ra chạy sau Pivot Transaction để Inventory Service không bao giờ cần bù trừ"
+    correct_index: 1
+    explanation: "Asynchronous networks can reorder cancel ahead of reserve or redeliver compensations. Recording a `CANCELLED` tombstone lets Inventory reject the tardy `Reserve` immediately, and keying idempotency on `(saga_id, step_id)` ensures duplicate cancel deliveries never double-credit inventory."
+    explanation_vi: "Mạng bất đồng bộ có thể đưa lệnh hủy đến trước lệnh giữ kho hoặc gửi lặp lệnh bù trừ. Lưu tombstone `CANCELLED` giúp Inventory từ chối ngay lệnh `Reserve` đến muộn, còn kiểm tra idempotency theo `(saga_id, step_id)` ngăn việc chạy bù trừ lặp cộng tồn kho gấp đôi."
+  - id: q3
+    section_anchor: "failure-modes"
+    prompt: "While reviewing a team's Checkout Saga design, you notice: (1) sending the order confirmation email is placed BEFORE charging the credit card, (2) compensation runs `DELETE FROM orders`, and (3) compensation failures are silently logged and ignored. Which set of fixes aligns with production Saga best practices?"
+    prompt_vi: "Khi rà soát thiết kế Checkout Saga của một nhóm, bạn thấy: (1) bước gửi email xác nhận đơn đặt TRƯỚC bước trừ tiền thẻ, (2) bước bù trừ chạy `DELETE FROM orders`, và (3) lỗi trong chính bước bù trừ chỉ ghi log rồi bỏ qua. Tập giải pháp nào tuân thủ đúng chuẩn Saga production?"
+    options:
+      - "Keep email before payment so customers get faster UI feedback, and replace `saga_instances` DB persistence with an in-memory queue"
+      - "Use `DELETE FROM orders` with `CASCADE` to keep audit tables clean, and skip retries on compensations to avoid infinite loops"
+      - "Convert the email step into a Compensatable Transaction that un-sends emails from the customer's inbox on payment failure"
+      - "Move non-compensatable side effects (Email/SMS) strictly AFTER the Pivot Transaction (payment), implement compensation by appending `CANCELLED`/refund entries (never `DELETE`) to preserve audit trails, and persist `saga_instances` with bounded retry + DLQ/alert recovery for failing compensations"
+    options_vi:
+      - "Giữ bước gửi email trước thanh toán để khách hàng thấy phản hồi nhanh hơn, và thay lưu bảng `saga_instances` bằng hàng đợi trong RAM"
+      - "Dùng `DELETE FROM orders` kèm `CASCADE` để bảng đối soát gọn nhẹ, và bỏ retry trên bước bù trừ để tránh vòng lặp vô hạn"
+      - "Biến bước gửi email thành Compensatable Transaction để tự động thu hồi email khỏi hộp thư khách hàng nếu thanh toán lỗi"
+      - "Đẩy mọi hành động không thể bù trừ (Email/SMS) ra hoàn toàn PHÍA SAU Pivot Transaction (trừ tiền), thực hiện bù trừ bằng cách ghi trạng thái `CANCELLED`/bút toán hoàn tiền (không dùng `DELETE`) để giữ audit trail, và lưu bền vững `saga_instances` kèm retry có giới hạn + DLQ/alert cho bước bù trừ bị lỗi"
+    correct_index: 3
+    explanation: "You cannot un-send an email, so irreversible actions must strictly follow the Pivot Transaction. Financial/e-commerce compensations append `CANCELLED` states or reversing ledger entries rather than deleting history, and compensations themselves can hit network errors so they need persisted recovery (`saga_instances`), bounded retries, and DLQ alerting."
+    explanation_vi: "Không thể thu hồi email đã gửi nên mọi hành động bất khả hoàn tác phải đặt sau Pivot Transaction. Bù trừ tài chính/thương mại điện tử phải ghi trạng thái `CANCELLED` hay bút toán đảo ngược thay vì `DELETE` làm mất audit trail, và chính bước bù trừ cũng có thể lỗi mạng nên cần lưu bền vững (`saga_instances`), retry có giới hạn và cảnh báo DLQ."

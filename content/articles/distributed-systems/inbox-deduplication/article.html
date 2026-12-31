@@ -1,7 +1,127 @@
-<section id="inbox"><h2>Inbox</h2><div class="diagram"><pre>Kafka message(id=abc)
-   |
-Consumer
-   |
-INSERT inbox(abc) UNIQUE
-   |
-process business state</pre></div></section><section id="transaction"><h2>Transaction</h2><p>Inbox marker và update business state thường nằm trong cùng local transaction.</p></section><section id="alternative"><h2>Alternative</h2><p>Một số operation tự nhiên idempotent bằng state/version hoặc unique constraint và không cần bảng inbox riêng.</p></section>
+<p class="lead">Mọi hệ thống messaging production đáng tin cậy (Kafka, RabbitMQ, SQS, Outbox Relay) đều vận hành theo ngữ nghĩa <strong>At-Least-Once Delivery</strong>. <strong>Inbox Pattern</strong> là nửa còn lại bắt buộc ở phía Consumer: ghi nhận <code>event_id</code> đã xử lý trong cùng local transaction với trạng thái nghiệp vụ để biến mọi lần giao lặp thành vô hại.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Luồng Inbox Pattern với ràng buộc UNIQUE event_id nằm trong cùng PostgreSQL Transaction với cập nhật nghiệp vụ">
+    <defs>
+      <marker id="dtx-arr-4" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Inbox Deduplication: Exactly-Once Effect trên hạ tầng At-Least-Once</text>
+    <rect x="16" y="64" width="124" height="68" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="78" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Kafka Event</text>
+    <text x="78" y="106" text-anchor="middle" fill="#92400e" font-size="9">event_id: evt_91</text>
+    <text x="78" y="120" text-anchor="middle" fill="#334155" font-size="9">(Có thể gửi 2 lần)</text>
+    <rect x="174" y="42" width="246" height="114" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="297" y="62" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Consumer Local ACID Transaction</text>
+    <rect x="190" y="72" width="214" height="30" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+    <text x="297" y="91" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1. INSERT inbox_events ON CONFLICT</text>
+    <rect x="190" y="112" width="214" height="32" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="297" y="132" text-anchor="middle" fill="#166534" font-size="10">2. Chỉ chạy nghiệp vụ nếu inserted=1</text>
+    <rect x="456" y="44" width="168" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="540" y="65" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Lần 1 (Rows=1)</text>
+    <text x="540" y="81" text-anchor="middle" fill="#0369a1" font-size="9">Update DB + Commit Offset</text>
+    <rect x="456" y="108" width="168" height="48" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+    <text x="540" y="129" text-anchor="middle" fill="#475569" font-size="10" font-weight="700">Lần 2 (Conflict=0)</text>
+    <text x="540" y="145" text-anchor="middle" fill="#64748b" font-size="9">Skip an toàn + Commit Offset</text>
+    <line x1="140" y1="98" x2="172" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#dtx-arr-4)"/>
+    <line x1="420" y1="84" x2="454" y2="68" stroke="#0284c7" stroke-width="2" marker-end="url(#dtx-arr-4)"/>
+    <line x1="420" y1="116" x2="454" y2="132" stroke="#64748b" stroke-width="2" marker-end="url(#dtx-arr-4)"/>
+  </svg>
+  <figcaption>Ràng buộc khóa chính trên inbox_events nằm chung transaction với bảng nghiệp vụ loại bỏ triệt để race condition khi hai consumer cùng nhận bản sao sự kiện.</figcaption>
+</figure>
+
+<section id="inbox-mechanics">
+  <h2>1. Vì sao kiểm tra trùng trên Redis hoặc <code>SELECT</code> trước là chưa đủ?</h2>
+  <p>Trong hệ thống phân tán, duplicate message không phải lỗi hiếm — nó là hành vi bình thường mỗi khi Kafka consumer rebalance, mạng bị ngắt sau khi consumer commit DB nhưng chưa kịp commit offset, hoặc Outbox Relay retry. Một lỗi phổ biến là kiểm tra <code>SELECT 1 FROM inbox WHERE id = $1</code> rồi mới chạy logic hoặc kiểm tra bằng Redis <code>SETNX</code> trước khi ghi PostgreSQL:</p>
+  <ul>
+    <li><strong>Lỗi TOCTOU Race Condition:</strong> Hai worker song song đều <code>SELECT</code> thấy chưa có rồi cùng trừ tồn kho hai lần.</li>
+    <li><strong>Lỗi phân tách kho lưu trữ:</strong> Ghi <code>SETNX</code> vào Redis thành công nhưng transaction PostgreSQL rollback vì deadlock — lần retry tiếp theo thấy key đã có trong Redis nên <strong>bỏ qua vĩnh viễn sự kiện thật (Silent Data Loss)</strong>!</li>
+  </ul>
+  <p>Giải pháp đúng chuẩn là đưa dòng <code>INSERT INTO inbox_events (consumer_name, event_id) VALUES ($1, $2) ON CONFLICT DO NOTHING</code> vào <strong>cùng PostgreSQL transaction</strong> với thao tác cập nhật dữ liệu nghiệp vụ. Nếu transaction rollback vì bất kỳ lỗi nào, bản ghi inbox cũng tự rollback theo để lần retry sau xử lý lại sạch sẽ.</p>
+</section>
+
+<section id="dedupe-strategies">
+  <h2>2. So sánh các kỹ thuật Idempotent Consumer</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kỹ thuật</th>
+        <th>Cơ chế chống trùng</th>
+        <th>Ưu và nhược điểm</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Inbox Table (Dedicated)</strong></td>
+        <td><code>PRIMARY KEY (consumer_name, event_id)</code> chung DB TX</td>
+        <td>Tổng quát cho mọi loại nghiệp vụ (kể cả cộng/trừ số dư); cần dọn retention định kỳ</td>
+      </tr>
+      <tr>
+        <td><strong>Natural Business Key</strong></td>
+        <td><code>UNIQUE (order_id)</code> trên bảng nghiệp vụ</td>
+        <td>Không tốn thêm bảng phụ; phù hợp thao tác tạo mới thực thể duy nhất</td>
+      </tr>
+      <tr>
+        <td><strong>Monotonic Version Guard</strong></td>
+        <td><code>UPDATE ... WHERE version &lt; $new_ver</code></td>
+        <td>Vừa chống trùng vừa chặn sự kiện cũ đến trễ (out-of-order); hợp với state overwrite</td>
+      </tr>
+      <tr>
+        <td><strong>State Machine Transition</strong></td>
+        <td><code>UPDATE orders SET status='PAID' WHERE id=$1 AND status='PENDING'</code></td>
+        <td>Đơn giản và mạnh mẽ cho các chuyển trạng thái một chiều</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-inbox-code">
+  <h2>3. Cài đặt Atomic Inbox Handler trong Go + PostgreSQL</h2>
+  <p>Đặt <code>consumer_name</code> vào khóa chính để nhiều consumer độc lập cùng dùng chung cơ sở dữ liệu vẫn có thể tiêu thụ cùng một <code>event_id</code> mà không đụng nhau.</p>
+  <pre><code class="language-go">func (h *WalletConsumer) HandleCreditEvent(ctx context.Context, evt CreditEvent) error {
+	return h.db.WithTx(ctx, func(tx *sql.Tx) error {
+		// Bước 1: Khóa nguyên tử event_id trong cùng ACID transaction
+		tag, err := tx.ExecContext(ctx, `
+			INSERT INTO inbox_events (consumer_name, event_id, received_at)
+			VALUES ($1, $2, now())
+			ON CONFLICT (consumer_name, event_id) DO NOTHING
+		`, "wallet-credit-consumer", evt.EventID)
+		if err != nil {
+			return fmt.Errorf("insert inbox: %w", err)
+		}
+		affected, _ := tag.RowsAffected()
+		if affected == 0 {
+			// Sự kiện trùng lặp: bỏ qua an toàn và cho phép commit Kafka offset
+			duplicateEventsTotal.WithLabelValues("wallet-credit-consumer").Inc()
+			return nil
+		}
+
+		// Bước 2: Chỉ thực thi nghiệp vụ cộng tiền đúng 1 lần duy nhất
+		_, err = tx.ExecContext(ctx, `
+			UPDATE wallets SET balance_minor = balance_minor + $1 WHERE user_id = $2
+		`, evt.AmountMinor, evt.UserID)
+		return err
+	})
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes khi vận hành Inbox Pattern</h2>
+  <ul>
+    <li><strong>Gọi Side-Effect ra ngoài (Email/PSP) bên trong Inbox Transaction:</strong> Nếu transaction ghi inbox thành công, gửi email xong nhưng <code>COMMIT</code> lỗi thì lần retry gửi email lần hai; ngược lại nếu gửi email sau <code>COMMIT</code> rồi crash thì mất email. Giải pháp: ghi lệnh gửi email vào <code>outbox_events</code> trong cùng transaction inbox!</li>
+    <li><strong>Retention bảng Inbox ngắn hơn thời gian giữ log của Kafka / Replay Window:</strong> Nếu bạn xóa bản ghi inbox sau 24 giờ nhưng Kafka giữ topic 7 ngày và kỹ sư chạy replay dữ liệu 3 ngày trước, toàn bộ sự kiện cũ hơn 24 giờ sẽ bị chạy trùng lần hai!</li>
+    <li><strong>Thiếu <code>event_id</code> ổn định từ Producer:</strong> Nếu producer tự sinh UUID mới mỗi lần retry publish thay vì tạo <code>event_id</code> cố định từ bước sinh nghiệp vụ ban đầu, Inbox phía consumer hoàn toàn vô tác dụng.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Cặp đôi hoàn hảo: Inbox + Outbox</strong>Trong một dịch vụ trung gian tiêu thụ sự kiện A để phát sự kiện B, hãy đặt cả <code>INSERT inbox_events</code>, <code>UPDATE domain_table</code> và <code>INSERT outbox_events</code> vào <strong>cùng một PostgreSQL transaction</strong> để đạt hiệu ứng <em>Effectively-Once</em> xuyên suốt chuỗi pipeline.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Inbox Pattern</h2>
+  <ul class="checklist">
+    <li>Khóa chính của <code>inbox_events</code> bao gồm <code>(consumer_name, event_id)</code> và thực thi <code>ON CONFLICT DO NOTHING</code> trong cùng TX nghiệp vụ.</li>
+    <li><code>event_id</code> được sinh cố định ở nguồn phát và giữ nguyên qua mọi lần retry của mạng và Outbox Relay.</li>
+    <li>Thời gian lưu trữ (retention) của bảng inbox lớn hơn hoặc bằng Kafka topic retention + cửa sổ replay tối đa.</li>
+    <li>Xuất metric <code>duplicate_events_total</code> để theo dõi bất thường do consumer rebalance hoặc timeout commit.</li>
+  </ul>
+</section>

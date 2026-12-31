@@ -7,16 +7,25 @@ category: http-services
 tags:
 - golang
 - http-services
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: production-http
-prerequisites: []
-related: []
+prerequisites:
+- season-05-production-http-server-10-rate-limiting-quotas
+related:
+- season-18-production-go-engineering-05-signals-graceful-shutdown
+- season-05-production-http-server-12-health-readiness-liveness
+- season-05-production-http-server-13-structured-logging-request-id
+exercises:
+- go-http-middleware
+checkpoint_id: articles/golang/graceful-shutdown
 status: published
 url: /articles/golang/graceful-shutdown/
 authors:
 - tiecont
 legacy_urls:
 - /season-05-production-http-server/11-graceful-shutdown.html
+created_at: '2026-03-31'
+updated_at: '2026-12-27'
 schema_version: 1

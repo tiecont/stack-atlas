@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-07-cache-invalidation
+article_slug: articles/redis/cache-invalidation
+title: "Cache Invalidation: bài toán khó thật sự Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-stale-repopulation-race
+    prompt: "Even when every writer strictly follows 'Update DB -> Commit -> DEL Redis', how can a stale value V1 get pinned inside Redis for the full TTL?"
+    prompt_vi: "Ngay cả khi mọi writer tuân thủ nghiêm 'Update DB -> Commit -> DEL Redis', bằng cách nào giá trị cũ V1 vẫn có thể bị ghim trong Redis suốt cả thời gian TTL?"
+    options:
+      - "PostgreSQL Read Committed hides V2 from all readers until the next scheduled autovacuum completes."
+      - "Stale repopulation: R1 misses and reads old V1, pauses while W1 commits V2 and DELetes cache, then R1 resumes and SETs V1."
+      - "Redis DEL places deleted keys into a 10-minute recycle queue where GET commands continue returning V1."
+      - "Concurrent writers cancel each other's DEL commands automatically inside Redis's single-threaded event loop."
+    options_vi:
+      - "Mức Read Committed của PostgreSQL ẩn giá trị V2 khỏi mọi reader cho tới khi chu kỳ autovacuum kế tiếp hoàn tất."
+      - "Stale repopulation: R1 miss đọc V1 cũ rồi bị chậm trong lúc W1 commit V2 và DEL cache, sau đó R1 tỉnh dậy ghi đè SET V1."
+      - "Lệnh DEL của Redis đưa khóa đã xóa vào hàng đợi tái chế 10 phút và lệnh GET trong lúc đó vẫn đọc ra V1."
+      - "Các writer đồng thời tự động hủy lệnh DEL của nhau bên trong event loop đơn luồng của Redis."
+    correct_index: 1
+    explanation: "Because R1 read before W1 committed yet wrote to Redis after W1's DEL, R1 repopulates stale V1 cleanly into the empty slot. Monotonic version fencing (Lua CAS) or immutable versioned keys prevent older reads from overwriting newer state."
+    explanation_vi: "Do R1 đọc trước lúc W1 commit nhưng lại ghi lên Redis sau lệnh DEL của W1, giá trị cũ V1 quay lại và ở lì hết TTL. Chặn bằng version fencing (Lua CAS) hoặc versioned key bất biến triệt tiêu lỗi ghi đè này."
+  - id: q2
+    section_anchor: 1-delete-after-db-commit
+    prompt: "A writer commits an update to the PostgreSQL Primary and immediately calls DEL on Redis. 30 ms later, a GET misses Redis, queries a PostgreSQL Read Replica with 400 ms lag, and caches the old row for 15 minutes. What is the cleanest fix?"
+    prompt_vi: "Writer commit trên PostgreSQL Primary rồi lập tức DEL trên Redis. 30 ms sau, một GET bị miss Redis, truy vấn Read Replica đang lag 400 ms và nạp lại dòng cũ vào Redis với TTL 15 phút. Cách khắc phục sạch nhất là gì?"
+    options:
+      - "Repopulate cache misses from Primary (or verify replica LSN first), or keep replica-sourced TTLs short with version fencing."
+      - "Call rdb.Del(key) inside the Primary transaction right before tx.Commit() so replicas learn about the deletion earlier."
+      - "Raise the Redis TTL from 15 minutes to 2 hours so fewer read misses ever reach the lagging Read Replica."
+      - "Execute KEYS user:* and DEL on every cache miss to force the Read Replica to synchronize WAL immediately."
+    options_vi:
+      - "Nạp nhánh cache-miss từ Primary (hoặc kiểm tra LSN replica trước), hoặc giữ TTL rất ngắn cho khóa đọc từ Replica kèm version fencing."
+      - "Gọi rdb.Del(key) bên trong transaction trên Primary ngay trước tx.Commit() để replica biết việc xóa sớm hơn."
+      - "Tăng TTL trên Redis từ 15 phút lên 2 giờ để giảm số lượt cache miss chạm xuống Read Replica đang bị lag."
+      - "Chạy KEYS user:* rồi DEL ở mỗi lần cache miss để ép Read Replica đồng bộ WAL tức thì từ Primary."
+    correct_index: 0
+    explanation: "Caching long-TTL values read from a lagging Read Replica amplifies 400 ms lag into 15 minutes of staleness. Repopulating misses from Primary (or checking LSN/version) stops lagging replicas from poisoning Redis."
+    explanation_vi: "Ghi dữ liệu từ Read Replica đang lag vào cache với TTL dài khuếch đại độ trễ 400 ms thành 15 phút dữ liệu cũ. Đọc từ Primary ở nhánh miss repopulation (hoặc kiểm tra LSN/version) chặn replica đầu độc cache."
+  - id: q3
+    section_anchor: 3-versioned-keys
+    prompt: "How do you invalidate an entire group of dynamic search keys (search:jobs:*) without freezing Redis, and stop a Debezium CDC pipeline from wiping 100% of cache during a batch update of an uncached column?"
+    prompt_vi: "Làm thế nào xóa cả nhóm khóa tìm kiếm động (search:jobs:*) mà không treo Redis, đồng thời ngăn pipeline Debezium CDC xóa sạch 100% cache khi batch job chỉ cập nhật một cột không nằm trong cache?"
+    options:
+      - "Run KEYS search:jobs:* + DEL inside the HTTP write handler, and let Debezium invalidate on every WAL UPDATE regardless of changed columns."
+      - "Invoke FLUSHDB whenever search filters change so Redis avoids scanning keys, and disable TTLs on CDC-backed caches."
+      - "Bump a Generation/Epoch key (INCR search:jobs:gen embedded in keys) instead of KEYS scans, and filter CDC events with a column allowlist."
+      - "Pack every search page into a single JSON String key so one SET replaces the entire search namespace atomically."
+    options_vi:
+      - "Chạy KEYS search:jobs:* + DEL ngay trong HTTP write handler, và để Debezium xóa cache cho mọi UPDATE trong WAL bất kể cột nào đổi."
+      - "Gọi FLUSHDB mỗi khi bộ lọc tìm kiếm đổi để tránh quét khóa, và tắt toàn bộ TTL trên các cache đồng bộ qua CDC."
+      - "Tăng biến Generation/Epoch (INCR search:jobs:gen nhúng trong tên khóa) thay vì quét KEYS, và lọc sự kiện CDC bằng column allowlist."
+      - "Gom mọi trang kết quả tìm kiếm vào duy nhất một khóa JSON String để một lệnh SET thay thế toàn bộ cùng lúc."
+    correct_index: 2
+    explanation: "KEYS prefix:* freezes Redis's single-threaded event loop; incrementing a generation counter invalidates entire namespaces in O(1) while old keys expire naturally. Column allowlists in CDC consumers keep irrelevant batch updates (like last_synced_at) from wiping cache."
+    explanation_vi: "KEYS prefix:* làm đóng băng event loop đơn luồng; tăng biến thế hệ generation vô hiệu hóa cả nhóm khóa trong O(1) để khóa cũ tự hết hạn. Lọc cột ở CDC ngăn batch cập nhật cột phụ (như last_synced_at) xóa sạch cache."

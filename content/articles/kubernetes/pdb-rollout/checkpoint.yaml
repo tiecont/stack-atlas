@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-10-pdb-rollout
+article_slug: articles/kubernetes/pdb-rollout
+title: "PDB và Rolling Update Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "rollout-pdb-mechanics"
+    prompt: "How do Voluntary and Involuntary Disruptions differ in Kubernetes, and what does a PodDisruptionBudget (PDB) actually guard?"
+    prompt_vi: "Voluntary Disruption và Involuntary Disruption trong Kubernetes khác nhau ở điểm nào, và PodDisruptionBudget (PDB) thực sự bảo vệ điều gì?"
+    options:
+      - "A PDB prevents hardware failures, OOMKills, and AZ outages by live-migrating Pod RAM to healthy nodes"
+      - "Voluntary disruptions (upgrades, kubectl drain, Autoscaler scale-down) use the Eviction API guarded by PDB to keep healthy replicas above threshold; involuntary disruptions (node crash, OOMKill, AZ loss) cannot be blocked by PDB and need multi-AZ replicas"
+      - "A PDB directly controls maxSurge and maxUnavailable during Deployment Rolling Updates and replaces minReadySeconds"
+      - "A PDB automatically deletes CrashLoopBackOff Pods whenever ALLOWED DISRUPTIONS drops to 0"
+    options_vi:
+      - "PDB ngăn lỗi chết phần cứng, OOMKill và mất điện AZ bằng cách di chuyển nóng RAM của Pod sang node khỏe"
+      - "Voluntary disruption (nâng cấp cluster, kubectl drain, Autoscaler thu hồi node) đi qua Eviction API do PDB bảo vệ để giữ đủ replica khỏe; involuntary disruption (chết node, OOMKill, mất AZ) không thể chặn bằng PDB mà phải dùng kiến trúc đa AZ"
+      - "PDB điều khiển trực tiếp maxSurge và maxUnavailable trong quá trình Deployment Rolling Update và thay thế minReadySeconds"
+      - "PDB tự động xóa các Pod CrashLoopBackOff mỗi khi cột ALLOWED DISRUPTIONS giảm về 0"
+    correct_index: 1
+    explanation: "PDB enforces minimum availability strictly on the Eviction API during planned maintenance (voluntary disruptions); unplanned hardware or AZ outages must be absorbed by multi-AZ replica spread."
+    explanation_vi: "PDB kiểm soát Eviction API để bảo vệ số Pod khỏe trong các đợt bảo trì chủ động (voluntary disruption); còn sự cố đột xuất như hỏng máy chủ hay mất AZ chỉ có thể chống chịu bằng multi-AZ replicas."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During node upgrades, kubectl drain hangs indefinitely on Service A (2 replicas, PDB minAvailable: 2) and Service B (a stuck CrashLoopBackOff Pod under a default PDB), while a rolling update causes live v1 Pods to throw 500s right after a DB migration. What caused all three?"
+    prompt_vi: "Khi nâng cấp node, kubectl drain treo vô hạn trên Service A (2 replica, PDB minAvailable: 2) và Service B (có Pod kẹt CrashLoopBackOff dưới PDB mặc định), còn một đợt rolling update khiến các Pod v1 nổ 500 ngay sau DB migration. Nguyên nhân của cả ba là gì?"
+    options:
+      - "Setting maxUnavailable: 0 and maxSurge: 25% on the Deployment deadlocked kubectl drain and broke v1 SQL queries"
+      - "Configuring minReadySeconds: 10 stopped Eviction API from draining healthy Pods and broke DB compatibility"
+      - "Setting PDB maxUnavailable: 1 on a 3-replica Deployment dropped ALLOWED DISRUPTIONS to 0"
+      - "minAvailable: 2 on 2 replicas sets ALLOWED DISRUPTIONS = 0 (deadlocking drain); broken Pods block drains unless stateless PDBs enable unhealthyPodEvictionPolicy: AlwaysAllow (K8s 1.27+); and coexisting v1+v2 Pods sharing one DB require Expand-and-Contract migrations"
+    options_vi:
+      - "Cấu hình maxUnavailable: 0 và maxSurge: 25% trên Deployment làm tắc kubectl drain và hỏng truy vấn SQL của v1"
+      - "Thêm minReadySeconds: 10 ngăn Eviction API trục xuất Pod khỏe và làm vỡ tương thích cơ sở dữ liệu"
+      - "Đặt PDB maxUnavailable: 1 trên Deployment có 3 replica đã kéo ALLOWED DISRUPTIONS về 0"
+      - "minAvailable: 2 với 2 replica khiến ALLOWED DISRUPTIONS = 0 gây deadlock drain; Pod lỗi chặn drain nếu PDB stateless thiếu unhealthyPodEvictionPolicy: AlwaysAllow (K8s 1.27+); và vì v1/v2 chạy song song chung 1 DB khi rollout nên migration phải theo Expand-and-Contract"
+    correct_index: 3
+    explanation: "Check kubectl get pdb -A to ensure ALLOWED DISRUPTIONS >= 1, set unhealthyPodEvictionPolicy: AlwaysAllow on stateless PDBs, and enforce backward-compatible Expand-and-Contract schema/API changes across N and N-1 versions."
+    explanation_vi: "Luôn kiểm tra kubectl get pdb -A đảm bảo ALLOWED DISRUPTIONS >= 1, bật unhealthyPodEvictionPolicy: AlwaysAllow cho dịch vụ stateless và tuân thủ Expand-and-Contract để bản N và N-1 tương thích ngược suốt thời gian rollout."
+  - id: q3
+    section_anchor: "strategy-tradeoffs"
+    prompt: "For an SLO-sensitive production API scaled by HPA (minReplicas >= 2), which Rolling Update and PDB pairing keeps full capacity without deadlocking node maintenance?"
+    prompt_vi: "Với một API nhạy cảm SLO chạy kèm HPA (minReplicas >= 2), tổ hợp cấu hình Rolling Update và PDB nào giữ đủ công suất phục vụ mà không làm tắc bảo trì node?"
+    options:
+      - "RollingUpdate with maxUnavailable: 0, maxSurge: 1 (or 25%), minReadySeconds >= 10, and progressDeadlineSeconds (with cluster headroom), paired with PDB maxUnavailable: 1 and unhealthyPodEvictionPolicy: AlwaysAllow"
+      - "RollingUpdate with maxUnavailable: 25%, maxSurge: 0, and PDB minAvailable: 100% so zero Pods are evicted"
+      - "Setting minReadySeconds: 0 and omitting progressDeadlineSeconds so failing rollouts switch immediately"
+      - "Hardcoding PDB minAvailable: 5 on an HPA-managed Deployment with minReplicas: 2 so upgrades wait for peak traffic"
+    options_vi:
+      - "RollingUpdate với maxUnavailable: 0, maxSurge: 1 (hoặc 25%), minReadySeconds >= 10 và progressDeadlineSeconds (có headroom tài nguyên), đi cùng PDB maxUnavailable: 1 và unhealthyPodEvictionPolicy: AlwaysAllow"
+      - "RollingUpdate với maxUnavailable: 25%, maxSurge: 0 và PDB minAvailable: 100% để không Pod nào bị trục xuất"
+      - "Đặt minReadySeconds: 0 và bỏ progressDeadlineSeconds để image lỗi chuyển đổi tức thì không bị kẹt"
+      - "Gán cứng PDB minAvailable: 5 trên Deployment dùng HPA có minReplicas: 2 để việc nâng cấp chỉ chạy lúc cao điểm"
+    correct_index: 0
+    explanation: "maxUnavailable: 0 + surge + minReadySeconds confirms new Pods survive real traffic before old Pods terminate, while PDB maxUnavailable: 1 adapts automatically as HPA scales replicas up or down."
+    explanation_vi: "maxUnavailable: 0 kết hợp surge và minReadySeconds xác nhận Pod mới ổn định sau khi nhận traffic thật mới tắt Pod cũ, còn PDB maxUnavailable: 1 tự thích ứng an toàn khi HPA co giãn số replica."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-01-performance-mental-model
+article_slug: articles/performance/performance-mental-model
+title: "Performance Engineering Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "In a Go API handling 1,000 RPS, JSON encoding takes 5% of request time while PostgreSQL + network I/O take 95%. Suddenly DB latency jumps from 10ms to 200ms at the same 1,000 RPS. What do Amdahl's Law and Little's Law (L = λ × W) jointly tell you?"
+    prompt_vi: "Trong một Go API chạy 1.000 RPS, mã hóa JSON chiếm 5% thời gian request còn PostgreSQL + mạng chiếm 95%. Đột nhiên độ trễ DB tăng từ 10ms lên 200ms ở cùng mức 1.000 RPS. Định luật Amdahl và Định luật Little (L = λ × W) cùng nhau chỉ ra điều gì?"
+    options:
+      - "Making JSON encoding 10x faster cuts total request latency by 50%, and Little's Law predicts in-flight concurrency stays constant at 10"
+      - "Little's Law predicts throughput automatically rises to 20,000 RPS when latency grows 20x"
+      - "Amdahl's Law says you must optimize JSON first because CPU functions always scale linearly with concurrency"
+      - "By Amdahl's Law, making JSON 10x faster can reduce total latency by at most 4.5% (so attack the 95% DB/network critical path); by Little's Law, concurrency L jumps from 10 to 200 in-flight requests/connections—rapidly saturating pools and queues"
+    options_vi:
+      - "Làm mã hóa JSON nhanh gấp 10 lần sẽ giảm 50% tổng độ trễ request, và định luật Little dự báo số request đồng thời giữ nguyên ở mức 10"
+      - "Định luật Little dự báo thông lượng tự động tăng lên 20.000 RPS khi độ trễ tăng gấp 20 lần"
+      - "Định luật Amdahl khuyên tối ưu JSON trước vì các hàm CPU luôn mở rộng tuyến tính theo mức độ đồng thời"
+      - "Theo định luật Amdahl, tăng tốc JSON gấp 10 lần chỉ giảm tổng độ trễ tối đa 4,5% (phải đánh vào 95% đường găng DB/mạng); theo định luật Little, lượng request và kết nối bị giữ đồng thời L vọt từ 10 lên 200—nhanh chóng làm bão hòa pool và hàng đợi"
+    correct_index: 3
+    explanation: "Amdahl's Law caps speedup on a 5% component to 4.5% even with a 10x speedup, focusing effort on the largest critical-path share. Little's Law (L = λ × W) shows 1,000 RPS × 0.01s = 10 jumps to 1,000 RPS × 0.2s = 200 concurrent requests/connections, triggering rapid saturation."
+    explanation_vi: "Định luật Amdahl giới hạn mức giảm tổng độ trễ khi tăng tốc gấp 10 lần một thành phần chiếm 5% chỉ là 4,5%, buộc ta đánh đúng phần chiếm tỷ trọng lớn nhất. Định luật Little (L = λ × W) cho thấy 1.000 RPS × 0,01s = 10 vọt lên 1.000 RPS × 0,2s = 200 kết nối/goroutine bị giữ đồng thời, nhanh chóng gây bão hòa."
+  - id: q2
+    section_anchor: "tradeoffs"
+    prompt: "Using the RED (Rate, Errors, Duration) and USE (Utilization, Saturation, Errors) diagnostic map, which primary tool matches each observed symptom: (1) CPU < 30% with spiked p99, and (2) periodic tail latency spikes?"
+    prompt_vi: "Dựa trên bản đồ chẩn đoán kết hợp RED (Rate, Errors, Duration) và USE (Utilization, Saturation, Errors), công cụ ưu tiên nào tương ứng với từng triệu chứng: (1) CPU thấp < 30% nhưng p99 vọt cao, và (2) độ trễ đuôi giật cục định kỳ?"
+    options:
+      - "(1) pprof/mutex, pprof/block, and distributed tracing to find lock contention, channel blocking, or DB/downstream waits; (2) go tool trace and runtime /gc/* metrics to expose GC mark assist, STW pauses, scheduler starvation, or cgroup throttling"
+      - "(1) pprof/profile (CPU) exclusively because low CPU means hot loops are hidden; (2) mean latency averages over 24 hours"
+      - "(1) pprof/heap alloc_objects exclusively; (2) changing three configuration flags simultaneously to see which one helps"
+      - "(1) go build -gcflags=\"-m\" on startup code; (2) pprof/goroutine alone without tracing timelines"
+    options_vi:
+      - "(1) pprof/mutex, pprof/block và distributed trace để tìm tranh chấp khóa, chặn channel hay chờ DB/downstream; (2) go tool trace cùng runtime metrics (/gc/...) để soi GC mark assist, STW pause, đói scheduler hoặc cgroup throttling"
+      - "(1) Chỉ dùng pprof/profile (CPU) vì CPU thấp nghĩa là vòng lặp nóng đang bị ẩn; (2) xem độ trễ trung bình trong 24 giờ"
+      - "(1) Chỉ dùng pprof/heap alloc_objects; (2) đổi cùng lúc ba tham số cấu hình xem cái nào cải thiện"
+      - "(1) Chạy go build -gcflags=\"-m\" trên mã khởi động; (2) chỉ xem pprof/goroutine mà không cần trục thời gian"
+    correct_index: 0
+    explanation: "Matching symptoms to instruments prevents blind guessing: low CPU + high p99 is off-CPU contention/I/O wait (mutex/block/distributed trace), while periodic tail spikes point to scheduler/GC/throttling events best captured by go tool trace and runtime metrics."
+    explanation_vi: "Chọn đúng công cụ theo triệu chứng tránh mò mẫm: CPU thấp nhưng p99 cao là nghẽn off-CPU do khóa/channel/I/O (mutex/block/distributed trace), còn spike giật cục định kỳ là dấu hiệu GC mark assist, STW, scheduler hay cgroup throttle cần go tool trace và runtime metrics."
+  - id: q3
+    section_anchor: "pitfalls"
+    prompt: "Why should an engineering team track p95/p99 instead of mean latency, isolate exactly one change per iteration, and know when to stop optimizing once SLO + headroom is achieved?"
+    prompt_vi: "Vì sao đội ngũ kỹ sư phải theo dõi p95/p99 thay vì độ trễ trung bình (mean), chỉ thay đổi đúng một biến số mỗi vòng lặp và biết điểm dừng đúng lúc khi đã đạt SLO kèm headroom?"
+    options:
+      - "Because mean latency is impossible to compute in Prometheus, and every Go endpoint should be rewritten with unsafe until it runs under 1ms regardless of SLO"
+      - "Because in a 10-service fan-out degraded per-service p99 impacts ~10% of users despite healthy means, changing multiple knobs at once destroys causal attribution, and squeezing 2ms past a 200ms SLO with 3x harder-to-maintain code is a net engineering loss once SLO + 40–50% headroom is met"
+      - "Because changing JSON libraries, DB pools, and GOGC together in one PR lets benchstat isolate each factor automatically"
+      - "Because stopping optimization at 40–50% headroom violates Amdahl's Law and forces immediate horizontal scaling"
+    options_vi:
+      - "Vì Prometheus không thể tính độ trễ trung bình, và mọi endpoint Go đều phải viết lại bằng unsafe cho tới khi chạy dưới 1ms bất kể SLO"
+      - "Vì trong kiến trúc fan-out 10 service thì p99 tệ đi ở mỗi service ảnh hưởng tới gần 10% người dùng dù độ trễ trung bình vẫn đẹp, thay nhiều biến số cùng lúc làm mất khả năng xác định nguyên nhân/tác dụng phụ, và ép giảm thêm 2ms trên SLO 200ms bằng mã khó bảo trì gấp ba là đánh đổi lỗ khi hệ thống đã đạt SLO + 40–50% headroom"
+      - "Vì đổi thư viện JSON, DB pool và GOGC chung một PR giúp benchstat tự động tách tác động của từng yếu tố"
+      - "Vì dừng tối ưu ở mức 40–50% headroom vi phạm định luật Amdahl và bắt buộc phải scale ngang ngay lập tức"
+    correct_index: 1
+    explanation: "Tail latency amplifies across fan-out architectures, single-variable iterations keep cause-and-effect verifiable via benchstat/diff_base, and performance engineering aims to meet SLO with safe headroom (40–50%) at sustainable code complexity and infrastructure cost."
+    explanation_vi: "Độ trễ đuôi khuếch đại rất mạnh trong kiến trúc fan-out, thay đổi từng biến số cô lập giữ nguyên tính kiểm chứng qua benchstat/diff_base, còn mục tiêu cuối của tối ưu là đạt SLO kèm headroom an toàn (40–50%) ở mức chi phí và độ phức tạp mã nguồn hợp lý."

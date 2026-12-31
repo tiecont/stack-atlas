@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-10-memory-resource-leaks
+article_slug: articles/golang/memory-resource-leaks
+title: "Memory Leak và Resource Leak Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "If Go has an automatic garbage collector, why can a production Go service still suffer steady memory leaks and file-descriptor exhaustion?"
+    prompt_vi: "Nếu Go đã có garbage collector tự động, vì sao một Go service production vẫn có thể bị rò rỉ bộ nhớ tăng dần và cạn kiệt file descriptor?"
+    options:
+      - "Go's GC stops reclaiming heap objects older than 5 minutes once they are promoted into an uncollected tenured generation"
+      - "Garbage collection traces only the main goroutine's roots and ignores allocations owned by spawned worker goroutines"
+      - "External handles like os.File and net.Conn are managed strictly in Go user space and are not tracked by the Linux kernel"
+      - "GC only frees unreachable heap objects; reachable caches/blocked goroutines stay live, and OS handles (sockets/files) need Close()"
+    options_vi:
+      - "GC của Go ngừng thu hồi các đối tượng heap sống quá 5 phút sau khi chúng được đẩy vào thế hệ cố định không bao giờ dọn"
+      - "Garbage collector chỉ truy vết tập gốc từ main goroutine và bỏ qua các vùng nhớ thuộc sở hữu của worker goroutine"
+      - "Các tài nguyên ngoài như os.File và net.Conn chỉ quản lý trong không gian người dùng Go chứ không bị kernel Linux theo dõi"
+      - "GC chỉ dọn heap không còn reachable; cache/goroutine bị block vẫn sống, còn tài nguyên OS (socket/file/DB rows) phải Close()"
+    correct_index: 3
+    explanation: "GC automates heap deallocation based strictly on pointer reachability, not business intent. Any retained reference (unbounded caches, global maps, large slice backing arrays, blocked goroutines) or unclosed OS handle remains alive forever unless the owning code enforces bounded state and explicit Close/cancel lifecycles."
+    explanation_vi: "GC chỉ tự động giải phóng heap theo tính reachable của con trỏ chứ không hiểu ý đồ nghiệp vụ. Mọi tham chiếu còn giữ lại (cache vô hạn, global map, backing array lớn, goroutine block mãi) hoặc tài nguyên OS chưa đóng sẽ tồn tại mãi trừ khi mã sở hữu thực thi giới hạn kích thước và vòng đời Close/cancel tường minh."
+  - id: q2
+    section_anchor: s2
+    prompt: "An outbound API client checks 'resp, err := client.Do(req)' and skips reading/closing 'resp.Body' when 'resp.StatusCode != 200'. Over hours, ephemeral sockets pile up and requests fail with 'too many open files'. Why?"
+    prompt_vi: "Một HTTP client kiểm tra 'resp, err := client.Do(req)' nhưng bỏ qua bước đọc/đóng 'resp.Body' khi 'resp.StatusCode != 200'. Sau vài giờ, socket tăng vọt và request lỗi 'too many open files'. Nguyên nhân là gì?"
+    options:
+      - "Not closing and draining resp.Body blocks http.Transport from reusing keep-alive connections, leaking sockets, FDs, and buffers"
+      - "http.Client opens a response body stream only when StatusCode == 200, so non-200 responses leak exclusively on the remote server"
+      - "Deferring resp.Body.Close() right after checking err != nil triggers a double-close panic whenever the server replies 4xx or 5xx"
+      - "The Go netpoller closes idle HTTP response bodies automatically every 30 seconds unless io.Discard is imported in the package"
+    options_vi:
+      - "Không đóng và xả hết resp.Body chặn http.Transport tái sử dụng kết nối keep-alive, làm rò rỉ socket, FD và buffer đọc"
+      - "http.Client chỉ mở luồng response body khi StatusCode == 200, nên các phản hồi khác 200 chỉ gây leak phía server đích"
+      - "Đặt defer resp.Body.Close() ngay sau khi kiểm tra err != nil sẽ gây panic double-close mỗi khi server trả về mã 4xx hoặc 5xx"
+      - "Go netpoller tự động đóng mọi HTTP response body nhàn rỗi mỗi 30 giây trừ khi package có import io.Discard"
+    correct_index: 0
+    explanation: "Whenever client.Do returns err == nil (even for 404 or 500), the caller owns resp.Body's lifecycle. Always defer resp.Body.Close() immediately after the err check, and drain small unread bodies (via io.Copy(io.Discard, resp.Body)) so persistent connections can be reused."
+    explanation_vi: "Bất cứ khi nào client.Do trả về err == nil (kể cả mã 404 hay 500), caller là bên sở hữu vòng đời resp.Body. Luôn đặt defer resp.Body.Close() ngay sau bước kiểm tra err, và xả phần body còn dư (qua io.Copy(io.Discard, resp.Body)) để tái sử dụng kết nối keep-alive."
+  - id: q3
+    section_anchor: s5
+    prompt: "A team adds a 10-minute TTL to an in-memory map cache (with no max-size cap) and schedules a cron job to restart pods every 6 hours to 'control memory growth'. Why is this operationally fragile, and what is the real antidote?"
+    prompt_vi: "Một nhóm thêm TTL 10 phút cho in-memory map cache (không giới hạn số phần tử tối đa) và đặt cron restart pod mỗi 6 giờ để 'kiểm soát tăng RAM'. Vì sao cách này rất mong manh khi vận hành, và cách xử lý tận gốc là gì?"
+    options:
+      - "TTL expiration is unsupported in Go unless cache entries are stored inside sync.Map instead of a mutex-protected standard map"
+      - "TTL without a size cap still OOMs on unique-key bursts and restarts only hide leaks; enforce ownership, bounded eviction, and profiling"
+      - "Restarting pods every 6 hours permanently resolves resource leaks as long as GOMEMLIMIT is set to 90% of pod memory"
+      - "Adding a TTL automatically makes Go's runtime compact map bucket tables every second without needing any max-entry cap"
+    options_vi:
+      - "Cơ chế hết hạn theo TTL không hoạt động trong Go trừ khi lưu các mục cache trong sync.Map thay vì map chuẩn có mutex"
+      - "TTL thiếu trần kích thước vẫn OOM khi đột biến key mới và restart chỉ che leak; cần ownership rõ, bounded eviction và profiling"
+      - "Restart pod định kỳ mỗi 6 giờ giải quyết triệt để resource leak miễn là GOMEMLIMIT được đặt ở mức 90% RAM của pod"
+      - "Thêm TTL tự động giúp Go runtime nén nhỏ mảng bucket của map mỗi giây mà không cần giới hạn số lượng phần tử tối đa"
+    correct_index: 1
+    explanation: "High-cardinality bursts (bots, unique IDs, retries) fill an unbounded TTL cache well before entries expire, and periodic restarts fail whenever traffic grows faster than the cron window. Bounded capacity (LRU/LFU), clear Close/cancel ownership, and root-cause profiling (heap + goroutine + OS FD metrics) eliminate leaks permanently."
+    explanation_vi: "Các đợt đột biến key mới (bot, ID duy nhất, retry) dễ dàng làm đầy cache chỉ có TTL trước khi entry kịp hết hạn, còn restart định kỳ sẽ vỡ ngay khi traffic tăng nhanh hơn chu kỳ cron. Giới hạn dung lượng (LRU/LFU), ownership Close/cancel rõ ràng và chẩn đoán đúng bằng heap + goroutine + OS FD metrics mới diệt tận gốc leak."

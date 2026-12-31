@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-validation-openapi
+article_slug: articles/nestjs/nestjs-validation-openapi
+title: "Validation, DTO Serialization và OpenAPI Contract trong NestJS Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: validation-boundary
+    prompt: "Which combination of NestJS ValidationPipe options prevents mass assignment by rejecting any request containing unexpected properties not declared on the DTO?"
+    prompt_vi: "Tổ hợp tùy chọn nào của NestJS ValidationPipe ngăn chặn mass assignment bằng cách từ chối ngay request chứa các thuộc tính lạ không khai báo trên DTO?"
+    options:
+      - "transform: true and skipMissingProperties: true"
+      - "enableImplicitConversion: true and disableErrorMessages: true"
+      - "transform: true, whitelist: true, and forbidNonWhitelisted: true"
+      - "forbidUnknownValues: false and stopAtFirstError: true"
+    options_vi:
+      - "transform: true và skipMissingProperties: true"
+      - "enableImplicitConversion: true và disableErrorMessages: true"
+      - "transform: true, whitelist: true và forbidNonWhitelisted: true"
+      - "forbidUnknownValues: false và stopAtFirstError: true"
+    correct_index: 2
+    explanation: "whitelist strips properties without validation decorators, and forbidNonWhitelisted raises a 400 Bad Request whenever any extra property is present in the payload."
+    explanation_vi: "whitelist lọc bỏ các thuộc tính không có decorator kiểm duyệt, còn forbidNonWhitelisted trả ngay lỗi 400 Bad Request khi phát hiện bất kỳ trường dư thừa nào trong payload."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "Why is enabling transformOptions.enableImplicitConversion: true globally risky for boolean query parameters in NestJS?"
+    prompt_vi: "Tại sao bật transformOptions.enableImplicitConversion: true ở mức toàn cục lại tiềm ẩn rủi ro cho các tham số query kiểu boolean trong NestJS?"
+    options:
+      - "It strips all boolean properties before guards run"
+      - "It converts every boolean query parameter to null"
+      - "It forces SwaggerModule to omit boolean fields from openapi.json"
+      - "Because class-transformer calls Boolean(value), causing the non-empty string 'false' to be coerced into true"
+    options_vi:
+      - "Nó xóa sạch mọi thuộc tính boolean trước khi guards chạy"
+      - "Nó chuyển mọi tham số query kiểu boolean thành null"
+      - "Nó buộc SwaggerModule loại bỏ các trường boolean khỏi openapi.json"
+      - "Vì class-transformer gọi Boolean(value), khiến chuỗi không rỗng 'false' bị ép kiểu thành true"
+    correct_index: 3
+    explanation: "JavaScript's Boolean('false') evaluates to true because any non-empty string is truthy. Explicit @Transform handlers are required to parse boolean query strings safely."
+    explanation_vi: "Trong JavaScript, Boolean('false') cho kết quả true vì mọi chuỗi khác rỗng đều truthy. Cần dùng @Transform tường minh để parse chuỗi boolean từ query một cách an toàn."
+  - id: q3
+    section_anchor: validation-library-tradeoffs
+    prompt: "What is the safest output serialization strategy to prevent newly added sensitive database columns (such as mfaSecretEncrypted) from accidentally leaking in API responses?"
+    prompt_vi: "Chiến lược output serialization nào an toàn nhất để ngăn các cột nhạy cảm mới thêm vào database (như mfaSecretEncrypted) bị rò rỉ ngoài ý muốn trong API response?"
+    options:
+      - "Use an explicit allowlist Response DTO (excludeExtraneousValues: true with @Expose() or a dedicated static mapper) instead of returning raw database entities"
+      - "Return raw database entities directly and rely on remembering to add @Exclude() to sensitive columns"
+      - "Depend solely on TypeScript return-type annotations on controller methods"
+      - "Move serialization into an Express middleware before the controller executes"
+    options_vi:
+      - "Dùng Response DTO dạng allowlist tường minh (excludeExtraneousValues: true kèm @Expose() hoặc hàm mapper tĩnh) thay vì trả thẳng entity database"
+      - "Trả thẳng entity database và dựa vào trí nhớ để gắn @Exclude() lên các cột nhạy cảm"
+      - "Chỉ dựa vào khai báo kiểu trả về của TypeScript trên method controller"
+      - "Chuyển bước serialization vào một Express middleware chạy trước controller"
+    correct_index: 0
+    explanation: "Allowlist serialization fails closed: any new internal database column is excluded by default unless explicitly mapped or decorated with @Expose() on the response DTO."
+    explanation_vi: "Serialization theo kiểu allowlist có tính chất fail-closed: mọi cột nội bộ mới thêm vào database mặc định không được xuất ra trừ khi được ánh xạ hoặc gắn @Expose() tường minh trên Response DTO."

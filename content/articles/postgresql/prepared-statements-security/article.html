@@ -1,4 +1,139 @@
-<p class="lead">SQL injection thường xuất hiện khi data được trộn vào query string. Prepared/parameterized queries giữ code SQL và values tách biệt.</p><h2 id="1-placeholders">1. Placeholders</h2><pre><span class="code-label">go</span><code>row := db.QueryRowContext(ctx,
-    "SELECT id FROM users WHERE email = $1",
+<p class="lead">SQL injection phát sinh khi dữ liệu người dùng bị nối vào chuỗi SQL. Truy vấn tham số hóa tách câu lệnh khỏi giá trị ngay ở cấp giao thức, nhưng chạy production cùng PgBouncer vẫn đòi hỏi kiểm soát vòng đời prepared statement và phân quyền role.</p>
+
+<h2 id="1-placeholders">1. Placeholders</h2>
+<p>Trong Extended Query Protocol (<code>Parse</code> → <code>Bind</code> → <code>Execute</code>), bản mẫu SQL chứa <code>$1</code>, <code>$2</code> được phân tích trước, còn giá trị truyền riêng trong khung <code>Bind</code>. Mọi chuỗi đầu vào chỉ được xử lý như dữ liệu thuần túy, triệt tiêu SQL injection theo tham số.</p>
+<pre><span class="code-label">go</span><code class="language-go">var userID int64
+err := pool.QueryRow(ctx,
+    `SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL`,
     email,
-)</code></pre><h2 id="2-dynamic-order-by">2. Dynamic ORDER BY</h2><p>Placeholder không đại diện cho identifier. Sort field phải map từ allowlist sang SQL fragment do server kiểm soát.</p><h2 id="3-prepared-statement-lifecycle">3. Prepared statement lifecycle</h2><p>Explicit prepare hữu ích trong một số workload, nhưng driver/protocol có thể đã tối ưu. Đo trước khi tạo statement cache phức tạp.</p><h2 id="4-least-privilege">4. Least privilege</h2><p>App database role chỉ nên có quyền cần thiết; migration role có thể tách riêng.</p><div class="callout warn"><strong>Security</strong>Parameterized query là baseline, không phải toàn bộ database security.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Values dùng parameters.</li><li>Identifiers dùng allowlist.</li><li>DB role theo least privilege.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết ListUsers hỗ trợ sort=email|created_at mà không concatenate raw query parameter.</div>
+).Scan(&amp;userID)</code></pre>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ tách tham số bằng Extended Query Protocol, kiểm soát ORDER BY bằng allowlist và xung đột prepared statement khi dùng PgBouncer transaction pooling">
+    <defs>
+      <marker id="arr-ps" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-ps-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc"/>
+    <text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Tham số hóa an toàn &amp; Bẫy Prepared Statement qua PgBouncer</text>
+    <rect x="20" y="40" width="680" height="68" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+    <text x="34" y="59" fill="#166534" font-size="11" font-weight="800">Đường dẫn an toàn: Giá trị qua $1, Identifier qua Allowlist tĩnh</text>
+    <rect x="34" y="68" width="142" height="30" rx="6" fill="#ffffff" stroke="#22c55e"/>
+    <text x="105" y="87" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Input: sort + email</text>
+    <line x1="176" y1="83" x2="210" y2="83" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-ps)"/>
+    <rect x="214" y="68" width="186" height="30" rx="6" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="307" y="87" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Allowlist map → ORDER BY hằng</text>
+    <line x1="400" y1="83" x2="434" y2="83" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-ps)"/>
+    <rect x="438" y="68" width="246" height="30" rx="6" fill="#e0f2fe" stroke="#38bdf8"/>
+    <text x="561" y="87" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">Parse(SQL) + Bind($1=email) tách biệt</text>
+    <rect x="20" y="120" width="680" height="86" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+    <text x="34" y="139" fill="#991b1b" font-size="11" font-weight="800">PgBouncer Transaction Pooling: Prepared statement gắn theo backend session</text>
+    <rect x="34" y="152" width="144" height="38" rx="6" fill="#ffffff" stroke="#ef4444"/>
+    <text x="106" y="169" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="800">App (pgx cache)</text>
+    <text x="106" y="183" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Exec stmt_1</text>
+    <line x1="178" y1="171" x2="218" y2="171" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-ps-red)"/>
+    <rect x="222" y="152" width="154" height="38" rx="6" fill="#fef3c7" stroke="#f59e0b"/>
+    <text x="299" y="169" text-anchor="middle" fill="#92400e" font-size="10" font-weight="800">PgBouncer (Tx mode)</text>
+    <text x="299" y="183" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">Đổi backend giữa 2 Tx</text>
+    <line x1="376" y1="162" x2="424" y2="156" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-ps)"/>
+    <line x1="376" y1="180" x2="424" y2="188" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-ps-red)"/>
+    <rect x="428" y="144" width="256" height="24" rx="5" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="556" y="160" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Backend #1: có stmt_1 (Parse lần trước)</text>
+    <rect x="428" y="174" width="256" height="24" rx="5" fill="#fecaca" stroke="#ef4444"/>
+    <text x="556" y="190" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="800">Backend #2: ERROR 26000 không tồn tại!</text>
+  </svg>
+  <figcaption>Tách dữ liệu khỏi SQL bằng placeholder kết hợp allowlist cho identifier và đồng bộ mode prepared statement với PgBouncer.</figcaption>
+</figure>
+
+<h2 id="2-dynamic-order-by">2. Dynamic ORDER BY</h2>
+<p>Placeholder không đại diện cho tên bảng, cột hay hướng sắp xếp. Với <code>ORDER BY</code> động, bắt buộc ánh xạ tham số qua allowlist tĩnh sang đoạn SQL hằng số do server kiểm soát, không bao giờ nối chuỗi thô từ client.</p>
+<pre><span class="code-label">go</span><code class="language-go">var allowedSorts = map[string]string{
+    "created_desc": "created_at DESC, id DESC",
+    "email_asc":    "email ASC, id ASC",
+}
+
+orderClause, ok := allowedSorts[sortKey]
+if !ok {
+    return nil, ErrInvalidSort
+}
+q := "SELECT id, email FROM users ORDER BY " + orderClause + " LIMIT $1"</code></pre>
+
+<h2 id="3-prepared-statement-lifecycle">3. Prepared statement lifecycle</h2>
+<p><code>pgx/v5</code> mặc định cache prepared statement trên từng kết nối (<code>QueryExecModeCacheStatement</code>). Chế độ này sẽ vỡ qua <strong>PgBouncer transaction pooling</strong> vì backend thay đổi giữa các transaction, trừ khi bật <code>max_prepared_statements &gt; 0</code> trên PgBouncer 1.21+ hoặc chuyển <code>DefaultQueryExecMode</code> sang <code>QueryExecModeCacheDescribe</code> / <code>QueryExecModeExec</code>.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Chế độ <code>pgx</code></th>
+      <th>RTT tối thiểu</th>
+      <th>PgBouncer Tx Pool</th>
+      <th>Nhị phân</th>
+      <th>Lưu ý vận hành</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>CacheStatement</code></td>
+      <td><code>1</code> sau lần đầu</td>
+      <td>Cần PgBouncer 1.21+ (<code>max_prepared_statements</code>)</td>
+      <td>Có</td>
+      <td>Tốn RAM trên mỗi Postgres backend</td>
+    </tr>
+    <tr>
+      <td><code>CacheDescribe</code></td>
+      <td><code>1</code> (unnamed)</td>
+      <td>Tương thích hoàn toàn</td>
+      <td>Có</td>
+      <td>Tốt cho PgBouncer cũ</td>
+    </tr>
+    <tr>
+      <td><code>Exec</code></td>
+      <td><code>1</code> (unnamed)</td>
+      <td>Tương thích hoàn toàn</td>
+      <td>Có</td>
+      <td>Không giữ trạng thái statement trên server</td>
+    </tr>
+    <tr>
+      <td><code>SimpleProtocol</code></td>
+      <td><code>1</code> (text)</td>
+      <td>Tương thích hoàn toàn</td>
+      <td>Không</td>
+      <td>Escape phía client; tránh nếu không cần</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-least-privilege">4. Least privilege</h2>
+<p>Tách riêng role runtime và role migration. Role ứng dụng chỉ có quyền DML (<code>SELECT, INSERT, UPDATE, DELETE</code>), không phải chủ sở hữu bảng, không có quyền <code>CREATE</code> trên <code>public</code> và luôn áp <code>statement_timeout</code>.</p>
+<div class="callout warn"><strong>Security</strong>Parameterized query chỉ là lớp nền; bảo mật production cần đồng thời allowlist identifier, least privilege và timeout.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Bão lỗi <code>26000</code> / <code>42P05</code> khi bật PgBouncer transaction pooling:</strong> Giữ nguyên <code>pgx</code> cache statement mặc định làm backend báo <code>prepared statement does not exist</code> liên tục. <em>Khắc phục:</em> dùng PgBouncer ≥1.21 kèm <code>max_prepared_statements</code> hoặc đặt <code>QueryExecModeCacheDescribe</code>. <em>Giám sát:</em> SQLSTATE <code>26000</code>, <code>42P05</code> và PgBouncer <code>cl_waiting</code>.</li>
+    <li><strong>Generic plan regression trên dữ liệu lệch tenant:</strong> Sau 5 lần chạy prepared statement, Postgres chuyển sang generic plan bỏ qua thống kê MCV của tenant lớn, gây chậm gấp 100× sau khi pod warm up. <em>Khắc phục:</em> đặt <code>plan_cache_mode = force_custom_plan</code> cho truy vấn lệch phân bố cực mạnh. <em>Giám sát:</em> tỷ lệ <code>max_exec_time / mean_exec_time</code> trong <code>pg_stat_statements</code>.</li>
+    <li><strong>SQLi tại <code>ORDER BY</code> kết hợp app role quá quyền:</strong> Nối chuỗi <code>sort</code> trên role owner/superuser cho phép khai thác mở rộng ngoài phạm vi bảng. <em>Khắc phục:</em> allowlist tĩnh, static lint trên CI và tước quyền DDL của app role. <em>Giám sát:</em> log <code>pgaudit</code> DDL bất thường và tỷ lệ 400 do tham số sort sai.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn">
+  <strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>100% giá trị truyền qua <code>$1..$N</code>; mọi cột/hướng <code>ORDER BY</code> đi qua allowlist hằng số.</li>
+    <li><code>DefaultQueryExecMode</code> của <code>pgx</code> đã kiểm thử tương thích với mode pool của PgBouncer.</li>
+    <li>Role runtime tách riêng role migration, không có quyền DDL và có <code>statement_timeout</code>.</li>
+    <li>Truy vấn đa tenant lệch dữ liệu đã kiểm chứng không tụt hiệu năng khi gặp generic plan.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://www.postgresql.org/docs/current/sql-prepare.html" target="_blank" rel="noopener">PostgreSQL PREPARE &amp; Plan Cache</a></li>
+    <li><a href="https://www.pgbouncer.org/features.html" target="_blank" rel="noopener">PgBouncer Prepared Statements</a></li>
+  </ul>
+</div>

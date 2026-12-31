@@ -1,4 +1,114 @@
-<section id="stale-leader"><h2>Stale leader</h2><div class="diagram"><pre>Leader A pauses
-lease expires
-Leader B elected
-A resumes and still thinks it can write</pre></div></section><section id="fencing"><h2>Fencing</h2><p>Downstream resource chỉ chấp nhận operation có epoch/token mới hơn.</p></section><section id="rule"><h2>Rule</h2><div class="callout ">Lease dựa vào thời gian một mình không đủ nếu resource không reject stale owner.</div></section>
+<p class="lead">Một sai lầm kinh điển khi dùng leader election trong production là tin rằng <em>"vì consensus chỉ bầu 1 leader tại một thời điểm nên dữ liệu trên storage bên ngoài đã an toàn"</em>. Thực tế, một <strong>stale leader (zombie leader)</strong> bị đóng băng vì GC pause hoặc nghẽn mạng vẫn có thể tỉnh dậy sau khi lease hết hạn và ghi đè dữ liệu của leader mới trừ khi downstream thực thi <strong>Fencing Tokens</strong>.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kịch bản Zombie Leader A tỉnh dậy sau GC Pause với token 33 bị Storage từ chối vì Leader B đã ghi token 34">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Zombie Leader vs Monotonic Fencing Token Enforcement</text>
+<text x="18" y="60" fill="#dc2626" font-size="10" font-weight="700">Leader A</text>
+<line x1="82" y1="56" x2="616" y2="56" stroke="#cbd5e1" stroke-width="2"/>
+<rect x="92" y="42" width="96" height="28" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="140" y="60" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Lease Tok=33</text>
+<rect x="200" y="42" width="150" height="28" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,2"/>
+<text x="275" y="60" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">GC Pause 15s (Expired!)</text>
+<rect x="466" y="42" width="110" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="521" y="60" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Wake: Write(33)</text>
+<text x="18" y="114" fill="#0f766e" font-size="10" font-weight="700">Leader B</text>
+<line x1="82" y1="110" x2="616" y2="110" stroke="#cbd5e1" stroke-width="2"/>
+<rect x="284" y="96" width="128" height="28" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="348" y="114" text-anchor="middle" fill="#065f46" font-size="9" font-weight="700">Elected! Tok=34</text>
+<text x="18" y="168" fill="#0369a1" font-size="10" font-weight="700">Storage</text>
+<line x1="82" y1="164" x2="616" y2="164" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="392" y1="124" x2="424" y2="148" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<rect x="372" y="150" width="110" height="28" rx="6" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="427" y="168" text-anchor="middle" fill="#065f46" font-size="9" font-weight="700">Accept (max=34)</text>
+<line x1="521" y1="70" x2="546" y2="148" stroke="#dc2626" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arr-red)"/>
+<rect x="498" y="150" width="122" height="28" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="559" y="168" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">REJECT (33 &lt; 34)!</text>
+</svg>
+<figcaption>Vì Storage lưu fencing token cao nhất từng chấp nhận (34), yêu cầu ghi đến muộn mang token 33 từ Zombie Leader A bị từ chối nguyên tử.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="vi-sao-lease-thoi-gian-khong-du">Vì sao Time-Based Lease không đủ và cách Fencing Token khóa Safety</h2>
+<p>Một <strong>Lease</strong> dựa trên TTL (ví dụ etcd Lease 10s hay Redis lock <code>EX 10</code>) giúp phát hiện chủ sở hữu bị treo và tự động thu hồi quyền để đảm bảo <em>liveness</em>. Tuy nhiên, nó <strong>không bao giờ đảm bảo safety</strong> trước ba hiện tượng hoàn toàn bình thường trong hạ tầng thực tế: stop-the-world GC pause, VM live-migration tạm dừng vCPU hàng chục giây, và trễ gói tin ở tầng TCP/router. Ngay cả khi Leader A kiểm tra <code>time.Now().Before(leaseExpiry)</code> ngay trước dòng gọi DB, process vẫn có thể bị kernel preempt đúng tại khe hở TOCTOU trước khi gói tin chạm đĩa DB.</p>
+<p>Giải pháp đúng đắn là <strong>Epoch / Fencing Token</strong> tăng đơn điệu do chính cụm consensus cấp phát mỗi lần đổi chủ (ví dụ <code>CreateRevision</code> / <code>ModRevision</code> của etcd, <code>zxid</code> của ZooKeeper, hoặc <code>Term</code> của Raft). Mọi thao tác ghi từ leader xuống tài nguyên hạ nguồn (PostgreSQL, Object Storage, thiết bị block) đều phải đính kèm token này. Chính <strong>tài nguyên hạ nguồn</strong> lưu <code>last_fencing_token</code> và từ chối nguyên tử mọi yêu cầu có <code>incoming_token &lt; last_fencing_token</code> — biến safety thành một bất biến không phụ thuộc vào đồng hồ hay độ trễ tiến trình.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-co-che-bao-ve-owner">So sánh các mức bảo vệ chủ sở hữu (Ownership Safety)</h2>
+<table>
+<thead>
+<tr><th>Cơ chế</th><th>Chống GC / VM Pause</th><th>Chống Clock Skew</th><th>Yêu cầu Downstream</th><th>Mức độ Safety</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Time-Based Lease thuần</strong></td><td><strong>Không</strong></td><td><strong>Không</strong></td><td>Không cần sửa</td><td>Chỉ tối ưu hiệu năng, không đảm bảo correctness</td></tr>
+<tr><td><strong>Lease + Client Self-Check</strong></td><td><strong>Không</strong> (vẫn dính TOCTOU)</td><td><strong>Không</strong></td><td>Không cần sửa</td><td>Giảm xác suất lỗi nhưng không triệt để</td></tr>
+<tr><td><strong>Consensus Epoch + Fencing Token</strong></td><td><strong>Tuyệt đối</strong></td><td><strong>Tuyệt đối</strong></td><td>Check &amp; lưu <code>fencing_token</code> nguyên tử</td><td><strong>Chuẩn production cho correctness</strong></td></tr>
+<tr><td><strong>Hardware-Bounded Clock (TrueTime)</strong></td><td>Cần tự hủy process trước hạn</td><td>Có (phần cứng GPS/Atomic)</td><td>Chờ hết uncertainty window</td><td>Rất cao nhưng hạ tầng đặc thù</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="fenced-write-go-etcd-postgres">Kết hợp etcd Election Revision và Fenced Write trong PostgreSQL</h2>
+<p>Leader lấy <code>fencingToken</code> chính là <code>CreateRevision</code> đơn điệu do etcd Raft sinh ra khi thắng election, sau đó truyền trực tiếp vào điều kiện <code>WHERE</code> nguyên tử của câu lệnh <code>UPDATE</code>:</p>
+<pre><code class="language-go">package fencing
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+var ErrStaleLeaderFenced = errors.New("write rejected: stale fencing token")
+
+// FencedUpdate chỉ ghi nhận thay đổi khi token mới lớn hơn hoặc bằng
+// token của chủ sở hữu hợp lệ gần nhất (và lớn hơn hẳn khi chuyển giao nhiệm kỳ).
+func FencedUpdate(ctx context.Context, db *sql.DB, resourceID string, token int64, payload []byte) error {
+	res, err := db.ExecContext(ctx, `
+		UPDATE cluster_assignments
+		SET payload = $1, fencing_token = $2, updated_at = NOW()
+		WHERE resource_id = $3 AND fencing_token &lt;= $2`,
+		payload, token, resourceID,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		// Downstream đã thấy token cao hơn từ leader mới -&gt; bước xuống ngay
+		return ErrStaleLeaderFenced
+	}
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes điển hình với Lease và Fencing</h2>
+<ul>
+<li><strong>Dùng <code>time.Now().UnixNano()</code> làm fencing token:</strong> NTP step đồng hồ lùi lại vài giây khiến leader mới sinh token nhỏ hơn leader cũ, làm hỏng hoàn toàn thứ tự đơn điệu.</li>
+<li><strong>Chỉ dùng Distributed Lock (Redlock / etcd Lock) mà không fence storage:</strong> Lock chỉ bảo vệ khi mọi client đều ngoan ngoãn không bị pause; một cơn bão GC hoặc kernel swap đủ để tạo ghi đè kép (silent data corruption).</li>
+<li><strong>Dùng toán tử <code>&lt;</code> thay vì <code>&lt;=</code> mà không kèm sequence number cho cùng một leader:</strong> Nếu cùng một leader (token 34) cần ghi nhiều lần trong nhiệm kỳ của mình, bảng cần cho phép <code>fencing_token &lt;= $2</code> (và phân tách lệnh song song bằng <code>op_seq</code>) hoặc dùng <code>&lt;</code> cho thao tác claim quyền sở hữu ban đầu.</li>
+<li><strong>Renew lease trên goroutine nền tách biệt với worker loop:</strong> Worker chính đã bị deadlock nhưng goroutine keep-alive vẫn gia hạn lease đều đặn, tạo ra một leader sống thực vật giữ chặt khóa.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc bất di bất dịch:</strong> Lease dựa trên thời gian chỉ là công cụ phát hiện lỗi để đảm bảo liveness, tuyệt đối không đủ để đảm bảo safety nếu tài nguyên hạ nguồn không kiểm tra và từ chối nguyên tử các yêu cầu mang <code>fencing_token</code> lạc hậu.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-fencing">Checklist triển khai Lease và Fencing Tokens</h2>
+<ul class="checklist">
+<li>Lấy fencing token từ bộ đếm tăng đơn điệu của consensus (etcd <code>Revision</code>, Raft <code>Term</code>, ZooKeeper <code>zxid</code>), không bao giờ dùng wall-clock timestamp.</li>
+<li>Thực thi kiểm tra <code>fencing_token</code> nguyên tử ngay tại lớp persistence cuối cùng (SQL <code>WHERE</code>, conditional PUT, storage CAS).</li>
+<li>Khi nhận lỗi <code>ErrStaleLeaderFenced</code>, lập tức hủy context làm việc và ép tiến trình thoái vị khỏi vai trò leader.</li>
+<li>Gắn điều kiện liveness của worker chính vào vòng gia hạn lease (hoặc dùng <code>ctx</code> gắn với <code>session.Done()</code> của etcd).</li>
+</ul>
+</section>

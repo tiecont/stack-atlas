@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-04-container-image
+article_slug: articles/golang/container-image
+title: "Container hóa Go Service Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: dockerfile-production
+    prompt: "Why does a production multi-stage Dockerfile for a static Go binary pair CGO_ENABLED=0 with exec form ENTRYPOINT [\"/app/api\"] on distroless/static:nonroot?"
+    prompt_vi: "Vì sao multi-stage Dockerfile chuẩn production cho Go static binary kết hợp CGO_ENABLED=0 với dạng exec ENTRYPOINT [\"/app/api\"] trên nền distroless/static:nonroot?"
+    options:
+      - "Exec form ENTRYPOINT launches /bin/sh -c inside distroless so Go can resolve DNS records via /etc/resolv.conf reliably"
+      - "CGO_ENABLED=0 bundles the Go compiler into the runtime stage so pprof can recompile symbols on demand during incidents"
+      - "CGO_ENABLED=0 builds a static binary without glibc, and exec form runs /app/api as PID 1 so kubelet SIGTERM reaches Go directly"
+      - "distroless/static:nonroot requires shell-form entrypoints to drop Linux capabilities and switch execution to UID 65532"
+    options_vi:
+      - "Dạng exec ENTRYPOINT tự khởi chạy /bin/sh -c trong distroless để Go có thể phân giải DNS qua /etc/resolv.conf ổn định"
+      - "CGO_ENABLED=0 đóng gói kèm trình biên dịch Go vào stage runtime để pprof biên dịch lại symbol khi cần lúc sự cố"
+      - "CGO_ENABLED=0 tạo static binary không cần glibc, còn dạng exec chạy /app/api làm PID 1 để nhận trực tiếp SIGTERM từ kubelet"
+      - "distroless/static:nonroot yêu cầu entrypoint dạng shell mới có thể thả Linux capabilities và chuyển thực thi sang UID 65532"
+    correct_index: 2
+    explanation: "Multi-stage builds discard the ~850MB Go SDK stage. Using CGO_ENABLED=0 removes dynamic glibc linkage, while JSON exec-form ENTRYPOINT makes the Go binary PID 1 (shell form spawns /bin/sh -c, which does not forward SIGTERM, causing SIGKILL timeouts)."
+    explanation_vi: "Multi-stage build loại bỏ hoàn toàn ~850MB công cụ biên dịch ở stage builder. CGO_ENABLED=0 xóa phụ thuộc động vào glibc, còn ENTRYPOINT dạng exec đưa binary Go lên làm PID 1 để nhận thẳng SIGTERM thay vì bị /bin/sh -c giữ tín hiệu."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go binary copied from a golang:1.24-bookworm builder into gcr.io/distroless/static-debian12:nonroot crashes immediately at container start with 'exec /app/api: no such file or directory' even though /app/api is present and executable. What caused this cryptic error?"
+    prompt_vi: "Một binary Go copy từ builder golang:1.24-bookworm sang gcr.io/distroless/static-debian12:nonroot lập tức crash lúc khởi chạy với thông báo 'exec /app/api: no such file or directory' dù file /app/api tồn tại và có quyền thực thi. Nguyên nhân của lỗi khó hiểu này là gì?"
+    options:
+      - "Omitting CGO_ENABLED=0 dynamically linked glibc, whose ELF dynamic loader does not exist inside distroless/static"
+      - "The container lacked CA certificates, which causes the Linux kernel execve syscall to return ENOENT before main() starts"
+      - "readOnlyRootFilesystem: true blocked Linux from mapping /app/api into read-only executable memory pages at startup"
+      - "Setting USER 65532:65532 hides the /app directory unless time/tzdata is explicitly imported in package main"
+    options_vi:
+      - "Quên đặt CGO_ENABLED=0 tạo binary liên kết động với glibc, trong khi trình nạp động ELF đó không có trong distroless/static"
+      - "Container thiếu CA certificates nên syscall execve của Linux kernel trả về lỗi ENOENT trước khi hàm main() chạy"
+      - "Bật readOnlyRootFilesystem: true khiến Linux không thể ánh xạ file /app/api vào các trang nhớ thực thi chỉ đọc lúc khởi chạy"
+      - "Đặt USER 65532:65532 làm ẩn thư mục /app trừ khi package main có khai báo tường minh import _ \"time/tzdata\""
+    correct_index: 0
+    explanation: "When the Linux kernel executes a dynamically linked ELF binary whose PT_INTERP loader (e.g., /lib64/ld-linux-x86-64.so.2) is missing from the minimal image, execve reports 'no such file or directory' referring to the missing loader—fixed by building with CGO_ENABLED=0 (or using distroless/base when CGO is mandatory)."
+    explanation_vi: "Khi kernel Linux chạy một binary ELF liên kết động nhưng thiếu trình nạp động (như /lib64/ld-linux-x86-64.so.2) trong image tối giản, execve báo lỗi 'no such file or directory' ám chỉ trình nạp bị thiếu—cần biên dịch với CGO_ENABLED=0 (hoặc dùng distroless/base nếu bắt buộc CGO)."
+  - id: q3
+    section_anchor: so-sanh-base-image
+    prompt: "Why is gcr.io/distroless/static:nonroot generally preferred over scratch and alpine for static Go services, and how should engineers troubleshoot live network/DNS issues without adding a shell to the production image?"
+    prompt_vi: "Vì sao gcr.io/distroless/static:nonroot thường được ưu tiên hơn scratch và alpine cho các static Go service, và kỹ sư nên xử lý chẩn đoán mạng/DNS trực tiếp ra sao mà không cài shell vào production image?"
+    options:
+      - "distroless/static:nonroot includes curl, bash, and tcpdump pre-hardened as UID 65532 so on-call teams can use kubectl exec safely"
+      - "scratch automatically mounts host CA certificates and /usr/share/zoneinfo from the node, making distroless redundant without CGO"
+      - "alpine executes Go static binaries faster at runtime because musl replaces Go's built-in epoll network poller automatically"
+      - "It includes CA certs, tzdata, and non-root UID 65532 (~2MB) without shell CVEs; debug live pods via kubectl debug ephemeral containers"
+    options_vi:
+      - "distroless/static:nonroot tích hợp sẵn curl, bash và tcpdump chạy dưới UID 65532 để đội on-call dùng kubectl exec an toàn"
+      - "scratch tự động mount CA certificates và /usr/share/zoneinfo từ node nên distroless trở nên dư thừa khi không bật CGO"
+      - "alpine giúp binary tĩnh Go chạy nhanh hơn nhờ thư viện musl tự động thay thế hoàn toàn bộ epoll network poller tích hợp của Go"
+      - "Nó có sẵn CA certs, tzdata và UID non-root 65532 (~2MB) không kèm shell/CVE; debug pod trực tiếp bằng kubectl debug ephemeral container"
+    correct_index: 3
+    explanation: "With scratch, forgetting CA certs breaks all outbound HTTPS (x509 unknown authority) and forgetting import _ \"time/tzdata\" breaks time.LoadLocation. distroless/static:nonroot provides those essentials at ~2MB with minimal attack surface, while `kubectl debug -it pod --image=nicolaka/netshoot` handles rare live network triage."
+    explanation_vi: "Dùng scratch mà quên CA certs sẽ làm hỏng mọi lời gọi HTTPS (lỗi x509 unknown authority) và quên import _ \"time/tzdata\" sẽ làm lỗi time.LoadLocation. distroless/static:nonroot cung cấp sẵn các thành phần đó ở kích thước ~2MB với bề mặt tấn công tối thiểu, còn debug đột xuất được xử lý qua `kubectl debug -it pod --image=nicolaka/netshoot`."

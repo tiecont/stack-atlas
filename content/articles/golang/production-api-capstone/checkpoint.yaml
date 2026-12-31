@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-15-production-api-capstone
+article_slug: articles/golang/production-api-capstone
+title: "Capstone: Ghép một Production API Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-request-path
+    prompt: "Along the capstone request path (Request ID -> auth -> validation -> service -> repository -> response mapping), what invariant must hold for request deadlines and client disconnects?"
+    prompt_vi: "Xuyên suốt đường đi request trong bài capstone (Request ID -> auth -> validation -> service -> repository -> response mapping), tính bất biến nào phải được duy trì cho deadline và tình huống client ngắt kết nối?"
+    options:
+      - "Each layer should replace the inbound context with context.Background() so repository queries always finish after disconnects"
+      - "The request context.Context deadline and cancellation must propagate through services to DB queries so abandoned work stops promptly"
+      - "Deadlines should be enforced only on the HTTP WriteTimeout because database drivers in Go ignore context cancellation mid-query"
+      - "Request validation should run inside the repository package after starting a SQL transaction so all errors share one code path"
+    options_vi:
+      - "Mỗi tầng nên thay thế context đầu vào bằng context.Background() để truy vấn repository luôn chạy xong kể cả khi client ngắt kết nối"
+      - "Deadline và tín hiệu hủy của context.Context phải truyền xuyên suốt qua tầng service xuống truy vấn DB để dừng ngay việc bị hủy"
+      - "Deadline chỉ cần đặt ở HTTP WriteTimeout vì driver database trong Go bỏ qua tín hiệu hủy context khi truy vấn đã bắt đầu"
+      - "Bước kiểm định dữ liệu đầu vào nên chạy trong package repository sau khi mở SQL transaction để gộp chung một đường xử lý lỗi"
+    correct_index: 1
+    explanation: "Propagating r.Context() across every boundary ensures that when a client disconnects or a request budget expires, in-flight SQL queries and outbound RPCs cancel promptly instead of wasting DB connections and CPU."
+    explanation_vi: "Truyền r.Context() xuyên suốt mọi ranh giới đảm bảo khi client ngắt kết nối hoặc hết hạn ngân sách thời gian, các truy vấn SQL và lời gọi outbound bị hủy ngay lập tức thay vì lãng phí kết nối DB và CPU."
+  - id: q2
+    section_anchor: 4-production-checklist
+    prompt: "A team assembles a clean net/http capstone API with modular internal/ packages, structured logs, and passing happy-path tests, yet under a slow-client burst with oversized JSON bodies the service runs out of memory and file descriptors. Which checklist items were missed?"
+    prompt_vi: "Một nhóm ghép hoàn chỉnh capstone API bằng net/http với cấu trúc thư mục internal/ gọn gàng, structured log và các test happy-path đều pass, nhưng khi gặp đợt slow-client gửi JSON quá khổ thì service cạn RAM và file descriptor. Hạng mục nào trong production checklist đã bị bỏ sót?"
+    options:
+      - "Replacing net/http with a zero-allocation third-party router framework before deploying the service to staging"
+      - "Moving internal/user and internal/order into top-level exported packages so the Go runtime can garbage-collect them faster"
+      - "Explicit http.Server / outbound http.Client timeouts alongside bounded request body sizes and concurrency limits"
+      - "Removing the response mapping layer so handlers write raw database driver structs directly onto the HTTP socket"
+    options_vi:
+      - "Chưa thay thế net/http bằng một web framework bên thứ ba tối ưu zero-allocation trước khi đưa service lên staging"
+      - "Chưa chuyển internal/user và internal/order ra thành package exported cấp ngoài để Go runtime dọn rác nhanh hơn"
+      - "Thiếu timeout tường minh trên http.Server / outbound http.Client cùng giới hạn kích thước request body và giới hạn concurrency"
+      - "Chưa gỡ bỏ tầng response mapping để handler ghi thẳng struct của driver database xuống HTTP socket"
+    correct_index: 2
+    explanation: "Go's default http.Server has no timeouts and allows unbounded request body reads unless restricted (e.g., ReadHeaderTimeout, http.MaxBytesReader, concurrency limits). Production resilience depends on enforcing all checklist boundaries together."
+    explanation_vi: "http.Server mặc định trong Go không đặt timeout và cho phép đọc body không giới hạn nếu không chặn (như ReadHeaderTimeout, http.MaxBytesReader, giới hạn concurrency). Độ bền production đến từ việc kết hợp đầy đủ các ranh giới bảo vệ này."
+  - id: q3
+    section_anchor: 1-folder-structure-v-a
+    prompt: "Why does the capstone organize code into cmd/api/main.go plus focused internal/ packages (httpapi, user, order, store, platform) using standard net/http rather than starting with a heavy web framework?"
+    prompt_vi: "Vì sao bài capstone tổ chức mã nguồn theo cmd/api/main.go cùng các package internal/ vừa đủ (httpapi, user, order, store, platform) trên nền net/http chuẩn thay vì tối ưu bằng web framework nặng ngay từ đầu?"
+    options:
+      - "The Go compiler enforces that any directory named internal/ automatically isolates goroutine panics across packages"
+      - "Standard net/http does not support middleware or graceful shutdown if packages are nested more than two levels deep"
+      - "Splitting user and order into separate internal/ packages compiles them into independent microservices automatically at build time"
+      - "Clear package boundaries make lifecycle and reliability controllable, and framework optimization should wait until profiling shows a bottleneck"
+    options_vi:
+      - "Trình biên dịch Go tự động cô lập panic của goroutine giữa các package nằm trong thư mục có tên internal/"
+      - "Thư viện chuẩn net/http không hỗ trợ middleware hoặc graceful shutdown nếu cây thư mục lồng sâu hơn hai cấp"
+      - "Tách user và order thành hai package internal/ riêng sẽ tự động biên dịch chúng thành hai microservice độc lập lúc build"
+      - "Ranh giới package rõ giúp kiểm soát vòng đời và độ tin cậy, còn tối ưu framework chỉ nên làm sau khi đo đạc thấy đúng nút cổ chai"
+    correct_index: 3
+    explanation: "Production quality comes from cohesive lifecycle decisions—config validation, explicit wiring, clear domain boundaries, timeouts, probes, and shutdown—not from chasing router benchmark numbers before measuring where latency actually lives."
+    explanation_vi: "Chất lượng production đến từ sự phối hợp nhất quán của toàn bộ vòng đời (config, wiring, boundary rõ ràng, timeout, probe, shutdown) chứ không phải tối ưu framework sớm trước khi đo đạc nút thắt thật sự."

@@ -125,7 +125,7 @@ export function AdminContentCreateForm() {
             id="content-slug"
             maxLength={255}
             onChange={(event) => setSlug(event.target.value)}
-            placeholder="engineering/new-guide"
+            placeholder="articles/golang/my-guide"
             required
             value={slug}
           />

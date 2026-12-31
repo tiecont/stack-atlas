@@ -1,5 +1,144 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Agents -&gt; Ingest -&gt; Partitioned Log -&gt; TSDB
-                                   |
-                               Downsampling
-                                   |
-                                Query API</pre></div></section><section id="concerns"><h2>Concerns</h2><ul><li>write volume</li><li>retention</li><li>cardinality</li><li>compression</li><li>rollups</li><li>alert evaluation</li></ul></section><section id="trade-off"><h2>Trade-off</h2><p>Raw high-resolution retention dài rất đắt; downsampling và tiered storage thường cần thiết.</p></section>
+<p class="lead">Metrics Platform phải tiếp nhận dòng dữ liệu time-series cường độ ghi cực cao (5 triệu active series, ~5M samples/giây ở chu kỳ scrape 15s) trong khi vẫn phục vụ truy vấn dashboard 30 ngày dưới 500ms và đánh giá cảnh báo tin cậy từng phút. Bài toán sống còn nằm ở nén time-series, kiểm soát bùng nổ cardinality và phân tầng lưu trữ kết hợp downsampling để tránh vỡ ngân sách.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Metrics platform pipeline from agents and cardinality guard through Kafka WAL, TSDB ingesters, downsampler, object storage, and query/alerting">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Metrics Platform: High-Volume Ingest &amp; Tiered TSDB</text>
+    <rect x="14" y="54" width="84" height="54" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="56" y="76" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Agents</text>
+    <text x="56" y="92" text-anchor="middle" fill="#334155" font-size="8">5M samples/s</text>
+    <line x1="98" y1="81" x2="122" y2="81" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="124" y="44" width="114" height="74" rx="9" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="181" y="65" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Ingest Gateway</text>
+    <text x="181" y="81" text-anchor="middle" fill="#334155" font-size="8">Cardinality Guard</text>
+    <text x="181" y="96" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Drop bad labels</text>
+    <line x1="238" y1="81" x2="262" y2="81" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="264" y="48" width="96" height="66" rx="9" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="312" y="70" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kafka / WAL</text>
+    <text x="312" y="86" text-anchor="middle" fill="#334155" font-size="8">Hash by series</text>
+    <text x="312" y="100" text-anchor="middle" fill="#6d28d9" font-size="8">Burst buffer</text>
+    <line x1="360" y1="81" x2="386" y2="81" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="388" y="40" width="112" height="58" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="444" y="60" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">TSDB Ingesters</text>
+    <text x="444" y="75" text-anchor="middle" fill="#334155" font-size="8">Hot 2h chunks</text>
+    <text x="444" y="88" text-anchor="middle" fill="#087f70" font-size="8">Gorilla ~1.5B/pt</text>
+    <line x1="444" y1="98" x2="444" y2="120" stroke="#d97706" stroke-width="1.6" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="372" y="122" width="144" height="44" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="444" y="140" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Compactor + Object Store</text>
+    <text x="444" y="155" text-anchor="middle" fill="#334155" font-size="8">Raw 14d | 5m 90d | 1h 1y</text>
+    <line x1="500" y1="62" x2="526" y2="62" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <line x1="516" y1="142" x2="574" y2="142" stroke="#087f70" stroke-width="1.6"/>
+    <line x1="574" y1="142" x2="574" y2="108" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <rect x="528" y="38" width="96" height="68" rx="9" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="576" y="59" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Query + Alert</text>
+    <text x="576" y="76" text-anchor="middle" fill="#334155" font-size="8">Auto rollup</text>
+    <text x="576" y="91" text-anchor="middle" fill="#15803d" font-size="8" font-weight="700">Rule Evaluator</text>
+    <text x="320" y="185" text-anchor="middle" fill="#475569" font-size="9">Gorilla XOR compression shrinks 120 MB/s raw stream to ~7.5 MB/s; alerts read hot tier</text>
+  </svg>
+  <figcaption>Dòng metric qua Cardinality Guard và Kafka vào TSDB Ingesters nén Gorilla; Compactor nén khối lên Object Storage kèm rollup 5m/1h cho truy vấn dài hạn.</figcaption>
+</figure>
+
+<section id="sec-architecture-capacity">
+  <h2 id="dung-luong-nen-time-series-va-luu-tru-phan-tang">Dung lượng, nén time-series và lưu trữ phân tầng</h2>
+  <p>Một điểm dữ liệu chưa nén gồm <code>series_id</code> (8 B), <code>timestamp</code> (8 B) và <code>float64 value</code> (8 B) tốn 24 bytes; ở tốc độ <strong>5 triệu samples/giây</strong> lưu lượng thô đạt 120 MB/s (~10.3 TB/ngày). Nhờ thuật toán nén <strong>Gorilla</strong> (delta-of-delta cho timestamp đều đặn và XOR cho giá trị biến thiên nhỏ), mỗi điểm dữ liệu chỉ còn khoảng <strong>1.3–1.8 bytes</strong>, kéo băng thông ghi xuống còn ~7.5 MB/s (~650 GB/ngày hay ~19.5 TB cho 30 ngày raw trước replication).</p>
+  <p>Bên trong TSDB (kiểu Prometheus/Mimir/VictoriaMetrics), một <strong>Inverted Index</strong> ánh xạ các cặp nhãn (<code>service="checkout", status="500"</code>) sang <code>series_id</code>, còn chuỗi giá trị được ghi nối tiếp (append-only) vào các block 2 giờ trên RAM + WAL trước khi flush thành block bất biến lên Object Storage (S3). Compactor chạy nền gộp block nhỏ thành block 24 giờ và sinh sẵn các mức <strong>downsampling</strong> (5 phút và 1 giờ lưu kèm <code>min/max/sum/count</code>). Query Frontend tách truy vấn dài theo ngày để cache song song và tự động chọn tầng rollup phù hợp độ phân giải màn hình, trong khi Alert Evaluator chỉ đọc trên hot ingester để không bị ảnh hưởng bởi độ trễ compaction.</p>
+</section>
+
+<section id="sec-tier-tradeoffs">
+  <h2 id="so-sanh-cac-tang-luu-tru-va-downsampling">So sánh các tầng lưu trữ và downsampling</h2>
+  <p>Phân tầng dữ liệu theo tuổi và độ phân giải giúp tiết kiệm 80–90% chi phí lưu trữ mà vẫn đáp ứng trọn vẹn nhu cầu debug sự cố lẫn báo cáo năng lực dài hạn.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tầng dữ liệu</th>
+        <th>Độ phân giải &amp; Retention</th>
+        <th>Chi phí &amp; tốc độ quét</th>
+        <th>Ứng dụng phù hợp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Hot Tier (NVMe / RAM)</strong></td>
+        <td>Raw 15s (2 – 24 giờ)</td>
+        <td>Cao nhất, quét &lt; 50ms</td>
+        <td>Alert evaluation real-time, debug sự cố đang diễn ra</td>
+      </tr>
+      <tr>
+        <td><strong>Warm Raw (S3 Blocks)</strong></td>
+        <td>Raw 15s (7 – 14 ngày)</td>
+        <td>Trung bình, cache block index</td>
+        <td>Postmortem chi tiết, so sánh deploy tuần trước</td>
+      </tr>
+      <tr>
+        <td><strong>Rollup 5m (Downsampled)</strong></td>
+        <td>5 phút (90 ngày)</td>
+        <td>Nhỏ hơn 20x, quét nhanh 10x</td>
+        <td>Dashboard theo dõi SLO theo quý, trend traffic</td>
+      </tr>
+      <tr>
+        <td><strong>Rollup 1h (Long-term)</strong></td>
+        <td>1 giờ (1 – 2 năm)</td>
+        <td>Nhỏ hơn 240x, rất rẻ</td>
+        <td>Capacity planning theo mùa, đối chiếu năm trước</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-guard">
+  <h2 id="chan-cardinality-explosion-tai-ingest-gateway">Chặn Cardinality Explosion tại Ingest Gateway</h2>
+  <p>Bảo vệ TSDB bằng danh sách nhãn bị cấm và hạn mức số active series tối đa cho từng tenant ngay trước khi đẩy vào Kafka.</p>
+  <pre><code class="language-go">var forbiddenLabels = map[string]struct{}{
+	"user_id": {}, "request_id": {}, "trace_id": {}, "ip": {},
+}
+
+func (g *IngestGuard) Validate(tenant string, labels map[string]string) error {
+	if len(labels) &gt; 20 {
+		return ErrTooManyLabels
+	}
+	for k := range labels {
+		if _, banned := forbiddenLabels[k]; banned {
+			return fmt.Errorf("high-cardinality label %q rejected", k)
+		}
+	}
+	seriesHash := hashLabels(tenant, labels)
+	if !g.seriesTracker.AllowOrRegister(tenant, seriesHash, g.tenantLimit(tenant)) {
+		return ErrActiveSeriesQuotaExceeded
+	}
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="su-co-thuong-gap-va-phong-ve-tsdb">Sự cố thường gặp và phòng vệ TSDB</h2>
+  <ul>
+    <li><strong>Bùng nổ High Cardinality làm OOM toàn cụm TSDB:</strong> Một bản deploy vô tình gắn <code>user_id</code> hoặc đường dẫn URL chưa chuẩn hóa (<code>/orders/981234</code>) vào label sinh ra 50 triệu series mới, làm phình inverted index RAM ngay lập tức; chặn cứng bằng relabeling chuẩn hóa route, label denylist và hạn mức active series per-tenant ở Ingest Gateway.</li>
+    <li><strong>Truy vấn "kẻ hủy diệt" quét 90 ngày dữ liệu raw 15s:</strong> Một bảng Grafana sai cấu hình đọc 100 triệu điểm dữ liệu cùng lúc làm nghẽn CPU Query Node; khắc phục bằng giới hạn tối đa số samples mỗi truy vấn (<code>max_samples</code>), tách truy vấn song song theo ngày (query splitting) và ép dùng tầng 5m/1h rollup khi khoảng thời gian vượt 7 ngày.</li>
+    <li><strong>Tính sai percentile p99 sau khi downsampling:</strong> Trung bình cộng của các giá trị p99 là sai toán học; phải lưu các bucket histogram tích lũy (hoặc DDSketch/native histogram) rồi gộp bucket khi tính lại phân vị.</li>
+    <li><strong>Cảnh báo im lặng (Silent Alert Failure) khi TSDB quá tải:</strong> Tách luồng đánh giá alert trên cụm độc lập đọc trực tiếp hot ingesters và gắn cơ chế Dead Man's Switch gửi heartbeat liên tục sang PagerDuty/Alertmanager ngoài.</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Chiến lược giữ chi phí Metrics bền vững</strong>
+  Lưu giữ dữ liệu raw độ phân giải cao trong thời gian dài cực kỳ đắt đỏ và chậm khi truy vấn; kết hợp nén Gorilla, kiểm soát cardinality ngay cửa ngõ, downsampling 5m/1h và lưu trữ lạnh trên Object Storage là chuẩn mực production.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Ingest Gateway áp hạn mức active series theo tenant, giới hạn số nhãn và chặn nhãn high-cardinality (<code>user_id</code>, <code>trace_id</code>, URL thô).</li>
+    <li>Dữ liệu cũ tự động nén sang Object Storage với chính sách retention và downsampling rõ ràng (raw 14d, 5m 90d, 1h 1y).</li>
+    <li>Mọi truy vấn dài đều có giới hạn <code>max_samples</code>, timeout cứng và tự động điều hướng vào tầng rollup thay vì quét raw.</li>
+    <li>Metric độ trễ dùng histogram/sketch có thể gộp cộng dồn chính xác thay vì lưu sẵn p99 tiền tính toán.</li>
+    <li>Alert Evaluator tách khỏi workload dashboard nặng và có Dead Man's Switch giám sát ngược chính hệ thống metrics.</li>
+  </ul>
+</section>

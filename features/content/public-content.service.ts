@@ -5,7 +5,25 @@ import { isContentBlock, parseContentDocumentV1 } from '@/features/content-rende
 import type { ContentDocumentV1 } from '@/features/content-renderer';
 
 const PUBLIC_CONTENT_TIMEOUT_MS = 3_500;
+const DEFAULT_PUBLIC_CONTENT_REVALIDATE_SECONDS = 30;
 const MAX_PUBLIC_SEARCH_RESULTS = 20;
+
+function resolvePublicRevalidateSeconds(): number {
+  const raw = process.env['PUBLIC_CONTENT_REVALIDATE_SECONDS'];
+  if (raw === undefined || raw.trim() === '') return DEFAULT_PUBLIC_CONTENT_REVALIDATE_SECONDS;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_PUBLIC_CONTENT_REVALIDATE_SECONDS;
+}
+
+function publicFetchCacheOptions(tags?: string[]) {
+  const revalidate = resolvePublicRevalidateSeconds();
+  if (revalidate === 0) {
+    return { cache: 'no-store' as const };
+  }
+  return {
+    next: tags ? { revalidate, tags } : { revalidate },
+  };
+}
 const MAX_CATALOG_REDIRECTS = 10_000;
 const CONTENT_SLUG_PATTERN = /^articles\/[a-z0-9-]+\/[a-z0-9-]+$/;
 const CANONICAL_ARTICLE_ROUTE_PATTERN = /^\/articles\/[a-z0-9-]+\/[a-z0-9-]+\/?$/;
@@ -55,7 +73,7 @@ export function createPublicContentService(client: ContentApiClient) {
     let payload: unknown;
     try {
       payload = await client.get(`content/${encodeURIComponent(slug)}`, {
-        cache: 'no-store',
+        ...publicFetchCacheOptions([contentSlugCacheTag(slug)]),
         signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
       });
     } catch (error) {
@@ -77,7 +95,7 @@ export function createPublicContentService(client: ContentApiClient) {
     let payload: unknown;
     try {
       payload = await client.get(`content/search?${params}`, {
-        cache: 'no-store',
+        ...publicFetchCacheOptions(),
         signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
       });
     } catch {
@@ -92,10 +110,44 @@ export function createPublicContentService(client: ContentApiClient) {
   async function getPublishedArticleRedirect(slug: string): Promise<string | null> {
     if (!isPublicArticleSlug(slug)) return null;
 
+    const sourceWithSlash = `/${slug}/`;
+    const params = new URLSearchParams({ slug });
+    let fallbackToCatalog = false;
+
+    try {
+      const resolvedPayload = await client.get(`content/redirects/resolve?${params}`, {
+        ...publicFetchCacheOptions([contentSlugCacheTag(slug)]),
+        signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
+      });
+
+      const resolvedTarget = parseRedirectResolution(resolvedPayload);
+      if (resolvedTarget !== undefined) {
+        if (!resolvedTarget) return null;
+        const normalizedCandidate = resolvedTarget.startsWith('/')
+          ? resolvedTarget
+          : `/${resolvedTarget}`;
+        const safeTarget = safeRedirectTarget(normalizedCandidate);
+        if (!safeTarget || safeTarget === sourceWithSlash) return null;
+        return safeTarget;
+      }
+      fallbackToCatalog = true;
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 404 || error.status === 405 || error.status === 501)
+      ) {
+        fallbackToCatalog = true;
+      } else {
+        return null;
+      }
+    }
+
+    if (!fallbackToCatalog) return null;
+
     let payload: unknown;
     try {
       payload = await client.get('content/catalog', {
-        cache: 'no-store',
+        ...publicFetchCacheOptions(),
         signal: AbortSignal.timeout(PUBLIC_CONTENT_TIMEOUT_MS),
       });
     } catch {
@@ -105,7 +157,6 @@ export function createPublicContentService(client: ContentApiClient) {
     const redirects = parseCatalogRedirects(payload);
     if (!redirects) return null;
 
-    const sourceWithSlash = `/${slug}/`;
     const sourceWithoutSlash = `/${slug}`;
     const match = redirects.find(
       (entry) =>
@@ -124,6 +175,16 @@ export function createPublicContentService(client: ContentApiClient) {
     getPublishedArticleRedirect,
     searchPublishedContent,
   });
+}
+
+function parseRedirectResolution(value: unknown): string | null | undefined {
+  if (!isRecord(value) || !Object.hasOwn(value, 'targetSlug')) return undefined;
+  const targetSlug = value['targetSlug'];
+  if (targetSlug === null) return null;
+  if (typeof targetSlug === 'string' && targetSlug.trim().length > 0 && targetSlug.length <= 512) {
+    return targetSlug.trim();
+  }
+  return undefined;
 }
 
 export function safeRedirectTarget(value: unknown): string | null {

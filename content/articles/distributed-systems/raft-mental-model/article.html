@@ -1,5 +1,114 @@
-<section id="ba-ph-n"><h2>Ba phần</h2><ul><li>leader election</li><li>log replication</li><li>safety rules</li></ul></section><section id="normal-case"><h2>Normal case</h2><div class="diagram"><pre>Client -&gt; Leader
-            |-&gt; Follower A
-            |-&gt; Follower B
-majority ack
-=&gt; commit</pre></div></section><section id="i-m-h-c"><h2>Điểm học</h2><p>Raft hữu ích vì tách vấn đề thành các cơ chế trực quan hơn, không phải vì distributed consensus trở nên đơn giản.</p></section>
+<p class="lead"><strong>Raft</strong> được thiết kế với mục tiêu tối thượng là dễ hiểu và dễ chứng minh đúng đắn hơn Paxos bằng cách ép mọi luồng dữ liệu đi qua một <strong>Strong Leader</strong> và tách bài toán thành ba phần: <em>Leader Election</em>, <em>Log Replication</em> và <em>Safety Rules</em>. Tuy nhiên, hiểu đúng mô hình Raft đòi hỏi nắm vững cả những quy tắc tinh vi như <strong>Figure 8 Commit Rule</strong> và <strong>ReadIndex</strong>.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Luồng ghi Raft chuẩn từ Client qua Leader AppendEntries tới Majority Ack và Commit trong Term hiện tại">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Raft Normal-Case Write Path (1 RTT Commit + Strong Leader)</text>
+<rect x="16" y="70" width="88" height="58" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="60" y="95" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client</text>
+<text x="60" y="112" text-anchor="middle" fill="#6b21a8" font-size="9">PUT k=v</text>
+<line x1="104" y1="90" x2="152" y2="90" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="128" y="83" text-anchor="middle" fill="#0369a1" font-size="8" font-weight="700">1. Propose</text>
+<line x1="152" y1="112" x2="104" y2="112" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<text x="128" y="126" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">5. Reply OK</text>
+<rect x="158" y="42" width="166" height="114" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="241" y="62" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Leader (Term 5)</text>
+<rect x="166" y="72" width="150" height="28" rx="5" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="241" y="90" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">2. Append WAL [12, T5]</text>
+<rect x="166" y="108" width="150" height="36" rx="5" fill="#d1fae5" stroke="#0d9488" stroke-width="1"/>
+<text x="241" y="123" text-anchor="middle" fill="#065f46" font-size="9" font-weight="700">4. Majority (2/3) &amp; T==5</text>
+<text x="241" y="137" text-anchor="middle" fill="#065f46" font-size="8">commitIndex=12 -&gt; Apply</text>
+<line x1="324" y1="74" x2="454" y2="64" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="389" y="59" text-anchor="middle" fill="#0369a1" font-size="8" font-weight="700">3. AppendEntries</text>
+<line x1="454" y1="84" x2="324" y2="92" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<text x="389" y="98" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Ack (match=12)</text>
+<line x1="324" y1="126" x2="454" y2="136" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-amber)"/>
+<text x="389" y="146" text-anchor="middle" fill="#92400e" font-size="8">Slow Follower</text>
+<rect x="460" y="42" width="160" height="54" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="540" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Follower A (Fast)</text>
+<text x="540" y="81" text-anchor="middle" fill="#0369a1" font-size="9">WAL fsync OK =&gt; Ack</text>
+<rect x="460" y="108" width="160" height="54" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="540" y="130" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Follower B (Lagging)</text>
+<text x="540" y="147" text-anchor="middle" fill="#92400e" font-size="9">Chậm nhưng không chặn commit</text>
+<rect x="16" y="168" width="604" height="22" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="318" y="183" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">5 Bất biến Raft: Election Safety • Leader Append-Only • Log Matching • Leader Completeness • State Machine Safety</text>
+</svg>
+<figcaption>Luồng ghi chuẩn của Raft chỉ cần 1 RTT từ Leader tới đa số Follower; Leader mới luôn ghi một no-op entry ở Term hiện tại để khóa an toàn các entry cũ.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="nam-bat-bien-va-quy-tac-figure-8">Năm bất biến cốt lõi và Quy tắc Commit tinh vi (Figure 8)</h2>
+<p>Mô hình Raft đứng vững nhờ 5 bất biến liên kết chặt chẽ: <strong>Election Safety</strong> (tối đa 1 leader/term), <strong>Leader Append-Only</strong> (leader không bao giờ xóa hay ghi đè log của chính mình), <strong>Log Matching</strong> (trùng <code>index</code> và <code>term</code> suy ra toàn bộ tiền tố giống nhau), <strong>Leader Completeness</strong> (entry đã commit chắc chắn có mặt trên mọi leader tương lai), và <strong>State Machine Safety</strong> (không hai node nào apply lệnh khác nhau tại cùng index).</p>
+<p>Một cạm bẫy cực kỳ tinh vi trong bài báo Raft (mục 5.4.2 — <strong>Figure 8</strong>) là cách nâng <code>commitIndex</code> sau khi đổi leader: một leader mới <strong>tuyệt đối không được</strong> đánh dấu commit cho một entry thuộc <em>term cũ</em> chỉ vì thấy nó đã nằm trên đa số node, bởi một leader kế tiếp ở term cao hơn vẫn có thể hợp pháp thắng cử và ghi đè entry đó! Thay vào đó, Raft bắt buộc leader chỉ commit trực tiếp các entry mang đúng <code>currentTerm</code> của mình; ngay khi đắc cử, leader tự ghi một <strong><code>no-op</code> entry</strong> ở <code>currentTerm</code> — khi <code>no-op</code> đạt quorum, mọi entry từ term trước tự động được commit gián tiếp nhờ Log Matching.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-chien-luoc-doc-trong-raft">So sánh các chiến lược Đọc (Read Path) trong Raft</h2>
+<table>
+<thead>
+<tr><th>Chiến lược Read</th><th>Tính nhất quán</th><th>Độ trễ</th><th>Rủi ro Clock Skew</th><th>Khi nào sử dụng</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Log-Round Read</strong></td><td>Linearizable</td><td>1 RTT + disk <code>fsync</code></td><td>Không</td><td>Triển khai đơn giản, ít tải đọc</td></tr>
+<tr><td><strong>ReadIndex (Heartbeat)</strong></td><td>Linearizable</td><td>1 RTT (không ghi đĩa)</td><td>Không</td><td>Mặc định production (etcd, TiKV)</td></tr>
+<tr><td><strong>Leader Lease Read</strong></td><td>Linearizable nếu clock đúng</td><td>0 RTT (đọc RAM cục bộ)</td><td><strong>Cao</strong> nếu NTP nhảy / pause</td><td>Workload đọc cực lớn, kiểm soát clock chặt</td></tr>
+<tr><td><strong>Follower Local Read</strong></td><td>Eventual (có thể stale)</td><td>0 RTT cục bộ</td><td>Không</td><td>Config/cache chấp nhận độ trễ nhẹ</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="commit-rule-trong-go">Thực thi Quy tắc Commit Figure 8 trong Go</h2>
+<p>Hàm <code>advanceCommitIndex</code> chỉ nâng <code>commitIndex</code> lên mốc <code>N</code> cao nhất thỏa đồng thời hai điều kiện: có ít nhất <code>quorum</code> node đạt <code>matchIndex &gt;= N</code> và entry tại <code>N</code> thuộc đúng <code>currentTerm</code>:</p>
+<pre><code class="language-go">package raft
+
+import "sort"
+
+func (r *Raft) onBecomeLeader() {
+	// Ghi no-op entry ở currentTerm để commit gián tiếp các entry term cũ
+	r.appendLocal(LogEntry{Term: r.currentTerm, Op: OpNoOp})
+	r.broadcastAppendEntries()
+}
+
+func (r *Raft) advanceCommitIndex() {
+	matched := make([]uint64, 0, len(r.peers)+1)
+	matched = append(matched, r.lastLogIndex())
+	for _, peer := range r.peers {
+		matched = append(matched, r.matchIndex[peer])
+	}
+	sort.Slice(matched, func(i, j int) bool { return matched[i] &gt; matched[j] })
+
+	quorumIdx := matched[len(matched)/2] // phần tử thứ Q lớn nhất (0-based)
+	if quorumIdx &gt; r.commitIndex &amp;&amp; r.logTermAt(quorumIdx) == r.currentTerm {
+		r.commitIndex = quorumIdx
+		r.signalApplyLoop()
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes điển hình khi xây dựng và vận hành Raft</h2>
+<ul>
+<li><strong>Bỏ quên điều kiện <code>logTermAt(N) == currentTerm</code>:</strong> Gây lỗi Figure 8 — một entry term cũ tưởng đã commit bị leader sau ghi đè, phá vỡ State Machine Safety.</li>
+<li><strong>Đọc trực tiếp từ Leader bị cô lập:</strong> Leader cũ chưa biết mình đã mất nhiệm kỳ tiếp tục trả lời <code>GET</code> từ bộ nhớ cục bộ nếu không dùng <code>ReadIndex</code> xác nhận với đa số peer.</li>
+<li><strong>Gửi tuần tự từng <code>AppendEntries</code> không batch/pipeline:</strong> Mỗi lệnh chờ trọn 1 RTT + 1 lần <code>fsync</code> khiến thông lượng ghi kẹt ở vài trăm ops/s thay vì hàng chục nghìn ops/s.</li>
+<li><strong>Nghẽn đĩa WAL trên follower hoặc leader:</strong> <code>AppendEntries</code> chạy song song với disk I/O ứng dụng làm <code>fsync</code> nhảy vọt trên 50ms, kích hoạt bầu cử liên hồi dù mạng hoàn toàn khỏe mạnh.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Bẫy Figure 8 kinh điển:</strong> Một leader mới tuyệt đối không được commit trực tiếp entry thuộc <code>term</code> cũ chỉ vì thấy nó xuất hiện trên đa số node; luôn append một <code>no-op</code> entry ở <code>currentTerm</code> và chỉ nâng <code>commitIndex</code> khi entry thuộc <code>currentTerm</code> đạt quorum.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-raft-mental-model">Checklist kiểm chứng triển khai Raft</h2>
+<ul class="checklist">
+<li>Luôn phát một <code>no-op</code> entry ngay khi node chuyển sang Leader và khóa điều kiện <code>entry.Term == currentTerm</code> trong hàm commit.</li>
+<li>Sử dụng <code>ReadIndex</code> (xác nhận heartbeat đa số và chờ <code>lastApplied &gt;= readIndex</code>) cho mọi truy vấn cần linearizable read.</li>
+<li>Áp dụng group commit (batch nhiều proposal vào cùng một lần <code>fsync</code> WAL) và pipelining cho <code>AppendEntries</code>.</li>
+<li>Chạy kiểm thử tự động mô phỏng partition, packet reorder và crash ngẫu nhiên để xác minh cả 5 bất biến Raft.</li>
+</ul>
+</section>

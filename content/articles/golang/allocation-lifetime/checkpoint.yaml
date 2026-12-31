@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-04-allocation-lifetime
+article_slug: articles/golang/allocation-lifetime
+title: "Allocation và Object Lifetime Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "Two Go services both allocate at 1 GB/s, yet Service A uses a steady 80 MiB heap while Service B climbs to 6 GiB and spends heavy CPU marking memory. Which conceptual distinction explains this difference?"
+    prompt_vi: "Hai service Go cùng có tốc độ cấp phát 1 GB/s, nhưng Service A ổn định ở mức 80 MiB heap còn Service B phình lên 6 GiB và tốn rất nhiều CPU cho pha mark. Sự phân biệt khái niệm nào giải thích điều này?"
+    options:
+      - "Service A allocates via local var declarations that bypass GC, while Service B calls make() which permanently pins heap pages"
+      - "Heap objects become reclaimable immediately upon exiting a lexical if/for block, so Service B must have deeper call stacks"
+      - "Allocation rate differs from live heap retention: Service A produces short-lived garbage, while Service B keeps a huge graph reachable"
+      - "Allocation rate alone directly dictates peak RSS regardless of whether newly allocated objects remain reachable"
+    options_vi:
+      - "Service A cấp phát bằng khai báo var cục bộ bỏ qua GC, còn Service B gọi make() khiến các trang heap bị ghim vĩnh viễn"
+      - "Đối tượng heap được thu hồi ngay khi thoát block if/for theo cú pháp, nên Service B chắc chắn có call stack sâu hơn"
+      - "Allocation rate khác với live heap retention: Service A chỉ tạo rác ngắn hạn, còn Service B giữ sống một đồ thị đối tượng lớn"
+      - "Riêng tốc độ cấp phát quyết định trực tiếp đỉnh RSS bất kể các đối tượng mới tạo có còn reachable hay không"
+    correct_index: 2
+    explanation: "GC only reclaims objects once they become unreachable—not simply because a source-code block ended. High allocation rate increases cycle frequency, whereas large retained live heaps inflate baseline memory footprint and mark-phase scanning work."
+    explanation_vi: "GC chỉ thu hồi đối tượng khi chúng không còn reachable—không phải ngay lúc biến thoát block mã nguồn. Allocation rate cao làm tăng tần suất chu kỳ GC, còn live heap bị giữ lại lớn làm phình RAM nền và tăng nặng công việc quét mark."
+  - id: q2
+    section_anchor: s5
+    prompt: "An on-call engineer sees container RSS stay high after a traffic spike and immediately concludes 'Go GC is leaking'. Meanwhile, another team stores session structs inside a 'sync.Pool' expecting them to persist as a 15-minute cache. What is wrong with BOTH mental models?"
+    prompt_vi: "Một kỹ sư trực on-call thấy container RSS vẫn cao sau đợt tăng tải liền kết luận 'Go GC bị leak'. Cùng lúc, một team khác lưu session vào 'sync.Pool' và kỳ vọng nó hoạt động như cache giữ 15 phút. Cả hai mental model này sai ở đâu?"
+    options:
+      - "High RSS alone can reflect unscavenged runtime spans (check HeapAlloc/profiles), and sync.Pool drops temporary objects during GC"
+      - "Container RSS always equals HeapAlloc byte-for-byte, and sync.Pool pins cached entries across GC cycles until explicitly removed"
+      - "High RSS exclusively indicates an OS file-descriptor leak, whereas sync.Pool leaks memory because GC never scans pooled structs"
+      - "Calling runtime.ReadMemStats() resets RSS back to zero automatically, and sync.Pool provides built-in per-key TTL eviction"
+    options_vi:
+      - "RSS cao đơn lẻ có thể do span chưa trả OS (cần xem HeapAlloc/profile), còn sync.Pool chỉ giữ vật tạm và có thể bị GC xả sạch"
+      - "RSS của container luôn bằng chính xác từng byte của HeapAlloc, còn sync.Pool ghim phần tử qua mọi chu kỳ GC tới khi xóa tường minh"
+      - "RSS cao chỉ ra duy nhất lỗi rò rỉ file descriptor của OS, còn sync.Pool gây leak bộ nhớ vì GC không bao giờ quét struct trong pool"
+      - "Gọi runtime.ReadMemStats() tự động hạ RSS về 0, còn sync.Pool tích hợp sẵn cơ chế TTL eviction theo từng key"
+    correct_index: 0
+    explanation: "Go's runtime retains freed spans briefly before scavenging them back to the OS, so RSS lags HeapAlloc. Conversely, sync.Pool is explicitly designed for temporary object reuse (like scratch buffers) and clears entries across GC cycles—never use it as a durable cache."
+    explanation_vi: "Go runtime có thể giữ lại span đã giải phóng một thời gian trước khi trả OS, nên RSS thường trễ hơn HeapAlloc. Ngược lại, sync.Pool được thiết kế riêng cho việc tái sử dụng đối tượng tạm và sẽ bị dọn qua các chu kỳ GC—tuyệt đối không dùng làm cache lâu dài."
+  - id: q3
+    section_anchor: s4
+    prompt: "Why does diagnosing memory growth in a production Go backend require correlating runtime metrics (HeapAlloc, allocation rate) with domain metrics (cache cardinality, queue backlog depth)?"
+    prompt_vi: "Vì sao khi chẩn đoán bộ nhớ tăng dần trong backend Go production cần đối chiếu chỉ số runtime (HeapAlloc, allocation rate) cùng chỉ số domain (số phần tử cache, độ dài hàng đợi)?"
+    options:
+      - "runtime.MemStats excludes slices and maps from HeapAlloc unless application code registers their lengths manually"
+      - "Runtime stats show live bytes, while domain cardinality distinguishes legitimate traffic backlog from an unbounded cache/registry leak"
+      - "Reducing allocations per request always lowers HeapAlloc even when in-memory queue backlogs grow without bound"
+      - "Exporting domain queue gauges automatically signals Go's background scavenger to release virtual memory pages sooner"
+    options_vi:
+      - "runtime.MemStats không tính dung lượng của slice và map vào HeapAlloc trừ khi mã ứng dụng tự đăng ký độ dài của chúng"
+      - "Chỉ số runtime đo RAM đang sống, còn cardinality ở domain phân biệt backlog tải thực với lỗi rò rỉ cache/registry không giới hạn"
+      - "Giảm số lần allocation mỗi request luôn kéo giảm HeapAlloc kể cả khi hàng đợi backlog trong RAM tăng không giới hạn"
+      - "Xuất chỉ số hàng đợi ở tầng domain sẽ tự động báo hiệu cho scavenger chạy nền của Go trả trang nhớ ảo về OS sớm hơn"
+    correct_index: 1
+    explanation: "A rising HeapAlloc graph alone cannot distinguish a healthy 10x surge in queued jobs from an unbounded global registry leak. Pairing MemStats/pprof with cache size, queue depth, and active connection gauges pinpoints the owning subsystem immediately."
+    explanation_vi: "Một biểu đồ HeapAlloc đi lên đơn lẻ không phân biệt được giữa việc hàng đợi job tăng 10 lần theo tải thật với việc global registry bị rò rỉ không có eviction. Ghép MemStats/pprof cùng kích thước cache và độ sâu queue sẽ chỉ ra ngay thành phần sở hữu."

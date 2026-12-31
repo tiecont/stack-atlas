@@ -17,6 +17,18 @@ test('registers, signs in, loads the account, and signs out through the API clie
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
+    const origin = request.headers()['origin'] ?? 'http://127.0.0.1:3001';
+    const cors = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-headers':
+        'content-type, accept, x-request-id, traceparent, idempotency-key',
+      'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    };
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
     const path = new URL(request.url()).pathname;
     const body = request.postData() ? request.postDataJSON() : undefined;
     calls.push({ method: request.method(), path, body });
@@ -24,6 +36,7 @@ test('registers, signs in, loads the account, and signs out through the API clie
     if (path.endsWith('/account') && request.method() === 'POST') {
       await route.fulfill({
         status: 201,
+        headers: cors,
         contentType: 'application/json',
         body: JSON.stringify(account),
       });
@@ -32,6 +45,7 @@ test('registers, signs in, loads the account, and signs out through the API clie
     if (path.endsWith('/auth/login') && request.method() === 'POST') {
       await route.fulfill({
         status: 200,
+        headers: cors,
         contentType: 'application/json',
         body: JSON.stringify(account),
       });
@@ -40,16 +54,17 @@ test('registers, signs in, loads the account, and signs out through the API clie
     if (path.endsWith('/account/me') && request.method() === 'GET') {
       await route.fulfill({
         status: 200,
+        headers: cors,
         contentType: 'application/json',
         body: JSON.stringify(account),
       });
       return;
     }
     if (path.endsWith('/auth/logout') && request.method() === 'POST') {
-      await route.fulfill({ status: 204 });
+      await route.fulfill({ status: 204, headers: cors });
       return;
     }
-    await route.fulfill({ status: 404, body: 'Unexpected API request.' });
+    await route.fulfill({ status: 404, headers: cors, body: 'Unexpected API request.' });
   });
 
   await page.goto('/register/');

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-18-go-franz-go-capstone
+article_slug: articles/kafka/go-franz-go-capstone
+title: "Capstone: Go + franz-go Production Pipeline Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: topology
+    prompt: "In the Go + franz-go capstone pipeline (Order API -> order-events -> Notification Consumer + Search Consumer), how does the topology achieve independent projections without coupling downstream failures?"
+    prompt_vi: "Trong pipeline capstone Go + franz-go (Order API -> order-events -> Notification Consumer + Search Consumer), topology đạt được các projection độc lập không kéo lỗi chéo nhau bằng cách nào?"
+    options:
+      - "Order API emits order_id-keyed events to one backbone, while Notification and Search run separate consumer groups with own checkpoints and retries"
+      - "Order API calls Notification and Search synchronously over HTTP before writing an audit mirror to Kafka"
+      - "Notification and Search share a single consumer group ID so they split order-events partitions evenly 50/50"
+      - "Search Consumer polls Notification Consumer's PostgreSQL inbox table directly instead of subscribing to Kafka"
+    options_vi:
+      - "Order API phát sự kiện key order_id vào một backbone chung, còn Notification và Search chạy hai consumer group tách biệt có checkpoint và retry riêng"
+      - "Order API gọi đồng bộ HTTP tới cả Notification và Search trước rồi mới ghi bản sao audit lên Kafka"
+      - "Notification và Search dùng chung một consumer group ID để chia đều 50/50 các partition của order-events"
+      - "Search Consumer truy vấn trực tiếp bảng inbox PostgreSQL của Notification Consumer thay vì đọc từ Kafka"
+    correct_index: 0
+    explanation: "One event backbone with stable per-order keys feeds multiple independent projections. Separate consumer groups isolate each service's lag, retries, and crash recovery without impacting sibling consumers."
+    explanation_vi: "Một event backbone duy nhất có key theo order_id cấp dữ liệu cho nhiều projection độc lập. Tách riêng consumer group giúp cô lập hoàn toàn checkpoint, retry policy và failure domain giữa Notification và Search."
+  - id: q2
+    section_anchor: definition-of-done
+    prompt: "In the capstone failure drill (killing consumers continuously while publishing 100k events), Notification Consumer is SIGKILLed *after* committing its DB transaction (projection + processed event ID) but *before* committing its Kafka offset. What proves the pipeline passes?"
+    prompt_vi: "Trong bài lab kiểm thử lỗi của capstone (kill consumer liên tục khi publish 100k sự kiện), Notification Consumer bị SIGKILL *sau khi* commit DB transaction (projection + processed event ID) nhưng *trước khi* commit offset Kafka. Điều gì chứng minh pipeline đạt chuẩn?"
+    options:
+      - "Kafka inspects the PostgreSQL commit log and suppresses redelivery so duplicate deliveries remain strictly zero"
+      - "The pipeline drops only that single in-flight event and emits an operator alert for manual recovery"
+      - "The recovering consumer permanently skips that partition until an engineer restarts the Kafka broker"
+      - "Kafka redelivers the event, the persisted processed event ID blocks duplicate side effects, offset commits cleanly, and zero effects are lost"
+    options_vi:
+      - "Kafka kiểm tra commit log của PostgreSQL và chặn giao lại để số lượng bản ghi trùng lặp bằng 0 tuyệt đối"
+      - "Pipeline chỉ bỏ qua đúng 1 sự kiện đang chạy dở đó và bắn cảnh báo để kỹ sư khôi phục thủ công"
+      - "Consumer phục hồi bỏ qua vĩnh viễn partition đó cho tới khi kỹ sư khởi động lại Kafka broker"
+      - "Kafka giao lại sự kiện, processed event ID trong DB chặn trùng side effect, offset commit gọn và không mất hiệu ứng nghiệp vụ nào"
+    correct_index: 3
+    explanation: "Testing crashes before side effect, after side effect before commit, and during rebalance proves real reliability. Under at-least-once delivery, redelivery after DB commit is expected; domain-persisted idempotency ensures zero lost effects and controlled duplicates."
+    explanation_vi: "Kiểm thử crash ở cả ba điểm (trước side effect, sau side effect trước commit, và trong rebalance) mới chứng minh được độ tin cậy thật. Khi crash sau DB commit trước Kafka commit, bản ghi sẽ được giao lại và idempotency ở domain persistence chặn trùng side effect mà không làm mất dữ liệu."
+  - id: q3
+    section_anchor: producer
+    prompt: "In the capstone's franz-go producer design, why must Order API expose delivery errors clearly instead of wrapping Produce() in a blind custom resend loop outside the client's retry policy?"
+    prompt_vi: "Trong thiết kế producer franz-go của capstone, vì sao Order API phải expose delivery error rõ ràng thay vì bọc thêm vòng lặp tự resend mù quáng bên ngoài retry policy của client?"
+    options:
+      - "Calling Produce() more than once causes franz-go to drop its DefaultProduceTopic configuration silently"
+      - "Custom application retry loops disable batch compression on the underlying TCP broker connection"
+      - "Blind outer resends create new application-level duplicates outside client idempotency and hide delivery failures from metrics"
+      - "Kafka brokers permanently ban any producer IP address that issues more than one retry attempt per minute"
+    options_vi:
+      - "Gọi Produce() nhiều lần khiến franz-go âm thầm bỏ qua cấu hình DefaultProduceTopic đã khai báo"
+      - "Vòng lặp retry tự viết ở tầng ứng dụng làm vô hiệu hóa nén batch trên kết nối TCP tới broker"
+      - "Tự resend mù quáng bên ngoài tạo thêm bản trùng ngoài phạm vi idempotent client và che lấp lỗi delivery khỏi observability"
+      - "Kafka broker khóa vĩnh viễn địa chỉ IP của bất kỳ producer nào gửi quá một lần retry mỗi phút"
+    correct_index: 2
+    explanation: "Client libraries like franz-go already coordinate protocol retries safely with idempotent writes. Blind application-level resends bypass that boundary, inflate duplicates, and hide real delivery errors that must surface through metrics and structured error handling."
+    explanation_vi: "Client như franz-go đã tự quản lý protocol retry an toàn theo idempotent producer. Tự viết vòng lặp resend ngoài client khi chưa rõ duplicate semantics dễ tạo thêm bản ghi trùng ở tầng ứng dụng và che giấu lỗi delivery cần đưa lên observability."

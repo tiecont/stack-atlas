@@ -7,16 +7,25 @@ category: stream-processing
 tags:
 - kafka
 - stream-processing
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: kafka-deep-dive
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: kafka-production-eos
+prerequisites:
+- season-09-kafka-deep-dive-16-kraft
+related:
+- season-09-kafka-deep-dive-18-go-franz-go-capstone
+labs:
+- kafka-lag-rebalance
+exercises:
+- go-worker-pool
+checkpoint_id: articles/kafka/observability-capacity-share-groups
 status: published
 url: /articles/kafka/observability-capacity-share-groups/
 authors:
 - tiecont
 legacy_urls:
 - /season-09-kafka-deep-dive/17-observability-capacity-share-groups.html
+created_at: '2025-10-17'
+updated_at: '2026-12-10'
 schema_version: 1

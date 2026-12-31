@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-12-generics
+article_slug: articles/golang/generics
+title: "Generics trong Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "Why must 'func Contains[T comparable](items []T, target T) bool' constrain T to 'comparable' instead of 'any'?"
+    prompt_vi: "Vì sao hàm 'func Contains[T comparable](items []T, target T) bool' phải dùng constraint 'comparable' thay vì 'any'?"
+    options:
+      - "Constraints define legal compile-time operations; 'any' includes slices/maps that disallow '==', while 'comparable' guarantees it"
+      - "Using 'any' disables compile-time type inference so callers must spell out explicit type arguments at every single call site"
+      - "'any' forces every generic parameter into heap-allocated interface boxing, whereas 'comparable' guarantees zero-escape stack allocation"
+      - "Slices parameterized with [T any] cannot be traversed using standard for-range loops inside generic function bodies"
+    options_vi:
+      - "Constraint quy định phép toán hợp lệ lúc compile; 'any' gồm cả slice/map không hỗ trợ '==', còn 'comparable' đảm bảo so sánh bằng"
+      - "Dùng 'any' làm tắt cơ chế suy luận kiểu lúc biên dịch nên caller bắt buộc phải ghi tường minh type argument ở mọi lời gọi"
+      - "'any' ép mọi tham số generic phải box thành interface trên heap, trong khi 'comparable' đảm bảo cấp phát không escape trên stack"
+      - "Slice có tham số kiểu [T any] không thể duyệt bằng vòng lặp for-range chuẩn bên trong phần thân hàm generic"
+    correct_index: 0
+    explanation: "Unlike C++ templates (checked only upon instantiation), Go type-checks generic function bodies strictly against their constraint's type set. Only types satisfying comparable guarantee support for == and != (and usability as map keys)."
+    explanation_vi: "Khác với C++ template, Go kiểm tra kiểu phần thân hàm generic ngay theo type set của constraint. Chỉ các kiểu thỏa mãn comparable mới đảm bảo hỗ trợ toán tử == / != (và làm key cho map)."
+  - id: q2
+    section_anchor: s5
+    prompt: "An engineer writes 'func Save[T any](ctx context.Context, entity T) error' and then uses 'reflect.TypeOf(entity)' and a 6-branch type switch inside Save() to run completely different SQL for User, Order, and Payment. What went wrong?"
+    prompt_vi: "Một kỹ sư viết 'func Save[T any](ctx context.Context, entity T) error' rồi bên trong lại dùng 'reflect.TypeOf(entity)' cùng type switch 6 nhánh để chạy các câu SQL hoàn toàn khác nhau cho User, Order và Payment. Sai lầm ở đây là gì?"
+    options:
+      - "Go generics prohibit importing or calling the reflect package inside any function declaring type parameters"
+      - "Placing context.Context as the first argument of a generic function disables compiler stencil generation"
+      - "Tightening the constraint from [T any] to [T comparable] would eliminate the need for entity-specific SQL statements"
+      - "An overly broad [T any] forced runtime reflection/type switches, proving the logic differs by domain rather than sharing one algorithm"
+    options_vi:
+      - "Generics trong Go cấm import hoặc gọi gói reflect bên trong bất kỳ hàm nào có khai báo type parameter"
+      - "Đặt context.Context làm tham số đầu tiên của hàm generic làm tắt cơ chế sinh mã stencil của compiler"
+      - "Siết constraint từ [T any] sang [T comparable] sẽ tự động loại bỏ nhu cầu viết câu SQL riêng cho từng entity"
+      - "Constraint [T any] quá rộng buộc phải dùng reflection/type switch, chứng tỏ logic khác nhau theo từng domain chứ không đồng nhất"
+    correct_index: 3
+    explanation: "If a generic function inspects T's concrete type via reflection or type switch, the logic isn't actually uniform across types. Concrete domain repositories (or behavioral interfaces) are clearer, faster, and compile-time checked."
+    explanation_vi: "Nếu hàm generic phải dò kiểu cụ thể của T bằng reflection hay type switch thì thuật toán không thực sự giống nhau giữa các kiểu. Viết repository cụ thể theo từng domain (hoặc dùng interface hành vi) vừa rõ ràng vừa an toàn ở compile time."
+  - id: q3
+    section_anchor: s4
+    prompt: "In a Go backend codebase, where do generics deliver the highest signal-to-noise value compared to concrete types or interfaces?"
+    prompt_vi: "Trong codebase backend Go, vị trí nào dùng generics mang lại giá trị rõ rệt nhất so với concrete type hoặc interface?"
+    options:
+      - "Unifying distinct business workflows (Checkout, Refund, Onboarding) into a single generic Service[Req, Resp] hierarchy upfront"
+      - "Replacing small behavioral standard interfaces such as io.Reader and http.Handler with generic type parameters everywhere"
+      - "Type-safe infrastructure helpers like Page[T], cache wrappers, and collection transforms whose algorithm is identical across types"
+      - "Generalizing every single domain repository into Repository[T] before a second real duplicated use case even exists"
+    options_vi:
+      - "Gom các luồng nghiệp vụ khác biệt (Checkout, Refund, Onboarding) vào một cây phân cấp Service[Req, Resp] generic ngay từ đầu"
+      - "Thay thế các interface hành vi chuẩn nhỏ như io.Reader và http.Handler bằng generic type parameter trên toàn hệ thống"
+      - "Các helper hạ tầng có kiểu tĩnh như Page[T], cache wrapper và hàm biến đổi collection có thuật toán giống hệt nhau giữa mọi kiểu"
+      - "Generic hóa mọi domain repository thành Repository[T] ngay cả trước khi xuất hiện use case lặp thứ hai trong thực tế"
+    correct_index: 2
+    explanation: "Generics shine when the exact same data structure or algorithm applies uniformly across types (Page[T], cache[K,V], collection helpers). Domain entities like Order and Payment carry distinct invariants and semantics that should stay concrete."
+    explanation_vi: "Generics phát huy tối đa khi cùng một cấu trúc dữ liệu hoặc thuật toán áp dụng đồng nhất cho nhiều kiểu (Page[T], cache[K,V], hàm tiện ích collection). Ngược lại, thực thể domain như Order và Payment có bất biến và ngữ nghĩa riêng nên giữ concrete."

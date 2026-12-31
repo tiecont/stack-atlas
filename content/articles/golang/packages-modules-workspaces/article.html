@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Package là đơn vị namespace/compilation; module là tập package được version bằng `go.mod`; workspace (`go.work`) giúp phát triển nhiều module local cùng lúc.</p><p>Cấu trúc project Go tốt không cần một “chuẩn folder framework”. Hãy tổ chức theo responsibility/domain và giữ dependency direction dễ hiểu.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><strong>Package</strong> là đơn vị biên dịch và đóng gói; <strong>module</strong> là tập package version hóa bằng <code>go.mod</code> và khóa checksum qua <code>go.sum</code>; còn <strong>workspace</strong> (<code>go.work</code>) cho phép sửa nhiều module local cùng lúc mà không đụng tới <code>go.mod</code>.</p><p>Go không cần khung thư mục framework cứng nhắc. Tổ chức tốt xoay quanh domain cohesion và đồ thị phụ thuộc một chiều (DAG), nơi compiler tự cưỡng chế ranh giới đóng gói ngay lúc build.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,19 +6,56 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Packages</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Module</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Dependency graph</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>module example.com/shop
-
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">bash</span><code class="language-bash"># go.mod: khai báo module path và ràng buộc MVS
+module example.com/shop
 go 1.27
+require github.com/jackc/pgx/v5 v5.7.2
 
-require (
-    github.com/jackc/pgx/v5 v5.x.x
-)</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Import path đi qua module path + package subdirectory. `internal/` có semantics đặc biệt: code bên ngoài parent tree không được import package bên trong. Đây là công cụ tốt để tạo boundary compile-time.</p><p>`cmd/` là convention phổ biến cho nhiều executable, không phải keyword. `go work` hữu ích khi bạn đang thay đổi đồng thời nhiều module local.</p><pre><span class="code-label">Example</span><code>shop/
-  cmd/api/
-  internal/order/
-  internal/user/
-  internal/platform/postgres/
-  go.mod</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Với backend lớn, tránh package tên chung chung như `utils`, `helpers`, `common` phình to. Package nên có cohesion. Domain package không nên import transport framework nếu muốn giữ business logic độc lập.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Circular imports vì boundary package không rõ.</li><li>Một package `utils` trở thành nơi chứa mọi thứ.</li><li>Tách quá nhiều module quá sớm và tự tăng chi phí versioning.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Package boundary quan trọng hơn “folder đẹp”.</li><li>Module giải quyết version/dependency, không phải mọi folder đều cần module.</li><li>`internal` là boundary thực sự được toolchain enforce.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+# Phát triển song song nhiều module local bằng go.work
+go work init ./shop ./shared-events
+go work use ./billing
+go mod graph | grep pgx</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Go dùng thuật toán <strong>Minimal Version Selection (MVS)</strong>: luôn chọn phiên bản thấp nhất thỏa mãn mọi <code>require</code> trong đồ thị nên build có tính xác định mà không cần lockfile riêng. Với major version <code>&gt;= 2</code>, Semantic Import Versioning bắt buộc hậu tố <code>/v2</code>, <code>/v5</code> trong import path để nhiều major version sống chung trong một binary.</p><p>Thư mục <code>internal/</code> được compiler cưỡng chế: code ngoài cây thư mục cha không thể import vào trong. Đồng thời Go cấm <strong>cyclic import</strong>; khi hai package cần nhau, hãy đảo phụ thuộc bằng một interface nhỏ đặt ở package consumer.</p><pre><span class="code-label">go</span><code class="language-go">// internal/order/service.go: đặt interface ở consumer để phá vòng import
+package order
+
+import "context"
+
+type InventoryReserver interface {
+    Reserve(ctx context.Context, sku string, qty int) error
+}
+
+type Service struct{ inv InventoryReserver }</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Mô hình</th>
+      <th>Chi phí version</th>
+      <th>Refactor nguyên tử</th>
+      <th>Dùng khi nào</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Single module (<code>cmd/</code> + <code>internal/</code>)</td>
+      <td>Thấp (một <code>go.mod</code>)</td>
+      <td>Cao — sửa một commit</td>
+      <td>Đa số service và monorepo một team</td>
+    </tr>
+    <tr>
+      <td>Multi-module + <code>go.work</code></td>
+      <td>Trung bình</td>
+      <td>Tốt ở local, tag theo thứ tự</td>
+      <td>SDK public hoặc nhiều team release độc lập</td>
+    </tr>
+    <tr>
+      <td>Multi-repo tách biệt</td>
+      <td>Cao (nhiều PR)</td>
+      <td>Thấp</td>
+      <td>Thư viện dùng chung giữa nhiều tổ chức</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Bố cục <code>cmd/api</code>, <code>internal/order</code> và <code>internal/platform/postgres</code> giữ business logic tách biệt khỏi transport framework. Đặt tên package theo domain (<code>ledger</code>, <code>invoice</code>) và tránh <code>utils</code> hay <code>common</code> vì chúng kéo hàng chục dependency bắc cầu vào mọi binary.</p><div class="callout"><strong>Production note:</strong> Không commit <code>go.work</code> nếu CI không cố ý test toàn workspace. Trong pipeline build release, luôn chạy <code>GOWORK=off go build -mod=readonly ./...</code> để đảm bảo artifact khớp tuyệt đối <code>go.mod</code>/<code>go.sum</code>.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Gom mọi thứ vào <code>utils</code>/<code>common</code> gây import vòng và phình binary.</li><li>Tách nhiều <code>go.mod</code> con quá sớm làm tăng gánh nặng tag/version.</li><li>Quên xóa chỉ thị <code>replace ../local</code> trong <code>go.mod</code> làm hỏng CI và <code>go install</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Ranh giới package quan trọng hơn cây thư mục nhiều tầng.</li><li><code>internal/</code> là biên đóng gói thực sự do compiler bảo vệ.</li><li>MVS giúp build lặp lại ổn định; chỉ nâng version khi chủ động chạy <code>go get</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Build lệch giữa local và CI do sót <code>go.work</code>:</strong> Local dùng bản sửa chưa publish qua <code>go.work</code>, còn CI kéo bản cũ từ proxy gây lỗi sát giờ deploy. <em>Chẩn đoán:</em> <code>go env GOWORK</code> và <code>go list -m all</code>. <em>Khắc phục:</em> đưa <code>go.work</code> vào <code>.gitignore</code> và ép <code>GOWORK=off -mod=readonly</code> trên CI.</li><li><strong>Import cycle và transitive dependency phình to:</strong> Package <code>common</code> kéo cả Postgres driver và SDK cloud vào một CLI nhỏ làm tăng dung lượng và diện CVE. <em>Chẩn đoán:</em> <code>go mod why -m &lt;dep&gt;</code> và <code>go list -f '{{.Imports}}' ./...</code>. <em>Khắc phục:</em> tách package theo domain, đảo phụ thuộc bằng interface phía consumer.</li><li><strong>Hỏng build vì lệch <code>go.sum</code> hoặc thiếu hậu tố <code>/v2</code>:</strong> Sửa tay <code>go.mod</code> gây lỗi checksum hoặc kéo sai major version. <em>Chẩn đoán:</em> <code>go mod verify</code> và <code>go mod tidy -diff</code>. <em>Khắc phục:</em> bắt buộc chạy hai lệnh kiểm tra này trong PR CI.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

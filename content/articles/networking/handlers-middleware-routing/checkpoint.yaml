@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-08-handlers-middleware-routing
+article_slug: articles/networking/handlers-middleware-routing
+title: "Handler, Middleware và Request Context Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "handler"
+    prompt: "How does Go's net/http design allow routers, authentication, access logging, metrics, and business handlers to compose into a single pipeline without a heavy framework?"
+    prompt_vi: "Thiết kế của net/http trong Go cho phép router, xác thực, access log, metrics và business handler ghép nối thành một pipeline duy nhất mà không cần framework nặng nhờ cơ chế nào?"
+    options:
+      - "By requiring every middleware to inherit from a single base Middleware struct with reflection hooks"
+      - "Because http.Handler is a single-method interface (ServeHTTP(ResponseWriter, *Request)), so middleware is simply a function func(http.Handler) http.Handler wrapping another handler"
+      - "Because net/http embeds a built-in dependency injection container inside every http.Request header map"
+      - "By compiling middleware chains into separate OS processes connected by Unix domain sockets"
+    options_vi:
+      - "Bằng cách yêu cầu mọi middleware kế thừa từ một struct Middleware gốc duy nhất kèm các hook reflection"
+      - "Nhờ http.Handler là interface chỉ có một phương thức (ServeHTTP(ResponseWriter, *Request)), nên middleware chỉ đơn giản là hàm func(http.Handler) http.Handler bọc lấy handler tiếp theo"
+      - "Nhờ net/http tích hợp sẵn một dependency injection container bên trong map header của mỗi http.Request"
+      - "Bằng cách biên dịch các chuỗi middleware thành những tiến trình OS tách biệt giao tiếp qua Unix domain socket"
+    correct_index: 1
+    explanation: "The minimal one-method http.Handler interface (paired with the http.HandlerFunc adapter) enables clean function composition: each middleware wraps the next http.Handler to add cross-cutting behavior before and/or after calling next.ServeHTTP(w, r)."
+    explanation_vi: "Interface http.Handler tối giản chỉ gồm một phương thức (kết hợp bộ chuyển đổi http.HandlerFunc) cho phép ghép hàm tự nhiên: mỗi middleware bọc http.Handler kế tiếp để chèn hành vi cắt ngang trước và/hoặc sau lời gọi next.ServeHTTP(w, r)."
+  - id: q2
+    section_anchor: "context"
+    prompt: "Clients frequently disconnect mid-request on a slow search endpoint, yet your PostgreSQL database and downstream HTTP services keep running full queries to completion and saturate connection pools. What bug in the Go HTTP handler most likely caused this?"
+    prompt_vi: "Client thường xuyên ngắt kết nối giữa chừng ở một endpoint tìm kiếm chậm, nhưng PostgreSQL và các dịch vụ HTTP phía sau vẫn tiếp tục chạy trọn vẹn truy vấn khiến connection pool bị bão hòa. Lỗi nào trong HTTP handler Go nhiều khả năng gây ra hiện tượng này?"
+    options:
+      - "The logging middleware measured time.Since(start) after calling next.ServeHTTP(w, r)"
+      - "The handler extracted the route parameter with r.PathValue(\"id\") instead of parsing r.URL.RawQuery"
+      - "The handler passed context.Background() to downstream DB/HTTP calls instead of propagating r.Context()"
+      - "The server registered recovery middleware at the outer process boundary instead of inside the repository layer"
+    options_vi:
+      - "Middleware ghi log đo time.Since(start) sau khi gọi next.ServeHTTP(w, r)"
+      - "Handler lấy tham số đường dẫn bằng r.PathValue(\"id\") thay vì tự phân tích r.URL.RawQuery"
+      - "Handler truyền context.Background() xuống các lời gọi DB/HTTP phía dưới thay vì truyền tiếp r.Context()"
+      - "Server đăng ký recovery middleware ở lớp biên tiến trình thay vì đặt bên trong tầng repository"
+    correct_index: 2
+    explanation: "r.Context() carries the HTTP request's cancellation signal when the client disconnects or server lifecycle ends. Substituting context.Background() severs that cancellation chain so downstream DB and HTTP work continues uselessly."
+    explanation_vi: "r.Context() mang tín hiệu hủy của request HTTP khi client ngắt kết nối hoặc vòng đời phía server kết thúc. Việc tạo context.Background() giữa đường làm đứt mạch hủy này khiến truy vấn DB và lời gọi HTTP phía dưới vẫn chạy vô ích."
+  - id: q3
+    section_anchor: "boundaries"
+    prompt: "When designing an idiomatic Go HTTP service boundary, how should you decide what belongs in r.Context() and middleware versus explicit struct dependencies and domain services?"
+    prompt_vi: "Khi thiết kế ranh giới cho một dịch vụ HTTP Go chuẩn idiomatic, bạn nên phân tách yếu tố nào thuộc về r.Context() và middleware so với dependency tường minh và tầng domain service như thế nào?"
+    options:
+      - "Store the *sql.DB handle, Redis client, and pricing rules inside r.Context() so handler signatures stay empty"
+      - "Place all business validation and transaction retries inside the access-log middleware so handlers remain one line"
+      - "Avoid putting request IDs or auth identity in middleware and pass raw http.ResponseWriter down into repository methods"
+      - "Keep middleware focused on cross-cutting concerns (request ID, auth boundary, access log/metrics, recovery, rate limit) and use r.Context() only for cancellation, deadlines, and small request-scoped metadata—never as a container for DB clients or services"
+    options_vi:
+      - "Lưu *sql.DB, Redis client và các quy tắc tính giá vào trong r.Context() để giữ chữ ký hàm handler trống gọn"
+      - "Đưa toàn bộ kiểm tra nghiệp vụ và cơ chế thử lại giao dịch vào access-log middleware để handler chỉ còn một dòng"
+      - "Tránh xử lý request ID hoặc xác thực trong middleware mà truyền thẳng http.ResponseWriter xuống các hàm repository"
+      - "Chỉ dùng middleware cho tác vụ cắt ngang (request ID, biên xác thực, access log/metrics, recovery, rate limit) và dùng r.Context() cho hủy, deadline cùng metadata nhỏ theo request—không nhét DB client hay service container vào context"
+    correct_index: 3
+    explanation: "Context is a request lifecycle and request-scoped metadata mechanism, not a dependency injection bag. Explicit constructor injection makes DB clients and services type-safe and visible, while middleware handles cross-cutting transport concerns outside domain logic."
+    explanation_vi: "Context là tín hiệu vòng đời và nơi chứa metadata nhỏ theo từng request, không phải túi đựng dependency. Tiêm DB client và service tường minh qua struct giữ kiểu rõ ràng, còn middleware xử lý các mối quan tâm cắt ngang ở tầng biên tách khỏi logic nghiệp vụ."

@@ -1,1 +1,64 @@
-<p class="lead">Một hệ thống production cần biết từ chối có chủ đích. 429/503 nhanh thường tốt hơn để 100% request treo 30 giây rồi cùng thất bại.</p><h2 id="1-rate-limit-kh-c-concurrency-limit">1. Rate limit khác concurrency limit</h2><p>Rate limit kiểm soát request theo thời gian. Concurrency limit kiểm soát số request đang in-flight. Hai thứ giải quyết hai failure mode khác nhau.</p><h2 id="2-token-bucket-mental-model">2. Token bucket mental model</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Token bucket"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Token bucket</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Requests</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Bucket</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Allowed</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Handler</text></svg><figcaption>Khi bucket hết token, request bị delay hoặc reject theo policy.</figcaption></figure><h2 id="3-per-user-per-ip-hay-global">3. Per-user, per-IP hay global?</h2><p>Keying strategy phụ thuộc threat model và fairness. Một global limit duy nhất có thể để một tenant chiếm hết capacity.</p><h2 id="4-load-shedding">4. Load shedding</h2><p>Khi dependency đã bão hòa, reject sớm giúp giữ latency cho phần traffic còn lại.</p><div class="callout warn"><strong>Overload</strong>Queue vô hạn chỉ biến overload thành memory pressure và latency khổng lồ.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Rate, concurrency và queue length là ba controls khác nhau.</li><li>Limit nên phản ánh downstream capacity.</li><li>Reject sớm là một reliability feature.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế limiter cho API có 1000 RPS tổng, mỗi user tối đa 20 RPS và DB chỉ chịu 200 query concurrent.</div>
+<p class="lead">Một dịch vụ production phải biết từ chối lưu lượng vượt ngưỡng một cách có kiểm soát. Trả <code>429 Too Many Requests</code> hoặc <code>503 Service Unavailable</code> trong 2ms giúp phần lớn người dùng còn lại tiếp tục hoạt động ổn định, tốt hơn hẳn việc để 100% request treo 30 giây rồi sập đồng loạt.</p>
+
+<h2 id="1-rate-limit-kh-c-concurrency-limit">1. Rate limit khác concurrency limit</h2>
+<p>Rate limit khống chế <strong>tốc độ đến theo thời gian</strong> (RPS/RPM) để đảm bảo công bằng giữa các client và ngăn lạm dụng API. Tuy nhiên, nếu một truy vấn database bất ngờ chậm từ 10ms lên 2 giây, lưu lượng chỉ 100 RPS cũng lập tức tạo ra 200 request chạy song song và làm cạn sạch DB connection pool. <strong>Concurrency limit</strong> giới hạn số request đang <em>in-flight</em> cùng lúc để chặn đứng kịch bản nghẽn dây chuyền này.</p>
+
+<h2 id="2-token-bucket-mental-model">2. Token bucket và Concurrency Guard trong Go</h2>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Token bucket"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Token bucket</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Requests</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Bucket</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.66666666666663" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Allowed</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Handler</text></svg><figcaption>Khi bucket hết token, request bị delay hoặc reject theo policy.</figcaption></figure>
+<p>Kết hợp token bucket theo key (cho phép burst ngắn hợp lý) với semaphore giới hạn in-flight không chặn (reject ngay khi đầy) kèm header <code>Retry-After</code> để client lùi lịch đúng cách:</p>
+<pre><span class="code-label">go</span><code class="language-go">func LoadSheddingMiddleware(maxInFlight int, lim *TenantLimiter) Middleware {
+	sem := make(chan struct{}, maxInFlight)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := clientKey(r) // ưu tiên tenant_id đã auth; fallback IP tin cậy
+			if !lim.Allow(key) {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests) // 429
+				return
+			}
+			select {
+			case sem &lt;- struct{}{}:
+				defer func() { &lt;-sem }()
+				next.ServeHTTP(w, r)
+			default:
+				w.Header().Set("Retry-After", "2")
+				http.Error(w, "server overloaded", http.StatusServiceUnavailable) // 503
+			}
+		})
+	}
+}</code></pre>
+
+<h2 id="3-per-user-per-ip-hay-global">3. Per-user, per-IP hay global?</h2>
+<p>Chiến lược chọn khóa phụ thuộc vào mô hình đe dọa và yêu cầu công bằng. Giới hạn global đơn độc khiến một khách hàng ồn ào (noisy neighbor) đốt cạn hạn mức của mọi khách hàng khác. Với endpoint đã xác thực, hãy khóa theo <code>tenant_id</code> hoặc <code>api_key</code>; với endpoint công khai như <code>/login</code>, khóa theo IP thực được tách từ proxy tin cậy (không tin raw header client gửi) và đặt trần số mục trong cache để tránh rò rỉ bộ nhớ.</p>
+
+<h2 id="4-load-shedding">4. Load shedding và phân tầng ưu tiên</h2>
+<p>Khi toàn cục tiến trình tiệm cận ngưỡng bão hòa CPU hoặc DB pool, load shedding chủ động cắt sớm các request kém quan trọng (như xuất báo cáo, tìm kiếm gợi ý) để dành toàn bộ capacity cho luồng doanh thu cốt lõi (như thanh toán) và endpoint health probe. Luôn trả lỗi nhanh kèm <code>Retry-After</code> thay vì nhồi request vào hàng đợi nội bộ vô hạn.</p>
+
+<table>
+<thead>
+<tr><th>Cơ chế bảo vệ</th><th>Mục tiêu chặn</th><th>HTTP Status</th><th>Vị trí lưu trạng thái</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Token Bucket (Per-Tenant)</strong></td><td>Burst quá mức, noisy neighbor</td><td><code>429</code> + <code>Retry-After</code></td><td>Local memory (theo pod) hoặc Redis Lua</td></tr>
+<tr><td><strong>Quota theo ngày/tháng</strong></td><td>Vượt gói cước thương mại</td><td><code>429</code> / <code>402</code></td><td>Redis / DB counter bất đồng bộ</td></tr>
+<tr><td><strong>Concurrency Semaphore</strong></td><td>Slow query làm cạn DB pool / RAM</td><td><code>503</code> + <code>Retry-After</code></td><td>In-process trên từng instance</td></tr>
+<tr><td><strong>Priority Load Shedding</strong></td><td>Quá tải hệ thống cục bộ/toàn cụm</td><td><code>503</code></td><td>In-process + tín hiệu áp lực queue/DB</td></tr>
+</tbody>
+</table>
+
+<div class="callout warn"><strong>Overload</strong>Hàng đợi không giới hạn không giải quyết quá tải — nó chỉ biến quá tải thành áp lực RAM và độ trễ khổng lồ khiến client timeout rồi retry dồn dập hơn.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình của Rate Limiting</h2>
+<ul>
+<li><strong>Rò rỉ bộ nhớ từ map limiter theo IP:</strong> Lưu <code>map[string]*rate.Limiter</code> không có cơ chế LRU hoặc TTL eviction; một đợt quét từ hàng triệu IP botnet nhanh chóng làm pod cạn RAM và OOM.</li>
+<li><strong>Tin mù quáng vào header <code>X-Forwarded-For</code>:</strong> Kẻ tấn công chỉ cần đổi chuỗi IP giả trong header ở mỗi request để vượt qua hoàn toàn bộ giới hạn theo IP.</li>
+<li><strong>Chặn luôn endpoint probe hoặc webhook thanh toán:</strong> Áp chung một global limiter lên <code>/readyz</code> và callback thanh toán khiến pod bị restart đúng lúc hệ thống đang chịu tải cao.</li>
+<li><strong>Bão retry đồng bộ (Thundering Herd):</strong> Trả <code>429</code> mà không hướng dẫn backoff + jitter khiến hàng nghìn client đồng loạt gọi lại đúng giây thứ 1, duy trì trạng thái quá tải kéo dài.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Phân biệt rõ rate limit (RPS), quota (dài hạn) và concurrency limit (in-flight).</li><li>Khóa theo tenant/API key sau auth và kiểm soát eviction cho bộ đếm cục bộ.</li><li>Dùng 429 cho lỗi vượt hạn mức của client và 503 cho quá tải hạ tầng server.</li><li>Từ chối nhanh kèm <code>Retry-After</code> là tính năng bảo vệ độ tin cậy cốt lõi.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế limiter hai tầng cho API có 1000 RPS tổng, mỗi user tối đa 20 RPS (burst 40) và tối đa 200 request in-flight khớp sức chịu của DB pool; bổ sung cơ chế dọn dẹp key hết hoạt động.</div>

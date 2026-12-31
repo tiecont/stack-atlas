@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-15-idiomatic-project
+article_slug: articles/golang/idiomatic-project
+title: "Idiomatic Go và Mini Project đầu tiên Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "In the Season 01 capstone 'App' example ('type Store interface { Add(...); List(...) }; type App struct { store Store }'), what makes this design idiomatic Go?"
+    prompt_vi: "Trong ví dụ mini project 'App' cuối Season 01 ('type Store interface { Add(...); List(...) }; type App struct { store Store }'), điều gì khiến thiết kế này mang tính idiomatic Go?"
+    options:
+      - "It wires concrete Store implementations dynamically at boot via a reflection-based dependency injection container"
+      - "Clear boundaries, a small 2-method consumer interface, explicit errors, context propagation, and stdlib over heavy frameworks"
+      - "It hides every struct field behind separate getter/setter interfaces across sub-packages before writing the first test"
+      - "It embeds context.Context as a field inside the App struct so method signatures stay shorter without a ctx parameter"
+    options_vi:
+      - "Nó nối các implementation cụ thể của Store tự động lúc khởi động thông qua DI container dựa trên reflection"
+      - "Ranh giới rõ ràng, interface 2 method nhỏ gọn do consumer định nghĩa, lỗi tường minh, truyền context và dùng stdlib gọn nhẹ"
+      - "Nó che giấu mọi field của struct sau các interface getter/setter ở nhiều sub-package riêng trước khi viết test đầu tiên"
+      - "Nó nhúng trực tiếp context.Context thành field trong struct App để rút gọn chữ ký hàm mà không cần tham số ctx"
+    correct_index: 1
+    explanation: "Idiomatic Go favors readability and directness: pass context.Context explicitly, define tiny behavior interfaces at real seams (like persistence), validate domain invariants with clear errors, and lean on Go's standard library and toolchain."
+    explanation_vi: "Idiomatic Go đề cao tính dễ đọc và trực diện: truyền context.Context tường minh, tạo interface hành vi nhỏ đúng tại ranh giới cần thiết (như lưu trữ), kiểm tra bất biến bằng lỗi rõ ràng và tận dụng standard library cùng toolchain chuẩn."
+  - id: q2
+    section_anchor: s5
+    prompt: "A developer starts a 300-line task CLI/HTTP service by copying a 40-folder 'clean architecture' boilerplate with empty interfaces at every layer. Within two weeks, simple features touch 9 files and onboarding stalls. What went wrong?"
+    prompt_vi: "Một lập trình viên bắt đầu service CLI/HTTP 300 dòng bằng cách copy bộ khung 'clean architecture' 40 thư mục với interface rỗng ở mọi tầng. Sau 2 tuần, một tính năng nhỏ phải sửa tới 9 file và người mới rất khó nắm bắt. Vấn đề là gì?"
+    options:
+      - "The Go compiler disables cross-package function inlining whenever a module contains more than 20 subdirectories"
+      - "Small CLI services in Go must stay inside a single main.go file and cannot declare interfaces or internal packages"
+      - "Premature structure and empty interfaces added indirection before the domain shape or scaling pressures existed"
+      - "Running go vet and go fmt recursively across 40 folders disables dead-code elimination during go build"
+    options_vi:
+      - "Trình biên dịch Go tắt tính năng inline hàm liên package mỗi khi một module có nhiều hơn 20 thư mục con"
+      - "Các service CLI nhỏ trong Go bắt buộc đặt gọn trong một file main.go duy nhất và không được tạo interface hay internal package"
+      - "Tối ưu cấu trúc và tạo interface rỗng quá sớm làm tăng tầng gián tiếp trước khi domain có hình hài và áp lực thực tế"
+      - "Chạy go vet và go fmt đệ quy qua 40 thư mục làm vô hiệu hóa bước loại bỏ dead-code trong quá trình go build"
+    correct_index: 2
+    explanation: "In Go, readability is a core feature and abstractions should be earned by real duplication or boundary pressure—not copied from heavy enterprise templates. Start flat and cohesive, then split packages only when real responsibilities diverge."
+    explanation_vi: "Trong Go, readability là một tính năng cốt lõi và abstraction chỉ nên sinh ra khi thực sự có áp lực về lặp logic hoặc ranh giới—không sao chép khuôn mẫu cồng kềnh. Hãy bắt đầu gọn gàng, gắn kết rồi tách package khi trách nhiệm thực sự phân nhánh."
+  - id: q3
+    section_anchor: s4
+    prompt: "Which foundational habits from a small idiomatic Go project scale directly into production backend services without needing a heavy web framework?"
+    prompt_vi: "Những thói quen nền tảng nào từ một mini project Go chuẩn mực có thể mở rộng thẳng sang backend production mà không cần framework nặng?"
+    options:
+      - "Context at boundaries, wrapped errors, explicit config/resource lifecycles, and one-command fmt/vet/test/build checks"
+      - "Global singleton loggers and init()-loaded environment variables so domain functions require zero constructor dependencies"
+      - "Postponing automated tests and static checks until the service is migrated onto a full-stack ORM web framework"
+      - "Micro-optimizing escape analysis and custom byte pools on every struct before validating core domain contracts"
+    options_vi:
+      - "Context ở biên I/O, lỗi có ngữ cảnh, cấu hình và vòng đời tài nguyên tường minh, cùng chuỗi kiểm tra fmt/vet/test/build"
+      - "Dùng logger singleton toàn cục và nạp biến môi trường trong init() để các hàm domain không cần truyền tham số khởi tạo"
+      - "Hoãn viết test tự động và chạy static check cho tới khi chuyển xong service sang một full-stack ORM web framework"
+      - "Micro-optimize escape analysis và viết byte pool tùy chỉnh cho mọi struct trước cả khi kiểm chứng contract domain"
+    correct_index: 0
+    explanation: "Production reliability starts with discipline, not frameworks: explicit dependencies, context cancellation, clear resource ownership, meaningful errors, and automated toolchain checks scale cleanly from a 300-line tool to a distributed backend."
+    explanation_vi: "Độ tin cậy trên production bắt nguồn từ kỷ luật kỹ thuật chứ không phải framework: dependency tường minh, hủy tác vụ qua context, ownership tài nguyên rõ, lỗi giàu ngữ cảnh và kiểm tra tự động bằng toolchain chuẩn mở rộng mượt từ tool nhỏ tới hệ thống lớn."

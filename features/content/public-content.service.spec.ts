@@ -67,21 +67,36 @@ function clientReturning(value: unknown) {
   };
 }
 
-test('loads an encoded published slug with no-store freshness and request timeout', async () => {
+test('loads an encoded published slug with 30s revalidate cache tag and request timeout', async () => {
   const mock = clientReturning(publishedContent);
   const service = createPublicContentService(mock.client);
 
   assert.deepEqual(await service.getPublishedContent(slug), publishedContent);
   assert.equal(mock.calls[0]?.path, 'content/articles%2Fgolang%2Ftypes-zero-values');
-  assert.deepEqual(mock.calls[0]?.options, {
-    cache: 'no-store',
-    signal: (mock.calls[0]?.options as { signal: AbortSignal }).signal,
+  const opts = mock.calls[0]?.options as {
+    next?: { revalidate?: number; tags?: string[] };
+    signal?: AbortSignal;
+  };
+  assert.deepEqual(opts.next, {
+    revalidate: 30,
+    tags: [contentSlugCacheTag(slug)],
   });
-  assert.ok((mock.calls[0]?.options as { signal: AbortSignal }).signal instanceof AbortSignal);
+  assert.ok(opts.signal instanceof AbortSignal);
   assert.ok(contentSlugCacheTag(slug).length < 80);
+
+  const prev = process.env['PUBLIC_CONTENT_REVALIDATE_SECONDS'];
+  try {
+    process.env['PUBLIC_CONTENT_REVALIDATE_SECONDS'] = '0';
+    const noStoreMock = clientReturning(publishedContent);
+    await createPublicContentService(noStoreMock.client).getPublishedContent(slug);
+    assert.equal((noStoreMock.calls[0]?.options as { cache?: string }).cache, 'no-store');
+  } finally {
+    if (prev === undefined) delete process.env['PUBLIC_CONTENT_REVALIDATE_SECONDS'];
+    else process.env['PUBLIC_CONTENT_REVALIDATE_SECONDS'] = prev;
+  }
 });
 
-test('immediately reflects route moves from 200 to 404 and resolves the canonical redirect target', async () => {
+test('resolves moved routes via O(1) redirects/resolve endpoint without fetching full catalog', async () => {
   const movedSlug = 'articles/golang/moved-zero-values';
   const calls: Array<{ path: string; options: unknown }> = [];
   let moved = false;
@@ -95,21 +110,10 @@ test('immediately reflects route moves from 200 to 404 and resolves the canonica
         }
         return publishedContent;
       }
-      if (path === 'content/catalog') {
-        return {
-          schema_version: 1,
-          redirects: moved
-            ? [
-                {
-                  source: `/${slug}/`,
-                  destination: `/${movedSlug}/`,
-                  kind: 'article',
-                },
-              ]
-            : [],
-        };
+      if (path === `content/redirects/resolve?slug=${encodeURIComponent(slug)}`) {
+        return { targetSlug: moved ? movedSlug : null };
       }
-      throw new ApiError(404, { type: 'about:blank', title: 'Not found', status: 404 });
+      throw new Error(`Unexpected call to ${path}`);
     },
   });
 
@@ -118,9 +122,10 @@ test('immediately reflects route moves from 200 to 404 and resolves the canonica
 
   assert.equal(await service.getPublishedContent(slug), null);
   assert.equal(await service.getPublishedArticleRedirect(slug), `/${movedSlug}/`);
-  assert.equal((calls[0]?.options as { cache?: string }).cache, 'no-store');
-  assert.equal((calls[1]?.options as { cache?: string }).cache, 'no-store');
-  assert.equal((calls[2]?.options as { cache?: string }).cache, 'no-store');
+  assert.equal(
+    calls.some((call) => call.path === 'content/catalog'),
+    false,
+  );
 });
 
 test('maps API 404 to missing content and never falls back to filesystem data', async () => {
@@ -138,11 +143,10 @@ test('maps API 404 to missing content and never falls back to filesystem data', 
 });
 
 test('rejects invalid API responses and maps upstream failures to a safe error', async () => {
-  const malformed = createPublicContentService(clientReturning({ ...publishedContent, html: '<p>x</p>' }).client);
-  await assert.rejects(
-    malformed.getPublishedContent(slug),
-    PublicContentUnavailableError,
+  const malformed = createPublicContentService(
+    clientReturning({ ...publishedContent, html: '<p>x</p>' }).client,
   );
+  await assert.rejects(malformed.getPublishedContent(slug), PublicContentUnavailableError);
 
   const failed = createPublicContentService({
     get: async () => {
@@ -194,52 +198,66 @@ test('rejects unsafe search destinations and oversized search inputs', async () 
   assert.equal(mock.calls.length, 1);
 });
 
-test('resolves canonical article redirects from the catalog and validates safe targets', async () => {
-  const mock = clientReturning({
-    schema_version: 1,
-    redirects: [
-      {
-        source: '/articles/golang/old-zero-values/',
-        destination: '/articles/golang/types-zero-values/',
-        kind: 'article',
-      },
-      {
-        source: '/season-01-fundamentals/index.html',
-        destination: '/paths/golang-backend/#module-go-fundamentals',
-        kind: 'path-module',
-      },
-      {
-        source: '/articles/golang/external-target/',
-        destination: 'https://evil.example/articles/golang/types-zero-values/',
-        kind: 'article',
-      },
-      {
-        source: '/articles/golang/protocol-relative/',
-        destination: '//evil.example/articles/golang/types-zero-values/',
-        kind: 'article',
-      },
-      {
-        source: '/articles/golang/self-loop/',
-        destination: '/articles/golang/self-loop/',
-        kind: 'article',
-      },
-    ],
+test('falls back gracefully to catalog redirects only when redirects/resolve endpoint is unavailable (404)', async () => {
+  const calls: string[] = [];
+  const service = createPublicContentService({
+    get: async (path: string) => {
+      calls.push(path);
+      if (path.startsWith('content/redirects/resolve')) {
+        throw new ApiError(404, { type: 'about:blank', title: 'Not found', status: 404 });
+      }
+      return {
+        schema_version: 1,
+        redirects: [
+          {
+            source: '/articles/golang/old-zero-values/',
+            destination: '/articles/golang/types-zero-values/',
+            kind: 'article',
+          },
+          {
+            source: '/season-01-fundamentals/index.html',
+            destination: '/paths/golang-backend/#module-go-fundamentals',
+            kind: 'path-module',
+          },
+          {
+            source: '/articles/golang/external-target/',
+            destination: 'https://evil.example/articles/golang/types-zero-values/',
+            kind: 'article',
+          },
+          {
+            source: '/articles/golang/protocol-relative/',
+            destination: '//evil.example/articles/golang/types-zero-values/',
+            kind: 'article',
+          },
+          {
+            source: '/articles/golang/self-loop/',
+            destination: '/articles/golang/self-loop/',
+            kind: 'article',
+          },
+        ],
+      };
+    },
   });
-  const service = createPublicContentService(mock.client);
 
   assert.equal(
     await service.getPublishedArticleRedirect('articles/golang/old-zero-values'),
     '/articles/golang/types-zero-values/',
   );
-  assert.equal(mock.calls[0]?.path, 'content/catalog');
-  assert.equal((mock.calls[0]?.options as { cache?: string }).cache, 'no-store');
+  assert.equal(
+    calls[0],
+    'content/redirects/resolve?slug=articles%2Fgolang%2Fold-zero-values',
+  );
+  assert.equal(calls[1], 'content/catalog');
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/external-target'), null);
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/protocol-relative'), null);
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/self-loop'), null);
   assert.equal(await service.getPublishedArticleRedirect('articles/golang/unmapped'), null);
   assert.equal(await service.getPublishedArticleRedirect('../private'), null);
 
-  assert.equal(safeRedirectTarget('/articles/golang/types-zero-values'), '/articles/golang/types-zero-values/');
+  assert.equal(
+    safeRedirectTarget('/articles/golang/types-zero-values'),
+    '/articles/golang/types-zero-values/',
+  );
   assert.equal(safeRedirectTarget('https://evil.example/articles/golang/types-zero-values/'), null);
   assert.equal(safeRedirectTarget('//evil.example/articles/golang/types-zero-values/'), null);
   assert.equal(safeRedirectTarget('/articles/golang/../admin/'), null);
@@ -247,7 +265,7 @@ test('resolves canonical article redirects from the catalog and validates safe t
   assert.equal(safeRedirectTarget('/admin/'), null);
 });
 
-test('fails safely to null when catalog redirects are unavailable or malformed', async () => {
+test('fails safely to null when redirects endpoint returns 503 or malformed payload', async () => {
   const unavailable = createPublicContentService({
     get: async () => {
       throw new ApiError(503, { type: 'about:blank', title: 'Unavailable', status: 503 });
@@ -258,7 +276,9 @@ test('fails safely to null when catalog redirects are unavailable or malformed',
     null,
   );
 
-  const malformed = createPublicContentService(clientReturning({ schema_version: 2, redirects: [] }).client);
+  const malformed = createPublicContentService(
+    clientReturning({ schema_version: 2, redirects: [] }).client,
+  );
   assert.equal(
     await malformed.getPublishedArticleRedirect('articles/golang/old-zero-values'),
     null,

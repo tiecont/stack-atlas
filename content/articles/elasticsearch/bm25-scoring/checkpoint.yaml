@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-08-bm25-scoring
+article_slug: articles/elasticsearch/bm25-scoring
+title: "BM25 và Relevance Scoring Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: bm25-mechanics
+    prompt: "In Okapi BM25, how do the TF saturation parameter (k1, default 1.2) and field length normalization parameter (b, default 0.75) protect relevance ranking?"
+    prompt_vi: "Trong Okapi BM25, tham số bão hòa tần suất từ TF (k1, mặc định 1.2) và chuẩn hóa độ dài trường (b, mặc định 0.75) bảo vệ thứ hạng liên quan bằng cách nào?"
+    options:
+      - "k1 eliminates rare terms from scoring while b boosts documents with the highest word count"
+      - "k1 bounds diminishing returns on repeated terms to stop keyword-stuffing spam, while b favors matching a term in a concise title over a sprawling 800-word description"
+      - "k1 synchronizes global IDF counts across shards automatically while b disables phrase proximity"
+      - "k1 multiplies sales_count linearly into _score while b enforces exact alphabetical tie-breaking"
+    options_vi:
+      - "k1 loại bỏ các từ hiếm khỏi công thức chấm điểm còn b ưu tiên các document có nhiều từ nhất"
+      - "k1 tạo độ bão hòa cho số lần lặp từ để chặn spam nhồi từ khóa, còn b ưu tiên kết quả khớp trong tiêu đề ngắn gọn hơn là xuất hiện lạc lõng trong bài mô tả dài 800 từ"
+      - "k1 tự đồng bộ tần suất IDF toàn cục giữa các shard còn b tắt tính năng khớp cụm từ gần nhau"
+      - "k1 nhân tuyến tính sales_count vào _score còn b ép sắp xếp phụ theo thứ tự bảng chữ cái"
+    correct_index: 1
+    explanation: "BM25 prevents keyword stuffing by asymptotically saturating term frequency via k1, weights rare discriminative words higher via IDF, and penalizes overly long fields via b (which can be set to 0 for length-insensitive fields like tags or SKU lists)."
+    explanation_vi: "BM25 ngăn nhồi nhét từ khóa nhờ làm bão hòa TF qua k1, tăng trọng số từ hiếm đặc trưng qua IDF, và chuẩn hóa độ dài trường qua b (có thể đặt b=0 cho trường không phụ thuộc độ dài như tags hoặc mã SKU)."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An e-commerce search team multiplies BM25 _score directly by raw sales_count via function_score. Suddenly a best-selling USB cable with 50,000 sales ranks #1 when users search for \"mechanical keyboard cable\". Why?"
+    prompt_vi: "Đội search thương mại điện tử nhân thẳng điểm BM25 với giá trị sales_count thô trong function_score. Lập tức một sợi cáp USB bán 50,000 chiếc leo lên top 1 khi người dùng tìm \"cáp bàn phím cơ\". Nguyên nhân là gì?"
+    options:
+      - "Raw multiplicative business signals dwarf text relevance scores; a weak match on the common token \"cable\" multiplied by 50,000 overwhelms exact matches — apply log1p modifier and max_boost instead"
+      - "BM25 sets IDF to zero whenever function_score is attached to a bool query"
+      - "Rescore windows automatically override filter predicates when sales_count exceeds 10,000"
+      - "Local shard IDF always ranks products in shard 0 above products on other shards"
+    options_vi:
+      - "Nhân trực tiếp tín hiệu kinh doanh thô áp đảo hoàn toàn điểm liên quan văn bản; chỉ cần khớp yếu từ chung \"cable\" rồi nhân 50,000 sẽ đè bẹp sản phẩm khớp đúng — cần nén bằng log1p và giới hạn max_boost"
+      - "BM25 đặt IDF về 0 bất cứ khi nào có function_score gắn vào bool query"
+      - "Cửa sổ rescore tự động ghi đè mệnh đề filter khi sales_count vượt quá 10,000"
+      - "IDF cục bộ theo shard luôn xếp các sản phẩm ở shard 0 cao hơn sản phẩm ở các shard khác"
+    correct_index: 0
+    explanation: "Business popularity signals span orders of magnitude while BM25 scores typically span 1–30. Combining raw counts multiplicatively destroys textual relevance; dampening with log1p, capping with max_boost, and tuning against a Golden Query Set (NDCG@10 via _rank_eval) preserves relevance."
+    explanation_vi: "Chỉ số kinh doanh như lượt bán chênh lệch hàng vạn lần trong khi điểm BM25 chỉ dao động vài chục điểm. Nhân trực tiếp sẽ phá nát độ liên quan văn bản; cần nén bằng log1p, chặn trần bằng max_boost và kiểm chứng bằng bộ Golden Query Set (NDCG@10 qua _rank_eval)."
+  - id: q3
+    section_anchor: ranking-tradeoffs
+    prompt: "You want to boost exact phrase proximity (match_phrase) and run an expensive reranking signal without slowing down queries across 20 million documents, and inspect why document A beat document B. Which pair of Elasticsearch features should you use?"
+    prompt_vi: "Bạn muốn ưu tiên khớp cụm từ liền nhau (match_phrase) cùng tín hiệu rerank đắt tiền mà không làm chậm truy vấn trên 20 triệu document, đồng thời giải thích chính xác vì sao document A xếp trên B. Nên dùng cặp tính năng nào?"
+    options:
+      - "Run match_phrase inside bool.filter across all 20M documents and inspect scores via GET /_cat/indices"
+      - "Disable BM25 similarity globally and inspect document ranks with POST /_forcemerge"
+      - "Set search_type=dfs_query_then_fetch on every user request and read token counts from GET /_nodes/stats"
+      - "Apply match_phrase/reranking inside a rescore phase over only the top 50–200 BM25 candidates, and inspect exact TF/IDF/fieldNorm breakdowns with GET /{index}/_explain/{doc_id}"
+    options_vi:
+      - "Chạy match_phrase trong bool.filter trên toàn bộ 20 triệu document rồi kiểm tra điểm qua GET /_cat/indices"
+      - "Tắt hoàn toàn thuật toán BM25 toàn cục rồi kiểm tra thứ hạng bằng POST /_forcemerge"
+      - "Đặt search_type=dfs_query_then_fetch trên mọi request người dùng rồi đọc đếm token từ GET /_nodes/stats"
+      - "Đặt match_phrase/reranking vào pha rescore chỉ chạy trên top 50–200 ứng viên BM25 đầu tiên, và dùng GET /{index}/_explain/{doc_id} để xem phân tách chi tiết TF/IDF/fieldNorm"
+    correct_index: 3
+    explanation: "Rescoring restricts expensive positional or ML-based scoring to a small top-K window (e.g., 50–200 docs per shard) instead of the entire corpus, while _explain reveals the exact mathematical components (TF, IDF, fieldNorm, boost) behind any document's score."
+    explanation_vi: "Pha rescore khoanh vùng phép chấm điểm vị trí hoặc ML đắt tiền chỉ trên top 50–200 document mỗi shard thay vì cả tập dữ liệu, còn API _explain bóc tách từng con số toán học (TF, IDF, fieldNorm, boost) tạo nên điểm của một document cụ thể."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-03-quorum-majority
+article_slug: articles/distributed-systems/quorum-majority
+title: "Quorum và Majority Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "toan-hoc-giao-nhau-cua-quorum"
+    prompt: "Why do consensus clusters like etcd and ZooKeeper avoid running 4 voting nodes and instead choose odd sizes following `N = 2f + 1` (3 or 5)?"
+    prompt_vi: "Vì sao các cụm đồng thuận như etcd và ZooKeeper tránh chạy 4 voting node mà luôn chọn kích thước lẻ theo công thức `N = 2f + 1` (3 hoặc 5 node)?"
+    options:
+      - "Because Raft's Pigeonhole Principle proof mathematically fails to intersect for even cluster sizes"
+      - "Because a 4-node cluster requires `Q = 4` (100% unanimous agreement) on every write"
+      - "Because Go's integer division `n/2 + 1` produces a smaller quorum for 4 nodes than for 3 nodes"
+      - "Because a 4-node cluster needs `Q = floor(4/2) + 1 = 3`, giving the exact same fault tolerance (`f = 1`) as a 3-node cluster while adding replication cost, higher hardware failure probability, and a symmetric 2+2 split-quorum risk"
+    options_vi:
+      - "Vì chứng minh nguyên lý Dirichlet của Raft không tạo được giao nhau cho cụm có số node chẵn"
+      - "Vì cụm 4 node đòi hỏi `Q = 4` (đồng thuận 100% toàn cụm) cho mọi lệnh ghi"
+      - "Vì phép chia nguyên `n/2 + 1` trong Go tạo ra quorum nhỏ hơn cho cụm 4 node so với cụm 3 node"
+      - "Vì cụm 4 node cần `Q = floor(4/2) + 1 = 3`, tức mức chịu lỗi (`f = 1`) y hệt cụm 3 node nhưng lại tăng chi phí nhân bản, tăng xác suất hỏng phần cứng và dễ mất quorum khi chia đôi 2+2"
+    correct_index: 3
+    explanation: "With `N = 4`, strict majority is `Q = 3`, so losing 2 nodes stops the cluster (`f = 1`)—identical to `N = 3` (`Q = 2, f = 1`), yet you pay higher replication overhead and expose more machines to failure without gaining fault tolerance."
+    explanation_vi: "Với `N = 4`, đa số chặt là `Q = 3`, nên hỏng 2 node là cụm dừng hoạt động (`f = 1`) — bằng hệt `N = 3` (`Q = 2, f = 1`), nhưng lại tốn chi phí replicate cao hơn và tăng xác suất lỗi phần cứng mà không tăng được biên chịu lỗi."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A production 3-node etcd cluster is deployed across only 2 Availability Zones (`2` nodes in AZ-A, `1` node in AZ-B). AZ-A goes down, halting the cluster, so an on-call engineer runs `force-new-cluster` on the lone surviving node in AZ-B. What two critical failures occurred?"
+    prompt_vi: "Một cụm etcd production 3 node chỉ được triển khai trên 2 Availability Zone (`2` node ở AZ-A, `1` node ở AZ-B). Khi AZ-A mất điện khiến cụm dừng hoạt động, kỹ sư trực sự cố chạy `force-new-cluster` ngay trên node sống sót duy nhất ở AZ-B. Hai lỗi nghiêm trọng nào đã xảy ra?"
+    options:
+      - "Placing `> floor(N/2)` voting nodes in one AZ meant a single AZ outage broke quorum immediately, and running `force-new-cluster` on a minority node that may lack the latest committed entries permanently loses acknowledged writes"
+      - "Deploying 3 nodes across 2 AZs doubled the quorum from 2 to 4, and `force-new-cluster` deleted the Raft election timer"
+      - "The single node in AZ-B violated `R + W > N` sloppy quorum, and `force-new-cluster` converted voting members into non-voting learners"
+      - "The leader blocked on straggler ACKs from AZ-B before the outage, and `force-new-cluster` caused a 2+2 network partition"
+    options_vi:
+      - "Đặt quá `floor(N/2)` voting node vào cùng một AZ khiến chỉ mất 1 AZ là vỡ quorum ngay lập tức, còn chạy `force-new-cluster` trên node thiểu số vốn có thể chưa giữ đủ commit mới nhất sẽ làm mất vĩnh viễn dữ liệu đã xác nhận với client"
+      - "Triển khai 3 node trên 2 AZ làm nhân đôi ngưỡng quorum từ 2 lên 4, còn `force-new-cluster` xóa mất bộ đếm election timer của Raft"
+      - "Node đơn lẻ ở AZ-B vi phạm điều kiện sloppy quorum `R + W > N`, còn `force-new-cluster` biến các voting member thành non-voting learner"
+      - "Leader bị chặn vì chờ ACK từ node chậm ở AZ-B trước sự cố, còn `force-new-cluster` gây ra phân vùng mạng 2+2"
+    correct_index: 0
+    explanation: "Never place more than `floor(N/2)` voting members in a single failure domain (AZ/rack); 2-AZ consensus topologies always lose quorum when the majority AZ fails. Furthermore, forcing a new cluster from a surviving minority node without verifying it holds the highest committed revision permanently drops committed transactions."
+    explanation_vi: "Không bao giờ đặt quá `floor(N/2)` voting member vào cùng một failure domain (AZ/rack); mọi cấu hình consensus 2 AZ đều mất quorum khi AZ chứa đa số gặp sự cố. Hơn nữa, chạy `force-new-cluster` trên node thiểu số không chắc chứa revision cao nhất sẽ làm mất vĩnh viễn các giao dịch đã commit."
+  - id: q3
+    section_anchor: "bang-kich-thuoc-cluster"
+    prompt: "Why is a 5-voting-node cluster placed `2 + 2 + 1` across 3 AZs the standard production topology for critical consensus control planes, and how should you scale read throughput without harming write latency?"
+    prompt_vi: "Vì sao cụm 5 voting node phân bổ `2 + 2 + 1` qua 3 AZ là topology chuẩn cho control plane consensus trong production, và nên mở rộng băng thông đọc bằng cách nào để không làm chậm đường ghi?"
+    options:
+      - "Because 5 nodes eliminate the need for heartbeat messages, and scaling reads requires growing voting members to 9 or 11 nodes"
+      - "Because `2 + 2 + 1` gives `Q = 3, f = 2` (surviving 1 planned maintenance + 1 unexpected failure or any full AZ outage without manual intervention), and read bandwidth should be scaled with non-voting learners rather than inflating voting cluster size"
+      - "Because 5 nodes require every single peer to ACK every write, and adding 2 more voters reduces replication latency"
+      - "Because `2 + 2 + 1` lets each AZ form its own independent quorum of 2 during a cross-AZ partition"
+    options_vi:
+      - "Vì cụm 5 node loại bỏ hoàn toàn nhu cầu gửi heartbeat, còn mở rộng tải đọc yêu cầu tăng số voting member lên 9 hoặc 11 node"
+      - "Vì `2 + 2 + 1` đạt `Q = 3, f = 2` (chịu được đồng thời 1 node bảo trì + 1 sự cố bất ngờ hoặc sập trọn bất kỳ 1 AZ nào mà không cần can thiệp thủ công), còn mở rộng tải đọc nên dùng non-voting learner thay vì phình kích thước tập voter"
+      - "Vì cụm 5 node yêu cầu toàn bộ 100% peer xác nhận mỗi lệnh ghi, và thêm 2 voter nữa giúp giảm độ trễ nhân bản"
+      - "Vì `2 + 2 + 1` cho phép mỗi AZ tự tạo một quorum độc lập gồm 2 node khi xảy ra phân vùng liên AZ"
+    correct_index: 1
+    explanation: "A 5-node `2 + 2 + 1` cluster tolerates 2 failures (e.g., 1 node under OS upgrade + 1 sudden crash, or losing any entire AZ of up to 2 nodes while 3/5 remain online). In addition, `ReplicateToQuorum` only waits for the fastest `Q - 1` peers, and adding non-voting learners scales reads without inflating quorum size or heartbeat load."
+    explanation_vi: "Cụm 5 node `2 + 2 + 1` chịu được 2 lỗi đồng thời (ví dụ 1 node đang nâng cấp OS + 1 node sập đột ngột, hoặc mất trọn 1 AZ tối đa 2 node mà vẫn còn 3/5 node chạy liên tục). Ngoài ra leader chỉ cần chờ `Q - 1` peer nhanh nhất, và dùng non-voting learner giúp tăng tải đọc mà không phình ngưỡng quorum."

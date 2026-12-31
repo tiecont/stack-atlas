@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-12-case-studies
+article_slug: articles/distributed-systems/case-studies
+title: "Case Studies: Redis Cluster, Cassandra, Kafka và Elasticsearch Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "giai-phau-bon-he-thong"
+    prompt: "How does Redis Cluster partition keys to support atomic Lua scripts across related keys, and why can acknowledged writes still be lost during a Primary crash?"
+    prompt_vi: "Redis Cluster phân mảnh khóa bằng cách nào để hỗ trợ Lua script nguyên tử trên nhiều khóa liên quan, và vì sao các lệnh ghi đã ACK vẫn có thể bị mất khi Primary crash?"
+    options:
+      - "It uses a Murmur3 consistent hash ring with vnodes and leaderless `LOCAL_QUORUM` writes that drop hints on crash"
+      - "It hashes `_routing` into fixed primary shards and hides newly written keys until the 1s `refresh_interval` finishes"
+      - "It uses 16,384 slots (`CRC16 % 16384`) with `{tag}` co-location, while async Primary-Replica replication creates RPO > 0"
+      - "It stores keys in ISR-replicated append-only partition logs where `unclean.leader.election` is enabled by default"
+    options_vi:
+      - "Dùng vòng consistent hash Murmur3 kèm vnodes và ghi leaderless `LOCAL_QUORUM` làm rơi hinted handoff khi crash"
+      - "Băm `_routing` vào các primary shard cố định và ẩn khóa vừa ghi tới hết chu kỳ `refresh_interval` 1 giây"
+      - "Chia 16,384 slot (`CRC16 % 16384`) dùng `{tag}` gom khóa chung slot, còn nhân bản Primary-Replica bất đồng bộ tạo RPO > 0"
+      - "Lưu khóa vào partition append-only log đồng bộ theo tập ISR với `unclean.leader.election` bật mặc định"
+    correct_index: 2
+    explanation: "Redis Cluster fixes 16,384 slots (`CRC16(key) mod 16384`) and hashes only the `{tenant_id}` tag when present so multi-key/Lua operations stay on one slot. Because replication is asynchronous for sub-1ms latency (and even `WAIT` is not full consensus), acknowledged writes not yet replicated can be lost on Primary crash."
+    explanation_vi: "Redis Cluster chia cố định 16,384 slot (`CRC16(key) mod 16384`) và chỉ băm phần trong ngoặc `{tenant_id}` khi có hash tag để gom nhiều khóa vào cùng slot cho Lua/multi-key. Vì replication chạy bất đồng bộ để giữ độ trễ < 1ms (kể cả `WAIT` cũng không phải full consensus), dữ liệu vừa ACK có thể mất khi Primary sập."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After a broker reboot in an Apache Kafka cluster storing financial ledger events, previously acknowledged messages vanish from a partition. Inspecting topic and producer settings shows `replication.factor=3`, `acks=1`, and `unclean.leader.election.enable=true`. What exact mechanism caused the silent data loss?"
+    prompt_vi: "Sau khi một broker khởi động lại trong cụm Apache Kafka lưu sự kiện sổ cái tài chính, một số message từng được xác nhận thành công biến mất khỏi partition. Kiểm tra cấu hình thấy `replication.factor=3`, `acks=1` và `unclean.leader.election.enable=true`. Cơ chế chính xác nào đã gây mất dữ liệu âm thầm?"
+    options:
+      - "`acks=1` ACKed before follower replication, and `unclean.leader.election=true` promoted an out-of-ISR broker that truncated records"
+      - "With `replication.factor=3`, Kafka ran Merkle-tree anti-entropy repair too slowly, leaving tombstones hiding ledger events"
+      - "Kafka's 1-second `refresh_interval` had not flushed the Lucene segment to disk before the broker restarted"
+      - "Omitting `min-replicas-to-write` allowed gossip failover to split the 16,384 hash slots across two active leaders"
+    options_vi:
+      - "`acks=1` đã ACK trước khi follower kịp nhân bản, còn `unclean.leader.election=true` bầu broker ngoài ISR lên làm cắt cụt log"
+      - "Với `replication.factor=3`, Kafka chạy Merkle-tree anti-entropy repair quá chậm làm tích tụ tombstone che sự kiện sổ cái"
+      - "Chu kỳ `refresh_interval` 1 giây của Kafka chưa kịp flush Lucene segment xuống đĩa trước khi broker khởi động lại"
+      - "Thiếu `min-replicas-to-write` khiến failover theo gossip chia đôi 16,384 hash slot cho hai leader cùng hoạt động"
+    correct_index: 0
+    explanation: "Durable RPO = 0 in Kafka requires all four guards together: `replication.factor=3`, `min.insync.replicas=2`, `producer.acks=all`, and `unclean.leader.election.enable=false` (plus `enable.idempotence=true`). Otherwise an unreplicated leader or out-of-ISR election silently truncates committed offsets."
+    explanation_vi: "Độ bền RPO = 0 trên Kafka đòi hỏi đồng bộ đủ bốn cấu hình: `replication.factor=3`, `min.insync.replicas=2`, `producer.acks=all` và `unclean.leader.election.enable=false` (kèm `enable.idempotence=true`). Thiếu bộ này sẽ khiến dữ liệu bị cắt cụt khi leader sập hoặc bầu broker ngoài ISR."
+  - id: q3
+    section_anchor: "cau-hinh-durability-yaml"
+    prompt: "When auditing production configs across Elasticsearch and Cassandra, which pair of operational rules prevents JVM heap exhaustion in Elasticsearch and read timeouts in Cassandra?"
+    prompt_vi: "Khi kiểm toán cấu hình production của Elasticsearch và Cassandra, cặp nguyên tắc vận hành nào ngăn chặn cạn bộ nhớ JVM heap ở Elasticsearch và lỗi timeout đọc ở Cassandra?"
+    options:
+      - "Create hundreds of tiny daily Elasticsearch shards (<100MB each), and run Cassandra as a delete-heavy FIFO queue with `gc_grace_seconds=0`"
+      - "Keep Elasticsearch shards at 20–50 GB as a re-indexable view, and ban delete-heavy Cassandra queues while running `nodetool repair`"
+      - "Set Elasticsearch `refresh_interval` to `0ms` as the sole ledger, and disable hinted handoff in Cassandra so reads skip stale partitions"
+      - "Set `cluster-require-full-coverage: yes` on Elasticsearch indices and configure Cassandra default consistency to `ALL` globally"
+    options_vi:
+      - "Tạo hàng trăm shard Elasticsearch nhỏ theo ngày (<100MB), và dùng Cassandra làm hàng đợi FIFO xóa liên tục với `gc_grace_seconds=0`"
+      - "Giữ shard Elasticsearch cỡ 20–50 GB với đường re-index, cấm mô hình queue xóa liên tục trên Cassandra và chạy `nodetool repair` định kỳ"
+      - "Đặt `refresh_interval` của Elasticsearch bằng `0ms` làm sổ cái chính, và tắt hinted handoff trên Cassandra để đọc bỏ qua partition cũ"
+      - "Đặt `cluster-require-full-coverage: yes` cho Elasticsearch và cấu hình consistency mặc định của Cassandra là `ALL` toàn cầu"
+    correct_index: 1
+    explanation: "Oversharding Elasticsearch with tiny (<100MB) daily indices bloats cluster state and JVM heap for Lucene segments (target 20–50 GB/shard, derived view only). In Cassandra, frequent deletes in queue-like tables cause tombstone storms during `SELECT`, and periodic `nodetool repair` well within `gc_grace_seconds` prevents stale data resurrection."
+    explanation_vi: "Oversharding Elasticsearch với quá nhiều shard nhỏ (<100MB) làm phình cluster state và cạn JVM heap cho Lucene segment (nên giữ 20–50 GB/shard và coi là derived view). Trên Cassandra, mô hình queue xóa liên tục gây bão tombstone làm timeout `SELECT`, và cần chạy `nodetool repair` định kỳ trong hạn `gc_grace_seconds`."

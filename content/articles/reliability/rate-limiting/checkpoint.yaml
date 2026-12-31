@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-06-rate-limiting
+article_slug: articles/reliability/rate-limiting
+title: "Rate Limiting và Quota Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: algorithms
+    prompt: "Why do production distributed rate limiters prefer Token Bucket or GCRA executed atomically via Redis Lua script over a naive Fixed Window counter?"
+    prompt_vi: "Vì sao các bộ rate limiter phân tán trên production ưu tiên Token Bucket hoặc GCRA chạy nguyên tử bằng Redis Lua script hơn là bộ đếm Fixed Window đơn giản?"
+    options:
+      - "Fixed Window requires sorting every request timestamp in PostgreSQL, whereas Token Bucket needs no TTL on Redis keys"
+      - "GCRA guarantees zero memory usage on Redis even when storing millions of distinct IP keys permanently"
+      - "Redis Lua scripts execute asynchronously across replicas without blocking single-key atomicity"
+      - "Fixed Window suffers a 2x boundary-burst flaw (sending full quota at 00:59 and again at 01:01), whereas Token Bucket/GCRA control burstiness smoothly and Redis Lua prevents read-modify-write race conditions across multiple API pods"
+    options_vi:
+      - "Fixed Window phải sắp xếp từng timestamp trong PostgreSQL, còn Token Bucket không cần đặt TTL trên key Redis"
+      - "GCRA đảm bảo Redis không tốn RAM kể cả khi lưu vĩnh viễn hàng triệu key IP khác nhau"
+      - "Redis Lua script chạy bất đồng bộ xuyên replica mà không cần khóa nguyên tử cho từng key"
+      - "Fixed Window mắc lỗi xả gấp đôi lưu lượng tại ranh giới cửa sổ (gửi hết hạn mức ở 00:59 rồi gửi tiếp ở 01:01), còn Token Bucket/GCRA kiểm soát burst mượt mà và Redis Lua ngăn race condition đọc-sửa-ghi giữa nhiều pod API"
+    correct_index: 3
+    explanation: "Fixed Window allows 2x bursts straddling window edges. Token Bucket and GCRA (leaky bucket equivalent storing a single TAT timestamp) enforce smooth steady rates plus bounded bursts, and atomic Lua scripting guarantees race-free checks across horizontally scaled Go instances (always with EXPIRE TTL)."
+    explanation_vi: "Fixed Window cho phép bắn gấp đôi hạn mức ngay sát ranh giới hai khung giờ. Token Bucket và GCRA kiểm soát tốc độ và burst chính xác hơn, còn chạy bằng Redis Lua script đảm bảo tính nguyên tử không bị race condition giữa nhiều pod API (luôn gắn kèm EXPIRE TTL)."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An API rate-limits requests by reading the raw X-Forwarded-For header without strict TRUST_PROXY filtering, and stores Redis rate-limit keys without setting EXPIRE TTL. What two vulnerabilities occur under attack?"
+    prompt_vi: "Một API giới hạn tốc độ dựa trên header X-Forwarded-For thô mà không cấu hình TRUST_PROXY chặt, đồng thời lưu key rate limit trong Redis mà quên đặt EXPIRE TTL. Hai lỗ hổng nào xảy ra khi bị tấn công?"
+    options:
+      - "Redis automatically detects spoofed X-Forwarded-For headers and drops TCP connections at the kernel level"
+      - "Attackers spoof a random X-Forwarded-For IP on every request to bypass IP rate limiting completely, and millions of spoofed keys without TTL bloat Redis memory and evict real application cache data"
+      - "Missing TTL only slows down Lua script compilation and does not consume Redis RAM"
+      - "TRUST_PROXY converts HTTP 429 responses into HTTP 200 responses for internal load balancers"
+    options_vi:
+      - "Redis tự động phát hiện header X-Forwarded-For giả mạo và ngắt kết nối TCP ở tầng kernel"
+      - "Kẻ tấn công giả mạo X-Forwarded-For ngẫu nhiên trên mỗi request để qua mặt hoàn toàn IP rate limiter, đồng thời hàng triệu key giả không có TTL làm phình RAM Redis và đẩy sạch dữ liệu cache thật ra ngoài (eviction)"
+      - "Quên đặt TTL chỉ làm chậm biên dịch Lua script chứ không làm tiêu tốn thêm bộ nhớ RAM của Redis"
+      - "TRUST_PROXY biến các phản hồi HTTP 429 thành HTTP 200 cho các load balancer nội bộ"
+    correct_index: 1
+    explanation: "Untrusted clients can forge X-Forwarded-For unless the gateway strips/overwrites it or the app extracts only from trusted proxy hops. Meanwhile, every per-IP key must set an EXPIRE TTL so high-cardinality floods cannot exhaust Redis RAM."
+    explanation_vi: "Client không tin cậy có thể tự chèn X-Forwarded-For trừ khi gateway ghi đè sạch hoặc app chỉ tin các hop proxy đã cấu hình. Đồng thời mọi key rate-limit phải gắn EXPIRE TTL để tránh bão IP ngẫu nhiên làm tràn bộ nhớ Redis."
+  - id: q3
+    section_anchor: algo-tradeoffs
+    prompt: "If the centralized Redis rate limiter suffers a 500ms latency spike or outage, how should a resilient Go service handle public read endpoints versus sensitive /auth/login endpoints?"
+    prompt_vi: "Nếu cụm Redis rate limiter tập trung bất ngờ chậm 500ms hoặc mất kết nối, một dịch vụ Go đáng tin cậy nên xử lý khác nhau thế nào giữa endpoint đọc công khai và endpoint nhạy cảm như /auth/login?"
+    options:
+      - "Wait up to 30 seconds for Redis to recover on every request so global rate counts remain 100% exact"
+      - "Apply fail-open indiscriminately to /auth/login and fail-closed to public catalog reads"
+      - "Enforce a tight Redis timeout (e.g., ~50ms) so Redis never stalls all APIs; fail-open (or soft fallback) on public read endpoints to avoid self-inflicted downtime, but fall back to a stricter local in-memory limiter (or fail-closed) on /auth/login to block brute-force attacks"
+      - "Return HTTP 500 without Retry-After headers whenever a client exceeds its normal quota"
+    options_vi:
+      - "Chờ tối đa 30 giây cho Redis hồi phục trên mỗi request để giữ bộ đếm toàn cục chính xác 100%"
+      - "Áp dụng fail-open hoàn toàn cho /auth/login và fail-closed cho các API đọc catalog công khai"
+      - "Đặt timeout cực ngắn (~50ms) cho lệnh gọi Redis để Redis không làm chậm toàn bộ API; chọn fail-open (hoặc fallback nhẹ) cho API đọc công khai để tránh downtime, nhưng fallback sang local in-memory limiter chặt hơn cho /auth/login để chống brute-force"
+      - "Trả HTTP 500 không kèm header Retry-After bất cứ khi nào client vượt hạn mức bình thường"
+    correct_index: 2
+    explanation: "A slow Redis without a tight ~50ms timeout turns the rate limiter into a Single Point of Failure. Differentiating fallback policy by sensitivity protects availability for public reads while preventing security exposure on authentication/compute endpoints."
+    explanation_vi: "Redis chậm mà không có timeout ngắn (~50ms) sẽ biến rate limiter thành Single Point of Failure. Tách chính sách fallback theo độ nhạy cảm giúp giữ uptime cho API đọc mà vẫn bảo vệ /auth/login khỏi tấn công brute-force."

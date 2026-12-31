@@ -1,3 +1,4 @@
+import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { isSafeHref, isSafeImageSrc } from './safe-url';
 
 export type InlineContentNode =
@@ -18,7 +19,13 @@ export type HeadingContentBlock = {
   text: string;
   anchor?: string;
 };
-export type CodeContentBlock = { language: string; code: string };
+export type CodeContentBlock = {
+  language: string;
+  code: string;
+  runnable?: boolean;
+  runtime?: string;
+  exerciseId?: string;
+};
 export type CalloutContentBlock = {
   tone: 'info' | 'warning';
   text: string;
@@ -41,6 +48,12 @@ export type RelatedContentItem = {
   description?: string;
 };
 export type RelatedContentBlock = { items: RelatedContentItem[] };
+export type DiagramContentBlock = {
+  format: 'svg';
+  svg: string;
+  alt: string;
+  caption?: string;
+};
 
 export type ContentBlockEnvelope<TType extends string, TProps> = {
   id: string;
@@ -58,6 +71,7 @@ export const CONTENT_BLOCK_TYPES_V1 = Object.freeze([
   'table',
   'divider',
   'related_content',
+  'diagram',
 ] as const);
 
 export type ContentBlockTypeV1 = (typeof CONTENT_BLOCK_TYPES_V1)[number];
@@ -71,6 +85,7 @@ type ContentBlockPropsV1 = {
   table: TableContentBlock;
   divider: DividerContentBlock;
   related_content: RelatedContentBlock;
+  diagram: DiagramContentBlock;
 };
 
 export type ContentBlock = {
@@ -94,11 +109,123 @@ export const CONTENT_DOCUMENT_LIMITS_V1 = Object.freeze({
   maxBlockIdLength: 128,
   maxRichTextDepth: 16,
   maxCodeBytes: 100_000,
+  maxDiagramBytes: 262_144,
   maxTableColumns: 20,
   maxTableRows: 100,
   maxRelatedItems: 20,
   maxUrlLength: 2048,
 });
+
+export const SAFE_SVG_TAGS: ReadonlySet<string> = new Set([
+  'svg',
+  'g',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'path',
+  'text',
+  'tspan',
+  'defs',
+  'marker',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+  'clippath',
+  'pattern',
+  'title',
+  'desc',
+]);
+
+export const MAX_SVG_DEPTH = 32;
+
+const UNSAFE_SVG_STYLE_PATTERN =
+  /url\s*\(|expression\s*\(|javascript:|vbscript:|@import|behavior\s*:/i;
+const UNSAFE_SVG_VALUE_PATTERN = /javascript:|vbscript:|data:text\/html/i;
+const SVG_URL_FUNCTION_PATTERN = /url\s*\(([^)]*)\)/gi;
+const svgUtf8Encoder = new TextEncoder();
+
+export function hasUnsafeSvgUrlReference(value: string): boolean {
+  SVG_URL_FUNCTION_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SVG_URL_FUNCTION_PATTERN.exec(value)) !== null) {
+    const rawTarget = (match[1] ?? '')
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .trim();
+    if (!rawTarget.startsWith('#') || rawTarget.length < 2 || /[\u0000-\u0020<>]/.test(rawTarget)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isSafeDiagramSvg(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const byteLength = svgUtf8Encoder.encode(value).byteLength;
+  if (byteLength < 1 || byteLength > CONTENT_DOCUMENT_LIMITS_V1.maxDiagramBytes) {
+    return false;
+  }
+
+  let fragment: DefaultTreeAdapterMap['documentFragment'];
+  try {
+    fragment = parseFragment(value);
+  } catch {
+    return false;
+  }
+
+  const rootElements: DefaultTreeAdapterMap['element'][] = [];
+  for (const child of fragment.childNodes) {
+    if ('tagName' in child) {
+      rootElements.push(child);
+    } else if ('value' in child && typeof child.value === 'string') {
+      if (child.value.trim().length > 0) return false;
+    } else if (child.nodeName !== '#comment') {
+      return false;
+    }
+  }
+
+  if (rootElements.length !== 1 || rootElements[0]?.tagName.toLowerCase() !== 'svg') {
+    return false;
+  }
+
+  const stack: Array<{ element: DefaultTreeAdapterMap['element']; depth: number }> = [
+    { element: rootElements[0], depth: 1 },
+  ];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
+    const { element, depth } = current;
+    if (depth > MAX_SVG_DEPTH) return false;
+    const tagName = element.tagName.toLowerCase();
+    if (!SAFE_SVG_TAGS.has(tagName)) return false;
+
+    for (const attr of element.attrs) {
+      const name = attr.name.toLowerCase();
+      const attrValue = attr.value;
+      if (name.startsWith('on')) return false;
+      if (name === 'style' && UNSAFE_SVG_STYLE_PATTERN.test(attrValue)) return false;
+      if (name === 'href' || name === 'xlink:href') {
+        const ref = attrValue.trim();
+        if (!ref.startsWith('#') || /[\u0000-\u0020<>]/.test(ref)) return false;
+      }
+      if (hasUnsafeSvgUrlReference(attrValue)) return false;
+      if (UNSAFE_SVG_VALUE_PATTERN.test(attrValue)) return false;
+    }
+
+    for (const child of element.childNodes) {
+      if ('tagName' in child) {
+        stack.push({ element: child, depth: depth + 1 });
+      }
+    }
+  }
+
+  return true;
+}
 
 const BLOCK_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,127}$/;
 const HEADING_ANCHOR_PATTERN = /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
@@ -266,11 +393,14 @@ export function isContentBlock(value: unknown): value is ContentBlock {
       );
     case 'code':
       return (
-        hasKeys(props, ['language', 'code']) &&
+        hasKeys(props, ['language', 'code'], ['runnable', 'runtime', 'exerciseId']) &&
         isBoundedText(props['language'], 40) &&
         isBoundedText(props['code'], CONTENT_DOCUMENT_LIMITS_V1.maxCodeBytes, true) &&
         new TextEncoder().encode(props['code']).byteLength <=
-          CONTENT_DOCUMENT_LIMITS_V1.maxCodeBytes
+          CONTENT_DOCUMENT_LIMITS_V1.maxCodeBytes &&
+        (props['runnable'] === undefined || typeof props['runnable'] === 'boolean') &&
+        (props['runtime'] === undefined || isBoundedText(props['runtime'], 24)) &&
+        (props['exerciseId'] === undefined || isBoundedText(props['exerciseId'], 128))
       );
     case 'callout':
       return (
@@ -322,6 +452,14 @@ export function isContentBlock(value: unknown): value is ContentBlock {
             isSafeHref(item['href']) &&
             (item['description'] === undefined || isBoundedText(item['description'], 500)),
         )
+      );
+    case 'diagram':
+      return (
+        hasKeys(props, ['format', 'svg', 'alt'], ['caption']) &&
+        props['format'] === 'svg' &&
+        isSafeDiagramSvg(props['svg']) &&
+        isBoundedText(props['alt'], 300) &&
+        (props['caption'] === undefined || isBoundedText(props['caption'], 300))
       );
     default:
       return false;

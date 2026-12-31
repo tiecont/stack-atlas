@@ -6,16 +6,25 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: microservices-architecture
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: microservices-boundaries
+prerequisites:
+- season-13-microservices-architecture-01-monolith-to-microservices
+related:
+- season-23-architecture-patterns-04-ddd-bounded-context
+- season-13-microservices-architecture-03-data-ownership
+- season-13-microservices-architecture-04-sync-async-communication
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/service-boundaries
 status: published
 url: /articles/architecture/service-boundaries/
 authors:
 - tiecont
 legacy_urls:
 - /season-13-microservices-architecture/02-service-boundaries.html
+created_at: '2026-02-17'
+updated_at: '2026-10-04'
 schema_version: 1

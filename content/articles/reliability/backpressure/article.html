@@ -1,3 +1,115 @@
-<section id="kh-ng-c-backpressure"><h2>Không có backpressure</h2><div class="diagram"><pre>Producer 10k/s -&gt; Queue -&gt; Consumer 2k/s
-                     backlog +8k/s -&gt; memory/lag grows</pre></div></section><section id="chi-n-l-c"><h2>Chiến lược</h2><ul><li>block producer</li><li>bounded queue</li><li>drop theo policy</li><li>rate limit producer</li><li>scale consumer</li><li>batch work</li></ul></section><section id="go-channel"><h2>Go channel</h2><pre><code>jobs := make(chan Job, 1000)
-jobs &lt;- job // blocks when full</code></pre></section>
+<p class="lead"><strong>Backpressure</strong> là cơ chế truyền tín hiệu ngược từ tầng tiêu thụ (consumer) lên tầng sản xuất (producer) để làm chậm tốc độ đẩy dữ liệu khi downstream không xử lý kịp — ngăn chặn việc queue phình vô hạn làm OOMKill toàn bộ dịch vụ.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ truyền tín hiệu Backpressure ngược từ Consumer qua Bounded Queue và TCP/gRPC Flow Control về Producer">
+    <defs>
+      <marker id="rel-arr-7" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">End-to-End Backpressure: Bounded Buffers + Pull / Flow Control</text>
+    <rect x="18" y="54" width="136" height="62" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="86" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Producer / API</text>
+    <text x="86" y="96" text-anchor="middle" fill="#0369a1" font-size="9">10k msg/s (Burst)</text>
+    <rect x="198" y="54" width="156" height="62" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="276" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Bounded Queue</text>
+    <text x="276" y="96" text-anchor="middle" fill="#92400e" font-size="9">cap=1,000 · 80% HWM</text>
+    <rect x="398" y="54" width="112" height="62" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="454" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Consumer</text>
+    <text x="454" y="96" text-anchor="middle" fill="#166534" font-size="9">2k msg/s</text>
+    <rect x="530" y="54" width="92" height="62" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="576" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Storage</text>
+    <text x="576" y="96" text-anchor="middle" fill="#6b21a8" font-size="9">PG / ES</text>
+    <line x1="154" y1="76" x2="196" y2="76" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-7)"/>
+    <line x1="354" y1="76" x2="396" y2="76" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-7)"/>
+    <line x1="510" y1="76" x2="528" y2="76" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-7)"/>
+    <path d="M 454 118 C 454 166, 86 166, 86 118" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#rel-arr-7)"/>
+    <text x="276" y="154" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Tín hiệu Backpressure ngược: Pause Poll / HTTP 429 / gRPC Window=0 / Channel Block</text>
+  </svg>
+  <figcaption>Mọi hàng đợi trong bộ nhớ đều phải có giới hạn cứng; khi đầy, tín hiệu chậm lại phải được truyền thông suốt ngược về nguồn phát.</figcaption>
+</figure>
+
+<section id="backpressure-mechanics">
+  <h2>1. Vì sao Unbounded Queue chỉ trì hoãn cái chết bằng OOMKill?</h2>
+  <p>Khi Producer tạo dữ liệu 10,000 sự kiện/giây trong khi Consumer chỉ xử lý được 2,000 sự kiện/giây, mỗi giây có thêm 8,000 sự kiện tích tụ. Nếu bạn dùng một slice tăng không giới hạn trong Go hoặc mở vô hạn goroutine (<code>go process(job)</code> trên mỗi message), bạn không hề giải quyết được sự chênh lệch tốc độ — bạn chỉ đang chuyển áp lực CPU thành tăng vọt RAM cho tới khi Kubernetes bắn <strong>OOMKilled</strong>, làm mất sạch toàn bộ dữ liệu đang nằm trong bộ nhớ!</p>
+  <p><strong>Backpressure</strong> xuất hiện ở mọi tầng hệ thống: tầng kernel là <strong>TCP Receive Window</strong> (khi consumer ngừng <code>Read()</code>, kernel tự thông báo window=0 để sender dừng truyền), tầng ứng dụng streaming là <strong>HTTP/2 / gRPC flow control</strong>, tầng messaging là <strong>Pull-based Kafka consumer</strong> (chỉ gọi <code>Poll()</code> thêm khi worker đã xong batch cũ hoặc gọi <code>PausePartitions()</code>), và tầng trong process Go là <strong>Bounded Channel / Semaphore</strong>.</p>
+</section>
+
+<section id="backpressure-strategies">
+  <h2>2. Đánh đổi giữa các chiến lược xử lý khi Buffer đầy</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược khi đầy</th>
+        <th>Cơ chế</th>
+        <th>Phù hợp với</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Block / Slow Down Producer</strong></td>
+        <td>Chờ có chỗ trống (TCP window, Kafka pause, channel block)</td>
+        <td>Batch pipeline, Kafka consumer, stream processing không được mất dữ liệu</td>
+      </tr>
+      <tr>
+        <td><strong>Fail-Fast / Reject (429/503)</strong></td>
+        <td>Trả lỗi ngay với <code>select { case ch &lt;- j: default: ... }</code></td>
+        <td>Interactive HTTP/gRPC API không thể treo vô hạn client</td>
+      </tr>
+      <tr>
+        <td><strong>Drop Oldest / Sampling</strong></td>
+        <td>Bỏ bớt sự kiện ít quan trọng hoặc lấy mẫu</td>
+        <td>Metrics, telemetry logs, real-time video/market tick data</td>
+      </tr>
+      <tr>
+        <td><strong>Disk Spool / Durable Broker</strong></td>
+        <td>Đẩy bớt surge sang Kafka/Redpanda trên đĩa</td>
+        <td>Hấp thụ các đợt burst ngắn (phút/giờ) trước khi consumer bắt kịp</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-backpressure-code">
+  <h2>3. Bounded Worker Pool có Backpressure &amp; Context Timeout trong Go</h2>
+  <p>Tránh chống backpressure nửa vời bằng cách gắn <code>ctx.Done()</code> vào thao tác gửi vào channel, bảo đảm producer không bị deadlock khi worker đang shutdown.</p>
+  <pre><code class="language-go">type BoundedPipeline struct {
+	jobs chan Job
+}
+
+func NewBoundedPipeline(capacity int) *BoundedPipeline {
+	return &amp;BoundedPipeline{jobs: make(chan Job, capacity)}
+}
+
+// Enqueue truyền backpressure về caller: chờ tối đa theo ctx hoặc fail-fast bằng ErrBackpressure
+func (p *BoundedPipeline) Enqueue(ctx context.Context, job Job) error {
+	select {
+	case p.jobs &lt;- job:
+		queueDepthGauge.Set(float64(len(p.jobs)))
+		return nil
+	case &lt;-ctx.Done():
+		queueRejectedTotal.Inc()
+		return fmt.Errorf("enqueue backpressure timeout: %w", ctx.Err())
+	}
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các sự cố Backpressure thường gặp trên Production</h2>
+  <ul>
+    <li><strong>Spawn goroutine không giới hạn trong Kafka Consumer:</strong> Gọi <code>go handleMessage(msg)</code> ngay trong vòng lặp <code>Poll()</code> sẽ phá vỡ hoàn toàn pull-based backpressure của Kafka, làm tràn RAM và commit offset sai thứ tự trước khi message thực sự xử lý xong.</li>
+    <li><strong>Pause Kafka Consumer quá lâu vượt <code>max.poll.interval.ms</code>:</strong> Nếu worker bị block xử lý batch nặng quá 5 phút mà không gọi <code>Poll()</code> (dù đang pause partition), Kafka Broker sẽ tưởng consumer chết và kích hoạt <strong>Rebalance Storm</strong> liên tục.</li>
+    <li><strong>Quên giới hạn kích thước buffer trung gian (Bufferbloat):</strong> Đặt <code>make(chan Job, 500_000)</code> khiến thời gian trễ nội bộ tăng lên hàng phút và che giấu tình trạng bão hòa quá lâu trước khi cảnh báo nổ.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc Pull &gt; Push</strong>Khi thiết kế giao tiếp giữa các tầng xử lý tốc độ khác nhau, mô hình <strong>Pull</strong> (consumer chủ động yêu cầu đúng số batch nó đủ sức gánh, như Kafka hay Worker Pool) luôn kiểm soát backpressure dễ dàng và an toàn hơn nhiều so với mô hình Push mù quáng.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Backpressure Production</h2>
+  <ul class="checklist">
+    <li>Mọi in-memory channel, queue và worker pool trong Go đều có giới hạn kích thước cố định (bounded) và metric <code>queue_depth</code>.</li>
+    <li>Không bao giờ spawn goroutine không giới hạn theo số lượng request hoặc message đến.</li>
+    <li>Kafka consumer sử dụng đúng mô hình bounded worker + chỉ commit offset sau khi xử lý thành công (tránh mất dữ liệu khi crash).</li>
+    <li>Mọi đường nhận dữ liệu ngoài biên (Edge/API) chuyển đổi backpressure thành mã <code>429</code>/<code>503</code> rõ ràng thay vì giữ kết nối treo.</li>
+  </ul>
+</section>

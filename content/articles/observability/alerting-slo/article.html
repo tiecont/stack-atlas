@@ -1,6 +1,125 @@
-<section id="bad-alert"><h2>Bad alert</h2><p>CPU &gt; 80% trong 10 giây chưa chắc user bị ảnh hưởng.</p></section><section id="better-alert"><h2>Better alert</h2><div class="diagram"><pre>SLO burn rate high
-  +
-error rate sustained
-  +
-latency budget exceeded
-=&gt; page on-call</pre></div></section><section id="noise"><h2>Noise</h2><p>Alert fatigue làm team bỏ qua cảnh báo thật. Mỗi alert nên có owner và hành động rõ.</p></section>
+<p class="lead">Cảnh báo kiểu “CPU &gt; 80% trong 10 giây” đánh thức kỹ sư lúc 3 giờ sáng dù không một người dùng nào gặp lỗi — và sau vài tuần bị làm phiền liên tục, cả nhóm rơi vào <strong>alert fatigue</strong> rồi bỏ qua luôn sự cố thật. <strong>SLI, SLO và Error Budget burn-rate alerting</strong> đảo ngược tư duy: chỉ gọi on-call khi trải nghiệm người dùng đang bị đốt ngân sách lỗi ở tốc độ nguy hiểm.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ cảnh báo theo SLO Error Budget và Multi-Window Multi-Burn-Rate phân loại giữa Page khẩn cấp và Ticket giờ hành chính">
+    <defs>
+      <marker id="arr-slo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="34" width="136" height="62" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="84" y="56" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">1. SLI Ratio</text>
+    <text x="84" y="72" text-anchor="middle" fill="#0369a1" font-size="10">Good / Total Reqs</text>
+    <text x="84" y="86" text-anchor="middle" fill="#0369a1" font-size="9">Non-5xx &amp; &lt; 300ms</text>
+    <rect x="184" y="34" width="154" height="62" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="261" y="56" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">2. SLO 99.9% (30d)</text>
+    <text x="261" y="72" text-anchor="middle" fill="#115e59" font-size="10">Error Budget = 0.1%</text>
+    <text x="261" y="86" text-anchor="middle" fill="#0f766e" font-size="9">(43.2 min downtime)</text>
+    <rect x="378" y="16" width="246" height="48" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="501" y="36" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Fast Burn: 14.4x (1h AND 5m)</text>
+    <text x="501" y="52" text-anchor="middle" fill="#b91c1c" font-size="10">2% budget/hr → PAGE ON-CALL</text>
+    <rect x="378" y="76" width="246" height="48" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="501" y="96" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Slow Burn: 3x (6h AND 30m)</text>
+    <text x="501" y="112" text-anchor="middle" fill="#78350f" font-size="10">5% budget/6h → TICKET / SLACK</text>
+    <rect x="378" y="136" width="246" height="46" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="501" y="156" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Burn &lt; 1x (Within Budget)</text>
+    <text x="501" y="171" text-anchor="middle" fill="#15803d" font-size="10">No Alert — Safe to Ship Features</text>
+    <line x1="152" y1="65" x2="182" y2="65" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slo)"/>
+    <path d="M 338 50 L 358 50 L 358 40 L 376 40" fill="none" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arr-slo)"/>
+    <path d="M 338 68 L 358 68 L 358 100 L 376 100" fill="none" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr-slo)"/>
+    <path d="M 338 84 L 352 84 L 352 159 L 376 159" fill="none" stroke="#16a34a" stroke-width="1.3" marker-end="url(#arr-slo)"/>
+    <rect x="16" y="122" width="322" height="60" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="177" y="143" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Tại sao cần Dual-Window (Long AND Short)?</text>
+    <text x="177" y="160" text-anchor="middle" fill="#5b21b6" font-size="9.5">Long window lọc lỗi nghiêm trọng; Short window xác nhận</text>
+    <text x="177" y="174" text-anchor="middle" fill="#5b21b6" font-size="9.5">sự cố vẫn đang diễn ra → tắt nhanh ngay khi hết lỗi.</text>
+  </svg>
+  <figcaption>Multi-window burn-rate alerting phát hiện sự cố lớn trong vài phút, tránh báo giả trước các gai nhiễu ngắn và tự động tắt cảnh báo nhanh ngay sau khi rollback thành công.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">SLI, SLO, Error Budget và toán học của Burn Rate</h2>
+  <p>Ba khái niệm nền tảng của SRE gắn chặt nhau như một hợp đồng định lượng: <strong>SLI (Service Level Indicator)</strong> là tỷ lệ phần trăm các sự kiện tốt trên tổng sự kiện hợp lệ (ví dụ: tỷ lệ request checkout không trả 5xx và hoàn thành dưới 300ms). <strong>SLO (Service Level Objective)</strong> là mục tiêu cam kết nội bộ trong một cửa sổ trượt, thường 30 ngày (ví dụ: 99.9%). Phần bù của SLO chính là <strong>Error Budget</strong>: với SLO 99.9%, hệ thống có ngân sách sai sót <code>0.1%</code> (tương đương 43.2 phút lỗi 100% hoặc 7.2 giờ lỗi 10% trong 30 ngày).</p>
+  <p><strong>Burn Rate</strong> đo tốc độ tiêu thụ Error Budget so với tốc độ cho phép để cạn đúng sau 30 ngày. Burn rate = <code>1</code> nghĩa là lỗi đúng bằng <code>0.1%</code> (cạn sau 30 ngày). Burn rate = <code>14.4</code> nghĩa là tỷ lệ lỗi đang đạt <code>1.44%</code> — sẽ đốt hết 2% ngân sách cả tháng chỉ trong 1 giờ và cạn sạch sau 2 ngày. Bằng cách yêu cầu <em>đồng thời</em> cửa sổ dài (1h) và cửa sổ ngắn (5m) cùng vượt burn rate 14.4, cảnh báo vừa đủ nhạy để đánh thức on-call kịp thời, vừa không bị treo kéo dài sau khi đội ngũ đã xử lý xong.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="alerting-models">So sánh các chiến lược thiết kế Alert</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược Alert</th>
+        <th>Độ liên kết với người dùng</th>
+        <th>Tỷ lệ báo động giả</th>
+        <th>Thời gian phát hiện &amp; tắt</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Cause-based (CPU &gt; 80%)</strong></td>
+        <td>Rất thấp (CPU cao chưa chắc user chậm)</td>
+        <td>Rất cao → gây alert fatigue</td>
+        <td>Nhanh nhưng thường không có hành động rõ</td>
+      </tr>
+      <tr>
+        <td><strong>Static Error &gt; 1% / 5m</strong></td>
+        <td>Trung bình (không tính đến SLO cụ thể)</td>
+        <td>Cao với endpoint traffic nhỏ</td>
+        <td>Phát hiện nhanh nhưng dễ sót lỗi chậm âm ỉ</td>
+      </tr>
+      <tr>
+        <td><strong>Multi-Window Burn Rate</strong></td>
+        <td><strong>Rất cao</strong> (gắn trực tiếp với SLO &amp; Error Budget)</td>
+        <td>Thấp (phân rõ Page vs Ticket)</td>
+        <td>Fast burn gọi trong 2–5m; tắt nhanh khi hết lỗi</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-alert-yaml">
+  <h2 id="prometheus-burn-rate">Cấu hình Alerting Rule Multi-Window Burn Rate trên Prometheus</h2>
+  <p>Ví dụ rule cho SLO Availability 99.9% (<code>error_budget = 0.001</code>), kích hoạt <code>severity: page</code> khi tốc độ đốt ngân sách đạt <code>14.4x</code> (<code>0.0144</code>) trên cả hai cửa sổ <code>1h</code> và <code>5m</code>, kèm đường dẫn runbook và dashboard cụ thể:</p>
+  <pre><code class="language-yaml">groups:
+  - name: checkout_slo_alerts
+    rules:
+      - alert: CheckoutFastErrorBudgetBurn
+        expr: |
+          (
+            service:http_errors:ratio1h{service="checkout"} &gt; (14.4 * 0.001)
+            and
+            service:http_errors:ratio5m{service="checkout"} &gt; (14.4 * 0.001)
+          )
+          and sum(rate(http_requests_total{service="checkout"}[5m])) &gt; 1
+        for: 2m
+        labels:
+          severity: page
+          team: payments
+        annotations:
+          summary: "Checkout đang đốt Error Budget ở tốc độ 14.4x (cạn 2% trong 1h)"
+          dashboard: "https://grafana.internal/d/checkout-red?var-service=checkout"
+          runbook: "https://runbooks.internal/checkout-high-5xx"</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Bẫy thực chiến phá hỏng hệ thống Alerting</h2>
+  <ul>
+    <li><strong>Đặt SLO 99.99% (4.3 phút/tháng) theo cảm tính mà không đo hạ tầng thực tế:</strong> nếu database phụ thuộc của bạn chỉ cam kết 99.9%, SLO 99.99% không thể đạt được và biến Error Budget thành số âm quanh năm.</li>
+    <li><strong>Bỏ quên điều kiện lưu lượng tối thiểu (low-traffic noise):</strong> vào 4 giờ sáng chỉ có 2 request trong 5 phút và 1 request lỗi mạng → tỷ lệ lỗi nhảy lên 50% làm nổ cảnh báo page; cần kết hợp ngưỡng <code>rate(req) &gt; min_rps</code> hoặc cửa sổ dài hơn.</li>
+    <li><strong>Alert không có owner và không có runbook hành động:</strong> cảnh báo gửi vào kênh Slack chung không ai chịu trách nhiệm nhanh chóng trở thành tiếng ồn nền bị mọi người tắt thông báo.</li>
+    <li><strong>Cảnh báo bằng triệu chứng nhưng bỏ qua chết dữ liệu giám sát (Dead Man's Switch):</strong> nếu chính Prometheus hoặc Alertmanager chết thì không có cảnh báo nào nổ; luôn cấu hình một watchdog alert gửi nhịp tim đều đặn ra dịch vụ ngoài.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Mỗi cảnh báo gọi Page phải xứng đáng đánh thức một con người</strong>Nếu một cảnh báo nổ lúc 3 giờ sáng mà hành động hợp lý duy nhất là “bấm snooze rồi sáng mai xử lý”, nó thuộc nhóm <code>severity: ticket</code> chứ tuyệt đối không được cấu hình <code>severity: page</code>.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist vận hành Alerting và SLO</h2>
+  <ul class="checklist">
+    <li>Định nghĩa SLI rõ ràng trên cả Availability (non-5xx) lẫn Latency (tỷ lệ nhanh hơn ngưỡng SLO) cho mọi luồng người dùng cốt lõi.</li>
+    <li>Chuyển các cảnh báo triệu chứng chính sang mô hình Multi-Window Burn Rate: Fast Burn → Page, Slow Burn → Ticket.</li>
+    <li>Gắn chặt <code>team/owner</code>, đường link Dashboard có sẵn filter và Runbook hành động từng bước vào mọi rule alert.</li>
+    <li>Bảo vệ trước low-traffic false positive và luôn kiểm tra Dead Man's Switch cho chính hạ tầng alerting.</li>
+    <li>Kiểm toán hàng tháng số lần page ban đêm và loại bỏ hoặc chỉnh ngưỡng mọi alert không tạo ra hành động cụ thể.</li>
+  </ul>
+</section>

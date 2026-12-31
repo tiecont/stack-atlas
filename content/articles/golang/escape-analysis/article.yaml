@@ -7,16 +7,25 @@ category: runtime
 tags:
 - golang
 - runtime
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: go-runtime
-prerequisites: []
-related: []
+prerequisites:
+- season-02-runtime-02-stack-heap
+related:
+- season-16-performance-engineering-08-allocations-escape
+- season-02-runtime-04-allocation-lifetime
+- season-02-runtime-05-slice-internals
+exercises:
+- go-ring-buffer
+checkpoint_id: articles/golang/escape-analysis
 status: published
 url: /articles/golang/escape-analysis/
 authors:
 - tiecont
 legacy_urls:
 - /season-02-runtime/03-escape-analysis.html
+created_at: '2025-10-11'
+updated_at: '2026-11-12'
 schema_version: 1

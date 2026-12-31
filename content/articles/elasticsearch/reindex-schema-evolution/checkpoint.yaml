@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-12-reindex-schema-evolution
+article_slug: articles/elasticsearch/reindex-schema-evolution
+title: "Reindex và Schema Evolution Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: evolution-rules
+    prompt: "Which schema change can be applied in place on an existing Elasticsearch index, and which changes strictly require creating a new versioned index and reindexing?"
+    prompt_vi: "Thay đổi schema nào có thể áp dụng tại chỗ trên một index Elasticsearch đang tồn tại, và thay đổi nào bắt buộc phải tạo index phiên bản mới rồi reindex?"
+    options:
+      - "Changing a field from text to keyword can be done in place, whereas adding a new field requires a full reindex"
+      - "Adding a brand-new field or sub-field can be done in place, whereas changing an existing field's data type, analyzer, or primary shard count requires a new versioned index and reindex"
+      - "Increasing number_of_shards works in place via _settings, while changing number_of_replicas requires reindexing"
+      - "Any mapping or analyzer change is rewritten automatically across existing segments on the next _forcemerge"
+    options_vi:
+      - "Đổi field từ text sang keyword làm được tại chỗ, còn thêm field mới bắt buộc phải reindex toàn bộ"
+      - "Thêm mới một field hoặc sub-field có thể làm tại chỗ, còn đổi kiểu dữ liệu của field đã có, đổi analyzer hay thay đổi số lượng primary shard bắt buộc phải tạo index phiên bản mới và reindex"
+      - "Tăng number_of_shards làm được tại chỗ qua _settings, còn đổi number_of_replicas phải reindex"
+      - "Mọi thay đổi mapping hay analyzer đều tự động được viết lại trên các segment cũ ở lần _forcemerge tiếp theo"
+    correct_index: 1
+    explanation: "Because Lucene segments are immutable and routing depends on hash % number_of_shards, existing field types, analyzers, and primary shard counts cannot be mutated in place. New fields can be added via PUT /_mapping (existing docs won't have them until updated)."
+    explanation_vi: "Do Lucene segment là bất biến và routing phụ thuộc vào hash % number_of_shards nên kiểu field cũ, analyzer và số primary shard không thể sửa tại chỗ. Chỉ có thể thêm field/sub-field mới qua PUT /_mapping."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A cluster is at 62% disk utilization when an engineer launches a full _reindex from products_v1 to products_v2. Mid-way through, all writes across the cluster fail with 429 FORBIDDEN/12 (index read-only). Why did this occur?"
+    prompt_vi: "Một cluster đang dùng 62% dung lượng đĩa khi kỹ sư chạy _reindex toàn bộ từ products_v1 sang products_v2. Giữa chừng toàn bộ lệnh ghi trên cluster báo lỗi 429 FORBIDDEN/12 (index read-only). Vì sao?"
+    options:
+      - "The _reindex API always locks the source index read-only before copying the first batch"
+      - "Atomic alias swaps temporarily triple shard replica count while validating the new mapping"
+      - "Using requests_per_second throttling during _reindex exhausts the write thread-pool queue permanently"
+      - "Holding both v1 and v2 simultaneously plus segment merge headroom pushed disk usage past the 95% flood-stage watermark, triggering Elasticsearch's automatic read_only_allow_delete block"
+    options_vi:
+      - "API _reindex luôn tự khóa source index thành chỉ đọc trước khi sao chép lô dữ liệu đầu tiên"
+      - "Thao tác swap alias nguyên tử tạm thời nhân ba số lượng replica shard khi kiểm tra mapping mới"
+      - "Dùng tham số requests_per_second để throttle _reindex làm đầy vĩnh viễn hàng đợi write thread-pool"
+      - "Chứa đồng thời cả v1 và v2 cộng thêm không gian trống cho segment merge đẩy mức dùng đĩa vượt ngưỡng flood-stage watermark 95%, kích hoạt khóa tự động read_only_allow_delete"
+    correct_index: 3
+    explanation: "Reindexing requires enough free disk space for the full v2 copy plus >=25% headroom for Lucene merges. Starting at >50% disk easily crosses the 85%/90%/95% watermarks, where the 95% flood watermark sets index.blocks.read_only_allow_delete."
+    explanation_vi: "Reindex cần đủ dung lượng đĩa chứa đồng thời cả v1 lẫn v2 cộng tối thiểu 25% headroom cho merge. Bắt đầu khi đĩa đã quá 50% rất dễ chạm ngưỡng 85%/90%/95%, khiến flood watermark 95% kích hoạt khóa chỉ đọc index.blocks.read_only_allow_delete."
+  - id: q3
+    section_anchor: strategy-comparison
+    prompt: "What sequence executes a zero-downtime schema migration with 1-second rollback safety and no lost live writes?"
+    prompt_vi: "Quy trình nào thực hiện chuyển đổi schema không downtime, không rơi mất dữ liệu ghi trực tiếp và cho phép rollback trong 1 giây?"
+    options:
+      - "Delete products_v1 immediately after copying documents so disk usage drops before swapping the application config"
+      - "Hardcode products_v2 in the Go binary, deploy rolling pods, and run _reindex after all pods finish restarting"
+      - "Create products_v2, enable dual-write (or Kafka replay) with version_type=external, throttled-backfill from v1/source, verify counts & queries, atomically swap the products_read alias via _aliases, and retain v1 for 24–72h for instant rollback"
+      - "Run _reindex without throttling or versioning so it finishes before any concurrent user updates arrive"
+    options_vi:
+      - "Xóa ngay products_v1 sau khi copy xong để giải phóng đĩa rồi mới cập nhật cấu hình ứng dụng"
+      - "Hardcode tên products_v2 trong binary Go, rolling deploy các pod trước rồi mới chạy _reindex sau khi pod khởi động xong"
+      - "Tạo products_v2, bật dual-write (hoặc replay Kafka) kèm version_type=external, backfill có throttle, đối soát số lượng & truy vấn, swap nguyên tử alias products_read qua _aliases, và giữ lại v1 24–72 giờ để rollback tức thì"
+      - "Chạy _reindex không giới hạn tốc độ và không versioning để hoàn tất thật nhanh trước khi có cập nhật mới"
+    correct_index: 2
+    explanation: "Atomic _aliases swap switches read traffic instantaneously with zero empty-index window; dual-write/Kafka replay with external versioning prevents stale backfill rows from overwriting live updates; keeping v1 for 24–72h allows instant alias swap rollback if ranking regresses."
+    explanation_vi: "Hoán đổi alias nguyên tử qua _aliases chuyển luồng đọc tức thì không có khoảng trống; dual-write/replay Kafka kèm external version ngăn dữ liệu backfill cũ đè mất cập nhật mới; giữ v1 thêm 24–72 giờ cho phép rollback trong 1 giây nếu phát hiện lệch ranking."

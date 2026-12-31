@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-09-deadlines-cancellation
+article_slug: articles/grpc/deadlines-cancellation
+title: "Deadline và Cancellation Propagation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "How does gRPC Go propagate a client's context.WithTimeout across service hops without breaking when host clocks are skewed?"
+    prompt_vi: "gRPC Go lan truyền context.WithTimeout từ client qua các tầng microservice bằng cách nào để miễn nhiễm với lỗi lệch đồng hồ giữa các máy chủ?"
+    options:
+      - "It sends the client's absolute UTC Unix epoch in an x-deadline header and requires host NTP drift under 1ms"
+      - "It encodes the remaining relative duration in the HTTP/2 grpc-timeout header (e.g. 498m), which the server decodes into a local ctx deadline"
+      - "It writes the expiration timestamp into the 5-byte Protobuf length prefix so intermediate proxies rewrite it per hop"
+      - "It sends an HTTP/2 PING frame before each RPC to measure clock offset and adjust the server's local deadline"
+    options_vi:
+      - "Gửi mốc giờ UTC tuyệt đối của client trong header x-deadline và yêu cầu đồng hồ NTP các node lệch dưới 1ms"
+      - "Mã hóa khoảng thời gian còn lại tương đối vào header HTTP/2 grpc-timeout (vd 498m) để server giải mã thành deadline cục bộ trên ctx"
+      - "Ghi mốc hết hạn vào 5 byte độ dài đầu bản tin Protobuf để các proxy trung gian tự tính lại ở từng hop"
+      - "Gửi khung HTTP/2 PING trước mỗi RPC để đo độ lệch đồng hồ và tự hiệu chỉnh deadline cục bộ trên server"
+    correct_index: 1
+    explanation: "Because grpc-timeout transmits a relative remaining duration rather than an absolute timestamp, clock skew between nodes cannot distort deadlines; explicit cancellation sends an HTTP/2 RST_STREAM frame with CANCEL (0x8)."
+    explanation_vi: "Vì header grpc-timeout gửi khoảng thời gian tương đối thay vì mốc giờ tuyệt đối, lệch đồng hồ giữa các node không làm sai deadline; khi client hủy chủ động, transport gửi khung HTTP/2 RST_STREAM với mã CANCEL (0x8)."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "An upstream service times out after 200ms and retries, yet a downstream Go gRPC service rapidly exhausts its PostgreSQL pool because queries keep holding locks for seconds after callers leave. What handler bug causes these zombie queries?"
+    prompt_vi: "Dịch vụ upstream timeout sau 200ms và retry, nhưng dịch vụ gRPC downstream nhanh chóng cạn connection pool PostgreSQL vì truy vấn vẫn giữ lock hàng giây sau khi client rời đi. Lỗi nào trong handler gây ra zombie query này?"
+    options:
+      - "Calling defer cancel() on a derived sub-budget context immediately after the repository query finishes"
+      - "Registering a Server Interceptor that injects a default 5-second protective deadline whenever ctx.Deadline() is missing"
+      - "Receiving an HTTP/2 RST_STREAM CANCEL (0x8) frame from the upstream client stub upon client timeout"
+      - "Creating context.Background() in the handler (or setting a longer downstream timeout) instead of passing handler ctx into db.QueryContext"
+    options_vi:
+      - "Gọi defer cancel() trên context sub-budget ngay khi lời gọi truy vấn cơ sở dữ liệu kết thúc"
+      - "Đăng ký Server Interceptor tự gắn deadline bảo vệ mặc định 5 giây nếu phát hiện client quên truyền ctx.Deadline()"
+      - "Nhận khung HTTP/2 RST_STREAM mã CANCEL (0x8) từ client stub upstream ngay khi hết thời gian chờ"
+      - "Khởi tạo context.Background() trong handler (hoặc đặt timeout downstream dài hơn upstream) thay vì truyền thẳng ctx vào db.QueryContext"
+    correct_index: 3
+    explanation: "Replacing the incoming request context with context.Background() breaks both deadline narrowing and HTTP/2 cancellation propagation, leaving abandoned SQL queries holding locks and pool slots long after upstream gave up."
+    explanation_vi: "Tạo context.Background() trong handler sẽ cắt đứt hoàn toàn chuỗi thu hẹp deadline và tín hiệu hủy HTTP/2, khiến truy vấn SQL bị bỏ rơi tiếp tục giữ lock và kết nối sau khi upstream đã timeout và retry."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "After committing a core transaction in a gRPC handler, you must write a brief audit log or enqueue an outbox event even if the incoming context is nearly expired. Which context pattern should you use?"
+    prompt_vi: "Sau khi giao dịch cốt lõi đã commit trong gRPC handler, bạn cần ghi nhanh bản ghi audit hoặc đẩy sự kiện outbox mà không bị ngắt giữa chừng nếu ctx sắp hết hạn. Mẫu context nào đúng chuẩn?"
+    options:
+      - "Wrap context.WithoutCancel(ctx) with a strict short-lived context.WithTimeout so trace/metadata stay intact while work remains bounded"
+      - "Pass raw context.Background() with no timeout so the audit write waits indefinitely until storage finishes"
+      - "Pass the expiring incoming handler ctx directly so any client disconnect aborts the post-commit audit record immediately"
+      - "Create a child context.WithTimeout without defer cancel() so its timer stays alive after the parent context cancels"
+    options_vi:
+      - "Dùng context.WithoutCancel(ctx) bọc thêm context.WithTimeout ngắn hạn để giữ trace/metadata mà vẫn giới hạn chặt thời gian chạy"
+      - "Truyền thẳng context.Background() không đặt timeout để thao tác ghi audit chờ vô hạn tới khi ổ đĩa hoàn tất"
+      - "Dùng trực tiếp ctx sắp hết hạn của handler để mọi lần client ngắt kết nối đều hủy ngay bước ghi audit sau commit"
+      - "Tạo context con bằng context.WithTimeout nhưng bỏ defer cancel() để timer không bị thu hồi khi context cha hủy"
+    correct_index: 0
+    explanation: "context.WithoutCancel(ctx) preserves trace IDs and metadata while detaching from upstream cancellation, and wrapping it with a tight timeout guarantees the post-commit task cannot hang indefinitely."
+    explanation_vi: "context.WithoutCancel(ctx) giữ lại trace context và metadata nhưng tách khỏi tín hiệu hủy từ request gốc; bọc thêm timeout ngắn hạn đảm bảo tác vụ sau commit không bao giờ treo vô thời hạn."

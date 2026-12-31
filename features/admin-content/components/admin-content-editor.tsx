@@ -56,7 +56,103 @@ const BLOCK_LABELS: Record<ContentBlockTypeV1, string> = {
   table: 'Table',
   divider: 'Divider',
   related_content: 'Related content',
+  diagram: 'Diagram (SVG)',
 };
+
+function blocksToMarkdownSource(blocks: readonly ContentBlock[]): string {
+  return blocks
+    .map((block) => {
+      if (block.type === 'heading') {
+        return `${'#'.repeat(block.props.level)} ${block.props.text}`;
+      }
+      if (block.type === 'code') {
+        return `\`\`\`${block.props.language}\n${block.props.code}\n\`\`\``;
+      }
+      if (block.type === 'callout') {
+        return `> [${block.props.tone}] ${block.props.text}`;
+      }
+      if (block.type === 'divider') return '---';
+      if (block.type === 'rich_text') {
+        return block.props.nodes
+          .map((node) => {
+            if (node.type === 'paragraph') {
+              return node.children.map((child) => ('text' in child ? child.text : '')).join('');
+            }
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n\n');
+      }
+      return `<!-- block:${block.type}:${block.id} -->`;
+    })
+    .join('\n\n');
+}
+
+function markdownSourceToBlocks(source: string): ContentBlock[] {
+  const chunks = source
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const blocks: ContentBlock[] = [];
+  chunks.forEach((chunk, index) => {
+    const id = `md-block-${index + 1}`;
+    const headingMatch = chunk.match(/^(#{2,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length as 2 | 3 | 4;
+      const text = headingMatch[2]!.trim();
+      blocks.push({
+        id,
+        type: 'heading',
+        version: 1,
+        props: {
+          level,
+          text,
+          anchor: text
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, ''),
+        },
+      });
+      return;
+    }
+    const fenceMatch = chunk.match(/^```([a-zA-Z0-9_-]*)\n([\s\S]*?)\n?```$/);
+    if (fenceMatch) {
+      blocks.push({
+        id,
+        type: 'code',
+        version: 1,
+        props: { language: fenceMatch[1] || 'text', code: fenceMatch[2] || '' },
+      });
+      return;
+    }
+    if (chunk === '---') {
+      blocks.push({ id, type: 'divider', version: 1, props: {} });
+      return;
+    }
+    const calloutMatch = chunk.match(/^>\s*\[(info|warning)\]\s+([\s\S]+)$/i);
+    if (calloutMatch) {
+      blocks.push({
+        id,
+        type: 'callout',
+        version: 1,
+        props: {
+          tone: calloutMatch[1]!.toLowerCase() === 'warning' ? 'warning' : 'info',
+          text: calloutMatch[2]!.trim(),
+        },
+      });
+      return;
+    }
+    blocks.push({
+      id,
+      type: 'rich_text',
+      version: 1,
+      props: {
+        nodes: [{ type: 'paragraph', children: [{ type: 'text', text: chunk }] }],
+      },
+    });
+  });
+  return blocks.length > 0 ? blocks : [createDefaultBlock('rich_text', 'body')];
+}
 
 export function AdminContentEditor({ contentId }: { contentId: string }) {
   const [state, setState] = useState<EditorState>();
@@ -66,6 +162,8 @@ export function AdminContentEditor({ contentId }: { contentId: string }) {
   const [newBlockType, setNewBlockType] = useState<ContentBlockTypeV1>('rich_text');
   const [issues, setIssues] = useState<EditorValidationIssue[]>([]);
   const [deleteBlockId, setDeleteBlockId] = useState<string | null>(null);
+  const [editorMode, setEditorMode] = useState<'blocks' | 'markdown'>('blocks');
+  const [markdownDraft, setMarkdownDraft] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const addBlockButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -266,6 +364,25 @@ export function AdminContentEditor({ contentId }: { contentId: string }) {
           </p>
         </div>
         <div className={styles.editorHeaderActions}>
+          <button
+            className={styles.secondaryButton}
+            type="button"
+            aria-pressed={editorMode === 'markdown'}
+            onClick={() => {
+              if (editorMode === 'blocks') {
+                setMarkdownDraft(blocksToMarkdownSource(document.blocks));
+                setEditorMode('markdown');
+              } else {
+                updateDocument((doc) => ({
+                  ...doc,
+                  blocks: markdownSourceToBlocks(markdownDraft),
+                }));
+                setEditorMode('blocks');
+              }
+            }}
+          >
+            {editorMode === 'blocks' ? 'Switch to Markdown' : 'Apply Markdown to Blocks'}
+          </button>
           <Link
             className={styles.backLink}
             href={`/admin/content/${encodeURIComponent(contentId)}/`}
@@ -358,7 +475,36 @@ export function AdminContentEditor({ contentId }: { contentId: string }) {
         </section>
       )}
 
-      <div className={styles.editorLayout}>
+      {editorMode === 'markdown' ? (
+        <section className={styles.workflowSection} aria-label="Markdown source editor">
+          <label className={styles.fieldLabel} htmlFor="markdown-dual-source">
+            Markdown Source (syncs cleanly to AST blocks)
+            <textarea
+              id="markdown-dual-source"
+              style={{
+                width: '100%',
+                minHeight: 340,
+                padding: 12,
+                borderRadius: 10,
+                border: '1px solid var(--line)',
+                background: 'var(--surface-raised)',
+                color: 'var(--ink)',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 13,
+              }}
+              value={markdownDraft}
+              onChange={(event) => {
+                const nextMd = event.target.value;
+                setMarkdownDraft(nextMd);
+                updateDocument((doc) => ({ ...doc, blocks: markdownSourceToBlocks(nextMd) }));
+              }}
+              disabled={!editable || current.busy}
+            />
+          </label>
+        </section>
+      ) : null}
+
+      <div className={styles.editorLayout} hidden={editorMode === 'markdown'}>
         <aside aria-label="Block outline" className={styles.editorOutline}>
           <div className={styles.editorPanelHeading}>
             <h2>Outline</h2>
@@ -437,7 +583,7 @@ export function AdminContentEditor({ contentId }: { contentId: string }) {
           </div>
         </aside>
 
-        <main aria-label="Document blocks" className={styles.editorCanvas}>
+        <section aria-label="Document blocks" className={styles.editorCanvas}>
           <div className={styles.editorPanelHeading}>
             <h2>Document blocks</h2>
             <span>{dirty ? 'Unsaved changes' : `Saved revision ${revision.revisionNumber}`}</span>
@@ -516,7 +662,7 @@ export function AdminContentEditor({ contentId }: { contentId: string }) {
               </article>
             );
           })}
-        </main>
+        </section>
 
         <aside aria-label="Document settings" className={styles.editorSettings}>
           <div className={styles.editorPanelHeading}>
@@ -615,16 +761,21 @@ export function AdminContentEditor({ contentId }: { contentId: string }) {
 }
 
 async function loadEditor(contentId: string): Promise<EditorState> {
-  const item = await service.getContent(contentId);
+  const item = await service.getContent(contentId, { skipTitleLookup: true });
   if (!item.latestRevisionId) throw new TypeError('This content does not have a revision to edit.');
   const revision = await service.getRevision(contentId, item.latestRevisionId);
   if (revision.contentId !== contentId || revision.revisionId !== item.latestRevisionId) {
     throw new TypeError('The latest content revision does not match its content item.');
   }
+  const hydratedItem: ContentItem = {
+    ...item,
+    title: revision.document.title,
+    latestRevisionNumber: revision.revisionNumber,
+  };
   const document = toEditorDocument(revision.document);
   return {
     contentId,
-    item,
+    item: hydratedItem,
     revision,
     document,
     savedDocument: JSON.stringify(document),

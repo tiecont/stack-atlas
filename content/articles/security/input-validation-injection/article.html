@@ -1,4 +1,142 @@
-<section id="sql"><h2>SQL</h2><pre><code>row := db.QueryRowContext(ctx,
-    &quot;select id from users where email=$1&quot;,
-    email,
-)</code></pre></section><section id="command-injection"><h2>Command injection</h2><p>Không ghép input user vào shell command. Ưu tiên API trực tiếp hoặc argument list an toàn.</p></section><section id="validation"><h2>Validation</h2><ul><li>schema</li><li>length</li><li>range</li><li>format</li><li>allow-list khi phù hợp</li></ul></section>
+<p class="lead">Mọi lỗ hổng injection — từ SQL injection, OS command injection đến template hay log injection — đều bắt nguồn từ một sai lầm gốc rễ: <strong>ghép dữ liệu không đáng tin từ người dùng vào chuỗi lệnh thực thi</strong> khiến parser nhầm lẫn giữa dữ liệu (data) và mã lệnh (code).</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="So sánh luồng ghép chuỗi gây Injection với đường dẫn an toàn dùng Validation, Allow-list và Parameterized Sink">
+    <defs>
+      <marker id="arr-inj" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="18" y="24" fill="#0f766e" font-size="11" font-weight="700">SAFE PATH: DATA SEPARATED FROM CODE</text>
+    <rect x="18" y="34" width="114" height="50" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="75" y="55" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Untrusted Input</text>
+    <text x="75" y="71" text-anchor="middle" fill="#0369a1" font-size="10">JSON / Query / Path</text>
+    <rect x="164" y="34" width="136" height="50" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="232" y="55" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">1. Strict Schema</text>
+    <text x="232" y="71" text-anchor="middle" fill="#115e59" font-size="10">MaxBytes + Allow-list</text>
+    <rect x="332" y="34" width="142" height="50" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="403" y="55" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">2. Context-Safe Sink</text>
+    <text x="403" y="71" text-anchor="middle" fill="#15803d" font-size="10">Param $1 / Exec Args</text>
+    <rect x="506" y="34" width="116" height="50" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="564" y="55" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">DB / OS Engine</text>
+    <text x="564" y="71" text-anchor="middle" fill="#5b21b6" font-size="10">Data Bound Safely</text>
+    <line x1="132" y1="59" x2="162" y2="59" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-inj)"/>
+    <line x1="300" y1="59" x2="330" y2="59" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-inj)"/>
+    <line x1="474" y1="59" x2="504" y2="59" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-inj)"/>
+    <line x1="18" y1="104" x2="622" y2="104" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="18" y="124" fill="#991b1b" font-size="11" font-weight="700">UNSAFE ANTI-PATTERN: STRING CONCATENATION</text>
+    <rect x="18" y="134" width="174" height="46" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="105" y="154" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">fmt.Sprintf / sh -c</text>
+    <text x="105" y="169" text-anchor="middle" fill="#b91c1c" font-size="10">Mixes Syntax + User Input</text>
+    <rect x="234" y="134" width="388" height="46" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="428" y="154" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Parser Executes Attacker Payload</text>
+    <text x="428" y="169" text-anchor="middle" fill="#78350f" font-size="10">SQLi (' OR 1=1--), CMDi (; curl ...), Mass Assignment</text>
+    <line x1="192" y1="157" x2="232" y2="157" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arr-inj)"/>
+  </svg>
+  <figcaption>Validation giúp loại dữ liệu sai định dạng sớm, nhưng lớp phòng thủ quyết định chống injection là dùng API có tách biệt cấu trúc lệnh khỏi tham số dữ liệu tại sink.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Nguyên tắc tách Data khỏi Code và hai tuyến phòng thủ</h2>
+  <p>Nhiều đội kỹ thuật cố chống injection bằng cách viết regex lọc từ khóa <code>SELECT</code>, <code>--</code> hay dấu <code>;</code> ở đầu vào. Cách block-list này luôn thất bại trước encoding trick, đồng thời phá vỡ dữ liệu hợp lệ của người dùng (ví dụ họ tên <code>O'Brien</code> hay nội dung kỹ thuật có chứa từ khóa SQL). Phòng thủ đúng chuẩn gồm hai tuyến bổ trợ nhau:</p>
+  <p>Tuyến một là <strong>Input Validation chặt theo ngữ cảnh nghiệp vụ</strong>: giới hạn kích thước request body, từ chối trường JSON lạ, kiểm tra kiểu, độ dài, miền giá trị và dùng <strong>allow-list</strong> cho các giá trị hữu hạn như tên cột sắp xếp hay trạng thái. Tuyến hai — tuyến quyết định — là <strong>Parameterized / Context-Safe Sink</strong>: dùng placeholder (<code>$1</code>) ở database driver, dùng <code>exec.CommandContext(ctx, bin, arg1, arg2)</code> thay vì gọi shell, và encode đúng ngữ cảnh đầu ra (<code>html/template</code> cho HTML, structured JSON logger cho log).</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="injection-matrix">Các vector Injection phổ biến và biện pháp triệt để</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Vector tấn công</th>
+        <th>Nguyên nhân gốc</th>
+        <th>Biện pháp triệt để</th>
+        <th>Sai lầm hay gặp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>SQL Injection</strong></td>
+        <td>Ghép biến vào chuỗi SQL bằng <code>fmt.Sprintf</code></td>
+        <td>Parameterized query (<code>$1</code>) + allow-list map cho tên cột <code>ORDER BY</code></td>
+        <td>Tưởng ORM tự an toàn nhưng vẫn gọi <code>Raw()</code> hoặc ghép <code>Order(sortParam)</code></td>
+      </tr>
+      <tr>
+        <td><strong>OS Command Injection</strong></td>
+        <td>Gọi <code>sh -c</code> hoặc <code>bash -c</code> kèm input user</td>
+        <td>Dùng thư viện Go thuần; nếu bắt buộc gọi binary thì truyền <code>argv</code> rời + <code>--</code></td>
+        <td>Dùng <code>exec.Command("sh", "-c", "convert "+file)</code> hoặc bỏ quên argument injection (<code>-flag</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Mass Assignment</strong></td>
+        <td>Decode JSON trực tiếp vào DB model có trường <code>Role</code>/<code>IsAdmin</code></td>
+        <td>Dùng request DTO riêng biệt + <code>dec.DisallowUnknownFields()</code></td>
+        <td>Bind thẳng payload HTTP vào struct GORM/SQLC của bảng <code>users</code></td>
+      </tr>
+      <tr>
+        <td><strong>Log / Header Injection</strong></td>
+        <td>Ghi chuỗi chứa <code>\r\n</code> vào log văn bản thuần hoặc HTTP header</td>
+        <td>Dùng structured JSON logger (<code>log/slog</code>) và sanitize CRLF</td>
+        <td>Dùng <code>fmt.Printf</code> ghi log tạo giả dòng log audit</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-safe">
+  <h2 id="go-safe-patterns">Mẫu Validation, Parameterized SQL và Exec an toàn trong Go</h2>
+  <p>Trong Go, không thể truyền tên cột vào placeholder <code>$1</code> của PostgreSQL; vì vậy hãy ánh xạ <code>sort</code> qua một map allow-list cố định thay vì nối chuỗi trực tiếp, đồng thời khóa kích thước và trường hợp lệ của JSON body:</p>
+  <pre><code class="language-go">var allowedSortCols = map[string]string{
+    "created_at": "created_at DESC",
+    "amount":     "amount_cents DESC",
+}
+
+func ListOrders(ctx context.Context, db *sql.DB, tenantID, sortKey string, limit int) (*sql.Rows, error) {
+    orderBy, ok := allowedSortCols[sortKey]
+    if !ok {
+        orderBy = "created_at DESC"
+    }
+    if limit &lt;= 0 || limit &gt; 100 {
+        limit = 20
+    }
+    // Chỉ nối hằng số từ allow-list; mọi giá trị động đi qua $1, $2
+    query := "SELECT id, amount_cents FROM orders WHERE tenant_id = $1 ORDER BY " + orderBy + " LIMIT $2"
+    return db.QueryContext(ctx, query, tenantID, limit)
+}
+
+func DecodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+    r.Body = http.MaxBytesReader(w, r.Body, 1&lt;&lt;20) // Giới hạn 1 MiB
+    dec := json.NewDecoder(r.Body)
+    dec.DisallowUnknownFields()
+    if err := dec.Decode(dst); err != nil {
+        return err
+    }
+    if dec.More() {
+        return errors.New("unexpected trailing JSON payload")
+    }
+    return nil
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Bẫy thực chiến dễ bỏ sót khi chống Injection</h2>
+  <ul>
+    <li><strong>Dynamic <code>ORDER BY</code> / <code>LIKE</code> / bảng động:</strong> lập trình viên tham số hóa hết mệnh đề <code>WHERE</code> nhưng lại dùng <code>fmt.Sprintf("ORDER BY %s", r.URL.Query().Get("sort"))</code>, vẫn tạo ra blind SQL injection hoàn chỉnh.</li>
+    <li><strong>Argument injection dù không dùng shell:</strong> gọi <code>exec.Command("git", "clone", userURL)</code> không qua <code>sh -c</code> nhưng nếu <code>userURL</code> bắt đầu bằng <code>--upload-pack=...</code> thì vẫn thực thi lệnh tùy ý; phải thêm dấu <code>--</code> ngăn cách option và validate prefix.</li>
+    <li><strong>Decode JSON không kiểm tra trailing garbage và kích thước:</strong> bỏ qua <code>http.MaxBytesReader</code> cho phép attacker gửi JSON 500MB gây cạn RAM hoặc lách WAF bằng trường trùng lặp.</li>
+    <li><strong>Dùng <code>text/template</code> thay vì <code>html/template</code>:</strong> tạo ra XSS khi sinh email HTML hoặc báo cáo web từ dữ liệu người dùng.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Validation và Encoding là hai việc khác nhau</strong>Input validation kiểm tra dữ liệu có hợp lệ với quy tắc nghiệp vụ không (ví dụ email đúng chuẩn, số lượng nằm trong 1..100). Chống injection bắt buộc phải xử lý tại nơi tiêu thụ dữ liệu (SQL bind, argv, HTML auto-escape), không bao giờ dựa vào một lớp lọc đầu vào duy nhất.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist chống Injection cho Go Backend</h2>
+  <ul class="checklist">
+    <li>Luôn bọc request body bằng <code>http.MaxBytesReader</code>, dùng DTO riêng và bật <code>DisallowUnknownFields()</code>.</li>
+    <li>Dùng 100% parameterized query cho giá trị SQL; mọi định danh động (tên cột, chiều sắp xếp) bắt buộc đi qua map allow-list hằng số.</li>
+    <li>Cấm gọi <code>sh -c</code>/<code>bash -c</code> với dữ liệu động; khi gọi binary ngoài, truyền mảng tham số rõ ràng và dùng <code>--</code> chặn option injection.</li>
+    <li>Dùng <code>html/template</code> cho nội dung HTML và <code>log/slog</code> JSON handler cho toàn bộ log.</li>
+    <li>Tích hợp <code>gosec</code> hoặc Semgrep vào CI để tự động bắt lỗi nối chuỗi vào SQL và <code>exec.Command</code>.</li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-11-tls-https
+article_slug: articles/networking/tls-https
+title: "TLS và HTTPS cho Go Backend Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "alpn"
+    prompt: "Where does TLS sit in the traditional HTTPS stack, and how does ALPN tie crypto/tls configuration directly to HTTP protocol behavior?"
+    prompt_vi: "TLS nằm ở vị trí nào trong ngăn xếp HTTPS truyền thống, và cơ chế ALPN gắn kết cấu hình crypto/tls trực tiếp với hành vi giao thức HTTP như thế nào?"
+    options:
+      - "TLS sits between HTTP and TCP to provide confidentiality, integrity, and peer authentication, and ALPN during the TLS handshake negotiates whether the connection speaks HTTP/2 or HTTP/1.1"
+      - "TLS sits below IP to encrypt Ethernet frames, and ALPN selects which DNS resolver the Go client queries"
+      - "TLS replaces TCP entirely in standard HTTPS, and ALPN sets the server's ReadHeaderTimeout automatically"
+      - "TLS runs above HTTP headers to encrypt only the JSON body, while ALPN chooses the HTTP status code format"
+    options_vi:
+      - "TLS nằm giữa HTTP và TCP để đảm bảo bí mật, toàn vẹn và xác thực peer, đồng thời ALPN trong pha bắt tay TLS giúp client và server đàm phán chọn HTTP/2 hay HTTP/1.1"
+      - "TLS nằm dưới tầng IP để mã hóa khung Ethernet, còn ALPN chọn DNS resolver nào mà Go client sẽ truy vấn"
+      - "TLS thay thế hoàn toàn TCP trong HTTPS truyền thống, còn ALPN tự động thiết lập ReadHeaderTimeout cho server"
+      - "TLS chạy phía trên HTTP header để chỉ mã hóa phần JSON body, còn ALPN chọn định dạng mã trạng thái HTTP"
+    correct_index: 0
+    explanation: "In classic HTTPS, HTTP runs over a TLS-protected TCP connection. During the TLS handshake, ALPN (Application-Layer Protocol Negotiation) selects HTTP/2 vs HTTP/1.1, so TLSConfig directly affects negotiated HTTP protocol behavior."
+    explanation_vi: "Trong HTTPS truyền thống, HTTP chạy trên kết nối TCP được TLS bảo vệ. Ngay trong bước bắt tay TLS, ALPN đàm phán chọn HTTP/2 hay HTTP/1.1 nên cấu hình TLS và cấu hình giao thức HTTP có mối liên hệ trực tiếp."
+  - id: q2
+    section_anchor: "client"
+    prompt: "A Go service calling an internal HTTPS service signed by a company private CA fails with x509 certificate verification errors. A developer suggests fixing it with TLSClientConfig: &tls.Config{InsecureSkipVerify: true}. Why is this a severe production anti-pattern, and what is the proper fix?"
+    prompt_vi: "Một dịch vụ Go gọi tới dịch vụ HTTPS nội bộ dùng chứng chỉ từ CA riêng của công ty gặp lỗi xác thực x509. Một lập trình viên đề xuất sửa bằng TLSClientConfig: &tls.Config{InsecureSkipVerify: true}. Vì sao đây là anti-pattern nghiêm trọng trên production và cách sửa đúng là gì?"
+    options:
+      - "InsecureSkipVerify slows down TLS handshakes by 10x; the fix is to switch the internal endpoint to plain HTTP over port 80"
+      - "InsecureSkipVerify disables hostname, expiration, and chain verification—breaking peer authentication in the TLS security model; instead, configure the trust store / tls.Config.RootCAs with the private CA certificate"
+      - "InsecureSkipVerify disables ALPN negotiation only; the fix is to hard-code NextProtos to [\"http/1.1\"]"
+      - "InsecureSkipVerify is safe on internal Kubernetes networks as long as MinVersion is set to tls.VersionTLS12"
+    options_vi:
+      - "InsecureSkipVerify làm chậm quá trình bắt tay TLS gấp 10 lần; cách sửa là chuyển endpoint nội bộ sang HTTP thường qua cổng 80"
+      - "InsecureSkipVerify tắt việc kiểm tra hostname, thời hạn và chuỗi tin cậy—phá vỡ tính năng xác thực peer của mô hình bảo mật TLS; cách đúng là cấu hình trust store hoặc tls.Config.RootCAs bằng chứng chỉ của private CA"
+      - "InsecureSkipVerify chỉ tắt đàm phán ALPN; cách sửa là gán cứng NextProtos thành [\"http/1.1\"]"
+      - "InsecureSkipVerify hoàn toàn an toàn trong mạng nội bộ Kubernetes miễn là đã đặt MinVersion bằng tls.VersionTLS12"
+    correct_index: 1
+    explanation: "Certificate errors signal hostname mismatch, untrusted CA chains, or expired certificates. Disabling verification strips away peer authentication and enables MITM attacks; configuring RootCAs (or OS trust store) properly trusts only the intended private CA."
+    explanation_vi: "Lỗi chứng chỉ cảnh báo sai hostname, chuỗi chứng chỉ không tin cậy hoặc chứng chỉ hết hạn. Tắt xác thực làm mất lớp xác thực danh tính máy chủ của TLS; cần nạp đúng private CA vào trust store hoặc RootCAs."
+  - id: q3
+    section_anchor: "server"
+    prompt: "When configuring TLS on a Go http.Server (ListenAndServeTLS) and managing HTTPS client connections, which operational rule best balances security and performance?"
+    prompt_vi: "Khi cấu hình TLS trên một http.Server của Go (ListenAndServeTLS) và quản lý các kết nối HTTPS từ client, quy tắc vận hành nào cân bằng tốt nhất giữa bảo mật và hiệu năng?"
+    options:
+      - "Copy a long hard-coded CipherSuites list from a 2016 blog post and disable HTTP keep-alive so every request re-verifies certificates"
+      - "Set MinVersion to tls.VersionTLS10 for maximum compatibility and allocate a new http.Transport per HTTPS call"
+      - "Set an appropriate version floor such as MinVersion: tls.VersionTLS12 while trusting modern Go crypto/tls defaults instead of outdated cipher snippets, and reuse TLS connections via pooling to amortize handshake cost"
+      - "Avoid setting TLSConfig on http.Server because Go's ListenAndServeTLS ignores custom MinVersion fields"
+    options_vi:
+      - "Sao chép danh sách CipherSuites dài gán cứng từ bài blog năm 2016 và tắt HTTP keep-alive để mọi request đều xác thực lại chứng chỉ"
+      - "Đặt MinVersion về tls.VersionTLS10 để tương thích tối đa và tạo một http.Transport mới cho từng lời gọi HTTPS"
+      - "Đặt mức phiên bản tối thiểu phù hợp như MinVersion: tls.VersionTLS12, tin dùng cấu hình mặc định hiện đại của crypto/tls thay vì chép cấu hình cipher lỗi thời, đồng thời tái sử dụng kết nối TLS qua pool để tránh lặp lại chi phí bắt tay"
+      - "Tránh đặt TLSConfig trên http.Server vì hàm ListenAndServeTLS của Go bỏ qua trường MinVersion tùy chỉnh"
+    correct_index: 2
+    explanation: "Fresh TLS connections pay negotiation and authentication handshake cost, so connection reuse is crucial. On the server side, setting MinVersion (e.g., tls.VersionTLS12) and relying on Go's actively maintained crypto/tls defaults avoids locking in obsolete cipher suites from stale blog posts."
+    explanation_vi: "Mỗi kết nối TLS mới đều tốn chi phí đàm phán và xác thực bắt tay nên cần tái sử dụng kết nối. Ở phía server, đặt ngưỡng phiên bản như MinVersion: tls.VersionTLS12 và dựa vào mặc định hiện đại của crypto/tls giúp tránh chép nhầm bộ cipher lỗi thời."

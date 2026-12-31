@@ -1,6 +1,74 @@
-<p class="lead">Middleware lý tưởng xử lý cross-cutting concerns. Khi middleware bắt đầu query nhiều bảng và điều phối business workflow, boundary đã bị méo.</p><h2 id="1-middleware-l-higher-order-handler">1. Middleware là higher-order handler</h2><pre><span class="code-label">go</span><code>type Middleware func(http.Handler) http.Handler
+<p class="lead">Middleware lý tưởng giải quyết các cross-cutting concerns lặp lại trên mọi endpoint như recovery, correlation ID, access log, metrics và xác thực. Ngay khi middleware bắt đầu truy vấn nhiều bảng nghiệp vụ và điều phối workflow phức tạp, ranh giới kiến trúc đã bị méo và rất khó kiểm thử độc lập.</p>
+
+<h2 id="1-middleware-l-higher-order-handler">1. Middleware là higher-order handler và giữ tương thích ResponseWriter</h2>
+<p>Trong hệ sinh thái <code>net/http</code>, middleware chỉ là hàm nhận <code>http.Handler</code> và trả về <code>http.Handler</code> mới. Khi viết middleware ghi nhận status code cho access log hoặc metrics, cần bọc <code>http.ResponseWriter</code> nhưng <strong>bắt buộc phải triển khai phương thức <code>Unwrap() http.ResponseWriter</code></strong> để không phá vỡ <code>http.ResponseController</code> (Go 1.20+), SSE streaming (<code>http.Flusher</code>) hay WebSocket hijack:</p>
+<pre><span class="code-label">go</span><code class="language-go">type Middleware func(http.Handler) http.Handler
 
 func Chain(h http.Handler, m ...Middleware) http.Handler {
-    for i := len(m)-1; i &gt;= 0; i-- { h = m[i](h) }
-    return h
-}</code></pre><h2 id="2-order-matters">2. Order matters</h2><p>Recovery nên bao ngoài để bắt panic phía trong. Request ID nên có sớm để logs sau đó đều dùng được. Auth phải chạy trước handler cần principal.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Middleware order"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Middleware order</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Recovery</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Request ID</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Logging</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Auth</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Handler</text></svg><figcaption>Order là một phần của behavior, không chỉ style.</figcaption></figure><h2 id="3-context-metadata-v-a">3. Context metadata vừa đủ</h2><p>Request ID, trace context hoặc authenticated principal có thể đi qua context. Dependency container không nên được giấu trong context.</p><h2 id="4-middleware-budget">4. Middleware budget</h2><p>Mỗi middleware thêm work vào mọi request. Một middleware gọi network service có thể trở thành bottleneck toàn hệ thống.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Middleware dành cho cross-cutting concerns.</li><li>Thứ tự middleware có semantic.</li><li>Đừng giấu dependency trong context.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Xây chain Recovery → RequestID → AccessLog → Auth → Handler và log latency theo request ID.</div>
+	for i := len(m) - 1; i &gt;= 0; i-- {
+		h = m[i](h)
+	}
+	return h
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += n
+	return n, err
+}
+
+// Unwrap cho phép http.NewResponseController truy cập ResponseWriter gốc.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }</code></pre>
+
+<h2 id="2-order-matters">2. Order matters: thứ tự là hành vi</h2>
+<p>Trong chuỗi <code>Chain(mux, Recovery, RequestID, AccessLog, RateLimit, Auth)</code>, middleware đứng trước bao bọc toàn bộ phần phía sau. <code>Recovery</code> phải nằm ngoài cùng để bắt panic phát sinh ở cả <code>Auth</code> lẫn handler, tránh làm rơi kết nối trống. <code>RequestID</code> chạy ngay sau đó để mọi bản ghi log và trace phía trong đều mang chung correlation ID. <code>AccessLog</code> đứng trước <code>RateLimit</code> và <code>Auth</code> để ghi nhận đầy đủ cả các request bị từ chối 429/401.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Middleware order"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Middleware order</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Recovery</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Request ID</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Logging</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Auth</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Handler</text></svg><figcaption>Order là một phần của behavior, không chỉ style.</figcaption></figure>
+
+<table>
+<thead>
+<tr><th>Vị trí trong Chain</th><th>Middleware</th><th>Chi phí mục tiêu</th><th>Hậu quả nếu đặt sai vị trí</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>1 (Ngoài cùng)</strong></td><td><code>Recovery</code></td><td>Gần 0 (<code>defer recover()</code>)</td><td>Đặt sau <code>Auth</code> làm panic trong auth không trả về 500 sạch</td></tr>
+<tr><td><strong>2</strong></td><td><code>RequestID</code> / Trace</td><td>Rất nhỏ (đọc header / sinh UUID)</td><td>Đặt sau <code>AccessLog</code> làm log thiếu correlation ID</td></tr>
+<tr><td><strong>3</strong></td><td><code>AccessLog</code> &amp; Metrics</td><td>Nhỏ (đo thời gian + status)</td><td>Đặt sau <code>Auth</code> sẽ mù toàn bộ request 401/403 hoặc 429</td></tr>
+<tr><td><strong>4</strong></td><td><code>RateLimit</code> / Body Guard</td><td>Rất nhỏ (in-memory / fast path)</td><td>Đặt sau <code>Auth</code> đắt đỏ cho phép flood làm quá tải verify JWT/DB</td></tr>
+<tr><td><strong>5 (Gần Handler)</strong></td><td><code>Auth</code> (chỉ trên route cần bảo vệ)</td><td>Nhỏ đến trung bình</td><td>Gắn global đè lên <code>/healthz</code>, <code>/readyz</code> khiến K8s probe fail</td></tr>
+</tbody>
+</table>
+
+<h2 id="3-context-metadata-v-a">3. Context metadata vừa đủ và phạm vi áp dụng</h2>
+<p>Chỉ đưa dữ liệu có vòng đời gắn chặt với một request vào <code>context.Context</code> như <code>request_id</code>, trace span và authenticated principal, luôn dùng kiểu khóa unexported (<code>type ctxKey struct{}</code>) để chống va chạm giữa các package. Tuyệt đối không giấu database pool, service container hay config trong context vì compiler sẽ không kiểm tra được thiếu dependency lúc build. Đồng thời tách nhánh route public (<code>/healthz</code>, <code>/readyz</code>, <code>/metrics</code>) khỏi nhóm middleware yêu cầu auth.</p>
+
+<h2 id="4-middleware-budget">4. Middleware budget và hiệu ứng nhân tải</h2>
+<p>Mọi chi phí đặt vào global middleware đều bị nhân lên theo tổng RPS của toàn dịch vụ. Một middleware tự ý gọi đồng bộ dịch vụ session qua mạng hoặc đọc trước toàn bộ <code>r.Body</code> để log mà không giới hạn kích thước có thể làm tăng gấp đôi latency p99 và tạo áp lực lớn cho garbage collector. Hãy đo thời gian thực thi từng lớp middleware và giữ đường dẫn nóng hoàn toàn không cấp phát thừa.</p>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình trong Middleware Composition</h2>
+<ul>
+<li><strong>Quên <code>return</code> sau khi từ chối request trong middleware:</strong> Middleware <code>Auth</code> ghi <code>401 Unauthorized</code> nhưng vẫn gọi tiếp <code>next.ServeHTTP(w, r)</code>, khiến nghiệp vụ ghi dữ liệu vẫn chạy sau lưng người dùng chưa xác thực.</li>
+<li><strong>Wrapper <code>ResponseWriter</code> nuốt mất interface chuẩn:</strong> Bọc <code>http.ResponseWriter</code> mà thiếu <code>Unwrap()</code> làm các endpoint streaming SSE không thể gọi <code>Flush()</code> hoặc <code>http.ResponseController.SetWriteDeadline</code> thất bại.</li>
+<li><strong>Áp middleware toàn cục lên probe endpoint:</strong> Gắn <code>Auth</code> hoặc <code>RateLimit</code> lên cả <code>/livez</code> và <code>/readyz</code> khiến kubelet nhận 401/429 và khởi động lại hàng loạt pod khi lưu lượng tăng cao.</li>
+<li><strong>Đọc <code>r.Body</code> trong logging middleware mà không khôi phục:</strong> <code>r.Body</code> là một <code>io.ReadCloser</code> đọc một lần; nếu middleware đọc hết để log mà không giới hạn và thay lại reader, handler phía sau chỉ nhận body rỗng <code>EOF</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Middleware dành cho cross-cutting concerns, không chứa business workflow.</li><li>Thứ tự trong chain quyết định hành vi observability, recovery và bảo mật.</li><li>Triển khai <code>Unwrap()</code> cho mọi <code>ResponseWriter</code> wrapper và dùng unexported context key.</li><li>Kiểm soát chặt chi phí global middleware và tách riêng route probe khỏi auth.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Xây chuỗi <code>Recovery → RequestID → AccessLog → Auth → Handler</code> có <code>statusRecorder.Unwrap()</code> và viết test xác nhận panic trong <code>Auth</code> vẫn được ghi log kèm <code>request_id</code> và trả 500.</div>

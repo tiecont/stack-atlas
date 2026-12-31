@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-20-error-propagation
+article_slug: articles/golang/error-propagation
+title: "Error Propagation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s2
+    prompt: "With g, ctx := errgroup.WithContext(parentCtx), what exact behavior occurs when one g.Go(...) task returns a non-nil error?"
+    prompt_vi: "Với g, ctx := errgroup.WithContext(parentCtx), hành vi chính xác nào xảy ra ngay khi một tác vụ trong g.Go(...) trả về lỗi khác nil?"
+    options:
+      - "g.Wait() returns that error immediately without waiting for remaining sibling goroutines to exit"
+      - "errgroup forcibly kills sibling goroutines via runtime signals and returns a slice of all errors"
+      - "errgroup cancels derived ctx, waits for all started tasks to exit, and g.Wait() returns the first error"
+      - "errgroup retries the failed function up to three times with exponential backoff before cancelling ctx"
+    options_vi:
+      - "g.Wait() trả về lỗi đó ngay lập tức mà không chờ các goroutine anh em còn lại thoát ra"
+      - "errgroup cưỡng bức dừng mọi goroutine anh em bằng tín hiệu runtime rồi trả về slice toàn bộ lỗi"
+      - "errgroup cancel ctx dẫn xuất, đợi mọi task đã chạy thoát hết rồi g.Wait() trả về lỗi đầu tiên"
+      - "errgroup tự chạy lại hàm lỗi tối đa ba lần theo exponential backoff trước khi cancel ctx"
+    correct_index: 2
+    explanation: "errgroup.WithContext cancels the group's derived context on the first error so siblings observing ctx.Done() can stop early, still waits for all launched goroutines to return cleanly, and returns that first non-nil error."
+    explanation_vi: "errgroup.WithContext hủy context dẫn xuất ngay ở lỗi đầu tiên để các sibling lắng nghe ctx.Done() dừng sớm, vẫn chờ đủ mọi goroutine kết thúc gọn rồi trả lỗi đầu tiên đó."
+  - id: q2
+    section_anchor: s3
+    prompt: "A handler writes g, gCtx := errgroup.WithContext(reqCtx) for fetchA and fetchB, but accidentally passes reqCtx instead of gCtx to both. When fetchA fails in 10ms, fetchB still runs for 15s before g.Wait() returns. Why?"
+    prompt_vi: "Một handler viết g, gCtx := errgroup.WithContext(reqCtx) cho fetchA và fetchB, nhưng truyền nhầm reqCtx thay vì gCtx. Khi fetchA lỗi sau 10ms, fetchB vẫn chạy trọn 15 giây rồi g.Wait() mới trả về. Vì sao?"
+    options:
+      - "errgroup enables sibling cancellation only when g.SetLimit(1) is configured alongside WithContext"
+      - "Passing reqCtx blocks fetchA's error from being stored until fetchB also finishes with an error"
+      - "errgroup delays cancelling derived contexts until g.Wait() has waited at least 10 seconds"
+      - "errgroup cancels only derived gCtx, never parent reqCtx, so fetchB never sees sibling cancellation"
+    options_vi:
+      - "errgroup chỉ kích hoạt cancel tác vụ anh em khi có gọi kèm g.SetLimit(1) cùng WithContext"
+      - "Truyền reqCtx ngăn lỗi của fetchA được ghi nhận cho tới khi fetchB cũng kết thúc kèm lỗi"
+      - "errgroup trì hoãn hủy context dẫn xuất cho tới khi g.Wait() đã chờ ít nhất 10 giây"
+      - "errgroup chỉ hủy gCtx dẫn xuất chứ không hủy parent reqCtx nên fetchB không nhận được tín hiệu dừng"
+    correct_index: 3
+    explanation: "Derived contexts never cancel their parent; every task spawned inside an errgroup must pass the derived gCtx down to downstream I/O so sibling cancellation actually reaches them."
+    explanation_vi: "Child context không bao giờ hủy ngược parent context; mọi tác vụ trong errgroup đều phải truyền gCtx dẫn xuất xuống I/O để tín hiệu hủy từ lỗi của task khác thực sự tới được."
+  - id: q3
+    section_anchor: s4
+    prompt: "When is errgroup's 'first error wins and cancel siblings' model the wrong API choice, and what fits better?"
+    prompt_vi: "Khi nào mô hình 'lỗi đầu tiên thắng và hủy toàn bộ phần còn lại' của errgroup là lựa chọn API không phù hợp, và cách nào tốt hơn?"
+    options:
+      - "Batch validation or partial-success jobs needing all errors; collect per-item {value, err} structs"
+      - "Parallel sub-queries assembling one atomic checkout page where any missing call invalidates all output"
+      - "Any service upgraded to Go 1.22+ because errgroup was deprecated in favor of bare sync.WaitGroup"
+      - "Any workload making network calls because errgroup only captures panics from CPU-bound tasks"
+    options_vi:
+      - "Batch validation hay tác vụ cần partial success và đủ lỗi theo mục; gom bằng struct {value, err}"
+      - "Các truy vấn song song dựng một trang thanh toán nguyên tử mà thiếu một phần là phải hủy hết"
+      - "Mọi dịch vụ nâng cấp lên Go 1.22+ vì errgroup đã bị loại bỏ để thay bằng sync.WaitGroup thuần"
+      - "Mọi workload có lời gọi mạng vì errgroup chỉ bắt được panic từ các hàm tính toán thuần CPU"
+    correct_index: 0
+    explanation: "Error propagation semantics are part of API design: use errgroup when one failure invalidates the whole operation, and use per-item result structs (or an error aggregator) when callers need partial success and every item's error."
+    explanation_vi: "Ngữ nghĩa truyền lỗi thuộc về thiết kế API: dùng errgroup khi một lỗi làm vô nghĩa cả nhóm, và dùng result struct {value, err} hoặc bộ gom lỗi khi cần partial success và báo lỗi đầy đủ từng mục."

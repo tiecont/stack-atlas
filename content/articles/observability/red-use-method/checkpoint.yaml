@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-05-red-use-method
+article_slug: articles/observability/red-use-method
+title: "RED và USE Method Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "In Brendan Gregg's USE Method applied to a Go service's PostgreSQL connection pool, why is Saturation (WaitCount / WaitDuration) a sharper leading indicator of an imminent p99 explosion than Utilization (InUse / MaxOpenConns) alone?"
+    prompt_vi: "Khi áp dụng USE Method của Brendan Gregg cho PostgreSQL connection pool trong Go service, vì sao Saturation (WaitCount / WaitDuration) là tín hiệu báo trước chính xác hơn cho đợt bùng nổ p99 so với chỉ nhìn Utilization (InUse / MaxOpenConns)?"
+    options:
+      - "Because Go's sql.DB.Stats() cannot report InUse connections accurately when prepared statements are enabled"
+      - "Because a pool at 100% Utilization may still serve traffic cleanly if no goroutine is queuing, whereas rising Saturation (WaitCount and WaitDuration) proves requests are actively queuing behind an exhausted resource and tail latency is compounding"
+      - "Because Saturation measures HTTP 5xx responses directly while Utilization only measures host disk throughput"
+      - "Because Utilization is always equal to zero in containerized Kubernetes pods"
+    options_vi:
+      - "Vì sql.DB.Stats() trong Go không báo cáo được InUse chính xác khi bật prepared statements"
+      - "Vì một pool ở mức 100% Utilization vẫn có thể phục vụ ổn nếu chưa có goroutine nào phải xếp hàng, còn Saturation (WaitCount và WaitDuration) tăng liên tục chứng minh request đang xếp hàng chờ tài nguyên cạn và độ trễ đuôi sắp bùng nổ"
+      - "Vì Saturation đo trực tiếp tỷ lệ lỗi HTTP 5xx còn Utilization chỉ đo thông lượng ổ đĩa máy chủ"
+      - "Vì Utilization luôn bằng 0 bên trong các pod Kubernetes chạy container"
+    correct_index: 1
+    explanation: "High utilization means a resource is busy, not necessarily congested; saturation directly measures queued work waiting for access, which immediately drives non-linear p99 latency spikes per queueing theory."
+    explanation_vi: "Utilization cao chỉ cho thấy tài nguyên đang bận chứ chưa chắc nghẽn; Saturation đo trực tiếp lượng công việc đang xếp hàng chờ, yếu tố đẩy độ trễ p99 tăng phi tuyến theo định luật hàng đợi."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An Order API suffers a sudden jump in p99 from 80ms to 1.2s while container CPU and RAM sit at just 30%. The team is also paged repeatedly every time a misbehaving mobile client triggers bursts of HTTP 400/401 errors. Which two RED/USE mistakes caused this?"
+    prompt_vi: "Order API đột ngột tăng p99 từ 80ms lên 1.2s trong khi CPU và RAM container chỉ mới 30%, đồng thời đội trực liên tục bị đánh thức mỗi khi một client di động lỗi gửi hàng loạt HTTP 400/401. Hai sai lầm RED/USE nào gây ra tình trạng này?"
+    options:
+      - "Ignoring logical resources (like sql.DB MaxOpenConns saturation) and outbound downstream RED metrics, while lumping client 4xx errors into the server 5xx RED error ratio used for paging"
+      - "Using RED metrics on HTTP handlers instead of USE metrics on HTTP handlers"
+      - "Alerting on SLO burn rate instead of paging whenever container CPU crosses 80% for 2 minutes"
+      - "Tracking Kubernetes cfs_throttled_periods alongside CPU utilization"
+    options_vi:
+      - "Chỉ nhìn CPU/RAM mà bỏ qua tài nguyên logic (như bão hòa MaxOpenConns của sql.DB) cùng RED của các downstream dependency, đồng thời gộp lỗi client 4xx vào tỷ lệ lỗi 5xx RED để gọi page"
+      - "Áp dụng RED cho HTTP handler thay vì áp dụng USE cho HTTP handler"
+      - "Cảnh báo theo SLO burn rate thay vì gọi page mỗi khi CPU container vượt 80% trong 2 phút"
+      - "Theo dõi song song cfs_throttled_periods của Kubernetes cùng với CPU utilization"
+    correct_index: 0
+    explanation: "Logical bottlenecks (DB pool exhaustion, lock contention, slow downstream Payment/Inventory RPCs) stall APIs even at 30% CPU; meanwhile RED paging error ratios must separate server faults (5xx) from client/abuse errors (4xx)."
+    explanation_vi: "Nút thắt tài nguyên logic (cạn DB pool, khóa bảng, downstream Payment/Inventory chậm) làm treo API dù CPU chỉ 30%; đồng thời tỷ lệ lỗi RED để gọi page phải tách riêng 5xx (lỗi dịch vụ) khỏi 4xx (lỗi client)."
+  - id: q3
+    section_anchor: "red-use-mapping"
+    prompt: "What is the operational division of labor between RED and USE when wiring production alerts and service dashboards?"
+    prompt_vi: "Nguyên tắc phân vai vận hành giữa RED và USE khi thiết kế hệ thống cảnh báo và service dashboard production là gì?"
+    options:
+      - "Alert on USE (CPU/RAM) for every pod and hide RED metrics in quarterly business reports"
+      - "Use USE for HTTP gateways and RED exclusively for disk drives and NICs"
+      - "Alert on RED (tied to user-facing SLOs) to detect real customer impact, then immediately inspect USE (CPU throttling, DB pool wait, Kafka consumer lag, disk I/O) on the rows below to diagnose which underlying resource is saturated"
+      - "Replace both RED and USE with a single global average latency metric across all endpoints"
+    options_vi:
+      - "Cảnh báo bằng USE (CPU/RAM) trên mọi pod và chỉ xem RED trong báo cáo kinh doanh hàng quý"
+      - "Áp dụng USE cho HTTP gateway và áp dụng RED riêng cho ổ đĩa và card mạng"
+      - "Cảnh báo bằng RED (gắn với SLO hướng người dùng) để phát hiện ảnh hưởng thật, sau đó nhìn ngay hàng USE phía dưới (CPU throttling, DB pool wait, Kafka consumer lag, disk I/O) để chẩn đoán tài nguyên nào đang bão hòa"
+      - "Thay thế cả RED và USE bằng một chỉ số độ trễ trung bình chung duy nhất cho toàn bộ endpoint"
+    correct_index: 2
+    explanation: "'Alert on RED, debug with USE': RED captures customer-facing symptoms (rate, errors, duration) without alert fatigue, while USE exposes the saturated physical or logical resource driving the symptom."
+    explanation_vi: "Nguyên tắc 'Alert bằng RED, Debug bằng USE': RED phát hiện triệu chứng ảnh hưởng trực tiếp người dùng mà không gây alert fatigue, còn USE chỉ ra tài nguyên vật lý hay logic phía dưới đang bị bão hòa."

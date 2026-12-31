@@ -1,0 +1,27 @@
+.root {
+  position: relative;
+  display: inline-flex;
+}
+
+.panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: var(--z-dropdown, 40);
+  min-width: 280px;
+  max-width: min(380px, calc(100vw - 24px));
+  padding: var(--space-4, 1rem);
+  border: 1px solid var(--glass-border, var(--line));
+  border-radius: var(--radius-md, 16px);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text);
+  box-shadow: var(--shadow-overlay);
+}
+
+.alignEnd {
+  right: 0;
+}
+
+.alignStart {
+  left: 0;
+}

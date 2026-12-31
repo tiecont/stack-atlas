@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-05-configmaps-secrets
+article_slug: articles/kubernetes/configmaps-secrets
+title: "ConfigMap và Secret Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "config-vs-secret"
+    prompt: "What protection does a default Kubernetes Secret provide out of the box, and what is required for true at-rest encryption and safe GitOps?"
+    prompt_vi: "Kubernetes Secret mặc định cung cấp mức bảo vệ nào, và cần gì để có mã hóa at-rest thực sự cùng quy trình GitOps an toàn?"
+    options:
+      - "Default Secrets are automatically AES-256 encrypted inside both Git repositories and etcd with zero extra setup"
+      - "Default Secrets are only Base64-encoded; true at-rest protection needs etcd EncryptionConfiguration with KMS, and GitOps should sync via External Secrets Operator (ESO) or CSI"
+      - "Default Secrets stay exclusively in kubelet RAM and are never persisted onto etcd storage"
+      - "Base64 encoding stops containers from leaking Secret values through /proc/1/environ or crash dumps"
+    options_vi:
+      - "Secret mặc định tự động được mã hóa AES-256 cả trong kho Git lẫn etcd mà không cần thiết lập thêm"
+      - "Secret mặc định chỉ mã hóa Base64; bảo mật at-rest thực sự cần bật etcd EncryptionConfiguration với KMS, còn GitOps phải đồng bộ qua External Secrets Operator (ESO) hoặc CSI"
+      - "Secret mặc định chỉ nằm trong RAM của kubelet và không bao giờ được lưu xuống etcd"
+      - "Mã hóa Base64 ngăn container làm lộ giá trị Secret qua /proc/1/environ hoặc crash dump"
+    correct_index: 1
+    explanation: "Base64 is readable by anyone with RBAC get secrets; harden Secrets with least-privilege RBAC, KMS-backed etcd EncryptionConfiguration, and External Secrets Operator / CSI Secrets Store Driver so raw secrets never enter Git."
+    explanation_vi: "Base64 không phải mã hóa bảo mật (ai có quyền get secrets đều đọc ngay được); cần siết RBAC, bật etcd EncryptionConfiguration với KMS và dùng ESO hoặc CSI kéo bí mật từ Vault/Secret Manager thay vì lưu vào Git."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After updating a ConfigMap and Secret on the cluster, running Go Pods never receive the new values even after 10 minutes. Which injection configurations prevent Kubelet from live-updating them?"
+    prompt_vi: "Sau khi cập nhật ConfigMap và Secret trên cluster, các Pod Go đang chạy không bao giờ nhận giá trị mới dù đã chờ 10 phút. Cách đưa cấu hình nào ngăn Kubelet cập nhật nóng vào container?"
+    options:
+      - "Mounting the Secret directory as a read-only tmpfs volume with defaultMode: 0400"
+      - "Refreshing secrets through External Secrets Operator with refreshInterval: 1h"
+      - "Validating every required configuration variable in main() and failing fast at startup"
+      - "Injecting values via env/envFrom (env vars never refresh without Pod restart) or mounting single files with subPath (which disables Kubelet symlink updates)"
+    options_vi:
+      - "Mount thư mục Secret thành volume tmpfs chỉ đọc với quyền defaultMode: 0400"
+      - "Đồng bộ bí mật bằng External Secrets Operator với chu kỳ refreshInterval: 1h"
+      - "Kiểm tra toàn bộ khóa cấu hình bắt buộc ngay trong main() và fail fast lúc khởi động"
+      - "Truyền qua biến môi trường env/envFrom (không tự cập nhật khi chưa restart Pod) hoặc mount file lẻ với subPath (tắt cơ chế tự cập nhật symlink của Kubelet)"
+    correct_index: 3
+    explanation: "Kubelet atomically refreshes regular directory volume mounts after ~60s, but env/envFrom and subPath mounts never update in place—trigger controlled rolling updates using checksum annotations or immutable versioned ConfigMaps."
+    explanation_vi: "Kubelet chỉ tự cập nhật symlink sau ~60 giây cho volume thư mục thông thường, còn env và mount có subPath đứng yên tới khi Pod khởi động lại—hãy kích hoạt rolling update có kiểm soát bằng checksum annotation hoặc ConfigMap immutable."
+  - id: q3
+    section_anchor: "injection-tradeoffs"
+    prompt: "Why should production Go services mount Secrets as read-only 0400 tmpfs files—and set immutable: true on versioned ConfigMaps/Secrets in large clusters—instead of dumping secrets into envFrom?"
+    prompt_vi: "Vì sao dịch vụ Go production nên mount Secret thành tệp tmpfs 0400 chỉ đọc—và bật immutable: true cho ConfigMap/Secret phiên bản hóa ở cụm lớn—thay vì đưa vào envFrom?"
+    options:
+      - "tmpfs 0400 files stay in RAM (avoiding /proc/1/environ and crash-dump leaks) and handle multi-line TLS certs cleanly, while immutable: true stops thousands of Kubelets from watching kube-apiserver"
+      - "Kubernetes caps total environment variables at 128 bytes per Pod, preventing long database URLs from fitting in env"
+      - "Setting immutable: true enables Kubelet to live-reload envFrom variables every 60 seconds without restarting Pods"
+      - "Mounting Secrets on tmpfs automatically implements zero-downtime dual-key JWT verification without Go code changes"
+    options_vi:
+      - "Tệp tmpfs quyền 0400 chỉ nằm trên RAM (tránh lộ qua /proc/1/environ hay crash dump) và chứa TLS đa dòng sạch sẽ, còn immutable: true giúp hàng nghìn Kubelet ngừng watch kube-apiserver"
+      - "Kubernetes giới hạn tổng biến môi trường ở mức 128 byte mỗi Pod nên không chứa nổi chuỗi kết nối DB"
+      - "Bật immutable: true cho phép Kubelet tự nạp lại biến envFrom sau mỗi 60 giây mà không cần restart Pod"
+      - "Mount Secret trên tmpfs tự động hỗ trợ xác thực song song dual-key khi xoay khóa JWT không cần sửa mã Go"
+    correct_index: 0
+    explanation: "tmpfs 0400 mounts reduce secret exposure compared to process environment dumps, immutable: true cuts heavy API-server watch pressure and blocks accidental edits, and zero-downtime rotation still requires dual-key support (kid_old + kid_new) in Go."
+    explanation_vi: "Mount file tmpfs 0400 an toàn hơn hẳn biến môi trường, bật immutable: true giảm mạnh tải watch lên kube-apiserver và ngăn sửa tay nhầm, còn xoay khóa không downtime vẫn đòi hỏi ứng dụng Go hỗ trợ song song dual-key (kid_old + kid_new)."

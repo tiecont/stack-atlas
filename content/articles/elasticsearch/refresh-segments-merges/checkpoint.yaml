@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-06-refresh-segments-merges
+article_slug: articles/elasticsearch/refresh-segments-merges
+title: "Refresh, Segments và Merge Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: lifecycle-mechanics
+    prompt: "What distinguishes a Lucene Refresh from a Flush during Elasticsearch indexing?"
+    prompt_vi: "Điểm khác biệt cốt lõi giữa Refresh và Flush của Lucene trong quá trình indexing của Elasticsearch là gì?"
+    options:
+      - "Refresh writes the in-memory indexing buffer to a new searchable segment in the OS filesystem cache (NRT visibility), while Flush fsyncs segments to disk with a Lucene commit point and truncates the translog"
+      - "Refresh physically deletes tombstoned documents from disk, whereas Flush only opens a new Searcher in RAM"
+      - "Refresh persists documents to the translog for crash durability, whereas Flush triggers background TieredMergePolicy"
+      - "Refresh compacts all segments into one immutable segment, while Flush pauses all incoming write requests"
+    options_vi:
+      - "Refresh ghi bộ đệm indexing thành segment mới trong OS filesystem cache để tìm kiếm được (NRT), còn Flush fsync các segment xuống đĩa kèm Lucene commit point và cắt bỏ translog cũ"
+      - "Refresh xóa vật lý các document đã bị đánh dấu xóa khỏi đĩa, còn Flush chỉ mở Searcher mới trên RAM"
+      - "Refresh ghi document vào translog để chống mất dữ liệu khi crash, còn Flush kích hoạt TieredMergePolicy chạy nền"
+      - "Refresh gộp toàn bộ segment thành một segment bất biến duy nhất, còn Flush tạm dừng mọi request ghi mới"
+    correct_index: 0
+    explanation: "Refresh makes newly indexed documents visible to search (near real-time) cheaply via the OS page cache without fsyncing segments, relying on the translog for durability. Flush executes a full Lucene commit (fsync) so the old translog can be safely truncated."
+    explanation_vi: "Refresh giúp document mới xuất hiện trong kết quả tìm kiếm (near real-time) nhanh chóng qua OS page cache mà chưa cần fsync segment (độ bền tạm dựa vào translog). Flush thực hiện Lucene commit đầy đủ (fsync) để cắt gọn translog an toàn."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An operator runs POST /orders/_forcemerge?max_num_segments=1 on an active read-write index hoping to speed up search. Over the next month disk usage balloons and deleted documents stop being reclaimed. Why?"
+    prompt_vi: "Một kỹ sư vận hành chạy POST /orders/_forcemerge?max_num_segments=1 trên một index đang nhận ghi/cập nhật để mong tăng tốc search. Tháng sau dung lượng đĩa phình to và các document đã xóa không được giải phóng. Vì sao?"
+    options:
+      - "_forcemerge permanently disables index.refresh_interval and freezes the translog at its maximum size"
+      - "max_num_segments=1 converts all keyword Doc Values into heap-resident fielddata structures"
+      - "Lucene forbids updates on a 1-segment index, causing Elasticsearch to clone the whole shard on every write"
+      - "Forcemerging an active index creates a massive single segment exceeding TieredMergePolicy's max merged segment size, so it is no longer picked for normal background merges that purge tombstones"
+    options_vi:
+      - "_forcemerge tắt vĩnh viễn index.refresh_interval và khóa cứng kích thước translog ở mức tối đa"
+      - "max_num_segments=1 chuyển toàn bộ Doc Values của trường keyword sang cấu trúc fielddata trên heap"
+      - "Lucene cấm cập nhật trên index chỉ có 1 segment nên Elasticsearch phải nhân bản toàn bộ shard mỗi lần ghi"
+      - "Forcemerge trên index đang ghi tạo ra một segment khổng lồ vượt ngưỡng kích thước gộp của TieredMergePolicy, khiến nó không còn được chọn cho merge nền để dọn các tombstone đã xóa"
+    correct_index: 3
+    explanation: "Lucene deletes are logical tombstones reclaimed only when segments merge. Creating an oversized forced segment on a still-mutating index locks those tombstones inside a segment TieredMergePolicy avoids merging; _forcemerge belongs strictly on read-only (warm/cold) indices."
+    explanation_vi: "Lệnh xóa trong Lucene chỉ đánh dấu tombstone và chỉ giải phóng không gian khi segment được merge. Ép gộp thành 1 segment quá lớn trên index còn ghi/cập nhật khiến tombstone bị giam lại vì TieredMergePolicy bỏ qua segment quá cỡ; chỉ nên dùng _forcemerge trên index chỉ đọc (warm/cold)."
+  - id: q3
+    section_anchor: tuning-comparison
+    prompt: "During a 50-million-document initial backfill, indexing throughput collapses and logs emit 'now throttling indexing'. Which combination of operational adjustments maximizes bulk load speed safely?"
+    prompt_vi: "Trong lúc nạp mới 50 triệu document, tốc độ indexing tụt mạnh và log báo 'now throttling indexing'. Kết hợp điều chỉnh vận hành nào giúp tối đa tốc độ nạp hàng loạt an toàn nhất?"
+    options:
+      - "Lower refresh_interval to 100ms so Lucene flushes smaller batches continuously to SSD"
+      - "Invoke _forcemerge after every 10,000 bulk documents to keep segment count fixed at 1"
+      - "Temporarily set refresh_interval to -1 (or 30s+) and replicas to 0 during the offline backfill to cut segment churn and merge thrashing, then restore both settings before serving traffic"
+      - "Double number_of_replicas during backfill so replicas absorb half of the primary merge I/O"
+    options_vi:
+      - "Giảm refresh_interval xuống 100ms để Lucene flush từng lô nhỏ liên tục xuống ổ SSD"
+      - "Gọi _forcemerge sau mỗi 10,000 document nạp vào để giữ số lượng segment luôn bằng 1"
+      - "Tạm đặt refresh_interval thành -1 (hoặc >= 30s) và number_of_replicas thành 0 trong lúc nạp dữ liệu offline để giảm sinh segment nhỏ và nghẽn merge, rồi khôi phục lại trước khi mở traffic"
+      - "Nhân đôi number_of_replicas trong lúc nạp để các replica gánh một nửa chi phí I/O merge của primary"
+    correct_index: 2
+    explanation: "'now throttling indexing' occurs when disk merge I/O falls behind incoming segment creation, forcing indexing down to a single thread. Disabling refresh (refresh_interval: -1) and temporarily dropping replicas to 0 during offline bulk loads dramatically reduces segment creation and merge pressure."
+    explanation_vi: "Cảnh báo 'now throttling indexing' xuất hiện khi tốc độ merge đĩa không theo kịp tốc độ sinh segment mới, buộc Lucene bóp indexing xuống 1 luồng. Tạm tắt refresh (-1) và đặt replica về 0 khi backfill offline giúp giảm mạnh số segment tạo ra và áp lực merge."

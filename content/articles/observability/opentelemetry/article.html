@@ -1,9 +1,137 @@
-<section id="pipeline"><h2>Pipeline</h2><div class="diagram"><pre>Go App
-  |
-OpenTelemetry SDK
-  |
-OTLP Export
-  |
-Collector
-  |-&gt; tracing backend
-  |-&gt; metrics backend</pre></div></section><section id="instrumentation"><h2>Instrumentation</h2><p>Có thể dùng auto/contrib instrumentation cho HTTP, gRPC và DB, nhưng custom business spans vẫn cần thiết.</p></section><section id="boundary"><h2>Boundary</h2><div class="callout ">Đừng tạo span cho mọi function. Span nên đại diện work có giá trị điều tra.</div></section>
+<p class="lead">Gắn trực tiếp SDK độc quyền của từng nhà cung cấp (Datadog, Jaeger, New Relic) vào khắp mã nguồn Go khiến việc đổi hạ tầng hoặc hợp nhất telemetry trở nên cực kỳ tốn kém. <strong>OpenTelemetry (OTel)</strong> chuẩn hóa toàn bộ API, SDK, semantic conventions và giao thức <strong>OTLP</strong> để bạn instrument một lần và định tuyến dữ liệu linh hoạt qua OTel Collector.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc OpenTelemetry với Go gồm OTel SDK, giao thức OTLP, OpenTelemetry Collector và các backend Traces, Metrics, Logs">
+    <defs>
+      <marker id="arr-otel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="14" y="28" width="154" height="144" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="91" y="50" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go Service</text>
+    <rect x="26" y="62" width="130" height="26" rx="4" fill="#ffffff" stroke="#0f766e" stroke-width="1"/>
+    <text x="91" y="79" text-anchor="middle" fill="#115e59" font-size="10">otelhttp / otelgrpc</text>
+    <rect x="26" y="96" width="130" height="26" rx="4" fill="#ffffff" stroke="#0f766e" stroke-width="1"/>
+    <text x="91" y="113" text-anchor="middle" fill="#115e59" font-size="10">Custom Business Spans</text>
+    <rect x="26" y="130" width="130" height="30" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="91" y="149" text-anchor="middle" fill="#0c4a6e" font-size="9" font-weight="700">BatchProcessor + W3C</text>
+    <rect x="228" y="38" width="174" height="124" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="315" y="60" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">OTel Collector</text>
+    <text x="315" y="80" text-anchor="middle" fill="#78350f" font-size="10">1. OTLP Receiver (:4317)</text>
+    <text x="315" y="100" text-anchor="middle" fill="#78350f" font-size="10">2. memory_limiter + batch</text>
+    <text x="315" y="120" text-anchor="middle" fill="#78350f" font-size="10">3. PII scrub + tail_sample</text>
+    <text x="315" y="140" text-anchor="middle" fill="#78350f" font-size="10">4. Multi-backend Export</text>
+    <rect x="458" y="22" width="166" height="44" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="541" y="42" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Traces Backend</text>
+    <text x="541" y="57" text-anchor="middle" fill="#5b21b6" font-size="10">Tempo / Jaeger</text>
+    <rect x="458" y="78" width="166" height="44" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="541" y="98" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Metrics Backend</text>
+    <text x="541" y="113" text-anchor="middle" fill="#0369a1" font-size="10">Prometheus / Mimir</text>
+    <rect x="458" y="134" width="166" height="44" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="541" y="154" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Logs Backend</text>
+    <text x="541" y="169" text-anchor="middle" fill="#15803d" font-size="10">Loki / ClickHouse</text>
+    <line x1="168" y1="100" x2="226" y2="100" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-otel)"/>
+    <text x="197" y="91" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">OTLP</text>
+    <path d="M 402 82 L 430 82 L 430 44 L 456 44" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-otel)"/>
+    <line x1="402" y1="100" x2="456" y2="100" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-otel)"/>
+    <path d="M 402 118 L 430 118 L 430 156 L 456 156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-otel)"/>
+  </svg>
+  <figcaption>Ứng dụng Go chỉ giao tiếp qua một chuẩn duy nhất là OTLP tới OpenTelemetry Collector; mọi việc lọc PII, batching, tail-sampling và đổi nhà cung cấp được xử lý tập trung ngoài mã nguồn.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Kiến trúc API / SDK tách biệt và vai trò của OTel Collector</h2>
+  <p>OpenTelemetry tách chặt <strong>API</strong> (interface nhẹ mà thư viện và mã nghiệp vụ gọi tới) khỏi <strong>SDK</strong> (cài đặt cụ thể cấu hình ở hàm <code>main()</code>). Nếu một ứng dụng không đăng ký SDK, OTel API hoạt động như no-op với chi phí gần như bằng 0. Trong Go (ngôn ngữ biên dịch tĩnh, không có bytecode agent runtime như Java), chiến lược chuẩn là kết hợp <strong>contrib instrumentation</strong> ở các ranh giới giao tiếp (<code>otelhttp</code>, <code>otelgrpc</code>, SQL/Redis wrapper) với <strong>custom spans</strong> đặt chọn lọc tại những bước nghiệp vụ quan trọng như định giá giỏ hàng, kiểm tra gian lận hay xuất sự kiện thanh toán.</p>
+  <p>Thành phần kiến trúc không thể thiếu trên production là <strong>OpenTelemetry Collector</strong> chạy độc lập (dạng DaemonSet hoặc Gateway Deployment). Thay vì để hàng trăm pod Go tự kết nối thẳng vào SaaS/storage với credential riêng và logic retry nặng nề, ứng dụng đẩy batch OTLP nhẹ sang Collector nội bộ. Collector đảm nhiệm bảo vệ RAM (<code>memory_limiter</code>), gộp gói tin (<code>batch</code>), bổ sung Kubernetes metadata, ẩn PII và chuyển tiếp đồng thời tới nhiều backend khác nhau.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="instrumentation-comparison">So sánh các cách Instrument Go Backend</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cách tiếp cận</th>
+        <th>Độ phủ kỹ thuật</th>
+        <th>Ngữ cảnh nghiệp vụ</th>
+        <th>Rủi ro &amp; Bảo trì</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Contrib Middleware (<code>otelhttp</code>/<code>otelgrpc</code>)</strong></td>
+        <td>Cao ở biên HTTP, gRPC, DB, Kafka</td>
+        <td>Thấp (chỉ thấy route &amp; status)</td>
+        <td>Chuẩn hóa tốt, ít công sức duy trì</td>
+      </tr>
+      <tr>
+        <td><strong>Custom Business Spans</strong></td>
+        <td>Chọn lọc tại bước quan trọng</td>
+        <td><strong>Rất cao</strong> (<code>order.id</code>, <code>payment.provider</code>)</td>
+        <td>Tránh lạm dụng tạo span cho hàm phụ quá nhỏ</td>
+      </tr>
+      <tr>
+        <td><strong>Vendor Proprietary SDK</strong></td>
+        <td>Tốt với đúng một nhà cung cấp</td>
+        <td>Cao nhưng cú pháp riêng lẻ</td>
+        <td><strong>Vendor lock-in</strong> nặng khi đổi công cụ hoặc tự host</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-bootstrap">
+  <h2 id="go-otel-init">Khởi tạo OpenTelemetry TracerProvider chuẩn Production trong Go</h2>
+  <p>Khởi tạo một lần trong <code>main()</code> với <code>Resource</code> mô tả dịch vụ, bộ xuất <code>OTLP/gRPC</code> dùng <code>WithBatcher</code> bất đồng bộ, đăng ký W3C propagator toàn cục và gọi <code>Shutdown</code> khi nhận <code>SIGTERM</code> để xả nốt span còn trong bộ đệm:</p>
+  <pre><code class="language-go">func InitTracing(ctx context.Context, service, version string) (func(context.Context) error, error) {
+    exp, err := otlptracegrpc.New(ctx,
+        otlptracegrpc.WithEndpoint("otel-collector.observability:4317"),
+        otlptracegrpc.WithCompressor("gzip"),
+    )
+    if err != nil {
+        return nil, err
+    }
+    res, err := resource.Merge(resource.Default(), resource.NewWithAttributes(
+        semconv.SchemaURL,
+        semconv.ServiceName(service),
+        semconv.ServiceVersion(version),
+    ))
+    if err != nil {
+        return nil, err
+    }
+    tp := sdktrace.NewTracerProvider(
+        sdktrace.WithBatcher(exp, sdktrace.WithMaxQueueSize(4096)),
+        sdktrace.WithResource(res),
+        sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(0.1))),
+    )
+    otel.SetTracerProvider(tp)
+    otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+        propagation.TraceContext{},
+        propagation.Baggage{},
+    ))
+    return tp.Shutdown, nil
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Lỗi triển khai OpenTelemetry trong Go hay gặp nhất</h2>
+  <ul>
+    <li><strong>Quên gọi <code>otel.SetTextMapPropagator</code>:</strong> mặc định OTel Go dùng no-op propagator! Nếu không đăng ký tường minh <code>TraceContext{}</code>, ứng dụng vẫn tạo span nội bộ nhưng hoàn toàn <em>không</em> trích xuất hay chèn header <code>traceparent</code> giữa các service.</li>
+    <li><strong>Quên gọi <code>defer span.End()</code> hoặc quên <code>tp.Shutdown(ctx)</code> khi thoát pod:</strong> không gọi <code>span.End()</code> gây rò rỉ bộ nhớ và mất span; không gọi <code>Shutdown</code> trong graceful shutdown khiến toàn bộ span cuối trước khi crash/rollout bị mất.</li>
+    <li><strong>Dùng <code>WithSyncer</code> trên production:</strong> <code>SyncSpanProcessor</code> chặn luồng xử lý request để chờ xuất mạng; nếu Collector chập chờn, độ trễ API sẽ tăng vọt theo; luôn dùng <code>WithBatcher</code> bất đồng bộ.</li>
+    <li><strong>Dùng tên span có cardinality cao:</strong> đặt tên span là <code>"GET /users/918234"</code> thay vì <code>"GET /users/{id}"</code> làm hỏng toàn bộ bảng tổng hợp operation và làm phình bộ nhớ metric sinh từ span.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Đừng tạo span cho mọi hàm trong codebase</strong>Span chỉ nên đại diện cho ranh giới I/O (HTTP, gRPC, DB, Queue) hoặc các giai đoạn nghiệp vụ đủ lớn có giá trị điều tra. Với các cột mốc nhỏ bên trong cùng một bước, hãy dùng <code>span.AddEvent(...)</code> hoặc <code>span.SetAttributes(...)</code> để giữ trace gọn gàng và tiết kiệm CPU.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai OpenTelemetry với Go</h2>
+  <ul class="checklist">
+    <li>Đăng ký đầy đủ <code>Resource</code> (<code>service.name</code>, <code>service.version</code>, <code>deployment.environment</code>) và <code>TraceContext</code> propagator ngay khi khởi động.</li>
+    <li>Luôn dùng <code>WithBatcher</code> kết hợp nén <code>gzip</code> qua OTLP tới OpenTelemetry Collector thay vì xuất đồng bộ trực tiếp tới vendor.</li>
+    <li>Gắn <code>tp.Shutdown(shutdownCtx)</code> vào quy trình graceful shutdown trước khi đóng tiến trình.</li>
+    <li>Đặt tên span theo mẫu ổn định, cardinality thấp và tuân thủ OpenTelemetry Semantic Conventions cho HTTP, RPC, DB và Messaging.</li>
+    <li>Cấu hình <code>memory_limiter</code> và <code>batch</code> processor trên OTel Collector để tránh mất dữ liệu hoặc OOM khi traffic tăng đột biến.</li>
+  </ul>
+</section>

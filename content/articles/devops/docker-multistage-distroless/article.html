@@ -1,0 +1,202 @@
+<p class="lead">Một container image cồng kềnh chứa đầy đủ trình biên dịch, shell và trình quản lý gói không chỉ kéo dài thời gian build CI và cold-start khi autoscaling, mà còn mở rộng đáng kể bề mặt tấn công trên production. Kết hợp <strong>Docker Multi-stage Build</strong>, cơ chế <strong>BuildKit Layer &amp; Cache Mount</strong> và base image <strong>Distroless non-root</strong> giúp đưa một dịch vụ Go hoặc Node.js xuống còn vài chục megabyte với lượng CVE tối thiểu.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ Docker Multi-stage Build tách stage Builder có BuildKit cache mount sang stage Runtime Distroless non-root">
+    <defs>
+      <marker id="arr-docker-multistage-distroless" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Multi-stage Build: Tối ưu Cache Layer -&gt; Distroless Runtime (~15 MB)</text>
+
+    <rect x="18" y="38" width="332" height="164" rx="10" fill="#f8fafc" stroke="#475569" stroke-width="1.5"/>
+    <text x="184" y="58" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Stage 1: Builder (golang:1.23-bookworm ~850 MB)</text>
+
+    <rect x="32" y="70" width="304" height="32" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/>
+    <text x="184" y="85" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1. COPY go.mod go.sum -&gt; go mod download</text>
+    <text x="184" y="97" text-anchor="middle" fill="#0369a1" font-size="8">Ít thay đổi · Giữ nguyên Layer Cache giữa các build</text>
+
+    <rect x="32" y="110" width="304" height="32" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="184" y="125" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2. COPY . . (Đã lọc qua .dockerignore)</text>
+    <text x="184" y="137" text-anchor="middle" fill="#92400e" font-size="8">Chỉ invalidate cache khi mã nguồn thực sự đổi</text>
+
+    <rect x="32" y="150" width="304" height="40" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+    <text x="184" y="167" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">3. RUN --mount=type=cache go build -trimpath</text>
+    <text x="184" y="182" text-anchor="middle" fill="#5b21b6" font-size="8">CGO_ENABLED=0 · Xuất duy nhất /out/api-server</text>
+
+    <line x1="350" y1="170" x2="414" y2="128" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-docker-multistage-distroless)"/>
+    <text x="384" y="120" text-anchor="middle" fill="#15803d" font-size="9" font-weight="700">COPY --from</text>
+    <text x="384" y="132" text-anchor="middle" fill="#15803d" font-size="8">Chỉ lấy binary</text>
+
+    <rect x="418" y="38" width="284" height="164" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="560" y="58" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Stage 2: Runtime (distroless/static:nonroot)</text>
+
+    <rect x="434" y="72" width="252" height="36" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/>
+    <text x="560" y="88" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">CA Certificates + tzdata + /etc/passwd</text>
+    <text x="560" y="101" text-anchor="middle" fill="#334155" font-size="8">Sẵn sàng HTTPS TLS và múi giờ chuẩn</text>
+
+    <rect x="434" y="116" width="252" height="38" rx="6" fill="#bbf7d0" stroke="#15803d" stroke-width="1.4"/>
+    <text x="560" y="133" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">/api-server (USER 65532:65532)</text>
+    <text x="560" y="147" text-anchor="middle" fill="#14532d" font-size="8">Immutable · Read-only rootfs ready</text>
+
+    <text x="560" y="176" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">Không /bin/sh · Không apt/apk · Không toolchain</text>
+    <text x="560" y="191" text-anchor="middle" fill="#334155" font-size="8">Pull nhanh trên node mới · Giảm 90%+ CVE OS</text>
+  </svg>
+  <figcaption>Tách biệt hoàn toàn môi trường biên dịch nặng nề với runtime tối giản giúp giữ nguyên tốc độ build nhờ cache mount trong khi image phát hành chỉ chứa đúng binary thực thi.</figcaption>
+</figure>
+
+<section id="layer-cache-mechanics">
+  <h2>1. Cơ chế OCI Layer và Cache Invalidation trong BuildKit</h2>
+  <p>Một container image theo chuẩn OCI thực chất là chuỗi các tầng filesystem chỉ đọc (immutable tarballs) xếp chồng lên nhau thông qua OverlayFS, kèm theo một manifest JSON mô tả cấu hình chạy và SHA-256 digest của từng layer. Khi BuildKit thực thi Dockerfile từ trên xuống dưới, nó tính khóa cache dựa trên chỉ thị hiện tại, nội dung file đầu vào (checksum thực tế, không chỉ timestamp) và khóa cache của toàn bộ các layer đứng trước nó.</p>
+  <p>Hệ quả trực tiếp là quy tắc <strong>sắp xếp từ ít thay đổi nhất tới thay đổi thường xuyên nhất</strong>. Nếu bạn viết <code>COPY . .</code> trước khi chạy <code>go mod download</code> hoặc <code>npm ci</code>, thì chỉ cần một kỹ sư sửa một dòng comment trong file README, toàn bộ layer sao chép mã nguồn bị invalidate và kéo theo bước tải hàng trăm megabyte thư viện phải chạy lại từ đầu. Ngược lại, khi tách riêng <code>COPY go.mod go.sum ./</code> lên trước, bước tải dependency chỉ chạy lại khi danh sách thư viện thực sự thay đổi.</p>
+  <p>BuildKit hiện đại còn bổ sung hai cơ chế cực mạnh vượt xa layer cache truyền thống: <strong><code>--mount=type=cache</code></strong> để tái sử dụng thư mục build cache của trình biên dịch (như <code>/root/.cache/go-build</code> hay <code>/go/pkg/mod</code>) mà không ghi dữ liệu cache thừa vào layer đầu ra, và <strong>remote registry cache</strong> (<code>--cache-from</code> / <code>--cache-to=type=registry,mode=max</code>) cho phép các CI runner ngắn hạn (ephemeral runners) chia sẻ cache giữa mọi lần chạy.</p>
+</section>
+
+<section id="runtime-base-comparison">
+  <h2>2. So sánh các lựa chọn Base Image cho Production</h2>
+  <p>Chọn base image cho stage cuối cùng là bài toán cân bằng giữa kích thước image, khả năng tương thích thư viện C (glibc vs musl), mức độ phơi nhiễm CVE và quy trình điều tra sự cố khi chạy trên Kubernetes.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Base Image</th>
+        <th>Kích thước nền</th>
+        <th>Shell &amp; Package Mgr</th>
+        <th>Điểm mạnh &amp; Đánh đổi thực tế</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>debian-slim / bookworm-slim</strong></td>
+        <td>~75–85 MB</td>
+        <td>Có <code>sh</code>, <code>apt</code></td>
+        <td>Tương thích glibc 100%, dễ chạy binary động, nhưng vẫn mang nhiều gói OS phát sinh cảnh báo CVE định kỳ.</td>
+      </tr>
+      <tr>
+        <td><strong>alpine</strong></td>
+        <td>~7–8 MB</td>
+        <td>Có <code>sh</code>, <code>apk</code></td>
+        <td>Rất gọn, dễ cài công cụ; tuy nhiên dùng <strong>musl libc</strong> dễ gây khác biệt DNS resolver hoặc hiệu năng malloc đa luồng với ứng dụng C/C++/Python native.</td>
+      </tr>
+      <tr>
+        <td><strong>gcr.io/distroless/static:nonroot</strong></td>
+        <td>~2–3 MB</td>
+        <td>Không có</td>
+        <td>Lý tưởng cho binary tĩnh (Go/Rust): có sẵn CA certificates, <code>tzdata</code> và user <code>nonroot</code> (65532), triệt tiêu shell và trình quản lý gói.</td>
+      </tr>
+      <tr>
+        <td><strong>gcr.io/distroless/base-debian12:nonroot</strong></td>
+        <td>~20–25 MB</td>
+        <td>Không có</td>
+        <td>Phù hợp cho binary cần glibc/libssl động (CGO, Node.js, Java) nhưng vẫn giữ bề mặt tấn công cực nhỏ.</td>
+      </tr>
+      <tr>
+        <td><strong>scratch</strong></td>
+        <td>0 MB</td>
+        <td>Không có</td>
+        <td>Nhỏ tuyệt đối nhưng không có chứng chỉ CA gốc lẫn <code>/etc/passwd</code>; quên copy <code>ca-certificates.crt</code> sẽ làm mọi cuộc gọi HTTPS thất bại.</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="production-dockerfile">
+  <h2>3. Dockerfile Multi-stage chuẩn Production cho dịch vụ Go HTTP</h2>
+  <p>Dockerfile dưới đây áp dụng đầy đủ các kỹ thuật chuẩn production: ghim phiên bản base image kèm digest (có thể tự động cập nhật qua Renovate/Dependabot), dùng BuildKit cache mount cho cả Go module lẫn Go compiler cache, biên dịch binary tĩnh không chứa đường dẫn máy build (<code>-trimpath</code>), và chạy bằng tài khoản không đặc quyền trên Distroless.</p>
+  <pre><code class="language-dockerfile"># syntax=docker/dockerfile:1.7
+
+FROM --platform=$BUILDPLATFORM golang:1.23.4-bookworm AS builder
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+WORKDIR /src
+
+# Bước 1: Chỉ copy manifest dependency để tối đa hóa cache hit
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+# Bước 2: Copy mã nguồn sau khi lọc bằng .dockerignore
+COPY . .
+
+# Bước 3: Biên dịch binary tĩnh, tái lập (reproducible) và tối ưu kích thước
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w -buildid=" \
+    -o /out/health-router ./cmd/server
+
+# Stage 2: Runtime tối giản Distroless chạy dưới UID 65532 (nonroot)
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime
+
+WORKDIR /
+COPY --from=builder --chown=65532:65532 /out/health-router /health-router
+
+EXPOSE 8080
+USER 65532:65532
+
+# Luôn dùng Exec form để tiến trình ứng dụng làm PID 1 nhận trực tiếp SIGTERM
+ENTRYPOINT ["/health-router"]</code></pre>
+  <p>Để Dockerfile trên hoạt động hiệu quả và không vô tình làm rò rỉ dữ liệu nhạy cảm vào build context gửi lên Docker daemon, một file <code>.dockerignore</code> chặt chẽ là bắt buộc. Ngoài việc loại bỏ <code>.git</code> (vốn có thể nặng hàng trăm MB và phá vỡ cache mỗi khi tạo commit mới), bạn phải chặn mọi file cấu hình cục bộ như <code>.env*</code> và khóa riêng tư.</p>
+  <pre><code class="language-bash"># .dockerignore
+.git
+.gitignore
+*.md
+.env
+.env.*
+secrets/
+coverage/
+tmp/
+dist/
+node_modules/</code></pre>
+  <p>Trong hệ thống CI sử dụng Buildx, lệnh build nên đẩy đồng thời cache phân tầng (<code>mode=max</code> lưu cả cache của stage trung gian <code>builder</code>, không chỉ stage cuối) để mọi lần build sau đạt tốc độ gần như tức thì:</p>
+  <pre><code class="language-bash">docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --cache-from type=registry,ref=ghcr.io/org/health-router:buildcache \
+  --cache-to type=registry,ref=ghcr.io/org/health-router:buildcache,mode=max \
+  --tag ghcr.io/org/health-router:sha-4a9d81f \
+  --push .</code></pre>
+</section>
+
+<section id="debugging-distroless">
+  <h2>4. Điều tra sự cố khi container Distroless không có Shell</h2>
+  <p>Nỗi lo phổ biến nhất của kỹ sư khi chuyển từ Alpine/Debian sang Distroless là: "Nếu không có <code>/bin/sh</code> hay <code>curl</code> thì tôi debug trên production bằng cách nào?". Câu trả lời nằm ở hai nguyên lý: trước hết, ứng dụng production phải tự bộc lộ trạng thái qua structured logs, metrics và endpoint <code>/healthz</code>, <code>/readyz</code> thay vì dựa vào việc SSH hoặc <code>kubectl exec</code> vào container sống.</p>
+  <p>Trong những tình huống hiếm gặp thực sự cần kiểm tra gói tin mạng hoặc trạng thái tiến trình ở cấp kernel, Kubernetes hỗ trợ <strong>Ephemeral Debug Containers</strong> (<code>kubectl debug</code>). Lệnh này gắn một container tiện ích tạm thời chia sẻ chung Process Namespace và Network Namespace với container mục tiêu mà không cần làm phình to hay làm bẩn image production:</p>
+  <pre><code class="language-bash"># Gắn ephemeral container chia sẻ process namespace để chẩn đoán Pod chạy Distroless
+kubectl debug -it pod/health-router-7f9b8c-x2k9p \
+  --image=nicolaka/netshoot:v0.13 \
+  --target=api \
+  --profile=restricted</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi thực tế thường gặp khi tối ưu Dockerfile</h2>
+  <ul>
+    <li><strong>Bỏ quên <code>.dockerignore</code> làm gửi cả <code>.git</code> và <code>.env</code> vào Build Context:</strong> Mỗi commit mới làm đổi thư mục <code>.git</code>, khiến layer <code>COPY . .</code> mất cache liên tục; tệ hơn, file <code>.env</code> có thể lọt vào layer trung gian rồi bị truy xuất nếu không dọn đúng cách. <em>Khắc phục:</em> Kiểm tra kích thước build context trong log BuildKit và áp dụng chính sách chặn file bí mật ngay từ <code>.dockerignore</code> lẫn bước secret scanning trong CI.</li>
+    <li><strong>Dùng <code>--mount=type=secret</code> sai cách hoặc truyền bí mật qua <code>ARG</code>/<code>ENV</code>:</strong> Giá trị truyền qua <code>--build-arg</code> lưu vĩnh viễn trong metadata lịch sử của image (xem được bằng <code>docker history</code>) dù chỉ dùng ở stage builder. <em>Khắc phục:</em> Dùng <code>RUN --mount=type=secret,id=npmrc,target=/root/.npmrc</code> để bí mật chỉ tồn tại tạm thời trong bộ nhớ lúc chạy lệnh build.</li>
+    <li><strong>Dùng Shell form cho <code>ENTRYPOINT</code> khiến ứng dụng không nhận <code>SIGTERM</code>:</strong> Viết <code>ENTRYPOINT /health-router</code> khiến Docker bọc lệnh trong <code>/bin/sh -c</code>; trên Distroless lệnh sẽ lỗi ngay lập tức vì không có shell, còn trên Alpine tiến trình shell làm PID 1 không chuyển tiếp <code>SIGTERM</code>, dẫn tới Pod bị <code>SIGKILL</code> sau 30 giây và gây rớt request đang xử lý. <em>Khắc phục:</em> Luôn dùng Exec form dạng mảng JSON <code>ENTRYPOINT ["/health-router"]</code>.</li>
+    <li><strong>Thiếu chứng chỉ CA gốc khi chuyển sang <code>scratch</code>:</strong> Ứng dụng Go biên dịch tĩnh khởi chạy thành công, nhận health check bình thường, nhưng ngay khi gọi tới API HTTPS bên ngoài (Stripe, AWS, OIDC) thì báo lỗi <code>x509: certificate signed by unknown authority</code>. <em>Khắc phục:</em> Dùng <code>distroless/static-debian12:nonroot</code> hoặc copy rõ ràng <code>/etc/ssl/certs/ca-certificates.crt</code> từ stage builder.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Mẹo đo hiệu quả thực tế</strong>Sau mỗi lần tối ưu Dockerfile, hãy kiểm tra bằng <code>docker history --no-trunc</code>, kiểm định cấu trúc tầng bằng công cụ <code>dive</code> và chạy <code>trivy image --severity HIGH,CRITICAL</code>. Một image Go chuẩn Distroless thường nằm dưới 20 MB và có 0 lỗ hổng OS mức Critical.</div>
+
+<section id="checklist">
+  <h2>6. Checklist Docker Multi-stage và Distroless</h2>
+  <ul class="checklist">
+    <li>File <code>.dockerignore</code> loại bỏ hoàn toàn <code>.git</code>, tệp tạm build, test fixture nặng và tệp cấu hình bí mật.</li>
+    <li>Tách bước sao chép file khai báo dependency (<code>go.mod</code>, <code>package-lock.json</code>) trước bước <code>COPY . .</code>.</li>
+    <li>Sử dụng BuildKit <code>--mount=type=cache</code> cho thư mục tải gói/biên dịch và <code>--mount=type=secret</code> nếu cần token registry riêng.</li>
+    <li>Stage runtime dùng <code>distroless</code> hoặc base image tối giản, chạy dưới UID non-root và ghim rõ phiên bản/digest.</li>
+    <li>Sử dụng Exec form cho <code>ENTRYPOINT</code>/<code>CMD</code> để ứng dụng nhận tín hiệu <code>SIGTERM</code> trực tiếp cho graceful shutdown.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.docker.com/build/building/multi-stage/">Docker Docs — Multi-stage builds</a></li>
+    <li><a href="https://docs.docker.com/build/cache/optimize/">Docker Docs — Optimize cache usage in builds</a></li>
+    <li><a href="https://github.com/GoogleContainerTools/distroless">GoogleContainerTools — Distroless Container Images</a></li>
+    <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/#ephemeral-container">Kubernetes Docs — Debugging with Ephemeral Containers</a></li>
+  </ul>
+</section>

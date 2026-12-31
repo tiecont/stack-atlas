@@ -1,6 +1,93 @@
-<p class="lead">Khi nhiều request cùng sửa một entity, bạn cần chiến lược concurrency control. Lock là công cụ, không phải mặc định cho mọi vấn đề.</p><h2 id="1-pessimistic-locking">1. Pessimistic locking</h2><pre><span class="code-label">sql</span><code>SELECT id, stock
-FROM products
-WHERE id = $1
-FOR UPDATE</code></pre><h2 id="2-optimistic-locking">2. Optimistic locking</h2><pre><span class="code-label">sql</span><code>UPDATE documents
-SET body = $1, version = version + 1
-WHERE id = $2 AND version = $3</code></pre><h2 id="3-lock-order">3. Lock order</h2><p>Nếu transaction A lock account 1 rồi 2, còn B lock 2 rồi 1, deadlock có thể xảy ra. Consistent lock order giảm risk.</p><h2 id="4-lock-wait-l-latency">4. Lock wait là latency</h2><p>Query chậm không nhất thiết đang tính toán; nó có thể đang chờ lock.</p><div class="callout note"><strong>Debug</strong>Phân biệt execution time với lock wait trước khi thêm index.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Pessimistic lock phù hợp contention/invariant nhất định.</li><li>Optimistic locking dùng version/conflict detection.</li><li>Lock order ảnh hưởng deadlock.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế reserve inventory khi hai buyer cùng mua item cuối cùng.</div>
+<p class="lead">Khi nhiều request cùng sửa một thực thể, bạn cần chiến lược concurrency control phù hợp. Lock là công cụ mạnh nhưng có chi phí hàng đợi; chọn sai chế độ khóa có thể biến xung đột cục bộ thành nghẽn toàn hệ thống.</p>
+
+<h2 id="1-pessimistic-locking">1. Pessimistic locking và SKIP LOCKED</h2>
+<p>Nếu không sửa cột khóa chính/unique, hãy dùng <code>FOR NO KEY UPDATE</code> thay vì <code>FOR UPDATE</code> để tránh chặn <code>INSERT</code> trên bảng con có khóa ngoại. Với job queue hoặc outbox nhiều worker, <code>FOR UPDATE SKIP LOCKED</code> giúp mỗi worker nhận việc kế tiếp mà không phải chờ nhau:</p>
+<pre><span class="code-label">sql</span><code class="language-sql">WITH next_jobs AS (
+    SELECT id FROM jobs
+    WHERE status = 'queued' AND run_at &lt;= now()
+    ORDER BY run_at ASC LIMIT 10
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE jobs j SET status = 'processing', locked_at = now()
+FROM next_jobs WHERE j.id = next_jobs.id
+RETURNING j.id, j.payload;</code></pre>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="So sánh hành vi của FOR UPDATE, SKIP LOCKED và Optimistic CAS trong PostgreSQL"><defs><marker id="lk-arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Ba mô hình Concurrency Control trong PostgreSQL</text><rect x="20" y="48" width="214" height="150" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/><text x="127" y="70" text-anchor="middle" fill="#991b1b" font-size="13" font-weight="700">FOR (NO KEY) UPDATE</text><rect x="36" y="84" width="182" height="28" rx="6" fill="#ffffff" stroke="#fca5a5"/><text x="127" y="102" text-anchor="middle" fill="#0f172a" font-size="11">Tx A: Giữ khóa Row #42</text><rect x="36" y="122" width="182" height="28" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-dasharray="4,2"/><text x="127" y="140" text-anchor="middle" fill="#991b1b" font-size="11">Tx B: Chờ đến khi A commit</text><text x="127" y="176" text-anchor="middle" fill="#7f1d1d" font-size="10">Hợp: Ví tiền, tranh chấp cao</text><rect x="253" y="48" width="214" height="150" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/><text x="360" y="70" text-anchor="middle" fill="#166534" font-size="13" font-weight="700">FOR UPDATE SKIP LOCKED</text><rect x="269" y="84" width="182" height="28" rx="6" fill="#ffffff" stroke="#86efac"/><text x="360" y="102" text-anchor="middle" fill="#0f172a" font-size="11">Worker 1: Nhận Job #1</text><rect x="269" y="122" width="182" height="28" rx="6" fill="#ffffff" stroke="#16a34a"/><text x="360" y="140" text-anchor="middle" fill="#166534" font-size="11">Worker 2: Bỏ #1 → Nhận #2</text><text x="360" y="176" text-anchor="middle" fill="#166534" font-size="10">Hợp: Job queue, Outbox relay</text><rect x="486" y="48" width="214" height="150" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/><text x="593" y="70" text-anchor="middle" fill="#0369a1" font-size="13" font-weight="700">Optimistic CAS (version)</text><rect x="502" y="84" width="182" height="28" rx="6" fill="#ffffff" stroke="#7dd3fc"/><text x="593" y="102" text-anchor="middle" fill="#0f172a" font-size="11">Đọc v=5 (không giữ khóa)</text><rect x="502" y="122" width="182" height="28" rx="6" fill="#ffffff" stroke="#0284c7"/><text x="593" y="140" text-anchor="middle" fill="#0369a1" font-size="11">UPDATE ... WHERE v=5</text><text x="593" y="176" text-anchor="middle" fill="#0369a1" font-size="10">0 rows affected → 409 / Retry</text></svg><figcaption>Chọn chế độ khóa theo mật độ tranh chấp để cân bằng tính đúng đắn và độ trễ hàng đợi.</figcaption></figure>
+
+<h2 id="2-optimistic-locking">2. Optimistic locking</h2>
+<p>Với form người dùng sửa lâu hoặc tranh chấp thấp, dùng cột <code>version</code> kiểu Compare-And-Swap; nếu <code>RowsAffected() == 0</code> thì trả <code>409 Conflict</code> hoặc đọc lại để thử lại:</p>
+<pre><span class="code-label">sql</span><code class="language-sql">UPDATE documents SET body = $1, version = version + 1
+WHERE id = $2 AND version = $3;</code></pre>
+
+<h2 id="3-lock-order">3. Thứ tự khóa và deadlock</h2>
+<p>Nếu TX A khóa dòng 1→2 còn TX B khóa 2→1, PostgreSQL phát hiện deadlock sau <code>deadlock_timeout</code> (1s) và hủy một bên bằng SQLSTATE <code>40P01</code>. Luôn sắp xếp <code>ORDER BY id ASC</code> trước khi khóa nhiều dòng.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Chiến lược</th>
+      <th>Khi xung đột</th>
+      <th>Deadlock</th>
+      <th>Dùng khi nào</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>FOR NO KEY UPDATE</code></td>
+      <td>Chờ tới khi commit hoặc <code>lock_timeout</code></td>
+      <td>Có nếu lệch thứ tự</td>
+      <td>Ví tiền, giữ tồn kho tranh chấp cao</td>
+    </tr>
+    <tr>
+      <td><code>FOR UPDATE SKIP LOCKED</code></td>
+      <td>Bỏ qua dòng đang khóa</td>
+      <td>Rất thấp</td>
+      <td>Worker queue, Outbox relay</td>
+    </tr>
+    <tr>
+      <td>Optimistic (<code>version</code>)</td>
+      <td><code>0 rows affected</code> → 409/retry</td>
+      <td>Không giữ lock dài</td>
+      <td>Form chỉnh sửa, tranh chấp thấp</td>
+    </tr>
+    <tr>
+      <td><code>pg_advisory_xact_lock</code></td>
+      <td>Khóa theo key 64-bit đến hết TX</td>
+      <td>Cần chuẩn hóa thứ tự</td>
+      <td>Chặn chạy trùng job logic không gắn row</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-lock-wait-l-latency">4. Lock wait là latency</h2>
+<p>Query chạy 4 giây có thể chỉ tốn 1 ms CPU và 3.999 ms đứng chờ khóa. Dựng ngay cây chặn bằng <code>pg_blocking_pids(pid)</code> trước khi nghĩ tới index:</p>
+<div class="callout note"><strong>Debug</strong>Chạy <code>SELECT pid, wait_event, pg_blocking_pids(pid) AS blockers, left(query, 70) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) &gt; 0;</code></div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Deadlock (<code>40P01</code>) do khóa nhiều dòng lệch thứ tự</h3>
+  <p><strong>Nguyên nhân:</strong> Cập nhật nhiều SKU theo thứ tự mảng client thay vì ID tăng dần. <strong>Tín hiệu:</strong> <code>pg_stat_database.deadlocks &gt; 0</code>, log PG ghi <code>deadlock detected</code>. <strong>Khắc phục:</strong> Sắp xếp ID tăng dần trước khi khóa và thêm retry hữu hạn cho <code>40P01</code>.</p>
+
+  <h3>5.2. Lock convoy trên hot row (flash sale)</h3>
+  <p><strong>Nguyên nhân:</strong> Hàng trăm request cùng <code>FOR UPDATE</code> một SKU hot làm hàng đợi phình dài và cạn connection pool. <strong>Tín hiệu:</strong> <code>pg_stat_activity</code> dày đặc <code>wait_event = 'transactionid'</code>/<code>'tuple'</code>, <code>db.Stats().WaitCount</code> tăng mạnh. <strong>Khắc phục:</strong> Đặt <code>SET LOCAL lock_timeout = '1s'</code> (hoặc <code>NOWAIT</code>), dùng atomic <code>UPDATE</code> hoặc chia bucket.</p>
+
+  <h3>5.3. <code>FOR UPDATE</code> chặn lệnh <code>INSERT</code> bảng con có Foreign Key</h3>
+  <p><strong>Nguyên nhân:</strong> Khóa <code>FOR UPDATE</code> trên bảng cha xung đột với <code>FOR KEY SHARE</code> mà PG xin lúc chèn bảng con. <strong>Tín hiệu:</strong> <code>pg_locks</code> báo <code>INSERT</code> bảng con chờ phiên <code>FOR UPDATE</code> bảng cha. <strong>Khắc phục:</strong> Đổi sang <code>FOR NO KEY UPDATE</code> khi không sửa khóa chính/unique.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Ưu tiên <code>FOR NO KEY UPDATE</code> thay <code>FOR UPDATE</code>; dùng <code>SKIP LOCKED</code> cho queue worker.</li>
+  <li>Optimistic locking tránh giữ lock khi người dùng thao tác lâu.</li>
+  <li>Đặt <code>lock_timeout</code> và sắp xếp thứ tự khóa cố định để triệt tiêu deadlock.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>Checklist trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Mọi truy vấn khóa nhiều dòng đều sắp xếp <code>ORDER BY id ASC</code>.</li>
+    <li>Đặt <code>SET LOCAL lock_timeout</code> trong TX bi quan để fail-fast thay vì cạn pool.</li>
+    <li>Alert trên <code>pg_stat_database.deadlocks</code> và phiên có <code>pg_blocking_pids(pid)</code> quá 5 giây.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS" target="_blank" rel="noopener">PostgreSQL Row-Level Locks</a></li><li><a href="https://www.postgresql.org/docs/current/functions-info.html" target="_blank" rel="noopener">pg_blocking_pids Diagnostics</a></li></ul></div>

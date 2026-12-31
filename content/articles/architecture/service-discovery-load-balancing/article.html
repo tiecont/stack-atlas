@@ -1,4 +1,122 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>client -&gt; service name -&gt; discovery/DNS -&gt; instances
-                                  |-&gt; pod A
-                                  |-&gt; pod B
-                                  |-&gt; pod C</pre></div></section><section id="client-side-vs-proxy-side"><h2>Client-side vs proxy-side</h2><p>Client có thể tự chọn endpoint, hoặc gửi tới proxy/load balancer. Kubernetes thường cho bạn service discovery qua DNS + Service abstraction.</p></section><section id="health"><h2>Health</h2><p>Discovery chỉ hữu ích nếu health/readiness phản ánh đúng khả năng nhận traffic.</p></section>
+<p class="lead">Trong hạ tầng động như Kubernetes nơi IP của pod thay đổi liên tục, <strong>Service Discovery</strong> và <strong>Load Balancing</strong> biến tên dịch vụ ổn định thành các instance khỏe mạnh. Sai lầm phổ biến nhất là dùng L4 load balancing cho kết nối HTTP/2 gRPC dài hạn và viết readiness probe sai thực tế.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Luồng Service Discovery và Load Balancing loại bỏ Pod NotReady khỏi nhóm nhận traffic">
+<defs>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Service Discovery, L7 Load Balancing và Readiness Probes</text>
+<rect x="16" y="76" width="90" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="61" y="98" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Client</text>
+<text x="61" y="112" text-anchor="middle" fill="#475569" font-size="8">orders.svc</text>
+<line x1="106" y1="100" x2="148" y2="100" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+<rect x="154" y="46" width="136" height="108" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="222" y="68" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Discovery / L7 LB</text>
+<text x="222" y="88" text-anchor="middle" fill="#334155" font-size="9">CoreDNS / EndpointSlice</text>
+<text x="222" y="106" text-anchor="middle" fill="#334155" font-size="9">Envoy / Client gRPC LB</text>
+<text x="222" y="124" text-anchor="middle" fill="#334155" font-size="9">Least-Request / P2C</text>
+<text x="222" y="142" text-anchor="middle" fill="#b45309" font-size="8" font-weight="700">Only Ready Endpoints</text>
+<line x1="290" y1="74" x2="366" y2="58" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<line x1="290" y1="100" x2="366" y2="102" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<line x1="290" y1="126" x2="366" y2="148" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-red)"/>
+<rect x="372" y="38" width="126" height="36" rx="7" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="435" y="60" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod A (Ready)</text>
+<rect x="372" y="84" width="126" height="36" rx="7" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="435" y="106" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod B (Ready)</text>
+<rect x="372" y="130" width="126" height="36" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+<text x="435" y="152" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Pod C (Draining)</text>
+<rect x="512" y="54" width="112" height="92" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1"/>
+<text x="568" y="76" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">Health Signals</text>
+<text x="568" y="96" text-anchor="middle" fill="#334155" font-size="8">/livez: process alive</text>
+<text x="568" y="114" text-anchor="middle" fill="#334155" font-size="8">/readyz: take traffic</text>
+<text x="568" y="132" text-anchor="middle" fill="#7e22ce" font-size="8">SIGKILL wait drain</text>
+<text x="320" y="185" text-anchor="middle" fill="#475569" font-size="9" font-weight="600">L4 cân bằng theo TCP connection; HTTP/2 và gRPC cần L7 proxy hoặc client-side balancing</text>
+</svg>
+<figcaption>Discovery chỉ phát huy hiệu quả khi /readyz phản ánh chính xác khả năng nhận tải và tầng load balancing phù hợp với giao thức kết nối.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="client-side-vs-proxy-side">Client-side, Proxy-side và Cạm bẫy L4 trên HTTP/2</h2>
+<p>Có hai hướng chính để giải quyết tên dịch vụ thành danh sách pod: <strong>Proxy-side LB</strong> (client gửi vào Kubernetes Service/Envoy rồi proxy phân phối) và <strong>Client-side LB</strong> (client truy vấn trực tiếp headless DNS hoặc control plane xDS để tự chọn endpoint theo thuật toán Round-Robin hay Power-of-Two-Choices).</p>
+<p>Trong Kubernetes, <code>ClusterIP</code> mặc định (kube-proxy) hoạt động ở tầng <strong>L4 (TCP connection)</strong>. Với HTTP/1.1 ngắn hạn, L4 phân tải khá ổn; nhưng với <strong>gRPC trên HTTP/2</strong> vốn ghép hàng nghìn request vào một kết nối TCP duy nhất, mọi lưu lượng sẽ dính chặt vào một pod duy nhất dù bạn vừa autoscale thêm 10 pod mới. Giải pháp là dùng L7 proxy (Envoy/service mesh), client-side gRPC load balancer qua headless service hoặc đặt <code>MaxConnectionAge</code> ở phía server.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-mo-hinh-lb">So sánh chiến lược Discovery và Load Balancing</h2>
+<table>
+<thead>
+<tr><th>Mô hình</th><th>Ưu điểm</th><th>Nhược điểm / Lưu ý</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>K8s ClusterIP (L4)</strong></td><td>Mặc định, không thêm hop proxy</td><td>Lệch tải nặng với HTTP/2, gRPC và keep-alive dài</td></tr>
+<tr><td><strong>L7 Proxy / Service Mesh</strong></td><td>Cân bằng theo request, hỗ trợ mTLS &amp; canary</td><td>Tốn thêm CPU/memory sidecar và thêm 1–2ms latency</td></tr>
+<tr><td><strong>Client-side LB (gRPC)</strong></td><td>Độ trễ thấp nhất, phân tải L7 trực tiếp</td><td>Mỗi ngôn ngữ/client phải cấu hình resolver đồng bộ</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-readiness-va-drain">Readiness Probe chính xác và Graceful Drain trong Go</h2>
+<p>Endpoint <code>/readyz</code> phải tách biệt hoàn toàn với <code>/livez</code> và chuyển sang 503 ngay khi nhận <code>SIGTERM</code> để load balancer rút pod trước khi đóng kết nối:</p>
+<pre><code class="language-go">package health
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"sync/atomic"
+	"time"
+)
+
+type Probes struct {
+	db       *sql.DB
+	draining atomic.Bool
+}
+
+func (p *Probes) BeginShutdown() { p.draining.Store(true) }
+
+// Livez chỉ kiểm tra tiến trình chưa deadlock, không phụ thuộc DB để tránh restart storm.
+func (p *Probes) Livez(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+// Readyz phản ánh thực tế pod có sẵn sàng nhận traffic mới hay không.
+func (p *Probes) Readyz(w http.ResponseWriter, r *http.Request) {
+	if p.draining.Load() {
+		http.Error(w, "draining", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := p.db.PingContext(ctx); err != nil {
+		http.Error(w, "db unreachable", http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes và Anti-patterns</h2>
+<ul>
+<li><strong>Kiểm tra downstream trong Liveness Probe:</strong> Đặt <code>db.Ping()</code> vào <code>/livez</code> khiến Kubernetes khởi động lại đồng loạt toàn bộ pod ứng dụng đúng lúc database chập chờn (cascading restart storm).</li>
+<li><strong>DNS cache TTL quá lâu ở client:</strong> Client giữ IP cũ sau khi pod đã bị thay thế gây tràn lỗi <code>connection refused</code> kéo dài nhiều phút sau mỗi lần rolling deploy.</li>
+<li><strong>Đóng server ngay lập tức khi nhận SIGTERM:</strong> Không chờ khoảng thời gian đồng bộ EndpointSlice (preStop sleep 5–10 giây) khiến kube-proxy vẫn định tuyến request mới vào pod đang tắt và sinh lỗi 502.</li>
+<li><strong>HTTP/2 connection pinning:</strong> Autoscale pod theo CPU nhưng traffic gRPC vẫn dồn 100% vào 2 pod khởi chạy đầu tiên do thiếu L7 balancing hoặc <code>MaxConnectionAge</code>.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Quy tắc sức khỏe hệ thống:</strong> Discovery chỉ đáng tin khi <code>/readyz</code> phản ánh đúng khả năng phục vụ thực tế, còn <code>/livez</code> chỉ kiểm tra bản thân tiến trình. Đừng bao giờ để lỗi của dịch vụ phụ đánh sập liveness của chính mình.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist Discovery và Load Balancing</h2>
+<ul class="checklist">
+<li>Tách riêng <code>/livez</code> (không gọi dependency ngoài) và <code>/readyz</code> (kiểm tra cờ draining và tài nguyên cốt lõi).</li>
+<li>Dùng L7 load balancing (Envoy/Gateway) hoặc client-side gRPC LB kết hợp <code>MaxConnectionAge</code> cho HTTP/2.</li>
+<li>Thêm <code>preStop</code> delay (5–10s) kết hợp đánh dấu <code>draining</code> trước khi gọi <code>server.Shutdown</code> để đạt zero-downtime deploy.</li>
+<li>Giám sát độ lệch tải (request per pod) sau mỗi đợt autoscale để phát hiện sớm hiện tượng connection pinning.</li>
+</ul>
+</section>

@@ -1,8 +1,126 @@
-<section id="b-o-v-theo-scope"><h2>Bảo vệ theo scope</h2><p>Bạn có thể giới hạn toàn hệ thống, theo tenant, API key hoặc endpoint đắt tiền.</p></section><section id="token-bucket"><h2>Token bucket</h2><div class="diagram"><pre>tokens refill ---&gt; [ bucket ]
-request -------&gt; take 1 token
-no token ------&gt; reject / wait</pre></div></section><section id="go-sketch"><h2>Go sketch</h2><pre><code>select {
-case &lt;-tokens:
-    // allow
-default:
-    // reject with 429
-}</code></pre></section>
+<p class="lead"><strong>Rate Limiting</strong> kiểm soát tốc độ đi vào của traffic trước khi nó kịp chạm tới CPU và cơ sở dữ liệu: nó vừa bảo vệ sự ổn định (fairness chống noisy neighbor), vừa là lớp phòng thủ đầu tiên chống brute-force và API scraping.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ thuật toán Token Bucket phân tán trên Redis Lua Script trả về HTTP 200 hoặc 429 kèm Retry-After">
+    <defs>
+      <marker id="rel-arr-5" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Distributed Token Bucket: Atomic Check &amp; Refill qua Redis Lua</text>
+    <rect x="18" y="68" width="126" height="62" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="81" y="93" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">API Request</text>
+    <text x="81" y="111" text-anchor="middle" fill="#0369a1" font-size="9">key: tenant_id / IP</text>
+    <rect x="182" y="54" width="186" height="90" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="275" y="76" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Token Bucket (Redis Lua)</text>
+    <text x="275" y="95" text-anchor="middle" fill="#92400e" font-size="10">Capacity (Burst): 100</text>
+    <text x="275" y="112" text-anchor="middle" fill="#334155" font-size="10">Refill Rate: 20 req/s</text>
+    <text x="275" y="130" text-anchor="middle" fill="#334155" font-size="9">Single atomic round-trip</text>
+    <rect x="424" y="42" width="196" height="50" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="522" y="63" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">tokens &gt;= 1 -&gt; ALLOW</text>
+    <text x="522" y="80" text-anchor="middle" fill="#334155" font-size="9">X-RateLimit-Remaining: 47</text>
+    <rect x="424" y="112" width="196" height="50" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="522" y="133" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">tokens &lt; 1 -&gt; HTTP 429</text>
+    <text x="522" y="150" text-anchor="middle" fill="#991b1b" font-size="9">Retry-After: 2 · Cost=0 DB</text>
+    <line x1="144" y1="99" x2="180" y2="99" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-5)"/>
+    <line x1="368" y1="84" x2="422" y2="68" stroke="#16a34a" stroke-width="2" marker-end="url(#rel-arr-5)"/>
+    <line x1="368" y1="114" x2="422" y2="136" stroke="#dc2626" stroke-width="2" marker-end="url(#rel-arr-5)"/>
+  </svg>
+  <figcaption>Token Bucket cho phép các đợt burst hợp lệ trong giới hạn sức chứa nhưng chặn mượt mà tốc độ trung bình dài hạn mà không bị hiệu ứng ranh giới cửa sổ.</figcaption>
+</figure>
+
+<section id="algorithms">
+  <h2>1. Chọn đúng Thuật toán và Phạm vi (Dimension) Rate Limiting</h2>
+  <p>Thiết kế Rate Limiter gồm hai câu hỏi: <strong>Giới hạn theo chiều nào?</strong> và <strong>Dùng thuật toán nào?</strong>. Trong hệ thống SaaS đa-tenant, không bao giờ chỉ giới hạn theo IP (vì hàng trăm nhân viên doanh nghiệp dùng chung một NAT Gateway IP, hoặc attacker xoay hàng nghìn IP botnet). Hãy áp dụng nhiều lớp đồng thời: theo <strong>IP</strong> ở Edge (chống DDoS/brute-force đăng nhập), theo <strong>Tenant / API Key</strong> ở tầng API (đảm bảo công bằng gói cước), và theo <strong>Endpoint Cost</strong> (ví dụ endpoint <code>POST /submissions</code> nặng hơn <code>GET /articles</code> gấp 20 lần).</p>
+  <p>Khi triển khai trên nhiều Pod Kubernetes, các bộ đếm in-memory cục bộ sẽ không chia sẻ trạng thái. Để đồng bộ chính xác mà không dính race condition giữa lệnh <code>GET</code> và <code>SET</code>, bạn phải gom toàn bộ logic tính toán vào một <strong>Redis Lua Script</strong> (hoặc thuật toán <strong>GCRA — Generic Cell Rate Algorithm</strong>) chạy nguyên tử trong 1 round-trip duy nhất.</p>
+</section>
+
+<section id="algo-tradeoffs">
+  <h2>2. So sánh các Thuật toán Rate Limiting</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Thuật toán</th>
+        <th>Độ chính xác &amp; Burst</th>
+        <th>Chi phí bộ nhớ Redis</th>
+        <th>Khuyến nghị sử dụng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Fixed Window Counter</strong></td>
+        <td>Bị lỗi tăng gấp đôi tải ở ranh giới phút (00:59 và 01:00)</td>
+        <td>Rất thấp (1 key số nguyên)</td>
+        <td>Chỉ phù hợp quota dài hạn (vd 10,000 req/ngày)</td>
+      </tr>
+      <tr>
+        <td><strong>Sliding Window Log</strong></td>
+        <td>Chính xác tuyệt đối</td>
+        <td>Rất cao (lưu timestamp mọi request)</td>
+        <td>Tránh dùng cho traffic cao</td>
+      </tr>
+      <tr>
+        <td><strong>Token Bucket / GCRA</strong></td>
+        <td>Cho phép burst có kiểm soát, không lỗi ranh giới</td>
+        <td>Rất thấp (1–2 số mỗi key)</td>
+        <td>Chuẩn vàng cho REST/gRPC API trên Production</td>
+      </tr>
+      <tr>
+        <td><strong>Leaky Bucket</strong></td>
+        <td>Ép tốc độ đầu ra phẳng tuyệt đối</td>
+        <td>Thấp</td>
+        <td>Bảo vệ downstream cực kỳ nhạy cảm với burst (vd SMS provider)</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-ratelimit-code">
+  <h2>3. Middleware Rate Limiter chuẩn HTTP 429 + <code>Retry-After</code> trong Go</h2>
+  <p>Luôn quyết định trước chính sách <strong>Fail-Open hay Fail-Closed</strong> khi Redis bị gián đoạn, và trả về đầy đủ header chuẩn (<code>Retry-After</code>, <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>) để client hợp lệ biết lùi lại.</p>
+  <pre><code class="language-go">func RateLimitMiddleware(limiter DistributedLimiter, failOpen bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := rateLimitKey(r) // vd: "tenant:" + tenantID + ":route:" + routePattern
+			decision, err := limiter.Allow(r.Context(), key, 1)
+			if err != nil {
+				rateLimitBackendErrs.Inc()
+				if failOpen {
+					next.ServeHTTP(w, r) // Ưu tiên availability cho read API khi Redis gián đoạn
+					return
+				}
+				http.Error(w, "service busy", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(decision.Limit))
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(decision.Remaining))
+			if !decision.Allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(decision.RetryAfter.Seconds()))))
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes phổ biến của Rate Limiting</h2>
+  <ul>
+    <li><strong>Tin mù quáng vào <code>X-Forwarded-For</code> từ client:</strong> Nếu không bật cấu hình <code>TRUST_PROXY</code> chặt chẽ ở tầng Gateway, attacker chỉ cần chèn ngẫu nhiên <code>X-Forwarded-For: 1.2.3.4</code> trên mỗi request để qua mặt hoàn toàn IP rate limiter.</li>
+    <li><strong>Redis trở thành Single Point of Failure:</strong> Nếu <code>limiter.Allow</code> không có timeout cực ngắn (vd 50ms) và chính sách fallback (fail-open cho API đọc thông thường hoặc fallback sang local in-memory limiter cho endpoint đăng nhập), một cú chậm Redis sẽ làm chậm 100% API.</li>
+    <li><strong>Quên đặt TTL trên Redis key:</strong> Hàng triệu IP ngẫu nhiên tấn công vào sẽ làm phình bộ nhớ Redis và gây eviction dữ liệu cache thật nếu key rate limit không gắn <code>EXPIRE</code> tự xóa.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Fail-Open vs Fail-Closed theo mức độ nhạy cảm</strong>Endpoint công khai đọc bài viết nên chọn <strong>Fail-Open</strong> (hoặc fallback local limiter) khi Redis lỗi để không gây downtime; nhưng endpoint nhạy cảm như <code>/auth/login</code> hay <code>/execute-code</code> nên fallback sang <strong>Local In-Memory Limiter</strong> chặt hơn thay vì mở toang không giới hạn.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Rate Limiting</h2>
+  <ul class="checklist">
+    <li>Dùng Token Bucket hoặc GCRA chạy nguyên tử trên Redis Lua (hoặc Envoy Rate Limit) kèm TTL cho mọi key.</li>
+    <li>Tách riêng hạn mức theo IP (Edge/Auth), Tenant/User (API) và chi phí endpoint (Write/Compute đắt hơn Read).</li>
+    <li>Trả về đúng mã <code>429 Too Many Requests</code> cùng header <code>Retry-After</code> và <code>X-RateLimit-*</code>.</li>
+    <li>Thiết lập timeout 50ms cho Redis limiter và cơ chế fallback cục bộ rõ ràng khi Redis gặp sự cố.</li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-08-observability-across-services
+article_slug: articles/architecture/observability-across-services
+title: "Observability xuyên Service Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trien-khai-trace-log-go"
+    prompt: "How do RED Metrics, Distributed Traces, and Structured Logs work together in Go to pinpoint a slow hop across 8 microservices and a Kafka queue?"
+    prompt_vi: "Ba trụ cột RED Metrics, Distributed Traces và Structured Logs phối hợp với nhau trong Go như thế nào để khoanh vùng đúng hop gây chậm qua 8 microservice và hàng đợi Kafka?"
+    options:
+      - "Each service writes independent plain-text logs to container stdout and matches incidents later by comparing wall-clock timestamps"
+      - "RED Metrics alert on Rate/Errors/Duration anomalies, W3C traceparent propagates across HTTP/gRPC (via InjectOutbound) and Kafka/Outbox headers so Traces expose the exact slow hop/retries, and LoggerFromContext attaches trace_id and span_id from context.Context to JSON slog logs for business error details"
+      - "Prometheus Metrics store trace_id and order_id as labels on every counter so engineers never need a tracing backend"
+      - "Structured Logs replace RED Metrics for SLO alerting while Distributed Traces only monitor synchronous HTTP gateways"
+    options_vi:
+      - "Mỗi service ghi log văn bản tự do ra stdout của container rồi đối chiếu sự cố bằng cách so mốc đồng hồ hệ thống"
+      - "RED Metrics phát hiện bất thường Rate/Errors/Duration để cảnh báo SLO, W3C traceparent lan truyền qua HTTP/gRPC (bằng InjectOutbound) và Kafka/Outbox giúp Trace chỉ rõ hop chậm/retry, còn LoggerFromContext tự gắn trace_id và span_id từ context.Context vào log JSON slog để giải thích ngữ cảnh lỗi nghiệp vụ"
+      - "Prometheus Metrics lưu luôn trace_id và order_id làm label trên mọi bộ đếm để kỹ sư không cần dựng hệ thống tracing"
+      - "Structured Logs thay thế RED Metrics để bắn cảnh báo SLO còn Distributed Traces chỉ theo dõi các HTTP gateway đồng bộ"
+    correct_index: 1
+    explanation: "Correlating all three pillars via a single W3C Trace Context lets on-call jump seamlessly from a RED SLO alert to the waterfall trace pinpointing the slow span and directly to the filtered JSON logs carrying that exact `trace_id`."
+    explanation_vi: "Liên kết cả ba tín hiệu bằng một W3C Trace Context thống nhất giúp kỹ sư on-call đi thẳng từ cảnh báo RED SLO sang biểu đồ trace thấy rõ span chậm và lọc đúng các dòng log JSON mang `trace_id` đó."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Prometheus crashes with OOM during peak hours after adding order_id as a metric label, a 0.2% payment failure leaves zero captured traces under 1% gateway sampling, and Kafka consumer spans appear as orphaned traces. What caused these three observability failures?"
+    prompt_vi: "Prometheus bị OOM giờ cao điểm sau khi thêm order_id làm metric label, sự cố 0.2% lỗi thanh toán không có nổi một trace nào dưới mức lấy mẫu 1% tại Gateway, và các worker Kafka hiện thành trace mồ côi rời rạc. Nguyên nhân của ba lỗi observability này là gì?"
+    options:
+      - "High-cardinality metric explosion from unbounded IDs, low head-based random sampling dropping rare errors (instead of tail-based sampling keeping 100% of 5xx/slow traces), and forgetting to inject W3C traceparent into Kafka headers or Outbox rows"
+      - "Using log/slog JSON output instead of fmt.Printf, and keeping metric labels limited to service, route, and status"
+      - "Enabling tail-based sampling in OpenTelemetry Collector, which stripped traceparent headers before messages reached Kafka"
+      - "Recording Rate, Errors, and Duration metrics at each microservice instead of only at the edge API Gateway"
+    options_vi:
+      - "Nổ cardinality metric do gắn ID không giới hạn làm label, lấy mẫu head-based ngẫu nhiên thấp làm rớt trace lỗi hiếm (thay vì tail-based sampling giữ 100% trace 5xx/chậm), và quên inject W3C traceparent vào Kafka header hoặc bảng Outbox"
+      - "Dùng log/slog xuất JSON thay vì fmt.Printf và giới hạn label metric chỉ ở service, route và status"
+      - "Bật tail-based sampling trên OpenTelemetry Collector khiến header traceparent bị xóa trước khi bản tin vào Kafka"
+      - "Ghi nhận các chỉ số Rate, Errors và Duration ở từng microservice thay vì chỉ đo tại API Gateway biên"
+    correct_index: 0
+    explanation: "Unbounded IDs like `order_id` or `customer_id` explode Prometheus time series; head-based 1% sampling misses rare high-impact errors; and omitting `traceparent` injection across async brokers breaks end-to-end causality."
+    explanation_vi: "Các ID không hữu hạn như `order_id` hay `customer_id` làm nổ số lượng chuỗi thời gian Prometheus; head-based sampling 1% dễ bỏ lọt lỗi hiếm nhưng nghiêm trọng; và quên truyền `traceparent` qua broker làm đứt mạch nhân quả."
+  - id: q3
+    section_anchor: "so-sanh-ba-tin-hieu"
+    prompt: "How should a platform optimize telemetry storage and ingest costs across Metrics, Traces, and Logs without sacrificing the 5-minute on-call diagnosis goal?"
+    prompt_vi: "Hệ thống nên tối ưu chi phí lưu trữ và ingest cho cả Metrics, Traces và Logs như thế nào mà không đánh mất mục tiêu khoanh vùng sự cố trong vòng 5 phút cho on-call?"
+    options:
+      - "Store 100% of all traces and verbose INFO logs indefinitely while turning off Prometheus RED metrics to save RAM"
+      - "Sample Prometheus metrics randomly at 1% while putting customer_id on every histogram bucket for faster debugging"
+      - "Restrict metric labels strictly to bounded dimensions (service, route, status), apply tail-based sampling at the OpenTelemetry Collector to retain 100% of error and SLO-breaching traces, and emit concise PII-scrubbed JSON logs with trace_id"
+      - "Disable tracing on asynchronous workers and rely exclusively on tailing stdout container logs during outages"
+    options_vi:
+      - "Lưu trữ 100% toàn bộ trace và log mức INFO chi tiết vô thời hạn trong khi tắt RED metrics của Prometheus để tiết kiệm RAM"
+      - "Lấy mẫu ngẫu nhiên 1% các chỉ số Prometheus đồng thời gắn customer_id vào mọi histogram bucket để debug nhanh hơn"
+      - "Giới hạn label metric ở các chiều hữu hạn (service, route, status), dùng tail-based sampling tại OpenTelemetry Collector để giữ 100% trace lỗi và trace vượt ngưỡng latency SLO, cùng log JSON gọn đã lọc PII có đính kèm trace_id"
+      - "Tắt tracing trên các worker bất đồng bộ và chỉ dựa vào việc xem trực tiếp log stdout từng container khi có sự cố"
+    correct_index: 2
+    explanation: "Bounded labels keep RED metrics cheap and reliable, tail-based sampling preserves every failure and slow trace without paying to store 100% of healthy traffic, and structured trace-tagged logs minimize noisy INFO bloat while protecting PII."
+    explanation_vi: "Label hữu hạn giữ RED metrics rẻ và ổn định, tail-based sampling giữ trọn mọi trace lỗi và trace chậm mà không tốn tiền lưu 100% traffic bình thường, còn log JSON gắn `trace_id` giảm log INFO thừa và lọc sạch PII."

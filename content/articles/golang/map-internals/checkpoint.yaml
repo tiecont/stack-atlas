@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-06-map-internals
+article_slug: articles/golang/map-internals
+title: "Map Internals và Performance Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "As Go evolves its internal hash table implementation (e.g., transitioning bucket/SwissTable layouts across releases), which properties of Go maps remain stable invariants for application code?"
+    prompt_vi: "Khi Go cải tiến cài đặt hash table nội bộ qua các phiên bản (ví dụ chuyển đổi cấu trúc bucket/SwissTable), những tính chất nào của Go map luôn là bất biến ổn định cho mã ứng dụng?"
+    options:
+      - "Every Go map bucket permanently stores exactly 8 key-value slots with a 6.5 load factor guaranteed by the Go 1 spec"
+      - "Once a Go map grows past 1,024 entries, for-range iteration order becomes deterministic by internal bucket index"
+      - "Comparable keys, expected O(1) lookup (bound by key hashing/locality), unspecified iteration order, and required write synchronization"
+      - "Calling delete() guarantees immediate hash-table compaction and an instant drop in container OS RSS"
+    options_vi:
+      - "Mỗi bucket của Go map cố định vĩnh viễn đúng 8 cặp key-value với hệ số tải 6.5 được đảm bảo bởi đặc tả Go 1"
+      - "Khi Go map vượt quá 1.024 phần tử, thứ tự duyệt for-range trở nên cố định theo chỉ số bucket nội bộ"
+      - "Key phải comparable, lookup kỳ vọng O(1) (tùy chi phí hash/locality), thứ tự duyệt không đảm bảo, và ghi đồng thời phải đồng bộ"
+      - "Gọi delete() đảm bảo nén nhỏ ngay bảng băm và hạ tức thì chỉ số OS RSS của container"
+    correct_index: 2
+    explanation: "Internal hash table structures (like classic 8-slot buckets vs SwissTable groups) are runtime implementation details that Go freely evolves. Rely strictly on spec invariants and profile actual key/hashing/locality costs on your target Go version."
+    explanation_vi: "Cấu trúc bảng băm nội bộ (như bucket 8 slot cũ hay SwissTable mới) là chi tiết cài đặt runtime có thể thay đổi theo bản Go. Hãy bám chặt các bất biến trong đặc tả và đo thực tế chi phí key/hashing/locality trên đúng phiên bản Go đang dùng."
+  - id: q2
+    section_anchor: s5
+    prompt: "A long-lived service indexes an in-memory cache with 'fmt.Sprintf(\"%d:%d\", tenantID, userID)' keys and evicts old entries via 'delete(cache, k)' without bounding total cardinality. Heap allocs spike and RSS never drops after traffic bursts. Why?"
+    prompt_vi: "Một service chạy lâu dài dùng key 'fmt.Sprintf(\"%d:%d\", tenantID, userID)' cho in-memory cache và xóa entry cũ bằng 'delete(cache, k)' nhưng không giới hạn tổng cardinality. Allocation tăng vọt và RSS không hề giảm sau đợt đỉnh tải. Vì sao?"
+    options:
+      - "delete(cache, k) leaves the deleted value reachable by GC until the entire map variable itself is reassigned to nil"
+      - "Formatting allocates strings per lookup, unbounded keys grow the table, and delete() does not shrink table capacity or drop RSS"
+      - "Formatted string keys disable Go's per-map random hash seed, causing worst-case O(N) hash collisions on every lookup"
+      - "Go maps cannot exceed 65,536 string keys without spilling entries into a permanent uncollected overflow list"
+    options_vi:
+      - "delete(cache, k) vẫn để value đã xóa ở trạng thái reachable với GC cho tới khi gán lại cả biến map bằng nil"
+      - "Format chuỗi cấp phát mới ở mỗi lần tra cứu, key vô hạn làm bảng phình to, và delete() không thu nhỏ bảng hay hạ ngay RSS"
+      - "Key tạo từ format chuỗi làm tắt hạt giống hash ngẫu nhiên của map, gây đụng độ hash O(N) ở mọi lần tra cứu"
+      - "Go map không thể vượt quá 65.536 string key mà sẽ đẩy phần dư sang danh sách overflow vĩnh viễn không được GC thu hồi"
+    correct_index: 1
+    explanation: "delete() clears key/value reachability so GC can reclaim pointed-to values, but the map's underlying table allocation remains sized for peak cardinality. Using a comparable struct key cuts lookup allocations, and bounding cardinality / rebuilding or using an LRU cache controls memory."
+    explanation_vi: "delete() cắt đứt reachability của key/value để GC thu hồi đối tượng bị trỏ tới, nhưng vùng nhớ bảng của map vẫn giữ kích thước theo đỉnh cardinality. Dùng struct key comparable giúp giảm allocation tra cứu, còn giới hạn cardinality / rebuild hoặc dùng LRU mới kiểm soát được RAM."
+  - id: q3
+    section_anchor: s3
+    prompt: "Why is 'type Key struct { TenantID, UserID uint64 }' often a superior map key compared to a concatenated string key in Go backend caches, and when should you avoid micro-optimizing it?"
+    prompt_vi: "Vì sao 'type Key struct { TenantID, UserID uint64 }' thường là map key vượt trội hơn chuỗi ghép trong cache backend Go, và khi nào không nên micro-optimize nó?"
+    options:
+      - "Comparable struct keys skip string formatting/parsing and add type safety, but prioritize bounded eviction unless map hashing is hot"
+      - "Comparable struct keys make standard Go maps goroutine-safe automatically without requiring a sync.RWMutex lock"
+      - "Struct keys enable the Go runtime to shrink map backing tables immediately on delete(), whereas string keys prevent shrinking"
+      - "Composite uint64 structs hash in O(0) time because the runtime reuses the struct's memory address directly as its hash value"
+    options_vi:
+      - "Struct key comparable tránh format/parse chuỗi và tăng an toàn kiểu, nhưng cần ưu tiên giới hạn eviction trừ khi hashing thực sự nóng"
+      - "Struct key comparable giúp Go map chuẩn tự động an toàn cho goroutine mà không cần khóa sync.RWMutex"
+      - "Struct key cho phép Go runtime thu nhỏ ngay bảng nền của map khi gọi delete(), trong khi string key chặn cơ chế này"
+      - "Composite struct gồm uint64 băm trong thời gian O(0) vì runtime dùng thẳng địa chỉ bộ nhớ của struct làm mã hash"
+    correct_index: 0
+    explanation: "Value structs of fixed-size integers avoid heap-allocated composite strings and prevent delimiter collision bugs. Still, in production backends, unbounded map cardinality causes outages far more often than key-hashing CPU cost."
+    explanation_vi: "Struct giá trị gồm các số nguyên cố định kích thước tránh cấp phát chuỗi ghép trên heap và tránh lỗi trùng ký tự phân tách. Dù vậy, trên production, map không giới hạn cardinality gây sự cố thường xuyên hơn nhiều so với chi phí CPU băm key."

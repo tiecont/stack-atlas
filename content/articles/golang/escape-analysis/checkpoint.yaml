@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-03-escape-analysis
+article_slug: articles/golang/escape-analysis
+title: "Escape Analysis Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "What question does Go's static escape analysis answer, and which code patterns commonly force a value to escape to the heap?"
+    prompt_vi: "Escape analysis tĩnh của Go trả lời câu hỏi nào, và những mẫu code nào thường buộc một giá trị phải escape lên heap?"
+    options:
+      - "It runs inside the Go runtime scheduler at startup to place hot local variables in CPU L1 cache and cold ones onto the heap"
+      - "Whether storage stays provably inside its frame; returned pointers, escaping closures, stored references, or boxing force heap escape"
+      - "It proves whether a variable is race-free, escaping any local variable used inside a package that imports the sync package"
+      - "It analyzes only explicit make() and new() expressions and never moves struct literals declared with ':=' onto the heap"
+    options_vi:
+      - "Nó chạy trong Go runtime scheduler lúc khởi động để đặt biến cục bộ nóng vào CPU L1 cache còn biến lạnh xuống heap"
+      - "Liệu vùng nhớ có chắc chắn nằm gọn trong frame hay không; trả con trỏ, closure capture, lưu tham chiếu hay boxing dễ gây escape"
+      - "Nó chứng minh biến không có data race và đẩy lên heap mọi biến cục bộ nằm trong package có import gói sync"
+      - "Nó chỉ phân tích các biểu thức make() và new() tường minh chứ không bao giờ đẩy struct literal khai báo bằng ':=' lên heap"
+    correct_index: 1
+    explanation: "Escape analysis is a conservative compile-time proof: whenever the compiler cannot prove storage dies with the stack frame (due to returned pointers, escaping closures, interface dynamic dispatch, or unknown slice sizes), it moves the object to the heap."
+    explanation_vi: "Escape analysis là phép chứng minh tĩnh thận trọng ở lúc biên dịch: hễ compiler không chắc chắn vùng nhớ kết thúc cùng stack frame (do trả con trỏ, closure giữ biến, interface dynamic dispatch hay kích thước slice không xác định), nó sẽ đẩy object lên heap."
+  - id: q2
+    section_anchor: s5
+    prompt: "Following an old blog post claiming a pattern 'always escapes', a developer rewrites a readable helper into convoluted code solely to make '-gcflags=-m' print 'does not escape', without running benchmarks. What are the flaws in this approach?"
+    prompt_vi: "Tin theo một bài blog cũ rằng một mẫu code 'luôn escape', một lập trình viên viết lại hàm phụ thành mã rất khó đọc chỉ để '-gcflags=-m' in ra 'does not escape', nhưng không hề chạy benchmark. Sai lầm của cách làm này là gì?"
+    options:
+      - "-gcflags='-m=2' cannot inspect test packages and only produces output during 'go build' on package main"
+      - "Any variable reported as 'moves to heap' by '-gcflags=-m' is guaranteed to cause a multi-millisecond stop-the-world GC pause"
+      - "Enabling '-gcflags=-m' automatically disables compiler inlining, so its output always contradicts release builds"
+      - "Compiler rules evolve across Go versions (stale blogs mislead), and chasing 'does not escape' without measuring B/op/latency hurts clarity"
+    options_vi:
+      - "-gcflags='-m=2' không thể kiểm tra test package mà chỉ xuất thông tin khi chạy 'go build' trên package main"
+      - "Bất kỳ biến nào bị '-gcflags=-m' báo 'moves to heap' đều chắc chắn gây ra lần dừng GC stop-the-world nhiều mili-giây"
+      - "Bật cờ '-gcflags=-m' tự động vô hiệu hóa tính năng inline của compiler nên kết quả luôn trái ngược với bản build release"
+      - "Quy tắc compiler đổi theo bản Go (blog cũ dễ sai lệch), và ép 'does not escape' mà không đo B/op hay latency chỉ làm code khó đọc"
+    correct_index: 3
+    explanation: "Compiler improvements routinely change inlining and escape behavior between Go versions. Treat '-gcflags=-m=2' as an investigative lens on your actual toolchain (not a stability contract), and always confirm real impact with '-benchmem' and profiles."
+    explanation_vi: "Các bản nâng cấp compiler liên tục cải thiện inlining và escape analysis. Hãy coi '-gcflags=-m=2' là kính hiển vi điều tra trên đúng phiên bản toolchain đang chạy (không phải contract ổn định), và luôn xác thực hiệu quả thực tế bằng '-benchmem' cùng profile."
+  - id: q3
+    section_anchor: s3
+    prompt: "How do 'go test -gcflags=\"-m=2\"' and 'go test -run=^$ -bench=. -benchmem' complement each other when optimizing a hot serializer or middleware?"
+    prompt_vi: "'go test -gcflags=\"-m=2\"' và 'go test -run=^$ -bench=. -benchmem' bổ trợ cho nhau như thế nào khi tối ưu một serializer hoặc middleware nằm trên hot path?"
+    options:
+      - "-gcflags='-m=2' measures live production heap retention across goroutines, while -benchmem validates compile-time type safety"
+      - "Running -benchmem automatically rewrites escaping allocations via profile-guided stack promotion during compilation"
+      - "-benchmem measures actual allocation impact (B/op, allocs/op, ns/op), while -gcflags='-m=2' explains why a value escaped"
+      - "-gcflags='-m=2' replaces benchmarks completely because achieving zero escapes guarantees minimum end-to-end HTTP latency"
+    options_vi:
+      - "-gcflags='-m=2' đo dung lượng heap đang bị giữ sống trên production, còn -benchmem kiểm chứng tính an toàn kiểu lúc biên dịch"
+      - "Chạy -benchmem tự động sửa lại các cấp phát bị escape bằng cơ chế profile-guided stack promotion lúc biên dịch"
+      - "-benchmem định lượng tác động cấp phát thực tế (B/op, allocs/op, ns/op), còn -gcflags='-m=2' giải thích vì sao giá trị escape"
+      - "-gcflags='-m=2' thay thế hoàn toàn benchmark vì đạt 0 escape chắc chắn mang lại độ trễ HTTP end-to-end thấp nhất"
+    correct_index: 2
+    explanation: "Escape diagnostics answer 'why did this allocate?' while benchmarks answer 'how much does it cost and did my change actually improve throughput/bytes per op?'. Use them together on profiled hot paths (parsers, codecs, per-request middleware)."
+    explanation_vi: "Chẩn đoán escape trả lời 'vì sao biến này bị cấp phát trên heap?' còn benchmark trả lời 'chi phí thật sự bao nhiêu và thay đổi có cải thiện B/op, tốc độ không?'. Hãy kết hợp cả hai trên các hot path đã được profile."

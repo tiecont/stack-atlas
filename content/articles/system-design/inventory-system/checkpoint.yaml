@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-12-inventory-system
+article_slug: articles/system-design/inventory-system
+title: "Design Inventory Reservation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "giao-dich-dat-giu-va-thu-hoi-het-han-bang-sql"
+    prompt: "How does a two-phase Inventory Reservation system enforce zero oversell (available_qty >= 0) and safe automated expiry release in PostgreSQL?"
+    prompt_vi: "Hệ thống Inventory Reservation hai pha đảm bảo không bán âm (available_qty >= 0) và tự động thu hồi hàng hết hạn an toàn trong PostgreSQL như thế nào?"
+    options:
+      - "Read available_qty with a plain SELECT into Go RAM, subtract in memory, and update the row asynchronously when items enter the cart"
+      - "Skip reservations completely and subtract stock only after the external PSP confirms payment so abandoned carts never lock inventory"
+      - "Run an atomic conditional UPDATE (... WHERE sku_id=$1 AND available_qty>=$2) + UNIQUE(order_id) TTL reservation, and release expired rows via FOR UPDATE SKIP LOCKED + WHERE status='RESERVED'"
+      - "Coordinate Inventory PostgreSQL, Payment Service, and the external PSP gateway inside a single distributed Two-Phase Commit (2PC) lock"
+    options_vi:
+      - "Đọc available_qty bằng SELECT thường ra RAM Go rồi trừ trong bộ nhớ và cập nhật bất đồng bộ ngay lúc khách thêm vào giỏ hàng"
+      - "Bỏ qua bước đặt giữ và chỉ trừ tồn kho sau khi cổng thanh toán PSP xác nhận trừ tiền xong để giỏ hàng bỏ dở không giữ hàng"
+      - "Chạy UPDATE có điều kiện nguyên tử (... WHERE sku_id=$1 AND available_qty>=$2) + reservation có TTL ràng buộc UNIQUE(order_id), và thu hồi quá hạn bằng FOR UPDATE SKIP LOCKED kèm WHERE status='RESERVED'"
+      - "Đồng bộ PostgreSQL Inventory, Payment Service và cổng PSP bên ngoài bên trong một giao dịch khóa phân tán Two-Phase Commit (2PC)"
+    correct_index: 2
+    explanation: "Atomic conditional UPDATE enforces available_qty >= 0 inside PostgreSQL without read-modify-write races, UNIQUE(order_id) prevents duplicate holds on retries, and FOR UPDATE SKIP LOCKED + CAS on status='RESERVED' safely reclaims expired reservations."
+    explanation_vi: "Atomic conditional UPDATE thực thi available_qty >= 0 ngay tại DB, ràng buộc UNIQUE(order_id) giúp đặt giữ idempotent khi retry, còn Expiry Worker dùng FOR UPDATE SKIP LOCKED kèm kiểm tra CAS status='RESERVED' thu hồi hàng hết hạn an toàn."
+  - id: q2
+    section_anchor: "diem-nong-flash-sale-va-edge-case-saga"
+    prompt: "Multi-SKU checkouts trigger frequent PostgreSQL deadlocks, and at minute 10:01 a late payment webhook arrives right after Expiry Worker set the reservation to EXPIRED. How do you handle both?"
+    prompt_vi: "Giỏ hàng nhiều SKU liên tục gây deadlock trên PostgreSQL, và ở phút 10:01 một payment webhook về muộn ngay sau khi Expiry Worker vừa đổi reservation sang EXPIRED. Xử lý cả hai tình huống ra sao?"
+    options:
+      - "Retry deadlocked SQL transactions blindly in a loop, and forcibly overwrite EXPIRED reservations to SOLD even if another buyer bought the last unit"
+      - "Sort sku_id ascending before UPDATE to eliminate deadlocks 100%, and check WHERE status='RESERVED' on confirm so late webhooks run a Saga compensating branch (re-reserve or auto-refund)"
+      - "Lower transaction isolation to READ UNCOMMITTED to stop deadlocks, and set reservation TTL to 24 hours so payment webhooks never arrive late"
+      - "Hold an open PostgreSQL row lock across the entire 10-minute checkout flow and external PSP call so Expiry Worker cannot expire the hold"
+    options_vi:
+      - "Thử lại vô hạn transaction bị deadlock mà không đổi thứ tự khóa, và ép ghi đè trạng thái EXPIRED sang SOLD dù người mua khác đã mua mất món cuối"
+      - "Sắp xếp danh sách sku_id tăng dần trước khi chạy UPDATE để triệt tiêu 100% deadlock, và kiểm tra WHERE status='RESERVED' lúc confirm để webhook trễ chạy nhánh bù trừ Saga (thử giữ lại hoặc tự hoàn tiền)"
+      - "Hạ mức cô lập transaction xuống READ UNCOMMITTED để hết deadlock, và tăng TTL đặt giữ lên 24 giờ để webhook không bao giờ về trễ"
+      - "Giữ nguyên row lock trên PostgreSQL xuyên suốt 10 phút checkout và cuộc gọi PSP để Expiry Worker không thể thu hồi đơn hàng"
+    correct_index: 1
+    explanation: "Locking SKU rows in deterministic ascending order eliminates circular-wait deadlocks completely. Guarding confirmation with WHERE status = 'RESERVED' detects late webhooks cleanly so the Saga attempts re-reservation or triggers an automatic refund."
+    explanation_vi: "Luôn sắp xếp sku_id tăng dần trước khi chạy UPDATE triệt tiêu hoàn toàn deadlock. Kiểm tra WHERE status = 'RESERVED' lúc xác nhận giúp phát hiện ngay webhook trễ để chạy nhánh bù trừ Saga (cố giữ lại nếu còn kho, hoặc tự động hoàn tiền và báo khách)."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-concurrency-control"
+    prompt: "Why does Optimistic Locking fail under flash-sale contention on one hot SKU, and what scales past PostgreSQL's ~2k TPS single-row ceiling while curbing bot hoarding?"
+    prompt_vi: "Vì sao Optimistic Locking thất bại khi tranh chấp cao trên một hot SKU lúc flash sale, và giải pháp nào vượt trần ~2k TPS của một dòng PostgreSQL đồng thời chống bot giữ hàng ảo?"
+    options:
+      - "Optimistic Locking exceeds 20k TPS on one row, so increasing client retry counts and granting 30-minute reservation TTLs solves flash-sale spikes"
+      - "SELECT ... FOR UPDATE locks scale linearly past 50k TPS on a single SKU row without exhausting connection pools whenever a primary key index exists"
+      - "Dropping the UNIQUE(order_id) index pushes single-row PostgreSQL throughput to 20k TPS, and reserving stock on Add-to-Cart blocks hoarding bots"
+      - "Optimistic Locking hits ~95% retry storms (~200–500 TPS) and single-row SQL caps around ~2k TPS; split hot SKUs into 16–32 buckets or use a Redis Lua admission gate (> 20k TPS) with per-user caps and 3–5m TTLs"
+    options_vi:
+      - "Optimistic Locking đạt trên 20k TPS trên một dòng nên chỉ cần tăng số lần retry và kéo dài TTL đặt giữ lên 30 phút là chịu được flash sale"
+      - "SELECT ... FOR UPDATE mở rộng tuyến tính vượt 50k TPS trên một dòng SKU mà không làm nghẽn connection pool miễn là có index khóa chính"
+      - "Xóa ràng buộc UNIQUE(order_id) tăng thông lượng một dòng PostgreSQL lên 20k TPS, và trừ kho ngay bước Thêm vào giỏ sẽ chặn được bot gom hàng"
+      - "Optimistic Locking dính bão retry thất bại ~95% (~200–500 TPS) còn một dòng DB chạm trần ~2k TPS; cần tách hot SKU thành 16–32 bucket hoặc dùng Redis Lua admission gate (> 20k TPS) kèm giới hạn theo user và TTL 3–5 phút"
+    correct_index: 3
+    explanation: "Under heavy single-SKU contention, Optimistic Locking collapses into ~95% failed retries (~200–500 TPS), and even atomic conditional UPDATE tops out at ~1.5k–2.5k TPS per row. Splitting into 16–32 buckets or placing a Redis Lua gate in front of DB persistence exceeds 20k TPS, while per-user caps and 3–5m TTLs stop bot hoarding."
+    explanation_vi: "Dưới tranh chấp cực gắt trên một SKU, Optimistic Locking bị bão retry thất bại ~95% (~200–500 TPS), còn một dòng DB cũng chỉ đạt ~1.5k–2.5k TPS. Tách 16–32 bucket hoặc dùng cổng gác Redis Lua giúp vượt > 20k TPS, kết hợp rút TTL 3–5 phút và giới hạn số reservation theo user/thiết bị chống bot."

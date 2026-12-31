@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-03-analysis-tokenizer
+article_slug: articles/elasticsearch/analysis-tokenizer
+title: "Analyzer, Tokenizer và Token Filters Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: pipeline-details
+    prompt: "In an Elasticsearch Analysis Pipeline, what is the exact processing order of components that transform raw text into indexed terms?"
+    prompt_vi: "Trong Analysis Pipeline của Elasticsearch, thứ tự xử lý chính xác các thành phần biến văn bản thô thành các term lưu vào index là gì?"
+    options:
+      - "Character Filters (0 or more) -> Tokenizer (exactly 1) -> Token Filters (0 or more)"
+      - "Tokenizer (1 or more) -> Character Filters -> Inverted Index Stemmer"
+      - "Token Filters -> Character Filters -> Multi-Tokenizer Fan-out"
+      - "Stemmer -> Stop-word Filter -> Tokenizer -> Character Filters"
+    options_vi:
+      - "Character Filters (0 hoặc nhiều) -> Tokenizer (chính xác 1) -> Token Filters (0 hoặc nhiều)"
+      - "Tokenizer (1 hoặc nhiều) -> Character Filters -> Stemmer của Inverted Index"
+      - "Token Filters -> Character Filters -> Tách song song qua nhiều Tokenizer"
+      - "Stemmer -> Bộ lọc Stop-word -> Tokenizer -> Character Filters"
+    correct_index: 0
+    explanation: "An analyzer cleans/transforms the raw character stream first with Character Filters (e.g., html_strip), splits it into a token stream with exactly one Tokenizer (e.g., standard), and finally normalizes/expands tokens via Token Filters (e.g., lowercase, asciifolding, edge_ngram)."
+    explanation_vi: "Một analyzer xử lý chuỗi ký tự thô trước bằng Character Filters (như html_strip), tách thành luồng token bằng đúng một Tokenizer (như standard), rồi chuẩn hóa/mở rộng token qua các Token Filters (như lowercase, asciifolding, edge_ngram)."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A search API indexes product names with an edge_ngram analyzer and also uses that same analyzer at query time. When a user searches \"laptop\", thousands of unrelated products containing \"la\" appear. What went wrong?"
+    prompt_vi: "Một Search API dùng analyzer có edge_ngram cho cả lúc index lẫn lúc search. Khi người dùng tìm \"laptop\", hàng nghìn sản phẩm không liên quan chỉ chứa \"la\" lại xuất hiện. Lỗi nằm ở đâu?"
+    options:
+      - "edge_ngram strips Vietnamese diacritics aggressively unless stop words are removed first"
+      - "Using a match query skips the analyzer completely, causing partial prefix collisions in the FST"
+      - "Applying edge_ngram at search time splits the query \"laptop\" into short tokens like \"la\", \"lap\", \"lapt\", matching any document indexed with \"la\"; a separate search_analyzer without edge_ngram must be used"
+      - "edge_ngram forces Lucene to run BM25 with IDF disabled across every shard"
+    options_vi:
+      - "edge_ngram tự động xóa dấu tiếng Việt quá mạnh nếu không loại bỏ stop words trước"
+      - "Dùng match query bỏ qua hoàn toàn analyzer, gây đụng độ tiền tố trong FST"
+      - "Áp dụng edge_ngram lúc truy vấn làm từ \"laptop\" bị cắt thành các token ngắn \"la\", \"lap\", \"lapt\", khớp tràn lan vào mọi document có \"la\"; cần tách riêng search_analyzer không chứa edge_ngram"
+      - "edge_ngram ép Lucene chạy BM25 ở chế độ tắt IDF trên toàn bộ các shard"
+    correct_index: 2
+    explanation: "For prefix autocomplete, edge_ngram belongs strictly in the index-time analyzer so indexed words emit prefixes, while search_analyzer should only tokenize and lowercase/fold the user's actual input without slicing it into tiny prefixes."
+    explanation_vi: "Với autocomplete theo tiền tố, edge_ngram chỉ nên nằm ở index analyzer để tạo sẵn các tiền tố trong index, còn search_analyzer chỉ nên tách từ và lowercase/asciifolding truy vấn gốc của người dùng mà không cắt nhỏ thành tiền tố."
+  - id: q3
+    section_anchor: trade-offs
+    prompt: "Why does running a term query for \"HaNoi\" against a text field return zero hits even though the document contains \"HaNoi\", and what is the fastest diagnostic API to prove why?"
+    prompt_vi: "Vì sao chạy term query với giá trị \"HaNoi\" trên trường kiểu text lại trả về 0 kết quả dù document chứa \"HaNoi\", và API chẩn đoán nhanh nhất để kiểm chứng là gì?"
+    options:
+      - "term queries only inspect _source JSON, so you must run GET /_cat/segments to view case-folded tokens"
+      - "A term query does not analyze its input, so uppercase \"HaNoi\" fails to match the lowercased \"hanoi\" term stored in the Inverted Index; run POST /{index}/_analyze to inspect emitted tokens"
+      - "Standard analyzer drops all proper nouns by default; use GET /_cluster/state to check stop-word lists"
+      - "asciifolding with preserve_original: true removes exact uppercase matches; run POST /_refresh to rebuild tokens"
+    options_vi:
+      - "term query chỉ kiểm tra dữ liệu _source JSON nên cần chạy GET /_cat/segments để xem các token"
+      - "term query không đi qua analyzer nên chuỗi viết hoa \"HaNoi\" không khớp với token \"hanoi\" đã bị lowercase trong Inverted Index; chạy POST /{index}/_analyze để kiểm tra chính xác token sinh ra"
+      - "Standard analyzer mặc định bỏ qua mọi danh từ riêng; hãy dùng GET /_cluster/state để kiểm tra danh sách stop-word"
+      - "asciifolding kèm preserve_original: true sẽ xóa bản khớp chữ hoa gốc; cần chạy POST /_refresh để dựng lại token"
+    correct_index: 1
+    explanation: "Term-level queries (term, terms) look up the exact unanalyzed string in the Term Dictionary, whereas text fields were transformed by their index analyzer (typically lowercased). Calling POST /{index}/_analyze immediately reveals the exact terms produced."
+    explanation_vi: "Các truy vấn mức term (term, terms) tìm chuỗi nguyên bản không qua analyzer trong Term Dictionary, trong khi trường text đã bị biến đổi lúc index (thường thành chữ thường). Gọi POST /{index}/_analyze giúp nhìn thấy ngay các token thực sự được tạo ra."

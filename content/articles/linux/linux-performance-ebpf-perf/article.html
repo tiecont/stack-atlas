@@ -1,0 +1,169 @@
+<p class="lead">Khi dịch vụ production có độ trễ P99 tăng gấp mười lần nhưng dashboard chỉ hiển thị "CPU 45%" và không có log lỗi nào, các công cụ ứng dụng đơn thuần thường mù tịt. Bằng cách kết hợp <strong>USE Method</strong>, bộ đếm phần cứng <strong><code>perf</code> + FlameGraph</strong> (cả On-CPU lẫn Off-CPU) và khả năng lập trình truy vết nhân an toàn bằng <strong>eBPF / <code>bpftrace</code></strong>, kỹ sư hệ thống có thể nhìn xuyên suốt từ dòng mã Go/Node/Python xuống tới tận lời gọi lịch trình, lock contention và block I/O của Linux kernel với overhead dưới 1–2%.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Kiến trúc quan sát hiệu năng Linux với perf PMU, FlameGraph và đường ống eBPF Verifier JIT cùng BPF Maps">
+    <defs>
+      <marker id="arr-linux-performance-ebpf-perf" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Linux Observability Engine: perf Sampling &amp; eBPF Verifier Pipeline</text>
+
+    <rect x="20" y="42" width="170" height="72" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="105" y="63" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">User Space Tooling</text>
+    <text x="105" y="80" text-anchor="middle" fill="#0369a1" font-size="9">perf record / bpftrace</text>
+    <text x="105" y="96" text-anchor="middle" fill="#0369a1" font-size="9">bcc / libbpf CO-RE</text>
+
+    <rect x="224" y="42" width="182" height="72" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="315" y="63" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">eBPF Verifier + JIT</text>
+    <text x="315" y="80" text-anchor="middle" fill="#991b1b" font-size="9">Chứng minh an toàn bộ nhớ</text>
+    <text x="315" y="96" text-anchor="middle" fill="#991b1b" font-size="9">Không vòng lặp vô hạn -&gt; Native</text>
+
+    <rect x="440" y="42" width="260" height="72" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="570" y="63" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Kernel &amp; User Hooks</text>
+    <text x="570" y="80" text-anchor="middle" fill="#166534" font-size="9">Tracepoints · kprobes · uprobes</text>
+    <text x="570" y="96" text-anchor="middle" fill="#166534" font-size="9">PMU Hardware Counters (IPC, LLC-miss)</text>
+
+    <rect x="115" y="138" width="230" height="62" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="230" y="159" text-anchor="middle" fill="#78350f" font-size="10" font-weight="700">BPF Maps / Ring Buffer</text>
+    <text x="230" y="176" text-anchor="middle" fill="#92400e" font-size="9">Tổng hợp Histogram trong Kernel</text>
+    <text x="230" y="191" text-anchor="middle" fill="#92400e" font-size="9">Giảm tối đa copy sang User Space</text>
+
+    <rect x="385" y="138" width="240" height="62" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="505" y="159" text-anchor="middle" fill="#4c1d95" font-size="10" font-weight="700">On-CPU &amp; Off-CPU FlameGraph</text>
+    <text x="505" y="176" text-anchor="middle" fill="#5b21b6" font-size="9">Chiều ngang = % thời gian tiêu tốn</text>
+    <text x="505" y="191" text-anchor="middle" fill="#5b21b6" font-size="9">Nhìn rõ nóng CPU vs chờ Lock / I/O</text>
+
+    <line x1="190" y1="78" x2="222" y2="78" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-performance-ebpf-perf)"/>
+    <line x1="406" y1="78" x2="438" y2="78" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-performance-ebpf-perf)"/>
+    <line x1="505" y1="114" x2="505" y2="136" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-linux-performance-ebpf-perf)"/>
+    <line x1="345" y1="169" x2="383" y2="169" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-linux-performance-ebpf-perf)"/>
+    <line x1="470" y1="114" x2="290" y2="136" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-linux-performance-ebpf-perf)"/>
+  </svg>
+  <figcaption>Chương trình eBPF qua bộ kiểm chứng tĩnh (Verifier) rồi biên dịch JIT chạy thẳng trong kernel, tổng hợp histogram tại chỗ bằng BPF Maps giúp loại bỏ chi phí đẩy hàng triệu sự kiện ra user space.</figcaption>
+</figure>
+
+<section id="use-method-and-perf">
+  <h2>1. USE Method, PMU Counters và giải mã FlameGraph đúng cách</h2>
+  <p>Trước khi gõ bất kỳ lệnh profiling sâu nào, hãy tuân thủ <strong>USE Method</strong> (do Brendan Gregg phổ biến): với mọi tài nguyên phần cứng (CPU, RAM, Disk, Network), kiểm tra lần lượt ba chiều <strong>Utilization</strong> (tỷ lệ bận), <strong>Saturation</strong> (độ dài hàng đợi chờ — runqueue, PSI, disk queue) và <strong>Errors</strong> (rớt gói, lỗi đĩa, OOM). Bước đầu 60 giây chuẩn mực (<code>uptime</code>, <code>dmesg -T | tail</code>, <code>vmstat 1</code>, <code>mpstat -P ALL 1</code>, <code>pidstat 1</code>, <code>iostat -xz 1</code>, <code>sar -n DEV 1</code>) giúp khoanh vùng ngay vấn đề nằm ở CPU, bộ nhớ, đĩa hay mạng.</p>
+  <p>Khi nút thắt nằm ở CPU, công cụ <strong><code>perf</code></strong> khai thác trực tiếp <strong>PMU (Performance Monitoring Unit)</strong> trong silicon CPU. Chỉ cần chạy <code>perf stat -p &lt;pid&gt; -- sleep 10</code>, chỉ số <strong>IPC (Instructions Per Cycle)</strong> lập tức tiết lộ bản chất nút thắt: nếu <code>IPC &gt; 1.0</code>, chương trình thực sự bận tính toán (compute-bound — cần tối ưu thuật toán hoặc SIMD); ngược lại nếu <code>IPC &lt; 0.5</code> kèm tỷ lệ <code>LLC-load-misses</code> cao, CPU chủ yếu ngồi <em>stall chờ nạp dữ liệu từ RAM</em> (memory-bound — cần cải thiện data locality, giảm pointer chasing hoặc sửa <em>false sharing</em> giữa các cache line 64-byte).</p>
+  <p>Từ dữ liệu lấy mẫu stack của <code>perf record -F 99 -g</code>, <strong>FlameGraph</strong> gộp các stack giống nhau và vẽ chiều rộng mỗi thanh tỷ lệ với <strong>tần suất hàm đó xuất hiện trên CPU</strong> (trục X xếp theo chữ cái, <em>không phải trục thời gian</em>; trục Y là độ sâu call stack từ gốc lên đỉnh). Một sai lầm cực kỳ phổ biến là chỉ vẽ On-CPU FlameGraph khi ứng dụng thực chất đang <strong>ngủ chờ ngoài CPU (Off-CPU)</strong>: chờ mutex lock, chờ futex, chờ đọc đĩa hay chờ phản hồi từ PostgreSQL. Khi CPU thấp mà độ trễ cao, bạn cần <strong>Off-CPU FlameGraph</strong> (dùng eBPF gắn vào tracepoint <code>sched:sched_switch</code>) để đo đúng thời gian tiến trình bị đẩy ra khỏi CPU.</p>
+</section>
+
+<section id="ebpf-architecture-and-hooks">
+  <h2>2. Kiến trúc eBPF: Verifier, Tracepoints, kprobes và CO-RE</h2>
+  <p><strong>eBPF (extended Berkeley Packet Filter)</strong> là một máy ảo an toàn bên trong nhân Linux cho phép chạy mã sự kiện tùy biến ngay trong không gian kernel mà không cần biên dịch kernel module (LKM) đầy rủi ro crash hệ thống. Trước khi nạp vào nhân qua syscall <code>bpf()</code>, mọi bytecode đều phải vượt qua <strong>eBPF Verifier</strong> — bộ kiểm chứng tĩnh đảm bảo chương trình không truy cập bộ nhớ ngoài biên, không đọc thanh ghi chưa khởi tạo, không chứa vòng lặp vô hạn và luôn kết thúc trong giới hạn số lệnh xác định. Sau khi vượt kiểm chứng, trình <strong>JIT compiler</strong> chuyển bytecode sang mã máy gốc x86-64 hoặc ARM64.</p>
+  <p>Hệ sinh thái eBPF cung cấp ba nhóm điểm móc chính kết hợp cơ chế <strong>BTF + CO-RE (Compile Once – Run Everywhere)</strong> giúp một binary libbpf chạy ổn định xuyên nhiều phiên bản kernel mà không cần cài <code>clang</code> hay kernel headers lên máy chủ production:</p>
+  <ul>
+    <li><strong>Static Tracepoints (<code>tracepoint:*</code> / <code>raw_tracepoint:*</code>):</strong> Các điểm móc ổn định do tác giả kernel bảo trì (như <code>syscalls:sys_enter_read</code>, <code>sched:sched_switch</code>, <code>block:block_rq_issue</code>). Luôn ưu tiên dùng tracepoint trước tiên vì ABI ít thay đổi giữa các phiên bản kernel.</li>
+    <li><strong>Dynamic Kernel Probes (<code>kprobe</code> / <code>kretprobe</code> / <code>fentry</code>):</strong> Gắn động vào hầu như mọi hàm nội bộ trong nhân (trừ hàm đã inline). <code>fentry</code>/<code>fexit</code> trên Linux 5.5+ có chi phí thấp hơn đáng kể so với <code>kprobe</code> truyền thống nhờ cơ chế trampoline.</li>
+    <li><strong>User-space Probes (<code>uprobe</code> / <code>USDT</code>):</strong> Truy vết hàm bên trong binary user-space như <code>SSL_write</code> của OpenSSL, truy vấn PostgreSQL hoặc hàm Go/Node.js mà không cần sửa code hay khởi động lại dịch vụ — nhưng cần cẩn thận với hàm gọi tần suất hàng triệu lần/giây vì chuyển ngữ cảnh trap uprobe tốn chi phí đáng kể.</li>
+  </ul>
+</section>
+
+<section id="profiling-tools-tradeoffs">
+  <h2>3. So sánh các công cụ Truy vết &amp; Profiling trên Linux Production</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Công cụ</th>
+        <th>Cơ chế hoạt động</th>
+        <th>Chi phí (Overhead)</th>
+        <th>Mức độ an toàn Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>strace</code></strong></td>
+        <td>Chặn từng syscall bằng <code>ptrace()</code> (dừng tiến trình 2 lần/syscall)</td>
+        <td>Rất cao (làm chậm 10x–100x ở tải cao)</td>
+        <td><strong>Tránh dùng trên production tải cao</strong>; thay bằng <code>perf trace</code> hoặc eBPF</td>
+      </tr>
+      <tr>
+        <td><strong><code>perf record</code></strong></td>
+        <td>Lấy mẫu định kỳ (vd 99 Hz) qua bộ đếm PMU và ring buffer</td>
+        <td>Rất thấp (~1–2%)</td>
+        <td>An toàn cho production; cần bật frame pointer (<code>-fno-omit-frame-pointer</code>) hoặc DWARF/ORC</td>
+      </tr>
+      <tr>
+        <td><strong><code>bpftrace</code> / <code>libbpf</code></strong></td>
+        <td>Gắn vào tracepoint/kprobe và tổng hợp histogram ngay trong kernel map</td>
+        <td>Thấp (thường &lt; 1–3% tùy tần suất sự kiện)</td>
+        <td>Chuẩn vàng để điều tra độ trễ I/O, TCP retransmit, scheduler runqueue, Off-CPU</td>
+      </tr>
+      <tr>
+        <td><strong>Continuous Profiler (Parca / Pyroscope)</strong></td>
+        <td>eBPF profiling định kỳ toàn cụm ở tần suất thấp (~19 Hz)</td>
+        <td>Cực thấp (&lt; 1% CPU toàn node)</td>
+        <td>Lý tưởng để luôn có sẵn FlameGraph lịch sử trước khi sự cố xảy ra</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="hands-on-perf-and-bpftrace">
+  <h2>4. Thực hành: Lấy mẫu FlameGraph với perf và đo độ trễ bằng bpftrace</h2>
+  <p>Lưu ý tần suất lấy mẫu luôn chọn số lẻ nguyên tố như <strong><code>99 Hz</code></strong> thay vì <code>100 Hz</code> để tránh hiện tượng đồng bộ pha (lockstep aliasing) với bộ hẹn giờ 10ms của kernel hoặc tác vụ định kỳ của ứng dụng:</p>
+  <pre><code class="language-bash">#!/usr/bin/env bash
+# 1. Đo IPC và cache miss của tiến trình đang chạy trong 10 giây
+PID="$1"
+sudo perf stat -e cycles,instructions,cache-references,cache-misses,context-switches \
+  -p "$PID" -- sleep 10
+
+# 2. Lấy mẫu stack ở 99Hz (ưu tiên --call-graph fp nếu binary biên dịch với frame pointers)
+sudo perf record -F 99 -p "$PID" --call-graph fp -o perf.data -- sleep 30
+sudo perf script -i perf.data | stackcollapse-perf.pl | flamegraph.pl &gt; oncpu-flamegraph.svg
+
+# 3. bpftrace: Đo phân bố độ trễ syscall read() (microsecond) và đếm theo tiến trình
+sudo bpftrace -e '
+  tracepoint:syscalls:sys_enter_read { @start[tid] = nsecs; }
+  tracepoint:syscalls:sys_exit_read /@start[tid]/ {
+    $us = (nsecs - @start[tid]) / 1000;
+    @read_latency_us[comm] = hist($us);
+    delete(@start[tid]);
+  }
+  interval:s:10 { exit(); }
+'
+
+# 4. bpftrace: Bắt chính xác gói TCP retransmit kèm địa chỉ và tiến trình gây ra
+sudo bpftrace -e '
+  tracepoint:tcp:tcp_retransmit_skb {
+    printf("%s pid=%d comm=%s sport=%d dport=%d\n",
+           strftime("%H:%M:%S", nsecs), pid, comm, args-&gt;sport, args-&gt;dport);
+  }
+'</code></pre>
+  <p>Bằng cách tổng hợp phân bố <code>hist($us)</code> ngay trong kernel BPF map rồi chỉ in bảng kết quả đúng 1 lần sau 10 giây, đoạn <code>bpftrace</code> trên tránh hoàn toàn việc đẩy hàng trăm nghìn dòng văn bản qua ring buffer — khác biệt một trời một vực so với chạy <code>strace -T</code>.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các sai lầm nguy hiểm khi Profiling trên Production</h2>
+  <ul>
+    <li><strong>Chạy <code>strace -f</code> vào tiến trình database hoặc API đang nhận 5.000 RPS:</strong> <code>strace</code> dùng <code>ptrace</code> gây 2 lần chuyển ngữ cảnh tốn kém trên <em>mỗi</em> lời gọi hệ thống, có thể lập tức kéo tụt thông lượng xuống 5% và kích hoạt cascading timeout toàn cụm. <em>Khắc phục:</em> thay hoàn toàn <code>strace</code> bằng <code>bpftrace</code> trên <code>tracepoint:raw_syscalls:sys_enter</code> hoặc <code>perf trace --summary</code>.</li>
+    <li><strong>Stack trace bị gãy thành <code>[unknown]</code> do thiếu Frame Pointer hoặc Debug Symbols:</strong> Nhiều bản binary C/C++/Rust mặc định biên dịch với <code>-fomit-frame-pointer</code> hoặc bị <code>strip</code> hết bảng ký hiệu, còn JIT runtime (V8/Node.js, JVM) tạo mã động không có sẵn trong file ELF. <em>Khắc phục:</em> bật <code>-fno-omit-frame-pointer</code> (mặc định trên Go và Fedora/Ubuntu mới), bật <code>--perf-basic-prof</code> trên Node.js hoặc <code>-XX:+PreserveFramePointer</code> trên JVM, và lưu tách debuginfo để giải mã offline.</li>
+    <li><strong>Đặt <code>uprobe</code> hoặc <code>printf()</code> không lọc vào hàm nóng chạy hàng triệu lần/giây:</strong> Dù eBPF chạy nhanh trong kernel, in <code>printf()</code> từng sự kiện cho <code>malloc()</code> hoặc <code>sched_switch</code> sẽ làm tràn perf ring buffer (<code>lost samples</code>) và làm suy giảm hiệu năng rõ rệt. <em>Khắc phục:</em> luôn tổng hợp bằng <code>count()</code> / <code>hist()</code> / <code>lhist()</code> trong BPF map, lọc rõ theo <code>pid</code> hoặc <code>cgroup</code>, và chỉ in sự kiện bất thường (ví dụ latency &gt; 10ms).</li>
+    <li><strong>Ngộ nhận chỉ số CPU thấp nghĩa là không phải lỗi hệ điều hành:</strong> Khi thấy CPU 15% mà độ trễ P99 nhảy lên 2 giây, kỹ sư bỏ qua tầng OS và chỉ tối ưu vòng lặp CPU, trong khi nguyên nhân thật là <strong>scheduler runqueue latency</strong> (vì cgroup CPU throttling hoặc hàng xóm noisy neighbor) hay <strong>mutex/futex Off-CPU wait</strong>. <em>Khắc phục:</em> luôn đo thêm <code>runqlat</code> (độ trễ hàng đợi CPU) và Off-CPU FlameGraph song song On-CPU.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Quy tắc chọn công cụ an toàn:</strong> Trong mọi cuộc điều tra production, đi theo thứ tự chi phí tăng dần: (1) Metric có sẵn &amp; <code>/proc</code>/PSI -&gt; (2) <code>perf stat</code> &amp; <code>perf record -F 99</code> -&gt; (3) eBPF/<code>bpftrace</code> tổng hợp trong map (<code>hist</code>/<code>count</code>) -&gt; tuyệt đối không dùng <code>strace</code> trực tiếp lên tiến trình nóng.</div>
+
+<section id="checklist">
+  <h2>6. Checklist Profiling và Phân tích Hiệu năng Linux</h2>
+  <ul class="checklist">
+    <li>Áp dụng <strong>USE Method</strong> trong 60 giây đầu để định vị đúng tài nguyên tắc nghẽn (CPU, Memory, Disk, Network) trước khi đào sâu.</li>
+    <li>Đọc chỉ số <strong>IPC</strong> và <strong>LLC cache miss</strong> bằng <code>perf stat</code> để phân biệt workload compute-bound với memory-bound.</li>
+    <li>Biên dịch và chạy dịch vụ kèm hỗ trợ stack unwinding (frame pointers trên C/C++/Rust/Go, <code>--perf-basic-prof</code> trên Node.js, <code>-XX:+PreserveFramePointer</code> trên JVM).</li>
+    <li>Dùng <strong>On-CPU FlameGraph</strong> khi CPU cao và <strong>Off-CPU FlameGraph / <code>runqlat</code></strong> khi CPU thấp nhưng độ trễ P99 tăng vọt.</li>
+    <li>Khi viết <code>bpftrace</code> trên production, ưu tiên <strong>tracepoints</strong> ổn định, lọc theo PID/cgroup và tổng hợp bằng <code>hist()</code> / <code>count()</code> thay vì in từng sự kiện.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://ebpf.io/what-is-ebpf/">eBPF.io — Official Introduction to eBPF Architecture &amp; Verifier</a></li>
+    <li><a href="https://docs.kernel.org/bpf/index.html">The Linux Kernel Documentation: BPF Documentation</a></li>
+    <li><a href="https://perfwiki.github.io/main/">Linux perf Wiki — Official perf Tutorial &amp; Reference</a></li>
+    <li><a href="https://github.com/bpftrace/bpftrace/blob/master/docs/reference_guide.md">bpftrace Official Reference Guide</a></li>
+  </ul>
+</section>

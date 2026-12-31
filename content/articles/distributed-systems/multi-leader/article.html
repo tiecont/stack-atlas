@@ -1,3 +1,120 @@
-<section id="topology"><h2>Topology</h2><div class="diagram"><pre>Region A Leader &lt;----&gt; Region B Leader
-      |                 |
-   local writes      local writes</pre></div></section><section id="conflict"><h2>Conflict</h2><p>Hai region có thể sửa cùng record trước khi replicate sang nhau.</p></section><section id="use-case"><h2>Use case</h2><ul><li>multi-region writes</li><li>occasionally connected systems</li><li>collaborative/offline scenarios</li></ul></section>
+<p class="lead"><strong>Multi-Leader Replication</strong> cho phép nhiều trung tâm dữ liệu hoặc thiết bị ngoại tuyến cùng tiếp nhận lệnh ghi cục bộ với độ trễ thấp. Đánh đổi không thể né tránh là <strong>write conflict</strong>: hai leader có thể sửa cùng một bản ghi trước khi bản sao đồng bộ qua đường truyền WAN đến nơi.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ Multi-Leader Replication giữa US-East và EU-West dẫn tới xung đột ghi đồng thời và bước hòa giải">
+<defs>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+<marker id="arr-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Multi-Leader Active-Active: Local Write Nhanh vs Cross-Region Conflict</text>
+<rect x="20" y="42" width="168" height="82" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="104" y="62" text-anchor="middle" fill="#075985" font-size="11" font-weight="700">Leader A (US-East)</text>
+<text x="104" y="80" text-anchor="middle" fill="#0f172a" font-size="10">Local Write: 8ms</text>
+<rect x="34" y="90" width="140" height="24" rx="4" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="104" y="106" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">item#9: price=120 @t1</text>
+<rect x="452" y="42" width="168" height="82" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="536" y="62" text-anchor="middle" fill="#6b21a8" font-size="11" font-weight="700">Leader B (EU-West)</text>
+<text x="536" y="80" text-anchor="middle" fill="#0f172a" font-size="10">Local Write: 9ms</text>
+<rect x="466" y="90" width="140" height="24" rx="4" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+<text x="536" y="106" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">item#9: price=105 @t1</text>
+<line x1="188" y1="70" x2="446" y2="70" stroke="#0284c7" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#arr-blue)"/>
+<text x="320" y="62" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">Async WAN Stream (~110ms)</text>
+<line x1="452" y1="96" x2="194" y2="96" stroke="#9333ea" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#arr-purple)"/>
+<text x="320" y="110" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">Origin Tag prevents loop</text>
+<line x1="104" y1="124" x2="236" y2="156" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+<line x1="536" y1="124" x2="404" y2="156" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+<rect x="196" y="142" width="248" height="44" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+<text x="320" y="160" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Concurrent Write Conflict Detected!</text>
+<text x="320" y="176" text-anchor="middle" fill="#475569" font-size="9">Giải quyết: Home-Region Routing | CRDT | Merge</text>
+</svg>
+<figcaption>Cả hai leader đều trả lời thành công cho client cục bộ trước khi nhận luồng đồng bộ chéo vùng, buộc tầng dữ liệu phải có chính sách hòa giải xung đột xác định.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="kien-truc-va-xung-dot">Topology đồng bộ và bản chất Write Conflict</h2>
+<p>Trong kiến trúc một leader duy nhất, người dùng ở châu Âu muốn ghi dữ liệu sang leader đặt tại Mỹ phải chịu thêm 100–250ms độ trễ mạng WAN và ngừng ghi khi tuyến cáp đứt. <strong>Multi-Leader Replication</strong> đặt một leader tại mỗi region (hoặc trên chính thiết bị client trong ứng dụng offline-first như lịch, tài liệu cộng tác) rồi đồng bộ bất đồng bộ giữa các leader với nhau.</p>
+<p>Có ba topology phổ biến: <strong>Circular</strong>, <strong>Star</strong> (nhưng chỉ một node trung gian lỗi sẽ làm gián đoạn luồng đồng bộ) và <strong>All-to-All</strong> (chịu lỗi tốt nhất nhưng có thể xảy ra đảo thứ tự nhân quả giữa câu lệnh <code>INSERT</code> và <code>UPDATE</code> nếu tốc độ mạng khác nhau). Mọi bản ghi đồng bộ phải mang <strong>origin node ID</strong> để leader không phát lại vòng lặp vô hạn. Chiến lược hiệu quả nhất trong thực tế là <strong>Conflict Avoidance</strong>: ghim mỗi tenant hoặc user vào một <em>home region</em> duy nhất cho thao tác ghi, chỉ chuyển hướng khi cả region gặp sự cố.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-chien-luoc-multi-region">So sánh các chiến lược ghi đa vùng</h2>
+<table>
+<thead>
+<tr><th>Kiến trúc</th><th>Độ trễ ghi cục bộ</th><th>Chịu đứt mạng WAN</th><th>Xung đột và Ràng buộc UNIQUE</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Single-Leader + Read Replicas</strong></td><td>Cao cho vùng xa (+1 RTT WAN)</td><td>Kém; vùng phụ chỉ đọc được</td><td>Không conflict; giữ chặt <code>UNIQUE</code> và FK</td></tr>
+<tr><td><strong>Multi-Leader + Home-Region Pinning</strong></td><td>Thấp cho phần lớn user tại vùng gốc</td><td>Tốt nếu chỉ định failover vùng</td><td>Hiếm conflict; vẫn cần xử lý lúc chuyển vùng</td></tr>
+<tr><td><strong>Multi-Leader Active-Active Tự do</strong></td><td>Rất thấp ở mọi vùng và offline</td><td>Rất cao; mỗi vùng hoạt động độc lập</td><td>Thường xuyên conflict; không đảm bảo <code>UNIQUE</code> toàn cục</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="xu-ly-event-multi-leader-go">Chống vòng lặp và phát hiện xung đột trong Go</h2>
+<p>Bộ áp dụng bản sao (replicator) kiểm tra <code>OriginRegion</code> để ngăn replication loop, so sánh <code>BaseVersion</code> để phát hiện ghi đồng thời và chuyển sang hàm merge nghiệp vụ thay vì ghi đè mù quáng:</p>
+<pre><code class="language-go">package multileader
+
+import "errors"
+
+var ErrConflictQueued = errors.New("concurrent write routed to conflict log")
+
+type Record struct {
+	Key          string
+	Value        string
+	Version      uint64
+	OriginRegion string
+}
+
+type Replicator struct {
+	localRegion string
+	store       map[string]Record
+	conflicts   []Record
+}
+
+func (r *Replicator) ApplyRemote(ev Record, expectedBase uint64) error {
+	// Ngăn infinite replication loop khi bản ghi quay lại vùng phát sinh
+	if ev.OriginRegion == r.localRegion {
+		return nil
+	}
+	cur, exists := r.store[ev.Key]
+	if !exists || cur.Version == expectedBase {
+		r.store[ev.Key] = ev
+		return nil
+	}
+	// Hai leader cùng sửa từ một phiên bản gốc trước khi thấy nhau
+	if cur.OriginRegion != ev.OriginRegion {
+		r.conflicts = append(r.conflicts, ev)
+		return ErrConflictQueued
+	}
+	if ev.Version &gt; cur.Version {
+		r.store[ev.Key] = ev
+	}
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes đặc trưng của Multi-Leader</h2>
+<ul>
+<li><strong>Mất dữ liệu âm thầm do Last-Write-Wins (LWW):</strong> Dựa vào timestamp đồng hồ vật lý khi NTP lệch giữa hai datacenter khiến bản ghi mới hơn bị hủy không dấu vết.</li>
+<li><strong>Trùng khóa tự tăng (Auto-Increment Collision):</strong> Hai leader cùng sinh ID <code>1001</code> gây vỡ khóa chính; bắt buộc dùng UUIDv7, Snowflake ID gắn region bit hoặc bước nhảy lẻ/chẵn.</li>
+<li><strong>Vi phạm bất biến toàn cục (Global Invariant):</strong> Hai vùng cùng xác nhận đặt chiếc ghế cuối cùng hoặc cùng trừ hết số dư tài khoản trước khi gói tin đồng bộ đến nơi.</li>
+<li><strong>Đảo thứ tự nhân quả trên topology All-to-All:</strong> Gói <code>UPDATE</code> từ vùng B tới vùng C nhanh hơn gói <code>INSERT</code> gốc từ vùng A, khiến replicator báo lỗi không tìm thấy bản ghi.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo kiến trúc:</strong> Multi-leader chỉ nên áp dụng khi yêu cầu ghi ngoại tuyến hoặc local write xuyên lục địa là bắt buộc; bất cứ khi nào có thể phân vùng theo home-region của người dùng, hãy ưu tiên tránh xung đột thay vì cố giải quyết xung đột phức tạp.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-multi-leader">Checklist thiết kế Multi-Leader</h2>
+<ul class="checklist">
+<li>Thử áp dụng Conflict Avoidance (định tuyến theo home-region) trước khi mở Active-Active tự do.</li>
+<li>Loại bỏ auto-increment cục bộ; sinh khóa chính không trùng bằng UUIDv7 hoặc ID có tiền tố vùng.</li>
+<li>Gắn <code>origin_region</code> vào mọi sự kiện đồng bộ và chặn tuyệt đối việc phát lặp ngược lại nguồn.</li>
+<li>Định nghĩa rõ chính sách hòa giải xác định (domain merge hoặc CRDT) để mọi vùng hội tụ giống nhau.</li>
+<li>Không dùng multi-leader bất đồng bộ cho nghiệp vụ đòi hỏi ràng buộc <code>UNIQUE</code> hoặc trừ số dư tức thời.</li>
+</ul>
+</section>

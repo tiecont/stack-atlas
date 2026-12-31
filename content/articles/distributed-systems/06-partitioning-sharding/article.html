@@ -1,4 +1,142 @@
-<section id="hash"><h2>Hash</h2><div class="diagram"><pre>key -&gt; hash -&gt; shard
-user42 -&gt; shard 3</pre></div></section><section id="range"><h2>Range</h2><div class="diagram"><pre>A-F -&gt; shard1
-G-M -&gt; shard2
-N-Z -&gt; shard3</pre></div></section><section id="trade-off"><h2>Trade-off</h2><p>Hash phân tán đều hơn; range tốt cho range scan nhưng dễ hotspot nếu key tăng tuần tự.</p></section>
+<p class="lead"><strong>Partitioning (Sharding)</strong> chia một tập dữ liệu quá lớn cho một máy thành nhiều phân mảnh độc lập để mở rộng dung lượng đĩa và băng thông ghi. Ba quyết định sống còn quyết định sự sống còn của cụm sharded là <strong>chọn shard key</strong>, <strong>tách phân mảnh logic khỏi máy vật lý</strong> và <strong>kiểm soát chi phí secondary index cùng rebalancing</strong>.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Sharding tách Virtual Partitions khỏi Physical Shards cùng hai cơ chế Local và Global Secondary Index">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Sharding Architecture: Shard Key -&gt; Virtual Slots -&gt; Physical Nodes</text>
+<rect x="18" y="54" width="128" height="86" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="82" y="76" text-anchor="middle" fill="#075985" font-size="10" font-weight="700">Query + Shard Key</text>
+<text x="82" y="96" text-anchor="middle" fill="#0f172a" font-size="9">(tenant_id, order_id)</text>
+<text x="82" y="114" text-anchor="middle" fill="#475569" font-size="9">Hash(tenant_id)</text>
+<text x="82" y="129" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">-&gt; Slot 412</text>
+<line x1="146" y1="97" x2="188" y2="97" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-blue)"/>
+<rect x="194" y="42" width="160" height="110" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="274" y="61" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Routing Table (1024 Slots)</text>
+<rect x="208" y="70" width="132" height="22" rx="4" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="274" y="85" text-anchor="middle" fill="#0f172a" font-size="9">Slots 0..340 -&gt; Shard 1</text>
+<rect x="208" y="96" width="132" height="22" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="274" y="111" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Slots 341..681 -&gt; Shard 2</text>
+<rect x="208" y="122" width="132" height="22" rx="4" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="274" y="137" text-anchor="middle" fill="#0f172a" font-size="9">Slots 682..1023 -&gt; Shard 3</text>
+<line x1="354" y1="80" x2="424" y2="56" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="354" y1="107" x2="424" y2="107" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+<line x1="354" y1="133" x2="424" y2="154" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="430" y="38" width="190" height="40" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="525" y="55" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Shard 1 (Primary + Replicas)</text>
+<text x="525" y="70" text-anchor="middle" fill="#475569" font-size="9">Local Index + Data Range A</text>
+<rect x="430" y="88" width="190" height="40" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="525" y="105" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Shard 2 (Hit: Slot 412)</text>
+<text x="525" y="120" text-anchor="middle" fill="#475569" font-size="9">Single-shard ACID &amp; fast lookup</text>
+<rect x="430" y="138" width="190" height="40" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="525" y="155" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Shard 3 (Primary + Replicas)</text>
+<text x="525" y="170" text-anchor="middle" fill="#475569" font-size="9">Move slots here when scaling</text>
+<rect x="18" y="162" width="336" height="24" rx="5" fill="#f3e8ff" stroke="#9333ea" stroke-width="1"/>
+<text x="186" y="178" text-anchor="middle" fill="#6b21a8" font-size="9" font-weight="700">No Shard Key Query = Scatter-Gather (p99 tăng theo số Shard)</text>
+</svg>
+<figcaption>Ánh xạ key qua tập slot logic cố định (hoặc consistent hash ring) tách biệt bài toán định tuyến khỏi phần cứng, giúp di chuyển dữ liệu từng phần nhỏ khi thêm shard mới.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="shard-key-hash-va-rebalancing">Chọn Shard Key, Consistent Hashing và Secondary Index</h2>
+<p><strong>Shard key</strong> là quyết định khó đảo ngược nhất trong kiến trúc dữ liệu vì nó định hình cả phân bố tải lẫn hiệu năng truy vấn. Một shard key tốt cần ba tính chất: <strong>cardinality cao</strong> (tránh khóa kiểu boolean hay country chỉ có vài chục giá trị), <strong>tần suất đồng đều</strong> (tránh một mega-tenant gánh 50% traffic) và <strong>data locality</strong> khớp truy vấn chính (dùng compound key như <code>(tenant_id, created_at)</code> để gom toàn bộ đơn hàng của một khách vào cùng shard nhưng vẫn quét nhanh theo thời gian).</p>
+<p>Tuyệt đối tránh công thức ngây thơ <code>hash(key) % N</code> vì khi thêm 1 node từ 10 lên 11, hơn 90% khóa phải di chuyển. Trong production, các hệ thống dùng <strong>Fixed Virtual Partitions</strong> (như 1024–16,384 slot) hoặc <strong>Consistent Hashing</strong> để mỗi lần thêm node chỉ chuyển khoảng <code>1/N</code> dữ liệu thông qua sao chép snapshot và đồng bộ CDC trước khi cắt routing.</p>
+<p>Về <strong>Secondary Index</strong>: <strong>Local Index</strong> lưu chỉ mục tại từng shard nên ghi nhanh trong 1 shard nhưng đọc theo cột phụ buộc phải <em>scatter-gather</em> tới mọi shard; <strong>Global Index</strong> phân mảnh theo giá trị chỉ mục giúp đọc chỉ chạm 1 shard nhưng ghi phải cập nhật bất đồng bộ nhiều shard khác nhau.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-chien-luoc-partitioning">So sánh các chiến lược Partitioning trong Production</h2>
+<table>
+<thead>
+<tr><th>Chiến lược</th><th>Phân tán tải ghi</th><th>Hỗ trợ Range Scan</th><th>Chi phí Rebalancing</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Key-Range Partitioning</strong></td><td>Dễ hotspot nếu key tăng tuần tự (timestamp)</td><td>Rất tốt; gom dải liên tiếp trên 1 shard</td><td>Trung bình; hỗ trợ dynamic split khi range phình to</td></tr>
+<tr><td><strong>Modulo Hash (<code>% N</code>)</strong></td><td>Đều với key cardinality cao</td><td>Kém; phải scatter-gather mọi shard</td><td>Cực đắt; di chuyển gần như toàn bộ dữ liệu khi đổi <code>N</code></td></tr>
+<tr><td><strong>Fixed Slots / Consistent Hash</strong></td><td>Đều; dễ cân trọng số theo phần cứng</td><td>Kém trên partition key đơn</td><td>Thấp (~<code>1/N</code>); chỉ chuyển từng slot độc lập</td></tr>
+<tr><td><strong>Compound (Hash + Sort Key)</strong></td><td>Đều theo partition key</td><td>Tốt trong phạm vi một partition key</td><td>Thấp; tối ưu cho time-series theo <code>(entity_id, ts)</code></td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="slot-router-go">Virtual-Slot Shard Router hỗ trợ Live Rebalance trong Go</h2>
+<p>Tách hàm băm cố định <code>1024</code> slot khỏi ánh xạ vật lý cho phép di chuyển từng slot sang shard mới chỉ bằng cách cập nhật bảng định tuyến atomic sau khi đồng bộ xong dữ liệu:</p>
+<pre><code class="language-go">package sharding
+
+import (
+	"fmt"
+	"hash/crc32"
+	"sync/atomic"
+)
+
+const TotalSlots = 1024
+
+type RoutingTable struct {
+	Version uint64
+	Owners  [TotalSlots]string // slot -&gt; shardID
+}
+
+type Router struct {
+	table atomic.Pointer[RoutingTable]
+}
+
+func NewRouter(shards []string) *Router {
+	t := &amp;RoutingTable{Version: 1}
+	for s := 0; s &lt; TotalSlots; s++ {
+		t.Owners[s] = shards[s%len(shards)]
+	}
+	r := &amp;Router{}
+	r.table.Store(t)
+	return r
+}
+
+func SlotForKey(partitionKey string) uint32 {
+	return crc32.ChecksumIEEE([]byte(partitionKey)) % TotalSlots
+}
+
+func (r *Router) ShardFor(partitionKey string) (string, uint32) {
+	slot := SlotForKey(partitionKey)
+	cur := r.table.Load()
+	return cur.Owners[slot], slot
+}
+
+func (r *Router) MigrateSlot(slot uint32, newShard string) error {
+	if slot &gt;= TotalSlots {
+		return fmt.Errorf("invalid slot %d", slot)
+	}
+	old := r.table.Load()
+	next := *old
+	next.Version = old.Version + 1
+	next.Owners[slot] = newShard
+	r.table.Store(&amp;next)
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes của kiến trúc Sharded</h2>
+<ul>
+<li><strong>Khuếch đại tail latency từ scatter-gather:</strong> Truy vấn thiếu shard key phải gọi cả 32 shard; chỉ cần mỗi shard có xác suất chậm 1% thì xác suất người dùng gặp chậm đã là <code>1 - 0.99^32 = 27.5%</code>.</li>
+<li><strong>Hotspot do khóa tăng đơn điệu:</strong> Dùng <code>created_at</code> hoặc auto-increment ID làm range shard key đẩy 100% lưu lượng ghi hiện tại vào duy nhất phân mảnh cuối cùng.</li>
+<li><strong>Cross-shard JOIN và 2PC gây khóa chéo:</strong> Thiết kế bảng phải JOIN xuyên nhiều shard khiến độ trễ tăng vọt và giao dịch 2-Phase Commit dễ bị kẹt khi coordinator crash.</li>
+<li><strong>Cutover rebalance làm mất dữ liệu đang bay:</strong> Chuyển quyền sở hữu slot mà không chờ bắt kịp luồng CDC/WAL và không tạm chặn ghi ngắn lúc chuyển giao gây ghi tách làm hai shard.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo kiến trúc:</strong> Sai lầm khi chọn shard key tốn gấp nhiều lần chi phí sửa code ứng dụng vì đổi shard key đồng nghĩa với re-sharding trực tuyến toàn bộ cơ sở dữ liệu; hãy kiểm tra 95% truy vấn đường nóng đều có thể gắn shard key trước khi chốt schema.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-sharding">Checklist triển khai Partitioning và Sharding</h2>
+<ul class="checklist">
+<li>Xác nhận mọi truy vấn OLTP đường nóng đều mang theo partition key để tránh scatter-gather.</li>
+<li>Sử dụng compound key <code>(partition_key, sort_key)</code> khi cần vừa phân tải đều vừa range scan theo thời gian.</li>
+<li>Ánh xạ khóa qua fixed virtual slots hoặc consistent hashing; cấm dùng <code>hash(key) % num_nodes</code> trực tiếp.</li>
+<li>Chọn Local hay Global Secondary Index dựa trên tỉ lệ đọc/ghi và ngân sách p99 của truy vấn phụ.</li>
+<li>Chuẩn hóa quy trình rebalance ba bước: snapshot throttled, CDC catch-up và cutover có kiểm tra checksum.</li>
+</ul>
+</section>

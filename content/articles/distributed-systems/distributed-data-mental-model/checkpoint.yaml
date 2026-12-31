@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-01-distributed-data-mental-model
+article_slug: articles/distributed-systems/distributed-data-mental-model
+title: "Distributed Data Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "hai-truc-va-pacelc"
+    prompt: "Why does the PACELC theorem give a more accurate mental model than CAP alone for everyday distributed data design, and how do Replication and Partitioning serve orthogonal goals?"
+    prompt_vi: "Vì sao mô hình PACELC phản ánh thực tế thiết kế dữ liệu phân tán chính xác hơn chỉ dùng định lý CAP, và hai trục Replication với Partitioning giải quyết những mục tiêu trực giao nào?"
+    options:
+      - "PACELC proves partitions never happen 99.9% of the time so Consistency can be skipped; Replication scales writes while Partitioning adds durability"
+      - "PACELC replaces Consistency with Durability during partitions; Replication and Partitioning are synonyms for multi-region sharding"
+      - "PACELC adds Eventual Locking (`EL`) for single-node ACID engines; Partitioning lowers read RTT while Replication replaces backups"
+      - "PACELC adds the normal-mode `Else` trade-off (Latency vs Consistency); Replication handles resilience/reads while Partitioning scales capacity/writes"
+    options_vi:
+      - "PACELC chứng minh partition không xảy ra 99.9% thời gian nên bỏ qua Consistency; Replication mở rộng ghi còn Partitioning tạo độ bền"
+      - "PACELC thay Consistency bằng Durability khi phân vùng; Replication và Partitioning là hai tên gọi tương đương cho sharding đa vùng"
+      - "PACELC thêm Eventual Locking (`EL`) cho database ACID đơn node; Partitioning giảm RTT đọc còn Replication thay thế backup"
+      - "PACELC bổ sung vế bình thường `Else` (Latency vs Consistency); Replication phục vụ chịu lỗi/đọc còn Partitioning mở rộng dung lượng/ghi"
+    correct_index: 3
+    explanation: "CAP only describes network partitions, whereas PACELC captures the 99.9% normal-operation trade-off (`E`: local low Latency `L` vs extra-RTT Consistency `C`). Keeping Replication (copies for durability/fault tolerance/reads) orthogonal to Partitioning (splitting data for disk/write throughput) clarifies system design."
+    explanation_vi: "CAP chỉ xét khoảnh khắc chia cắt mạng, còn PACELC bổ sung vế mạng bình thường 99.9% (`E`: Latency thấp `L` hay Consistency mạnh `C` tốn thêm RTT). Tách bạch Replication (bản sao cho độ bền/chịu lỗi/tải đọc) với Partitioning (chia dữ liệu cho dung lượng/tải ghi) giúp chọn đúng kiến trúc."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A team selects a distributed datastore based on a vendor slide advertising 100k writes/sec, keeps asynchronous failover, and omits per-replica timeouts. In production, throughput plunges 7x once durability is enabled, a disk-degraded replica spikes cluster p99, and an async failover silently drops HTTP-200-confirmed orders. Which failure modes did the team hit?"
+    prompt_vi: "Một đội chọn datastore phân tán dựa theo slide quảng cáo 100k writes/giây, giữ nguyên failover bất đồng bộ và không đặt timeout cho từng replica. Khi lên production, throughput giảm 7 lần lúc bật durability, một replica chậm đĩa kéo vọt p99 toàn cụm và một lần failover bất đồng bộ làm mất âm thầm các đơn hàng đã trả HTTP 200. Đội đã vấp phải những failure mode nào?"
+    options:
+      - "Headline async/no-fsync benchmarks, Gray Failure tail-latency amplification, and confusing HTTP 200 Availability with Durability"
+      - "Premature sharding on a single-node ACID engine, causing `ConsistencyLinearizable` reads to hit `ErrStaleTerm`"
+      - "Using `PC/EC` quorum commits on telemetry data, which turned HTTP 200 responses into `ConsistencyBoundedStale` errors"
+      - "Enforcing `ReplicationLag() <= p.MaxStaleness` in the Go router, which automatically disabled `fsync` on Primary"
+    options_vi:
+      - "Chọn theo benchmark async không fsync, Gray Failure khuếch đại tail latency và nhầm Availability (HTTP 200) với Durability"
+      - "Sharding quá sớm trên database ACID đơn node khiến các lệnh đọc `ConsistencyLinearizable` trả lỗi `ErrStaleTerm`"
+      - "Dùng quorum commit `PC/EC` cho dữ liệu telemetry khiến các phản hồi HTTP 200 biến thành lỗi `ConsistencyBoundedStale`"
+      - "Kiểm tra `ReplicationLag() <= p.MaxStaleness` trong Go router đã tự động tắt cơ chế `fsync` trên Primary"
+    correct_index: 0
+    explanation: "Headline benchmarks often measure async non-fsync mode (5–10x faster than durable production configs), gray failures (slow but connected replicas) destroy p99 without timeouts/hedged requests, and returning HTTP 200 during partition or async primary write does not guarantee durability across failover."
+    explanation_vi: "Benchmark headline thường đo ở chế độ async không fsync (nhanh gấp 5–10 lần khi bật durability thật), gray failure (node chậm nhưng chưa đứt) làm tăng vọt p99 nếu thiếu timeout/hedged request, và việc trả HTTP 200 không đồng nghĩa dữ liệu an toàn qua failover bất đồng bộ."
+  - id: q3
+    section_anchor: "so-sanh-nhom-he-thong"
+    prompt: "Using the Go `Router.Read(ctx, key, QueryPolicy)` and the PACELC profile table, how should an application avoid forcing one global trade-off across payment ledgers, user profiles, and IoT telemetry?"
+    prompt_vi: "Dựa trên `Router.Read(ctx, key, QueryPolicy)` trong Go và bảng hồ sơ PACELC, ứng dụng nên phân tầng cấu hình như thế nào để tránh ép chung một điểm đánh đổi duy nhất cho sổ cái thanh toán, hồ sơ người dùng và telemetry IoT?"
+    options:
+      - "Run every endpoint on `PA/EL` (`ConsistencyEventual`) and rely on nightly manual scripts to repair ledger errors"
+      - "Map each endpoint to its PACELC profile (`PC/EC` ledgers, `PC/EL` bounded-stale profiles, `PA/EL` telemetry) and avoid premature sharding"
+      - "Shard every table multi-region from day one under `PC/EC` so future scaling never requires changing `QueryPolicy`"
+      - "Send `ConsistencyBoundedStale` reads to any replica even if `ReplicationLag() > p.MaxStaleness`, skipping Primary fallback"
+    options_vi:
+      - "Chạy toàn bộ mọi endpoint theo hồ sơ `PA/EL` (`ConsistencyEventual`) rồi dùng script thủ công cuối ngày sửa sai lệch sổ cái"
+      - "Gán hồ sơ PACELC theo từng endpoint (`PC/EC` sổ cái, `PC/EL` hồ sơ bounded-stale, `PA/EL` telemetry) và tránh sharding quá sớm"
+      - "Sharding đa vùng ngay từ ngày đầu theo `PC/EC` cho mọi bảng để về sau không cần chỉnh `QueryPolicy`"
+      - "Gửi truy vấn `ConsistencyBoundedStale` sang replica bất kỳ kể cả khi `ReplicationLag() > p.MaxStaleness`, bỏ qua fallback Primary"
+    correct_index: 1
+    explanation: "Declaring per-query `QueryPolicy` (`ConsistencyLinearizable`, `ConsistencyBoundedStale` with Primary fallback, `ConsistencyEventual`) aligned with PACELC profiles matches coordination cost to business RPO/RTO needs, while sticking to Single-Node ACID until genuinely outgrowing one host avoids unnecessary distributed complexity."
+    explanation_vi: "Khai báo `QueryPolicy` theo từng truy vấn (`ConsistencyLinearizable`, `ConsistencyBoundedStale` kèm fallback Primary, `ConsistencyEventual`) khớp với hồ sơ PACELC giúp trả đúng chi phí đồng bộ cho RPO/RTO từng nghiệp vụ, đồng thời giữ Single-Node ACID khi chưa vượt ngưỡng một máy."

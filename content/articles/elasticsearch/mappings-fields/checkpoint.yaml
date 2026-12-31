@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-04-mappings-fields
+article_slug: articles/elasticsearch/mappings-fields
+title: "Mappings và Field Types Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: type-selection
+    prompt: "Why should numeric-looking identifiers like order_id or tenant_id that are only used for exact lookups and filtering be mapped as keyword rather than long?"
+    prompt_vi: "Vì sao các mã định danh dạng số như order_id hay tenant_id chỉ dùng để tra cứu chính xác và lọc nên được map kiểu keyword thay vì long?"
+    options:
+      - "Exact term lookups in the keyword Inverted Index are faster than traversing numeric BKD Trees, which are optimized for range queries rather than point lookups"
+      - "The long field type cannot be filtered inside a bool filter clause or cached in the Node Query Cache"
+      - "Elasticsearch automatically tokenizes long fields on whitespace and strips leading digits"
+      - "keyword fields are never stored in Cluster State, eliminating all index field-count limits"
+    options_vi:
+      - "Tra cứu khớp chính xác (exact match) trên Inverted Index của kiểu keyword nhanh hơn duyệt BKD Tree của kiểu số vốn được tối ưu cho truy vấn khoảng (range)"
+      - "Kiểu long không thể dùng trong mệnh đề filter của bool query hay được cache trong Node Query Cache"
+      - "Elasticsearch tự động tách token các trường long theo khoảng trắng và xóa các chữ số ở đầu"
+      - "Trường keyword không bao giờ được lưu trong Cluster State nên loại bỏ hoàn toàn giới hạn số lượng field"
+    correct_index: 0
+    explanation: "Lucene stores long fields in BKD Trees designed for fast numeric range scans, while keyword fields use an FST + Inverted Index optimized for exact term lookups and aggregations."
+    explanation_vi: "Lucene lưu trường long trong BKD Tree tối ưu cho quét khoảng số, trong khi trường keyword dùng FST + Inverted Index tối ưu cho exact term lookup và aggregation."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An application starts indexing arbitrary per-user JSON maps like {\"user_98421\": true} into an index with dynamic: true. Soon cluster metadata updates stall and master-data synchronization times out. What happened?"
+    prompt_vi: "Ứng dụng bắt đầu ghi các JSON map có key động kiểu {\"user_98421\": true} vào index đang bật dynamic: true. Ít lâu sau các thao tác cập nhật metadata bị treo và đồng bộ giữa Master và Data nodes timeout. Chuyện gì đã xảy ra?"
+    options:
+      - "Dynamic date detection coerced boolean values into ISO timestamps and corrupted the translog"
+      - "Each dynamic key automatically spawned a dedicated primary shard until the node hit 20 shards/GB heap"
+      - "Mapping explosion: every unique dynamic key creates a new field definition replicated across the global Cluster State on every node, bloating Cluster State to tens of MB"
+      - "Elasticsearch silently dropped all existing fields once dynamic keys exceeded 100 entries"
+    options_vi:
+      - "Cơ chế dynamic date detection đã ép giá trị boolean thành timestamp ISO làm hỏng translog"
+      - "Mỗi key động tự động tạo thêm một primary shard riêng khiến node vượt ngưỡng 20 shard/GB heap"
+      - "Bùng nổ mapping (Mapping Explosion): mỗi key động sinh ra một định nghĩa field mới được nhân bản trong Cluster State trên toàn bộ node, làm Cluster State phình hàng chục MB"
+      - "Elasticsearch âm thầm xóa các field cũ ngay khi số key động vượt quá 100 mục"
+    correct_index: 2
+    explanation: "Every field mapping lives in Cluster State and is broadcast by the Master to all nodes. Unbounded dynamic keys bloat Cluster State, triggering master timeouts and OOM; disable root dynamic mapping (strict or false) and use the flattened field type for arbitrary key-value metadata."
+    explanation_vi: "Mọi định nghĩa field đều nằm trong Cluster State và được Master đồng bộ ra toàn cluster. Key động không giới hạn làm phình Cluster State gây nghẽn Master; cần đặt dynamic: strict/false ở root và dùng kiểu flattened cho metadata key-value động."
+  - id: q3
+    section_anchor: dynamic-policies
+    prompt: "Which mapping design safely handles evolving arbitrary product attribute key-value pairs while preventing unexpected mapper_parsing_exception from date detection on free-text notes?"
+    prompt_vi: "Thiết kế mapping nào xử lý an toàn các cặp thuộc tính sản phẩm key-value động đồng thời ngăn lỗi mapper_parsing_exception do tự nhận diện ngày tháng trên trường ghi chú tự do?"
+    options:
+      - "Keep dynamic: true at the root and raise index.mapping.total_fields.limit to 500,000"
+      - "Store all attributes inside a nested array of text fields with fielddata: true enabled"
+      - "Alter existing field types in place via PUT /_mapping whenever an unexpected string format arrives"
+      - "Manage explicit mappings in Git with root dynamic: strict (or false), disable date_detection where unneeded, and map arbitrary key-value attributes as type: flattened"
+    options_vi:
+      - "Giữ dynamic: true ở root và nâng index.mapping.total_fields.limit lên 500,000"
+      - "Lưu toàn bộ thuộc tính trong mảng nested gồm các trường text có bật fielddata: true"
+      - "Đổi kiểu dữ liệu của field hiện có tại chỗ bằng PUT /_mapping mỗi khi xuất hiện định dạng chuỗi mới"
+      - "Quản lý explicit mapping trong Git với dynamic: strict (hoặc false) ở root, tắt date_detection nơi không cần, và khai báo nhánh thuộc tính key-value động bằng kiểu flattened"
+    correct_index: 3
+    explanation: "Field types cannot be mutated in place in Elasticsearch. Explicit mappings with dynamic: strict/false prevent accidental schema drift and unintended date_detection, while flattened indexes arbitrary key-value objects as a single field entry in Cluster State."
+    explanation_vi: "Không thể đổi kiểu dữ liệu field tại chỗ trong Elasticsearch. Explicit mapping kèm dynamic: strict/false ngăn sai lệch schema và date_detection ngoài ý muốn, còn kiểu flattened đánh chỉ mục object key-value tùy biến mà chỉ chiếm một field duy nhất trong Cluster State."

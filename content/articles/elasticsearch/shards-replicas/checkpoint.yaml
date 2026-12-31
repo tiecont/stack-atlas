@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-05-shards-replicas
+article_slug: articles/elasticsearch/shards-replicas
+title: "Shards và Replicas Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: routing-and-replication
+    prompt: "How does Elasticsearch determine which primary shard receives a document write by default, and what is the primary operational benefit of adding replica shards?"
+    prompt_vi: "Mặc định Elasticsearch xác định primary shard nào nhận document khi ghi bằng cách nào, và lợi ích vận hành cốt lõi của việc thêm replica shard là gì?"
+    options:
+      - "It hashes the routing key (defaulting to _id) modulo number_of_shards; replicas provide high availability against node failure and scale concurrent read/search throughput"
+      - "It assigns documents round-robin to the least full shard; replicas double raw write throughput without extra CPU cost"
+      - "It routes by timestamp buckets automatically; replicas allow changing number_of_shards in place with zero reindexing"
+      - "It always writes to shard 0 first and asynchronously redistributes documents during nightly merges"
+    options_vi:
+      - "Nó băm khóa routing (mặc định là _id) chia lấy dư cho number_of_shards; replica vừa đảm bảo high availability khi hỏng node vừa mở rộng thông lượng đọc/tìm kiếm song song"
+      - "Nó gán document xoay vòng sang shard trống nhất; replica nhân đôi tốc độ ghi mà không tốn thêm CPU"
+      - "Nó tự định tuyến theo mốc thời gian; replica cho phép thay đổi number_of_shards tại chỗ không cần reindex"
+      - "Nó luôn ghi vào shard 0 trước rồi phân phối lại document bất đồng bộ trong lúc merge ban đêm"
+    correct_index: 0
+    explanation: "Default routing uses hash(routing) % number_of_shards (which is why primary shard count is fixed once created). Replicas duplicate the indexing work on different nodes/AZs for failover durability and serve search queries concurrently."
+    explanation_vi: "Cơ chế routing mặc định dùng hash(routing) % number_of_shards (đó là lý do số primary shard cố định sau khi tạo index). Replica nhân bản dữ liệu sang node/AZ khác để chịu lỗi và chia tải truy vấn đọc đồng thời."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A multi-tenant index uses custom routing by tenant_id, and one enterprise tenant grows to 60% of all data, saturating disk and CPU on a single data node. What built-in setting mitigates this hot-shard skew?"
+    prompt_vi: "Một index đa tenant dùng custom routing theo tenant_id, và một khách hàng lớn chiếm tới 60% dữ liệu làm đầy đĩa và nghẽn CPU duy nhất một data node. Cấu hình tích hợp nào giúp giảm lệch shard nóng này?"
+    options:
+      - "Increase number_of_replicas to 5 so writes for that tenant are split across five primary shards"
+      - "Switch to daily index-per-day creation so every tenant gets a 50MB index per day"
+      - "Enable dfs_query_then_fetch on writes so Elasticsearch rebalances hot tenants dynamically"
+      - "Configure index.routing_partition_size > 1 (less than number_of_shards) so a single routing key spreads documents across a subset of shards instead of one shard"
+    options_vi:
+      - "Tăng number_of_replicas lên 5 để các lệnh ghi của tenant đó được chia sang 5 primary shard"
+      - "Chuyển sang tạo index-per-day để mỗi tenant có một index 50MB mỗi ngày"
+      - "Bật dfs_query_then_fetch trên thao tác ghi để Elasticsearch tự cân bằng tenant nóng"
+      - "Cấu hình index.routing_partition_size > 1 (nhỏ hơn number_of_shards) để một khóa routing rải dữ liệu ra một tập con các shard thay vì dồn vào đúng 1 shard"
+    correct_index: 3
+    explanation: "index.routing_partition_size hashes both the routing value and _id across a bounded subset of shards, preventing a single massive tenant from pinning 100% of its writes and storage to one hot shard while still avoiding full scatter-gather."
+    explanation_vi: "index.routing_partition_size kết hợp khóa routing với _id để phân tán dữ liệu của một tenant lớn lên một tập con shard thay vì một shard duy nhất, giải quyết điểm nóng đĩa/CPU mà vẫn không phải quét toàn bộ shard."
+  - id: q3
+    section_anchor: sizing-tradeoffs
+    prompt: "A team stores 50MB/day of events using an index-per-day naming scheme for two years, accumulating over 1,400 shards on 16GB-heap nodes. What sizing rule did they violate and how should they redesign it?"
+    prompt_vi: "Một đội lưu 50MB sự kiện mỗi ngày bằng mô hình index-per-day suốt 2 năm, tạo ra hơn 1,400 shard trên các node có 16GB Heap. Họ đã vi phạm quy tắc sizing nào và nên thiết kế lại ra sao?"
+    options:
+      - "Shards must stay under 100MB to fit inside JVM Young Generation, so they should double shard count to 2,800"
+      - "They caused oversharding far beyond ~20 shards per GB of JVM heap (target 10–50GB per shard); replace hard daily indices with size/age-based ILM Rollover"
+      - "They should set number_of_replicas to 0 on production so total shard count drops permanently without ILM"
+      - "Every daily index must use at least 10 primary shards to avoid BM25 IDF skew across days"
+    options_vi:
+      - "Shard phải dưới 100MB mới vừa JVM Young Generation, nên họ cần nhân đôi số shard lên 2,800"
+      - "Họ gây oversharding vượt xa ngưỡng ~20 shard mỗi GB JVM Heap (mục tiêu 10–50GB/shard); cần thay tạo index cứng theo ngày bằng ILM Rollover theo dung lượng hoặc thời hạn"
+      - "Họ nên đặt number_of_replicas bằng 0 trên production để giảm số shard mà không cần ILM"
+      - "Mỗi index theo ngày phải có tối thiểu 10 primary shard để tránh lệch điểm BM25 IDF giữa các ngày"
+    correct_index: 1
+    explanation: "Each open shard consumes heap and file descriptors for Lucene metadata regardless of how tiny it is. Keeping shards around 10–50GB via ILM Rollover (e.g., 30GB or 30 days) and staying below ~20 shards per GB of JVM heap (~320 shards for 16GB heap) prevents heap exhaustion."
+    explanation_vi: "Mỗi shard đang mở đều tốn heap và file descriptor cho metadata Lucene dù chứa rất ít dữ liệu. Giữ kích thước shard trong khoảng 10–50GB bằng ILM Rollover và giữ tổng shard dưới ~20 shard/GB Heap (~320 shard cho 16GB Heap) giúp tránh cạn heap."

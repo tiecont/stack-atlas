@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-17-observability-capacity-share-groups
+article_slug: articles/kafka/observability-capacity-share-groups
+title: "Lag, Capacity và Share Groups trong Kafka 4.x Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: share-groups
+    prompt: "How do Share Groups (Kafka Queues), production-ready in Kafka 4.2+, expand Kafka's consumption semantics compared to classic consumer groups?"
+    prompt_vi: "Share Groups (Kafka Queues) — sẵn sàng production từ Kafka 4.2+ — mở rộng semantics tiêu thụ của Kafka như thế nào so với consumer group cổ điển?"
+    options:
+      - "Multiple consumers in a Share Group share record-level queue delivery from the same partition instead of exclusive partition ownership"
+      - "Share Groups let consumers read uncommitted transactional records immediately without waiting for ISR replication"
+      - "Share Groups convert Kafka topics into ephemeral in-memory Pub/Sub channels that discard records right after delivery"
+      - "Share Groups allow independent Kafka clusters to share one distributed ZooKeeper coordination ensemble"
+    options_vi:
+      - "Nhiều consumer trong cùng Share Group chia sẻ nhận bản ghi kiểu queue ngay trên cùng partition thay vì sở hữu độc quyền partition"
+      - "Share Groups cho phép consumer đọc ngay các bản ghi transactional chưa commit mà không chờ sao chép ISR"
+      - "Share Groups biến Kafka topic thành kênh Pub/Sub trên RAM tự xóa bản ghi ngay sau khi chuyển phát"
+      - "Share Groups cho phép nhiều cụm Kafka độc lập dùng chung một cụm điều phối ZooKeeper phân tán"
+    correct_index: 0
+    explanation: "Classic consumer groups cap parallelism at one active consumer per partition. Kafka 4.2+ Share Groups introduce queue-style shared delivery across consumers on the same partitions, offering a distinct semantic model that must be evaluated per workload and verified against broker/client versions."
+    explanation_vi: "Consumer group cổ điển giới hạn tối đa một consumer xử lý mỗi partition. Share Groups trên Kafka 4.2+ bổ sung queue semantics cho phép nhiều consumer chia nhau xử lý bản ghi ngay trên cùng partition, phù hợp với một số workload nhất định nhưng cần đối chiếu version broker/client."
+  - id: q2
+    section_anchor: consumer-lag
+    prompt: "Consumer lag climbs steeply across several partitions during an incident. Why is declaring 'lag is the root cause—add consumers immediately' a dangerous triage mistake?"
+    prompt_vi: "Consumer lag tăng dựng đứng trên nhiều partition trong một sự cố. Vì sao kết luận ngay 'lag là nguyên nhân gốc — hãy tăng consumer lập tức' là sai lầm chẩn đoán nguy hiểm?"
+    options:
+      - "Consumer lag always reads zero on healthy brokers unless a KRaft controller quorum loses leadership"
+      - "Lag only reflects producer batch compression ratios rather than actual consumer processing progress"
+      - "Kafka brokers terminate any consumer group automatically once total partition lag exceeds 10,000 records"
+      - "Lag is only a symptom; root causes span producer bursts, broker throttling/ISR/disk issues, slow downstreams, or rebalances"
+    options_vi:
+      - "Consumer lag luôn hiển thị bằng 0 trên broker khỏe mạnh trừ khi KRaft controller quorum mất leadership"
+      - "Lag chỉ phản ánh tỷ lệ nén batch của producer chứ không đo tiến độ xử lý thực tế của consumer"
+      - "Kafka broker tự động ngắt mọi consumer group ngay khi tổng lag trên các partition vượt quá 10.000 bản ghi"
+      - "Lag chỉ là triệu chứng; nguyên nhân gốc có thể là producer burst, broker throttling/ISR/disk, downstream chậm hoặc rebalance"
+    correct_index: 3
+    explanation: "Lag signals that arrival rate exceeds effective consumption rate, not why. Correlate lag with broker signals (request latency, bytes in/out, disk utilization, ISR/under-replicated partitions, throttling), rebalance metrics, and downstream latency before acting."
+    explanation_vi: "Lag chỉ là triệu chứng cho thấy tốc độ đến đang vượt tốc độ xử lý, không phải nguyên nhân gốc. Phải đối chiếu đồng thời broker signals (request latency, bytes in/out, disk, ISR/under-replicated, throttling), rebalance và độ trễ downstream trước khi xử lý."
+  - id: q3
+    section_anchor: partition-economics
+    prompt: "When doing Kafka capacity planning, why must partition count be modeled as an explicit cost trade-off backed by benchmarks of real message sizes and throughput?"
+    prompt_vi: "Khi lập kế hoạch capacity cho Kafka, vì sao phải coi số lượng partition là một bài toán chi phí (cost model) cần đo kiểm bằng kích thước message và throughput thực tế?"
+    options:
+      - "Kafka applies per-partition software licensing tiers once a production cluster exceeds three brokers"
+      - "More partitions boost parallelism but raise metadata, file handles, replication load, and rebalance cost—requiring real benchmarks"
+      - "Smaller message payloads always need fewer partitions regardless of total messages per second"
+      - "Partition count must never exceed the aggregate CPU core count across all producer application pods"
+    options_vi:
+      - "Kafka áp dụng các bậc phí bản quyền tính theo từng partition khi cụm production vượt quá ba broker"
+      - "Thêm partition tăng song song nhưng kéo theo chi phí metadata, file handle, replication và rebalance — nên phải benchmark thực tế"
+      - "Payload kích thước nhỏ luôn cần ít partition hơn bất kể tổng số message mỗi giây lớn cỡ nào"
+      - "Số partition không bao giờ được phép vượt quá tổng số nhân CPU của toàn bộ các pod producer"
+    correct_index: 1
+    explanation: "Every partition carries ongoing infrastructure costs across brokers and clients (metadata, file descriptors, replication threads, rebalance scope). Benchmarking actual payload sizes and consumer processing latency prevents both under-provisioning and over-partitioning."
+    explanation_vi: "Mỗi partition đều mang chi phí vận hành thật trên broker và client (metadata, file handle, replication, rebalance). Capacity planning bắt buộc benchmark theo kích thước message và thông lượng thực tế thay vì chọn con số cảm tính."

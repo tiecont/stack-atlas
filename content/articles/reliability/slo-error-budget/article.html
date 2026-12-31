@@ -1,4 +1,126 @@
-<section id="sli"><h2>SLI</h2><p>SLI là số đo như availability, latency, correctness hoặc freshness.</p></section><section id="slo"><h2>SLO</h2><p>SLO là mục tiêu cho một khoảng thời gian, ví dụ 99.9% request thành công trong 30 ngày.</p></section><section id="error-budget"><h2>Error budget</h2><div class="diagram"><pre>SLO 99.9%
-Allowed failure ≈ 0.1%
-Budget còn nhiều -&gt; có thể ship nhanh hơn
-Budget cạn -&gt; ưu tiên reliability work</pre></div></section>
+<p class="lead">Mục tiêu "100% uptime" vừa bất khả thi về mặt vật lý vừa bóp nghẹt tốc độ phát triển sản phẩm. <strong>SLI, SLO và Error Budget</strong> biến độ tin cậy thành một đại lượng kỹ thuật đo đếm được, giúp cân bằng khách quan giữa tốc độ ra tính năng và công việc gia cố hạ tầng.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ mối liên hệ giữa SLI, SLO 99.9%, Error Budget 43.2 phút/tháng và Multi-Window Burn Rate Alerting">
+    <defs>
+      <marker id="rel-arr-10" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">SRE Control Loop: SLI -&gt; SLO (99.9%) -&gt; Error Budget -&gt; Burn-Rate Policy</text>
+    <rect x="18" y="48" width="136" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="86" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. SLI (Đo đạc)</text>
+    <text x="86" y="88" text-anchor="middle" fill="#0369a1" font-size="9">Good Events / Total</text>
+    <text x="86" y="105" text-anchor="middle" fill="#334155" font-size="9">Availability &amp; p99</text>
+    <rect x="180" y="48" width="140" height="72" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="250" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. SLO (Mục tiêu)</text>
+    <text x="250" y="88" text-anchor="middle" fill="#166534" font-size="9">99.9% / 30 ngày</text>
+    <text x="250" y="105" text-anchor="middle" fill="#334155" font-size="9">p99 &lt; 300ms</text>
+    <rect x="346" y="48" width="132" height="72" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="412" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">3. Error Budget</text>
+    <text x="412" y="88" text-anchor="middle" fill="#92400e" font-size="9">0.1% (~43.2 phút)</text>
+    <text x="412" y="105" text-anchor="middle" fill="#334155" font-size="9">Hoặc 1k/1M lỗi</text>
+    <rect x="504" y="48" width="120" height="72" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="564" y="70" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">4. Burn Alert</text>
+    <text x="564" y="88" text-anchor="middle" fill="#991b1b" font-size="9">14.4x (5m+1h)</text>
+    <text x="564" y="105" text-anchor="middle" fill="#334155" font-size="9">Page ngay lập tức</text>
+    <rect x="18" y="140" width="606" height="38" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="321" y="163" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Chính sách quản trị: Còn Budget -&gt; Ship feature bình thường | Cạn Budget -&gt; Dừng feature rollout, tập trung Reliability!</text>
+    <line x1="154" y1="84" x2="178" y2="84" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-10)"/>
+    <line x1="320" y1="84" x2="344" y2="84" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-10)"/>
+    <line x1="478" y1="84" x2="502" y2="84" stroke="#dc2626" stroke-width="2" marker-end="url(#rel-arr-10)"/>
+  </svg>
+  <figcaption>Multi-window Burn-Rate Alerting giúp phát hiện nhanh cả sự cố đốt sạch error budget trong 2 giờ lẫn lỗi âm ỉ kéo dài nhiều ngày mà không gây nhiễu alert.</figcaption>
+</figure>
+
+<section id="sli-slo-sla">
+  <h2>1. Phân biệt rạch ròi SLI, SLO và SLA</h2>
+  <p><strong>SLI (Service Level Indicator)</strong> là thước đo định lượng phản ánh trực tiếp trải nghiệm người dùng theo tỷ lệ chuẩn <code>good_events / valid_events</code> (như tỷ lệ request trả về khác 5xx, tỷ lệ request hoàn tất dưới 300ms, hoặc tỷ lệ event đồng bộ dưới 5 giây). Tránh đặt SLI bằng CPU% hay Memory% — người dùng không quan tâm CPU của bạn đang ở 85% miễn là API vẫn nhanh và đúng.</p>
+  <p><strong>SLO (Service Level Objective)</strong> là ngưỡng mục tiêu nội bộ áp lên SLI trong một cửa sổ trượt (thường 28 hoặc 30 ngày), ví dụ <code>99.9%</code> (cho phép tối đa 0.1% lỗi — tương đương ~43.2 phút downtime/tháng). <strong>SLA (Service Level Agreement)</strong> là hợp đồng pháp lý/thương mại ký với khách hàng có điều khoản bồi hoàn tín dụng, và luôn nên nới lỏng hơn SLO nội bộ (ví dụ SLA 99.5% khi SLO nội bộ là 99.9%) để đội ngũ có vùng đệm hành động trước khi vi phạm hợp đồng.</p>
+</section>
+
+<section id="nines-table">
+  <h2>2. Chi phí của từng "Số 9" trong SLO (Cửa sổ 30 ngày)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Mức SLO</th>
+        <th>Error Budget (30 ngày)</th>
+        <th>Đốt 2% Budget ở Burn Rate 14.4x</th>
+        <th>Yêu cầu Kiến trúc tối thiểu</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>99.0% (2 nines)</strong></td>
+        <td>7 giờ 12 phút (1.0%)</td>
+        <td>1 giờ (với tỷ lệ lỗi 14.4%)</td>
+        <td>Single region, backup chuẩn, deploy có bảo trì</td>
+      </tr>
+      <tr>
+        <td><strong>99.9% (3 nines)</strong></td>
+        <td>43.2 phút (0.1%)</td>
+        <td>1 giờ (với tỷ lệ lỗi 1.44%)</td>
+        <td>Multi-AZ, zero-downtime rollout, PDB, automated failover</td>
+      </tr>
+      <tr>
+        <td><strong>99.95% (3.5 nines)</strong></td>
+        <td>21.6 phút (0.05%)</td>
+        <td>1 giờ (với tỷ lệ lỗi 0.72%)</td>
+        <td>Canary tự động rollback, DB HA đồng bộ, circuit breakers</td>
+      </tr>
+      <tr>
+        <td><strong>99.99% (4 nines)</strong></td>
+        <td>4.3 phút (0.01%)</td>
+        <td>1 giờ (với tỷ lệ lỗi 0.144%)</td>
+        <td>Multi-region active-active, cell isolation, chi phí vận hành cực cao</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="promql-burnrate">
+  <h2>3. Cấu hình Prometheus Multi-Window Burn-Rate Alert (SLO 99.9%)</h2>
+  <p>Yêu cầu đồng thời cả cửa sổ dài (1h) và cửa sổ ngắn (5m) đều vượt ngưỡng burn rate 14.4x giúp alert tắt nhanh ngay khi sự cố đã khắc phục và tránh bắn cảnh báo giả từ các gai nhiễu 10 giây.</p>
+  <pre><code class="language-yaml">groups:
+  - name: api-slo-burn-rate
+    rules:
+      - alert: ApiErrorBudgetFastBurn
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"5.."}[1h]))
+            /
+            sum(rate(http_requests_total[1h]))
+          ) &gt; (14.4 * 0.001)
+          and
+          (
+            sum(rate(http_requests_total{status=~"5.."}[5m]))
+            /
+            sum(rate(http_requests_total[5m]))
+          ) &gt; (14.4 * 0.001)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API burning 99.9% SLO error budget at &gt;14.4x (exhaustion in &lt;50h)"</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các cạm bẫy khi triển khai SLO &amp; Error Budget</h2>
+  <ul>
+    <li><strong>Đặt SLO 99.99% mà không nhìn vào SLO của Dependency:</strong> Nếu dịch vụ của bạn phụ thuộc tuần tự vào 3 dịch vụ khác mỗi dịch vụ có SLO 99.9%, trần availability lý thuyết tối đa của bạn chỉ là <code>0.999^3 = 99.7%</code> trừ khi có cache/degradation!</li>
+    <li><strong>Tính cả lỗi 4xx người dùng (400/401/404) vào Error Budget Availability:</strong> Một bot quét 404 sẽ làm cạn sạch error budget dù server đang hoàn toàn khỏe mạnh. Chỉ tính lỗi phía server (5xx, timeout) và đo riêng các lỗi client bất thường.</li>
+    <li><strong>Có Error Budget Policy trên giấy nhưng không ai tuân thủ:</strong> Khi budget cạn mà tổ chức vẫn ép đẩy tính năng mới thay vì dành sprint cho sửa nợ độ tin cậy, toàn bộ hệ thống SLO sẽ trở thành con số trang trí.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Đo SLI gần người dùng nhất có thể</strong>Nếu bạn chỉ đo SLI bên trong Go handler, bạn sẽ bỏ sót 100% lỗi DNS, TLS, Ingress 502 và Pod crash. Hãy đo SLI ở tầng Edge Load Balancer / API Gateway (hoặc kết hợp Synthetic Blackbox Probes).</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho SLI / SLO / Error Budget</h2>
+  <ul class="checklist">
+    <li>Định nghĩa rõ 2–3 SLI cốt lõi (Availability, Latency, Freshness) theo tỷ lệ <code>good / valid</code> đo tại tầng Edge.</li>
+    <li>Chốt SLO thực tế phù hợp với kỳ vọng khách hàng và trần độ tin cậy của các dependency bên dưới.</li>
+    <li>Thay thế alert ngưỡng tĩnh dễ gây nhiễu bằng Multi-Window Burn-Rate Alerts (Fast burn 14.4x page, Slow burn 3x ticket).</li>
+    <li>Thống nhất bằng văn bản Error Budget Policy giữa Engineering và Product khi ngân sách lỗi giảm về 0%.</li>
+  </ul>
+</section>

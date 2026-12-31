@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-06-cqrs
+article_slug: articles/architecture/cqrs
+title: "CQRS Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trien-khai-cqrs-go"
+    prompt: "In the Go CQRS projector ProjectOrderPlaced, what does the predicate WHERE order_search_view.last_seq < EXCLUDED.last_seq inside ON CONFLICT (order_id) DO UPDATE accomplish?"
+    prompt_vi: "Trong projector Go ProjectOrderPlaced của mô hình CQRS, mệnh đề WHERE order_search_view.last_seq < EXCLUDED.last_seq trong câu ON CONFLICT (order_id) DO UPDATE giải quyết vấn đề gì?"
+    options:
+      - "It forces synchronous strong consistency between the OLTP orders table and OpenSearch inside one ACID transaction"
+      - "It prevents the command handler PlaceOrderTx from inserting duplicate rows into outbox_events"
+      - "It automatically triggers a zero-downtime blue-green table rebuild whenever consumer lag spikes"
+      - "It guarantees idempotent projection updates by ignoring duplicate or out-of-order stale events whose sequence is not strictly newer than last_seq"
+    options_vi:
+      - "Ép tính nhất quán mạnh đồng bộ giữa bảng OLTP orders và OpenSearch trong cùng một ACID transaction"
+      - "Ngăn command handler PlaceOrderTx chèn bản ghi trùng lặp vào bảng outbox_events"
+      - "Tự động kích hoạt quy trình dựng lại bảng kiểu blue-green không downtime mỗi khi độ trễ consumer tăng cao"
+      - "Đảm bảo projector cập nhật idempotent bằng cách bỏ qua an toàn các sự kiện lặp hoặc đến lệch thứ tự cũ hơn mốc last_seq đã áp dụng"
+    correct_index: 3
+    explanation: "Asynchronous brokers deliver at-least-once and events can arrive out of order during retries or replays; comparing monotonic `last_seq` ensures stale or repeated events never regress the denormalized read view."
+    explanation_vi: "Broker bất đồng bộ phân phối kiểu at-least-once và sự kiện có thể tới lệch thứ tự khi retry hoặc replay; so sánh `last_seq` tăng dần chặn sự kiện cũ hoặc trùng làm lùi trạng thái bảng đọc phi chuẩn hóa."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Right after placing an order, users redirect to the detail screen and intermittently hit HTTP 404; meanwhile, fixing a total-calculation bug in the projector leaves historical rows permanently wrong. What two CQRS failure modes are occurring?"
+    prompt_vi: "Ngay sau khi đặt đơn, người dùng chuyển sang trang chi tiết và thỉnh thoảng gặp lỗi 404; cùng lúc đó, sửa bug tính tổng ở projector nhưng dữ liệu đọc cũ vẫn sai vĩnh viễn. Hai failure mode nào của CQRS đang xảy ra?"
+    options:
+      - "The Write Model lacked enough secondary indexes on OLTP tables, and the read store used PostgreSQL instead of ClickHouse"
+      - "The team forgot to adopt Event Sourcing alongside CQRS, which made outbox_events unreadable by Kafka"
+      - "Eventual consistency broke read-your-own-write UX (needing command-response data or version-token polling), and the system lacked an idempotent replay/blue-green projection rebuild pipeline"
+      - "In-DB CQRS updated the read view inside the same transaction, causing deadlocks on the UI redirect"
+    options_vi:
+      - "Write Model thiếu secondary index trên các bảng OLTP và read store lại dùng PostgreSQL thay vì ClickHouse"
+      - "Đội ngũ quên triển khai Event Sourcing đi kèm CQRS khiến Kafka không đọc được bảng outbox_events"
+      - "Eventual consistency làm vỡ trải nghiệm read-your-own-write trên UI (cần trả dữ liệu từ response command hoặc polling theo version token), và hệ thống thiếu cơ chế replay/backfill song song (blue-green) để rebuild projection"
+      - "In-DB CQRS cập nhật bảng view trong cùng transaction đã gây deadlock ngay lúc chuyển hướng giao diện"
+    correct_index: 2
+    explanation: "With async projections, reads lag writes by milliseconds to seconds, so UIs need optimistic state or version-gated reads; and because read models are derived views, teams must maintain a zero-downtime rebuild/alias-swap process."
+    explanation_vi: "Với projection bất đồng bộ, đường đọc trễ hơn đường ghi từ mili-giây đến vài giây nên UI cần optimistic state hoặc đọc kèm version token; đồng thời luôn phải có quy trình rebuild bảng/index mới rồi đổi alias không downtime."
+  - id: q3
+    section_anchor: "so-sanh-trade-off"
+    prompt: "Which architectural misconception about CQRS most frequently creates unnecessary operational cost across an application?"
+    prompt_vi: "Ngộ nhận kiến trúc nào về CQRS thường tạo ra chi phí vận hành không cần thiết trên toàn ứng dụng?"
+    options:
+      - "Assuming CQRS must always be paired with Event Sourcing and applied globally to every module, even where simple CRUD, a read replica, or a materialized view is sufficient"
+      - "Allowing simple in-DB CQRS to share a single PostgreSQL instance between command handlers and flat read views"
+      - "Monitoring p95/p99 projection lag from write DB commit to read store update"
+      - "Applying CQRS selectively only to bounded contexts with a steep mismatch between write and read shapes or traffic"
+    options_vi:
+      - "Nhầm rằng CQRS bắt buộc phải đi kèm Event Sourcing và áp cho toàn bộ ứng dụng, kể cả nơi CRUD đơn giản, read replica hay materialized view đã đủ giải quyết"
+      - "Cho phép mô hình in-DB CQRS đơn giản dùng chung một PostgreSQL cho cả command handler và bảng view phi chuẩn hóa"
+      - "Giám sát chỉ số projection lag (p95/p99 từ lúc ghi write DB tới khi read store cập nhật)"
+      - "Chỉ áp dụng CQRS chọn lọc cho các bounded context có sự chênh lệch rõ rệt về cấu trúc hoặc tải giữa đường đọc và đường ghi"
+    correct_index: 0
+    explanation: "CQRS is independent of Event Sourcing and should be applied selectively only where read/write asymmetry justifies the operational overhead of eventual consistency, lag alerting, and projection rebuilds."
+    explanation_vi: "CQRS không bắt buộc đi kèm Event Sourcing và chỉ nên áp dụng chọn lọc ở các bounded context mà sự chênh lệch đọc/ghi xứng đáng với chi phí eventual consistency, giám sát lag và rebuild projection."

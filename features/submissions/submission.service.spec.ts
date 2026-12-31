@@ -117,3 +117,129 @@ test('submission service cancels polling cleanly when AbortSignal fires and surf
   assert.match(keyA, /^[0-9a-f-]{36}$/i);
   assert.notEqual(keyA, keyB);
 });
+
+test('submission service streams partial SSE status frames, hydrates terminal stdout/stderr, and falls back to polling on stream error', async () => {
+  const observed: string[] = [];
+  let hydrateCalls = 0;
+  const sseTransport: SubmissionApiTransport = {
+    createSubmission: async () => baseSubmission,
+    listSubmissions: async () => ({ items: [], nextCursor: null }),
+    getSubmission: async () => {
+      hydrateCalls += 1;
+      return {
+        ...baseSubmission,
+        status: 'PASSED',
+        exitCode: 0,
+        stdout: 'ok  \tstackatlas.local/practice\t0.011s\n',
+        stderr: '',
+        durationMs: 22,
+        testSummary: { total: 2, passed: 2, failed: 0 },
+        completedAt: '2026-12-12T10:00:02.000Z',
+      };
+    },
+    getSubmissionEventsUrl: (id) => `https://api.example.test/api/v1/submissions/${id}/events`,
+  };
+
+  const sseResult = await createSubmissionService(sseTransport).watchUntilTerminal(
+    baseSubmission.submissionId,
+    {
+      initialSubmission: baseSubmission,
+      onUpdate: (item) => observed.push(item.status),
+      eventSourceFactory: () => {
+        const fake = {
+          onmessage: null as ((event: { data: string }) => void) | null,
+          onerror: null as ((event: unknown) => void) | null,
+          close: () => {},
+        };
+        queueMicrotask(() => {
+          // Partial SSE delta frames omit exerciseId/runtime/createdAt/stdout
+          fake.onmessage?.({
+            data: JSON.stringify({
+              submissionId: baseSubmission.submissionId,
+              status: 'RUNNING',
+              updatedAt: '2026-12-12T10:00:01.000Z',
+            }),
+          });
+          fake.onmessage?.({
+            data: JSON.stringify({
+              submissionId: baseSubmission.submissionId,
+              status: 'PASSED',
+              exitCode: 0,
+              durationMs: 22,
+              testSummary: { total: 2, passed: 2, failed: 0 },
+              completedAt: '2026-12-12T10:00:02.000Z',
+            }),
+          });
+        });
+        return fake;
+      },
+    },
+  );
+  assert.equal(sseResult.timedOut, false);
+  assert.equal(sseResult.submission.status, 'PASSED');
+  assert.match(sseResult.submission.stdout, /stackatlas\.local\/practice/);
+  assert.equal(hydrateCalls, 1);
+  assert.deepEqual(observed, ['QUEUED', 'RUNNING', 'PASSED', 'PASSED']);
+
+  let pollCalled = false;
+  const fallbackTransport: SubmissionApiTransport = {
+    createSubmission: async () => baseSubmission,
+    listSubmissions: async () => ({ items: [], nextCursor: null }),
+    getSubmission: async () => {
+      pollCalled = true;
+      return { ...baseSubmission, status: 'PASSED', exitCode: 0 };
+    },
+    getSubmissionEventsUrl: (id) => `https://api.example.test/api/v1/submissions/${id}/events`,
+  };
+
+  const fallbackResult = await createSubmissionService(fallbackTransport).watchUntilTerminal(
+    baseSubmission.submissionId,
+    {
+      initialSubmission: baseSubmission,
+      pollIntervalMs: 0,
+      maxPolls: 2,
+      eventSourceFactory: () => {
+        const fake = {
+          onmessage: null as ((event: { data: string }) => void) | null,
+          onerror: null as ((event: unknown) => void) | null,
+          close: () => {},
+        };
+        queueMicrotask(() => fake.onerror?.(new Event('error')));
+        return fake;
+      },
+    },
+  );
+  assert.equal(pollCalled, true);
+  assert.equal(fallbackResult.submission.status, 'PASSED');
+});
+
+test('submission service supports runScratchpad and preserves sourceFiles across SSE frames', async () => {
+  const scratchpadSubmission: Submission = {
+    ...baseSubmission,
+    executionMode: 'scratchpad',
+    status: 'PASSED',
+    exitCode: 0,
+    stdout: 'hello stdin\n',
+    sourceFiles: [{ path: 'solution.go', content: 'package main\n' }],
+  };
+  let capturedStdin: string | undefined;
+  const transport: SubmissionApiTransport = {
+    createSubmission: async () => baseSubmission,
+    listSubmissions: async () => ({ items: [scratchpadSubmission], nextCursor: null }),
+    getSubmission: async () => scratchpadSubmission,
+    runPlayground: async (input) => {
+      capturedStdin = input.stdin;
+      return scratchpadSubmission;
+    },
+  };
+
+  const service = createSubmissionService(transport);
+  const res = await service.runScratchpad({
+    runtime: 'go',
+    sourceFiles: [{ path: 'solution.go', content: 'package main\n' }],
+    stdin: 'hello stdin\n',
+  });
+  assert.equal(capturedStdin, 'hello stdin\n');
+  assert.equal(res.executionMode, 'scratchpad');
+  assert.deepEqual(res.sourceFiles, [{ path: 'solution.go', content: 'package main\n' }]);
+});

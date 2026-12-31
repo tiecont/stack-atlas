@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-03-code-generation-go
+article_slug: articles/grpc/code-generation-go
+title: "Generate Go Code từ .proto Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "Why does protoc-gen-go-grpc include the unexported mustEmbedUnimplemented<Service>Server() method in generated gRPC server interfaces?"
+    prompt_vi: "Vì sao protoc-gen-go-grpc chèn phương thức ẩn mustEmbedUnimplemented<Service>Server() vào interface server được sinh ra?"
+    options:
+      - "To enforce embedding pb.Unimplemented...Server so adding new RPCs preserves forward compatibility and returns codes.Unimplemented without breaking builds"
+      - "To skip generating protoreflect descriptors and nil-safe getter methods for RPCs that are not yet registered on the server"
+      - "To register the server struct automatically with *grpc.Server at init time without calling Register...Server"
+      - "To route unimplemented RPC methods to an automatic JSON HTTP/1.1 fallback handler during rolling deployments"
+    options_vi:
+      - "Để buộc nhúng pb.Unimplemented...Server giúp thêm RPC mới vẫn biên dịch bình thường và trả về mã codes.Unimplemented chuẩn"
+      - "Để bỏ qua bước sinh metadata protoreflect và các getter an toàn với nil cho những RPC chưa được đăng ký"
+      - "Để tự động đăng ký struct server lên *grpc.Server lúc khởi tạo mà không cần gọi hàm Register...Server"
+      - "Để tự động chuyển hướng các lời gọi RPC chưa cài đặt sang một handler dự phòng JSON HTTP/1.1 khi rolling deploy"
+    correct_index: 0
+    explanation: "Requiring structs to embed pb.Unimplemented...Server ensures existing implementations and mocks keep compiling whenever a new RPC is added to .proto, safely returning codes.Unimplemented until implemented."
+    explanation_vi: "Việc bắt buộc nhúng pb.Unimplemented...Server giúp mọi struct triển khai và mock hiện có vẫn biên dịch bình thường khi .proto thêm RPC mới, trả về mã chuẩn codes.Unimplemented cho tới khi được cài đặt."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "A Go service reuses generated *.pb.go message structs as database models and copies them by value between functions, triggering go vet copylocks warnings and intermittent data races. What is the root cause?"
+    prompt_vi: "Một dịch vụ Go dùng trực tiếp struct sinh từ *.pb.go làm DB model và sao chép theo giá trị giữa các hàm, gây cảnh báo go vet copylocks và data race ngẫu nhiên. Nguyên nhân gốc là gì?"
+    options:
+      - "Generated Protobuf structs hold an open HTTP/2 stream socket handle that corrupts framing whenever copied by value"
+      - "protoc-gen-go allocates every message field as a package-level global slice shared across concurrent request goroutines"
+      - "Each *.pb.go struct embeds protoimpl.MessageState with a hidden sync.Mutex, so value-copying copies a lock and causes data races"
+      - "Copying a Protobuf struct by value strips its go_package metadata and breaks Register...Server type reflection"
+    options_vi:
+      - "Struct Protobuf sinh ra giữ một socket HTTP/2 stream đang mở nên làm hỏng khung dữ liệu khi sao chép theo giá trị"
+      - "protoc-gen-go cấp phát mọi trường dữ liệu dưới dạng slice toàn cục dùng chung giữa các goroutine xử lý đồng thời"
+      - "Mỗi struct *.pb.go chứa protoimpl.MessageState có ẩn sync.Mutex nên copy bằng giá trị vi phạm luật khóa và gây data race"
+      - "Sao chép struct Protobuf theo giá trị làm mất metadata go_package và phá vỡ cơ chế phản xạ của Register...Server"
+    correct_index: 2
+    explanation: "Protobuf API v2 messages contain protoimpl.MessageState holding an internal sync.Mutex; copying them by value violates lock safety (go vet copylocks), so write an adapter layer for DB models and always pass pointers (*pb.User)."
+    explanation_vi: "Message Protobuf API v2 chứa protoimpl.MessageState có sync.Mutex ẩn bên trong; sao chép theo giá trị vi phạm an toàn khóa (go vet copylocks), nên cần viết lớp adapter tách DB model và luôn truyền con trỏ *pb.User."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "Compared to ad-hoc protoc shell scripts, why is Buf CLI (buf.gen.yaml + buf.lock) preferred for deterministic Go gRPC code generation in team CI pipelines?"
+    prompt_vi: "So với shell script gọi protoc thủ công, vì sao Buf CLI (buf.gen.yaml + buf.lock) được ưu tiên để sinh mã Go tái lập trong CI của đội ngũ?"
+    options:
+      - "It preserves manual edits and custom GORM struct tags added directly inside generated *.pb.go files across runs"
+      - "It compiles .proto definitions straight into Go binaries without invoking protoc-gen-go or protoc-gen-go-grpc plugins"
+      - "It disables require_unimplemented_servers automatically so mocks and handlers never need to embed Unimplemented structs"
+      - "It hash-locks external imports via buf.lock, normalizes go_package via managed mode, pins plugins, and integrates buf lint/breaking"
+    options_vi:
+      - "Công cụ này giữ nguyên các chỉnh sửa tay và tag GORM thêm trực tiếp bên trong file *.pb.go sau mỗi lần chạy lại"
+      - "Công cụ này biên dịch thẳng file .proto sang mã Go mà không cần chạy hai plugin protoc-gen-go và protoc-gen-go-grpc"
+      - "Công cụ này tự động tắt require_unimplemented_servers để các mock và handler không phải nhúng struct Unimplemented"
+      - "Công cụ này khóa hash import qua buf.lock, chuẩn hóa go_package bằng managed mode, pin plugin và tích hợp sẵn buf lint/breaking"
+    correct_index: 3
+    explanation: "Buf eliminates plugin version drift across laptops, manual googleapis vendoring, and paths=source_relative errors while letting CI verify buf lint, buf breaking, and a clean git working tree after buf generate."
+    explanation_vi: "Buf loại bỏ tình trạng lệch phiên bản plugin giữa máy dev, tải tay googleapis và sai cờ paths=source_relative, đồng thời cho phép CI kiểm tra buf lint, buf breaking và phát hiện quên regen qua git diff sạch."

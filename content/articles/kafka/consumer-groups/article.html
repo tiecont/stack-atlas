@@ -1,1 +1,64 @@
-<p class="lead">Một group chia partition giữa các consumer để scale work. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="partition-assignment">Partition assignment</h2><p>Trong một consumer group, mỗi partition được gán cho một consumer tại một thời điểm. Vì vậy số partition đặt trần parallelism kiểu này.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Partition assignment"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Partition assignment</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">P0/P1/P2/P3</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Group</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer A</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer B</text></svg><figcaption>Partitions được chia trong cùng group; group khác đọc độc lập.</figcaption></figure><h2 id="nhieu-group">Nhiều group</h2><p>Email, search indexing và analytics có thể dùng ba consumer group khác nhau, cùng đọc topic <code>order-events</code> nhưng giữ checkpoint riêng.</p><h2 id="consumer-nhieu-hon-partition">Consumer nhiều hơn partition</h2><p>Nếu 20 consumer nhưng topic chỉ có 12 partition, một số consumer sẽ idle trong classic group assignment. Scale instance không thể vượt qua partition topology.</p><h2 id="capacity">Capacity</h2><p>Consumer lag tăng khi arrival rate lớn hơn processing capacity. Tăng consumer chỉ hữu ích nếu còn partition để phân chia và downstream chịu được concurrency tăng.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Group tạo competing consumers trên partitions.</li><li>Nhiều group cho fan-out độc lập.</li><li>Partitions đặt giới hạn parallelism.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Consumer Group chia partition giữa các instance để scale song song mà vẫn giữ thứ tự cục bộ. Nắm rõ Group Coordinator, assignor, static membership và rack-aware fetching giúp mở rộng đúng cách mà không lãng phí hạ tầng.</p>
+
+<h2 id="partition-assignment">Partition assignment</h2>
+<p>Mỗi consumer group được điều phối bởi một broker gọi là <strong>Group Coordinator</strong> (chính là leader của partition tương ứng trong <code>__consumer_offsets</code> theo <code>abs(hash(group.id)) % 50</code>). Tại một thời điểm, mỗi partition của topic chỉ được gán cho <strong>duy nhất một consumer</strong> trong cùng group để bảo toàn thứ tự đọc.</p>
+<p>Assignor quyết định phân bổ: <code>RangeAssignor</code> dễ dồn tải về consumer đầu khi subscribe nhiều topic, còn <code>CooperativeStickyAssignor</code> giữ tối đa phân bổ cũ. Trên cụm đa AZ, đặt <code>client.rack</code> (<code>kgo.Rack</code>) cùng broker <code>RackAwareReplicaSelector</code> (KIP-392) giúp đọc từ follower cục bộ, giảm mạnh cước mạng liên vùng.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Partition assignment"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Partition assignment</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">P0/P1/P2/P3</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Group</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer A</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer B</text></svg><figcaption>Partitions được chia trong cùng group; group khác đọc độc lập.</figcaption></figure>
+
+<h2 id="nhieu-group">Nhiều group</h2>
+<p>Các hệ thống như gửi email, lập chỉ mục tìm kiếm và data warehouse chỉ cần dùng <code>group.id</code> khác nhau để cùng đọc một topic <code>order-events</code> với tốc độ và checkpoint độc lập, hoàn toàn không tranh chấp hay chặn lẫn nhau.</p>
+
+<h2 id="consumer-nhieu-hon-partition">Consumer nhiều hơn partition</h2>
+<p>Với classic consumer group, số partition là trần cứng cho số instance hoạt động song song: chạy 20 pod đọc topic 12 partition sẽ để lại 8 pod hoàn toàn nhàn rỗi. Nếu workload bị nghẽn bởi I/O bên ngoài (gọi API chậm) và không thể tăng partition, bạn có thể áp dụng <strong>key-sharded worker pool</strong> trong tiến trình (kèm tracking offset liên tục và <code>PauseFetchPartitions</code>) hoặc dùng <strong>Share Groups (KIP-932)</strong> trên Kafka 4.x khi không cần ordering theo partition.</p>
+
+<table>
+<thead>
+<tr><th>Mô hình Scale Consumer</th><th>Giữ Ordering</th><th>Trần song song</th><th>Độ phức tạp vận hành</th><th>Trường hợp phù hợp</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Classic Group (1 worker/part)</strong></td><td>Chặt theo partition</td><td>&lt;= số partition</td><td>Thấp</td><td>Mặc định cho hầu hết microservice</td></tr>
+<tr><td><strong>Static Membership (<code>group.instance.id</code>)</strong></td><td>Chặt theo partition</td><td>&lt;= số partition</td><td>Trung bình (cần StatefulSet)</td><td>Giảm rebalance khi restart pod nhanh</td></tr>
+<tr><td><strong>In-process Key-Sharded Workers</strong></td><td>Chặt theo key</td><td>Số worker nội bộ × pod</td><td>Cao (quản lý offset &amp; pause)</td><td>Tác vụ I/O-bound bị trần số partition</td></tr>
+<tr><td><strong>Share Groups (Kafka 4.x KIP-932)</strong></td><td>Không đảm bảo</td><td>Vượt số partition</td><td>Trung bình (broker 4.x+)</td><td>Work-queue ACK độc lập từng bản ghi</td></tr>
+</tbody>
+</table>
+
+<h2 id="capacity">Capacity</h2>
+<p>Consumer lag tăng khi tốc độ sinh sự kiện vượt tổng năng lực xử lý của cả group. Để hạn chế gián đoạn trong lúc bảo trì định kỳ, hãy kích hoạt <strong>Static Group Membership</strong> (<code>group.instance.id</code> / <code>kgo.InstanceID</code>): nếu một pod khởi động lại trong cửa sổ <code>session.timeout.ms</code>, coordinator giữ nguyên partition đã gán mà không kích hoạt rebalance toàn nhóm.</p>
+
+<pre><code class="language-go">// Cấu hình Consumer Group chuẩn production với Static Membership và Rack-Aware Fetching
+client, err := kgo.NewClient(
+    kgo.SeedBrokers("kafka-1:9092", "kafka-2:9092", "kafka-3:9092"),
+    kgo.ConsumerGroup("order-billing-v1"),
+    kgo.ConsumeTopics("order-events"),
+    kgo.InstanceID(os.Getenv("STATEFULSET_POD_NAME")), // vd: billing-0
+    kgo.Rack(os.Getenv("CLOUD_AVAILABILITY_ZONE")),    // vd: ap-southeast-1a
+    kgo.Balancers(kgo.CooperativeStickyBalancer()),
+    kgo.SessionTimeout(45*time.Second),
+)
+if err != nil {
+    log.Fatal(err)
+}
+defer client.Close()</code></pre>
+
+<div class="callout warn"><strong>Đừng dùng <code>RangeAssignor</code> khi một group subscribe nhiều topic.</strong> Nếu 3 consumer cùng đọc 10 topic (mỗi topic 4 partition), <code>RangeAssignor</code> sẽ dồn toàn bộ partition dư về consumer đầu tiên (16 vs 12 vs 12), tạo lệch tải cố định dù traffic hoàn toàn đồng đều.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production điển hình</h2>
+<ul>
+<li><strong>HPA scale vượt số partition:</strong> Nhân bản từ 12 lên 24 pod trên topic 12 partition khiến 12 pod thừa idle, đồng thời gây rebalance làm lag xấu thêm. <em>Khắc phục:</em> khóa <code>maxReplicas &lt;= partition_count</code> và scale theo lag. <em>Tín hiệu:</em> <code>kafka_consumergroup_members</code>, <code>assigned-partitions == 0</code>.</li>
+<li><strong>Cước cross-AZ egress tăng vọt:</strong> Consumer không khai báo <code>client.rack</code> nên liên tục fetch hàng trăm MB/s từ leader ở AZ khác. <em>Khắc phục:</em> bật <code>broker.rack</code> + <code>RackAwareReplicaSelector</code> và truyền <code>kgo.Rack(az)</code>. <em>Tín hiệu:</em> <code>kafka.server:type=BrokerTopicMetrics,name=BytesOutPerSec</code> theo AZ, cloud inter-AZ egress.</li>
+<li><strong><code>FENCED_INSTANCE_ID</code> khi dùng Static Membership sai kiểu workload:</strong> Dùng <code>group.instance.id</code> trên Deployment <code>maxSurge: 1</code> làm hai pod trùng ID chạy song song và đá nhau liên tục. <em>Khắc phục:</em> chỉ dùng với <code>StatefulSet</code> cùng <code>session.timeout.ms</code> 45–60s. <em>Tín hiệu:</em> <code>kafka.coordinator.group:type=GroupMetadataManager,name=NumGroupsRebalancing</code>, log <code>FencedInstanceIdException</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Giữ giới hạn tối đa của HPA <code>maxReplicas &lt;= partition_count</code> cho mọi classic consumer group.</li>
+<li>Luôn chọn <code>CooperativeStickyBalancer</code> (hoặc KIP-848) thay vì <code>RangeAssignor</code> khi subscribe nhiều topic.</li>
+<li>Bật <code>kgo.Rack(az)</code> và <code>RackAwareReplicaSelector</code> để đọc từ follower cục bộ trên hạ tầng đa AZ.</li>
+<li>Áp dụng <code>group.instance.id</code> đi kèm StatefulSet để loại bỏ rebalance thừa trong những lần restart ngắn.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

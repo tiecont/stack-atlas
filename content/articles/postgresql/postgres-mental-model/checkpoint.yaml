@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-01-postgres-mental-model
+article_slug: articles/postgresql/postgres-mental-model
+title: "PostgreSQL cho Go Backend: mental model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-query-path
+    prompt: "When a Go service executes an UPDATE in PostgreSQL, how does PostgreSQL handle durability and row modification at the storage layer?"
+    prompt_vi: "Khi một Go service chạy lệnh UPDATE trong PostgreSQL, PostgreSQL xử lý durability và việc sửa đổi bản ghi ở tầng lưu trữ như thế nào?"
+    options:
+      - "Writes a new MVCC tuple version (xmin/xmax), logs sequentially to WAL at commit, and flushes dirty shared_buffers pages asynchronously."
+      - "Overwrites the existing 8 KB heap tuple in place on disk immediately and skips WAL unless streaming replication is configured."
+      - "Buffers modified heap pages exclusively inside Go driver memory and transmits raw 8 KB blocks to PostgreSQL during COMMIT."
+      - "Runs autovacuum synchronously on the target heap page to reclaim dead tuples before acknowledging the UPDATE to Go."
+    options_vi:
+      - "Tạo phiên bản tuple mới theo MVCC (xmin/xmax), ghi tuần tự xuống WAL lúc commit, và đẩy dirty page trong shared_buffers ở nền."
+      - "Ghi đè trực tiếp lên heap tuple 8 KB cũ trên đĩa ngay lập tức và bỏ qua WAL trừ khi cụm có bật streaming replication."
+      - "Đệm toàn bộ heap page bị sửa trong bộ nhớ của driver Go và gửi thẳng các block 8 KB thô lên PostgreSQL lúc COMMIT."
+      - "Chạy đồng bộ autovacuum ngay trên trang heap đích để thu hồi dead tuple trước khi trả kết quả UPDATE về cho Go."
+    correct_index: 0
+    explanation: "PostgreSQL uses MVCC: UPDATE creates a new tuple version rather than mutating in place, achieves commit durability via sequential WAL writes, and relies on bgwriter/checkpointer to flush dirty shared_buffers pages while autovacuum reclaims dead tuples."
+    explanation_vi: "PostgreSQL vận hành theo MVCC: UPDATE tạo phiên bản tuple mới thay vì ghi đè tại chỗ, đảm bảo durability bằng ghi tuần tự WAL khi commit, còn dirty page trong shared_buffers được bgwriter/checkpointer flush nền và autovacuum thu dọn dead tuple sau."
+  - id: q2
+    section_anchor: 4-measure-at-database-boundary
+    prompt: "On a write-heavy PostgreSQL database, pg_stat_user_tables.n_dead_tup climbs continuously despite autovacuum running, and pg_stat_activity shows sessions stuck in state = 'idle in transaction' for hours. What is the root cause and primary fix?"
+    prompt_vi: "Trên database PostgreSQL ghi nhiều, pg_stat_user_tables.n_dead_tup tăng liên tục dù autovacuum vẫn chạy, còn pg_stat_activity cho thấy nhiều phiên ở state = 'idle in transaction' hàng giờ. Nguyên nhân gốc và hướng sửa chính là gì?"
+    options:
+      - "shared_buffers is oversized relative to the OS page cache; shrink shared_buffers below 128 MB so dead tuples evict during reads."
+      - "WAL archiving is lagging behind write volume; lower checkpoint_completion_target to 0.1 to trigger immediate heap compaction."
+      - "Go's sql.DB pool reuses idle sockets too aggressively; disable pooling so each query forks a fresh backend with a clean snapshot."
+      - "An open transaction pins the MVCC horizon blocking vacuum cleanup; enforce idle_in_transaction_session_timeout and defer tx.Rollback()."
+    options_vi:
+      - "shared_buffers cấu hình quá lớn so với OS page cache; giảm shared_buffers xuống dưới 128 MB để dead tuple bị đẩy nhanh khi đọc."
+      - "WAL archiving bị chậm so với tải ghi; hạ checkpoint_completion_target xuống 0.1 để ép nén toàn bộ trang heap ngay lập tức."
+      - "Pool sql.DB của Go tái sử dụng socket rảnh quá mạnh; tắt pooling để mỗi truy vấn fork backend mới có snapshot sạch hơn."
+      - "Transaction mở lâu ghim mốc MVCC horizon làm vacuum không dọn được; đặt idle_in_transaction_session_timeout và luôn defer tx.Rollback()."
+    correct_index: 3
+    explanation: "A session sitting idle in transaction holds an old MVCC snapshot horizon; autovacuum cannot remove tuples that might still be visible to that snapshot. Setting idle_in_transaction_session_timeout (e.g., 30s) and pairing BeginTx with defer tx.Rollback() stops table bloat."
+    explanation_vi: "Phiên ở trạng thái idle in transaction giữ chặt mốc snapshot MVCC nên autovacuum không được phép thu hồi các dead tuple mới hơn. Đặt idle_in_transaction_session_timeout (ví dụ 30s) và gắn defer tx.Rollback() trong Go chặn đứng table bloat."
+  - id: q3
+    section_anchor: 2-database-l-shared-resource
+    prompt: "After Kubernetes autoscales a Go API from 4 pods to 25 pods (each with MaxOpenConns = 40) against an 8-vCPU PostgreSQL server, throughput collapses with high system CPU and LWLock:ProcArray waits. What is the right architectural response?"
+    prompt_vi: "Sau khi Kubernetes autoscale một Go API từ 4 lên 25 pod (mỗi pod MaxOpenConns = 40) trỏ vào PostgreSQL 8 vCPU, throughput tụt mạnh kèm CPU system cao và wait LWLock:ProcArray. Giải pháp kiến trúc đúng là gì?"
+    options:
+      - "Raise PostgreSQL max_connections to 5,000 so all 25 autoscaled pods can open parallel backend processes without waiting."
+      - "Cap total connections cluster-wide and place PgBouncer (transaction pooling) in front of PostgreSQL to bound active backend processes."
+      - "Increase work_mem to 256 MB per backend session so each of the 1,000 active processes finishes sorts and hash joins faster."
+      - "Move foreign keys and unique constraints into Go-side mutexes to eliminate ProcArray snapshot contention on PostgreSQL."
+    options_vi:
+      - "Tăng max_connections của PostgreSQL lên 5.000 để cả 25 pod sau autoscale mở thêm backend process song song mà không phải chờ."
+      - "Áp trần tổng kết nối toàn cụm và đặt PgBouncer (transaction pooling) phía trước PostgreSQL để giới hạn số backend process hoạt động."
+      - "Tăng work_mem lên 256 MB mỗi phiên backend để toàn bộ 1.000 tiến trình đang chạy hoàn tất bước sort và hash join nhanh hơn."
+      - "Chuyển khóa ngoại và unique constraint sang mutex phía Go để triệt tiêu tranh chấp lấy snapshot trên ProcArray của PostgreSQL."
+    correct_index: 1
+    explanation: "PostgreSQL forks one OS process per connection; 1,000 backends on 8 vCPU cause severe context switching and ProcArray LWLock contention when acquiring MVCC snapshots. Cluster-wide pool budgeting plus PgBouncer transaction pooling restores throughput."
+    explanation_vi: "PostgreSQL dùng mô hình process-per-connection; 1.000 backend trên 8 vCPU gây context switch nặng và tranh chấp LWLock:ProcArray khi lấy snapshot MVCC. Kiểm soát trần kết nối toàn cụm kèm PgBouncer transaction pooling khôi phục throughput."

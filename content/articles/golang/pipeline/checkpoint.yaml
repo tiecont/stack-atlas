@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-13-pipeline
+article_slug: articles/golang/pipeline
+title: "Pipeline Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "In a three-stage Go pipeline (Read -> Transform -> Persist) connected by bounded channels, what happens automatically when Persist slows down due to database load?"
+    prompt_vi: "Trong pipeline ba giai đoạn (Read -> Transform -> Persist) nối bằng các channel có giới hạn, điều gì xảy ra tự nhiên khi Persist chậm lại do tải database?"
+    options:
+      - "Transform silently drops excess items so Read continues ingesting upstream data at peak speed"
+      - "Transform's output channel fills and blocks Transform, cascading back to slow Read naturally"
+      - "Go dynamically expands the channel buffer between Transform and Persist until database load drops"
+      - "Read receives a runtime panic signaling downstream congestion so it can restart the Persist stage"
+    options_vi:
+      - "Transform âm thầm hủy bỏ các mục dư thừa để Read tiếp tục nạp dữ liệu đầu vào ở tốc độ đỉnh"
+      - "Output channel của Transform đầy và block Transform, lan ngược lại làm chậm Read tự nhiên"
+      - "Go tự động nới rộng dung lượng buffer giữa Transform và Persist cho tới khi tải database hạ xuống"
+      - "Read nhận runtime panic báo nghẽn tầng sau để chủ động khởi động lại giai đoạn Persist"
+    correct_index: 1
+    explanation: "Bounded channels transmit backpressure upstream stage by stage: when Persist stops draining quickly, Transform blocks on its output channel and stops pulling from Read, throttling ingestion automatically."
+    explanation_vi: "Channel có giới hạn truyền backpressure ngược qua từng stage: Persist chậm khiến output của Transform đầy, làm Transform block và ngừng rút từ Read, tự động kìm tốc độ đầu vào."
+  - id: q2
+    section_anchor: s4
+    prompt: "In a multi-stage pipeline, transform finishes for item := range in and exits, but the author forgot defer close(out). How does this affect the downstream persist stage?"
+    prompt_vi: "Trong một pipeline nhiều tầng, transform chạy xong for item := range in rồi thoát nhưng tác giả quên defer close(out). Tầng persist phía sau sẽ bị ảnh hưởng thế nào?"
+    options:
+      - "persist detects that transform exited via GC finalizers and terminates cleanly after one GC cycle"
+      - "persist automatically receives io.EOF once out remains empty for more than 10 consecutive seconds"
+      - "persist stays blocked forever in its range loop on an open channel, leaking the goroutine"
+      - "persist immediately panics with send on closed channel as soon as transform returns"
+    options_vi:
+      - "persist phát hiện transform đã thoát qua GC finalizer và kết thúc gọn sau một chu kỳ dọn rác"
+      - "persist tự động nhận tín hiệu io.EOF khi channel out rỗng liên tục hơn 10 giây"
+      - "persist kẹt vĩnh viễn trong vòng lặp range trên channel không bao giờ đóng, gây leak goroutine"
+      - "persist lập tức panic với lỗi send on closed channel ngay khi transform kết thúc"
+    correct_index: 2
+    explanation: "Each stage creates and owns closing its own output channel (typically via defer close(out)); omitting close() leaves downstream range loops blocked indefinitely."
+    explanation_vi: "Stage tạo ra output channel chịu trách nhiệm đóng nó khi hết dữ liệu (qua defer close(out)); quên đóng khiến vòng range ở tầng sau đứng chờ mãi và treo shutdown."
+  - id: q3
+    section_anchor: s5
+    prompt: "What contract must every production Go pipeline stage uphold so an aborted request tears down the whole pipeline without hanging any stage?"
+    prompt_vi: "Mỗi stage trong một Go pipeline production cần giữ contract nào để khi request bị hủy, toàn bộ pipeline dừng sạch mà không làm treo bất kỳ tầng nào?"
+    options:
+      - "Share one global unbuffered channel across all stages and let the final stage close it on errors"
+      - "Give every stage a 10,000-slot buffer so upstream stages finish before observing cancellation"
+      - "Run every stage inside one goroutine and swap channels for slice appends during shutdown"
+      - "Each stage owns closing its output channel and wraps sends/receives in select with ctx.Done()"
+    options_vi:
+      - "Dùng chung một unbuffered channel toàn cục cho mọi stage và để stage cuối cùng đóng khi có lỗi"
+      - "Cấp buffer 10.000 chỗ cho mọi stage để các stage trước chạy xong hết trước khi đọc tín hiệu hủy"
+      - "Chạy mọi stage trong cùng một goroutine và đổi channel sang append slice trong lúc shutdown"
+      - "Mỗi stage tự đóng output channel của mình và bọc gửi/nhận trong select cùng ctx.Done()"
+    correct_index: 3
+    explanation: "Combining clear producer-side channel closing with ctx.Done()-aware select at every blocking send and receive ensures every stage unwinds promptly on either normal completion or early cancellation."
+    explanation_vi: "Kết hợp quyền đóng output channel ở phía tạo cùng select lắng nghe ctx.Done() tại mọi điểm gửi/nhận dài hạn giúp toàn bộ pipeline thoát gọn khi kết thúc bình thường lẫn khi bị hủy sớm."

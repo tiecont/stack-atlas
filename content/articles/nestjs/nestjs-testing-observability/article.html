@@ -1,0 +1,223 @@
+<p class="lead">Một ứng dụng NestJS đạt 95% line coverage bằng cách mock toàn bộ repository vẫn có thể sập ngay phút đầu tiên trên production vì lỗi SQL RLS, sai cấu hình <code>ValidationPipe</code> hay rò rỉ secret ra log. Để vận hành tự tin ở quy mô lớn, cần kết hợp <strong>Testing Trophy</strong> (ưu tiên Integration Test chạy trên PostgreSQL thật) với bộ ba <strong>Observability</strong>: Structured JSON Logging có Redaction, Bounded-Cardinality Prometheus Metrics và OpenTelemetry Tracing gắn chung <code>traceparent</code>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ Testing Trophy và bộ ba Observability (Structured JSON Logs, Prometheus Metrics, OpenTelemetry Traces) trong NestJS">
+    <defs>
+      <marker id="arr-nestjs-testing-observability-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-nestjs-testing-observability-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Production Confidence: Testing Trophy &amp; Correlated Observability</text>
+
+    <rect x="18" y="38" width="290" height="164" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="163" y="57" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">Testing Strategy (CI Gate)</text>
+    <rect x="34" y="68" width="258" height="32" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+    <text x="163" y="88" text-anchor="middle" fill="#92400e" font-size="9.5" font-weight="700">E2E Smoke: supertest + configureHttp(app)</text>
+    <rect x="34" y="108" width="258" height="40" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="163" y="125" text-anchor="middle" fill="#166534" font-size="9.5" font-weight="700">Integration (Core Bulk): Real PG + RLS + DI</text>
+    <text x="163" y="140" text-anchor="middle" fill="#166534" font-size="8.5">Test.createTestingModule + Testcontainers</text>
+    <rect x="34" y="156" width="258" height="32" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="163" y="176" text-anchor="middle" fill="#0369a1" font-size="9.5" font-weight="700">Unit: Pure Domain Aggregates &amp; Policies</text>
+
+    <rect x="342" y="38" width="360" height="164" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="522" y="57" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Production Observability (Shared ALS Context)</text>
+    <rect x="358" y="68" width="328" height="34" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1"/>
+    <text x="522" y="83" text-anchor="middle" fill="#0f766e" font-size="9.5" font-weight="700">Structured JSON Logs (Redacted Secrets/PII)</text>
+    <text x="522" y="96" text-anchor="middle" fill="#334155" font-size="8">requestId · correlationId · traceparent · accountId</text>
+    <rect x="358" y="110" width="328" height="34" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1"/>
+    <text x="522" y="125" text-anchor="middle" fill="#7e22ce" font-size="9.5" font-weight="700">Prometheus RED Metrics (Normalized Route Labels)</text>
+    <text x="522" y="138" text-anchor="middle" fill="#334155" font-size="8">http_requests_total · duration histogram · outbox lag</text>
+    <rect x="358" y="152" width="328" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="522" y="167" text-anchor="middle" fill="#0369a1" font-size="9.5" font-weight="700">OpenTelemetry Distributed Traces (W3C Trace Context)</text>
+    <text x="522" y="180" text-anchor="middle" fill="#334155" font-size="8">HTTP Span -&gt; PG Query Span -&gt; Outbox Relay -&gt; Worker</text>
+
+    <line x1="308" y1="120" x2="340" y2="120" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-nestjs-testing-observability-teal)"/>
+  </svg>
+  <figcaption>Testing Trophy tập trung xác minh hành vi thật (DI + PostgreSQL + HTTP pipeline); trên production, Logs, Metrics và Traces dùng chung ngữ cảnh AsyncLocalStorage để chẩn đoán sự cố trong vài giây.</figcaption>
+</figure>
+
+<section id="testing-trophy-nestjs">
+  <h2>1. Testing Trophy trong NestJS: Chấm dứt ảo giác từ Mock-heavy Unit Test</h2>
+  <p>Trong NestJS, sai lầm kiểm thử tốn kém nhất là viết hàng trăm unit test tạo <code>Test.createTestingModule()</code> rồi mock toàn bộ <code>DatabaseService</code>, <code>SessionService</code> và <code>PermissionGuard</code>. Những bài test đó thực chất chỉ đang kiểm tra rằng mã nguồn gọi đúng hàm mock bạn vừa tự bịa ra; chúng hoàn toàn bất lực trước lỗi SQL syntax, ràng buộc <code>UNIQUE</code>, chính sách PostgreSQL RLS, lỗi <code>ValidationPipe</code> bỏ sót <code>@Type()</code> hay xung đột thứ tự <code>APP_FILTER</code>.</p>
+  <p>Chiến lược <strong>Testing Trophy</strong> phân bổ lại ngân sách kiểm thử theo đúng tỷ lệ rủi ro thực tế của một backend NestJS:</p>
+  <ul>
+    <li><strong>Unit Test thuần (không khởi chạy DI container):</strong> Dành riêng cho tầng <code>domain/</code> (Aggregate invariants, state machine, bộ tính toán FSRS/giá, hàm redaction log và parser thuần). Vì không gọi <code>NestFactory</code> hay database, hàng trăm case chạy xong trong dưới 200ms.</li>
+    <li><strong>Module &amp; HTTP Integration Test (trọng tâm lớn nhất):</strong> Dùng <code>Test.createTestingModule()</code> kết hợp <strong>PostgreSQL thật</strong> (khởi tạo một lần qua Testcontainers hoặc CI database service, chạy toàn bộ migration thật) và quan trọng nhất là gọi chính hàm <code>configureHttp(app)</code> dùng trên production (gắn đủ <code>ValidationPipe</code>, <code>ProblemDetailsFilter</code>, <code>requestContextMiddleware</code>). Chỉ stub ở ranh giới ngoài hệ thống (ví dụ cổng thanh toán Stripe, SMTP hoặc LLM API).</li>
+    <li><strong>Contract &amp; Security Regression Tests:</strong> Kiểm chứng tự động rằng mọi endpoint admin từ chối tài khoản thiếu quyền với <code>403</code>, mọi response lỗi tuân thủ schema RFC 9457, và dữ liệu của Tenant A không thể bị truy cập bởi phiên của Tenant B dưới PostgreSQL FORCE RLS.</li>
+  </ul>
+</section>
+
+<section id="observability-pillars-comparison">
+  <h2>2. Ba trụ cột Observability và kiểm soát Cardinality trong NestJS</h2>
+  <p>Khi một pod NestJS trên Kubernetes đột ngột tăng p99 latency từ 40ms lên 3.5 giây hoặc xuất hiện lỗi <code>500</code> rải rác, <code>console.log</code> văn bản thuần không giúp bạn lọc theo <code>requestId</code> hay nối chuỗi sang truy vấn PostgreSQL chậm. Bảng dưới đây đối chiếu vai trò và ranh giới thiết kế của ba tín hiệu Observability:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tín hiệu</th>
+        <th>Câu hỏi trả lời nhanh nhất</th>
+        <th>Ràng buộc thiết kế bắt buộc</th>
+        <th>Bẫy Production cần tránh</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Structured JSON Logs</strong></td>
+        <td>Chuyện gì xảy ra bên trong một request/event cụ thể?</td>
+        <td>1 dòng JSON/event, tự đính <code>requestId</code>/<code>traceparent</code> từ ALS, lọc redaction đệ quy</td>
+        <td>Ghi log raw <code>req.headers</code> (lộ Cookie/Bearer token) hoặc log toàn bộ body PII</td>
+      </tr>
+      <tr>
+        <td><strong>Prometheus Metrics</strong></td>
+        <td>Hệ thống đang khỏe hay lỗi? Tỷ lệ lỗi, độ trễ p95/p99, độ trễ outbox ra sao?</td>
+        <td>Chuẩn hóa nhãn <code>route</code> (ví dụ <code>/v1/orgs/:id</code>), giới hạn cứng <code>MAX_SERIES</code></td>
+        <td>Gắn <code>userId</code>, <code>orgId</code> hoặc raw URL chứa UUID vào label gây nổ RAM TSDB</td>
+      </tr>
+      <tr>
+        <td><strong>OpenTelemetry Traces</strong></td>
+        <td>3.5 giây latency bị đốt ở bước nào: Guard, SQL query, Redis hay Outbound HTTP?</td>
+        <td>Nạp OTel SDK trước <code>AppModule</code> (<code>--import</code>), lan truyền chuẩn W3C <code>traceparent</code></td>
+        <td>Sample 100% ở tải cao không qua tail-based sampling, hoặc quên nối trace sang Outbox worker</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Một nguyên tắc then chốt khi thu thập HTTP metrics trong NestJS là <strong>Route Normalization</strong>: khi client gọi <code>GET /v1/orders/550e8400-e29b-41d4-a716-446655440000</code>, tuyệt đối không dùng <code>req.path</code> làm nhãn Prometheus. Hãy lấy template route đã khớp (<code>req.baseUrl + req.route.path</code> -&gt; <code>/v1/orders/:id</code>), gộp toàn bộ đường dẫn <code>404</code> chưa khớp vào đúng một nhãn cố định <code>route="unmatched"</code>, và áp trần số lượng series tối đa trong bộ nhớ để bot quét URL ngẫu nhiên không thể đánh sập bộ nhớ pod (OOMKill).</p>
+</section>
+
+<section id="testing-and-logger-implementation">
+  <h2>3. Triển khai Structured Logger có Redaction và Integration Test dùng chung configureHttp</h2>
+  <p>Đoạn mã đầu tiên minh họa một <code>StructuredLoggerService</code> triển khai <code>LoggerService</code> của NestJS, tự động gắn metadata từ <code>AsyncLocalStorage</code> và che giấu đệ quy mọi khóa nhạy cảm trước khi xuất ra <code>stdout</code>/<code>stderr</code>:</p>
+  <pre><code class="language-typescript">import { Injectable, LoggerService } from '@nestjs/common';
+import { requestContextStorage } from './request-context';
+
+const SENSITIVE_KEY_RE =
+  /^(?:authorization|cookie|set-cookie|password|secret|token|apikey|api_key|refresh_token)$/i;
+
+export function redactValue(value: unknown, depth = 0): unknown {
+  if (depth &gt; 6) return '[TRUNCATED]';
+  if (Array.isArray(value)) {
+    return value.map((item) =&gt; redactValue(item, depth + 1));
+  }
+  if (value &amp;&amp; typeof value === 'object') {
+    const out: Record&lt;string, unknown&gt; = {};
+    for (const [k, v] of Object.entries(value as Record&lt;string, unknown&gt;)) {
+      out[k] = SENSITIVE_KEY_RE.test(k) ? '[REDACTED]' : redactValue(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+@Injectable()
+export class StructuredLoggerService implements LoggerService {
+  log(message: unknown, context?: string): void {
+    this.emit('info', message, context);
+  }
+  warn(message: unknown, context?: string): void {
+    this.emit('warn', message, context);
+  }
+  error(message: unknown, trace?: string, context?: string): void {
+    this.emit('error', message, context, trace ? { trace } : undefined);
+  }
+
+  private emit(
+    level: 'info' | 'warn' | 'error',
+    message: unknown,
+    context?: string,
+    extra?: Record&lt;string, unknown&gt;,
+  ): void {
+    const ctx = requestContextStorage.getStore();
+    const record = redactValue({
+      timestamp: new Date().toISOString(),
+      level,
+      ...(context ? { context } : {}),
+      ...(ctx
+        ? {
+            requestId: ctx.requestId,
+            correlationId: ctx.correlationId,
+            ...(ctx.traceparent ? { traceparent: ctx.traceparent } : {}),
+          }
+        : {}),
+      ...(typeof message === 'object' &amp;&amp; message !== null
+        ? (message as Record&lt;string, unknown&gt;)
+        : { message: String(message) }),
+      ...(extra ?? {}),
+    });
+    const stream = level === 'info' ? process.stdout : process.stderr;
+    stream.write(`${JSON.stringify(record)}\n`);
+  }
+}</code></pre>
+  <p>Đoạn mã thứ hai minh họa mẫu Integration Test chuẩn production: dùng lại đúng hàm <code>configureHttp(app)</code> để mọi bài test HTTP đi qua toàn bộ pipeline thật (Middleware, ValidationPipe, Guards, ProblemDetailsFilter) và luôn gọi <code>await app.close()</code> trong <code>afterAll</code> để giải phóng kết nối PostgreSQL:</p>
+  <pre><code class="language-typescript">import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { configureHttp } from '../src/app.config';
+
+describe('Orders HTTP Integration (Real Pipeline + PG)', () =&gt; {
+  let app: INestApplication;
+
+  beforeAll(async () =&gt; {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    configureHttp(app); // Exact same pipes, filters &amp; middleware as production
+    await app.init();
+  });
+
+  afterAll(async () =&gt; {
+    await app.close(); // Triggers OnApplicationShutdown -&gt; pool.end()
+  });
+
+  it('rejects non-whitelisted fields with RFC 9457 problem+json', async () =&gt; {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/orders')
+      .set('X-Request-Id', '11111111-1111-4111-8111-111111111111')
+      .send({ customerEmail: 'ops@acme.example', isAdmin: true, items: [] })
+      .expect(400);
+
+    expect(res.headers['content-type']).toContain('application/problem+json');
+    expect(res.headers['x-request-id']).toBe('11111111-1111-4111-8111-111111111111');
+  });
+});</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes phổ biến trong Testing và Observability</h2>
+  <ul>
+    <li><strong>Bỏ qua <code>configureHttp(app)</code> trong E2E/Integration Test:</strong> Nếu test chỉ gọi <code>moduleRef.createNestApplication()</code> mà quên gắn global <code>ValidationPipe</code>, <code>ProblemDetailsFilter</code> hay global prefix như trong <code>main.ts</code>, test vẫn xanh nhưng production lại trả sai status code, bỏ lọt trường thừa hoặc định dạng lỗi sai hợp đồng.</li>
+    <li><strong>Test treo (open handles) hoặc flaky khi chạy song song trên cùng database:</strong> Quên gọi <code>await app.close()</code> làm <code>pg.Pool</code>, Redis socket hoặc <code>setInterval</code> timer giữ tiến trình test treo mãi. Ngoài ra, chạy song song các suite test trên cùng bảng mà không cô lập dữ liệu (theo <code>orgId</code> ngẫu nhiên từng test hoặc schema riêng cho mỗi worker) tạo ra flaky tests không thể tin cậy.</li>
+    <li><strong>High-Cardinality Explosion đánh sập Prometheus hoặc làm tràn bộ nhớ pod:</strong> Ghi thẳng <code>req.url</code> (chứa UUID, query token hoặc đường dẫn quét rác <code>/wp-login.php?x=12345</code>) vào nhãn <code>route</code> của Prometheus khiến số lượng time-series tăng vô hạn theo từng request, dẫn tới OOMKill ngay trên pod NestJS lẫn cụm Prometheus scraper.</li>
+    <li><strong>Phơi bày endpoint <code>/metrics</code> không xác thực và làm lộ bí mật qua log:</strong> Mở công khai <code>/metrics</code> ra internet làm lộ lưu lượng, cấu trúc route và lỗi nghiệp vụ; trong khi log không qua bộ redaction có thể đẩy <code>Authorization</code> header, session cookie hoặc API key thẳng vào Elasticsearch/Datadog — nơi hàng chục nhân sự có quyền đọc.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Tách bạch Liveness, Readiness và Metrics Auth</strong>Trên Kubernetes, <code>/health/live</code> chỉ kiểm tra event loop còn sống (tuyệt đối không query DB để tránh cascade restart khi DB giật nhẹ); <code>/health/ready</code> mới kiểm tra kết nối PostgreSQL/Redis với timeout ngắn (1–2s); còn <code>/metrics</code> phải được bảo vệ bằng <code>MetricsAuthGuard</code> (bearer token hoặc cổng nội bộ riêng biệt không lộ qua Ingress công khai).</div>
+
+<section id="checklist">
+  <h2>5. Checklist Testing và Observability chuẩn Production</h2>
+  <ul class="checklist">
+    <li>Tách logic bootstrap HTTP vào một hàm <code>configureHttp(app)</code> duy nhất và gọi lại y hệt trong cả <code>main.ts</code> lẫn integration/E2E tests.</li>
+    <li>Kiểm thử SQL queries, migrations và PostgreSQL FORCE RLS trên instance PostgreSQL thật trong CI; luôn gọi <code>await app.close()</code> để không rò rỉ handle.</li>
+    <li>Dùng Structured JSON Logger đính kèm tự động <code>requestId</code>, <code>correlationId</code>, <code>traceparent</code> từ <code>AsyncLocalStorage</code> và chạy bộ redaction khóa nhạy cảm bắt buộc.</li>
+    <li>Chuẩn hóa nhãn Prometheus <code>route</code> theo route pattern, gom 404 về <code>unmatched</code>, giới hạn <code>MAX_SERIES</code> và bảo vệ endpoint <code>/metrics</code> khỏi truy cập công khai.</li>
+    <li>Khởi tạo OpenTelemetry instrumentation trước khi import ứng dụng, truyền <code>traceparent</code> qua cả Outbound HTTP lẫn Domain Events Outbox để nối liền dấu vết phân tán.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/fundamentals/testing">NestJS Documentation — Testing</a></li>
+    <li><a href="https://docs.nestjs.com/techniques/logger">NestJS Documentation — Logger</a></li>
+    <li><a href="https://docs.nestjs.com/recipes/terminus">NestJS Documentation — Healthchecks (Terminus)</a></li>
+    <li><a href="https://opentelemetry.io/docs/languages/js/getting-started/nodejs/">OpenTelemetry Documentation — Node.js Instrumentation</a></li>
+    <li><a href="https://prometheus.io/docs/practices/naming/">Prometheus Documentation — Metric and Label Naming Best Practices</a></li>
+    <li><a href="https://www.w3.org/TR/trace-context/">W3C Recommendation — Trace Context (traceparent)</a></li>
+  </ul>
+</section>

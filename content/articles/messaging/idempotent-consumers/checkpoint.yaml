@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-06-idempotent-consumers
+article_slug: articles/messaging/idempotent-consumers
+title: "Idempotent Consumer Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-natural-idempotency
+    prompt: "Why is UPDATE orders SET status = 'approved' more naturally idempotent than UPDATE accounts SET balance = balance + 100, and what makes the latter safe under at-least-once delivery?"
+    prompt_vi: "Vì sao UPDATE orders SET status = 'approved' tự nhiên idempotent hơn UPDATE accounts SET balance = balance + 100, và cần gì để phép cộng số dư thứ hai an toàn dưới at-least-once?"
+    options:
+      - "Both SQL statements are equally repeat-safe whenever the consumer handler itself is written as a stateless function"
+      - "Absolute state sets repeat cleanly, whereas relative increments compound—requiring atomic dedup (processed_messages or unique key) in the same DB tx"
+      - "balance = balance + 100 is naturally idempotent in PostgreSQL whenever executed under READ COMMITTED isolation"
+      - "Only disabling broker redelivery completely can make relative balance updates safe inside a relational database"
+    options_vi:
+      - "Cả hai câu lệnh SQL đều an toàn lặp lại như nhau miễn là hàm handler của consumer không giữ trạng thái"
+      - "Gán trạng thái tuyệt đối lặp lại an toàn, còn phép cộng tương đối bị cộng dồn — bắt buộc cần dedup nguyên tử (processed_messages hoặc unique key) trong cùng DB tx"
+      - "Lệnh balance = balance + 100 tự nhiên idempotent trên PostgreSQL mỗi khi chạy dưới mức cô lập READ COMMITTED"
+      - "Chỉ có cách tắt hoàn toàn cơ chế giao lại của broker mới làm phép cộng số dư an toàn trên database quan hệ"
+    correct_index: 1
+    explanation: "Re-running consumer code does not automatically make its side effect repeat-safe. Absolute state assignments are often naturally idempotent, while additive or creation side effects require an atomic dedup record or unique business constraint."
+    explanation_vi: "Code consumer chạy lại được không đồng nghĩa side effect tự nhiên idempotent. Gán trạng thái tuyệt đối dễ lặp lại an toàn hơn, còn phép cộng số dư hay tạo bản ghi mới cần bảng dedup hoặc ràng buộc UNIQUE nguyên tử trong cùng transaction."
+  - id: q2
+    section_anchor: 2-dedup-table
+    prompt: "A GenerateInvoice consumer records message_id in a Redis cache first, then runs INSERT INTO invoices(...) in PostgreSQL separately. Under crashes, invoices are occasionally skipped forever or created twice. Why?"
+    prompt_vi: "Consumer GenerateInvoice ghi message_id vào Redis trước rồi mới chạy INSERT INTO invoices(...) vào PostgreSQL ở bước riêng. Khi crash, hóa đơn thỉnh thoảng bị bỏ sót vĩnh viễn hoặc tạo hai lần. Vì sao?"
+    options:
+      - "PostgreSQL ignores invoice INSERT statements whenever Redis already holds a matching message_id string"
+      - "Redis key expiration automatically instructs the message broker to discard unacknowledged jobs"
+      - "GenerateInvoice is naturally idempotent in SQL and suffers errors only when a dedup cache is introduced"
+      - "Dedup and mutation are non-atomic: crashing between Redis and PostgreSQL either skips the invoice or allows duplicates"
+    options_vi:
+      - "PostgreSQL bỏ qua lệnh INSERT hóa đơn mỗi khi Redis đang lưu sẵn một chuỗi message_id trùng khớp"
+      - "Cơ chế hết hạn key trên Redis tự động báo cho message broker xóa các job chưa được ACK"
+      - "Thao tác GenerateInvoice vốn idempotent tự nhiên trong SQL và chỉ phát sinh lỗi khi gắn thêm cache dedup"
+      - "Bước ghi dedup và ghi hóa đơn không nguyên tử: crash giữa Redis và PostgreSQL sẽ làm bỏ sót hóa đơn hoặc tạo trùng"
+    correct_index: 3
+    explanation: "Dedup checks and business state mutations must share one atomic transaction whenever possible (e.g., PostgreSQL processed_messages + invoices insert, or a UNIQUE business key constraint on the invoice's order_id/payment_ref)."
+    explanation_vi: "Bước ghi nhận dedup và mutation nghiệp vụ phải nằm trong cùng một transaction nguyên tử khi có thể (như bảng processed_messages và invoices trên cùng PostgreSQL, hoặc dùng trực tiếp ràng buộc UNIQUE trên business key như order_id/payment_ref)."
+  - id: q3
+    section_anchor: 4-external-side-effects
+    prompt: "A consumer invokes two external SaaS APIs: Provider A supports an Idempotency-Key header, while Provider B offers no idempotency support. How should you design side-effect safety for each?"
+    prompt_vi: "Một consumer gọi hai API SaaS bên ngoài: Provider A hỗ trợ header Idempotency-Key, còn Provider B không hỗ trợ idempotency. Nên thiết kế đảm bảo an toàn side effect cho từng bên ra sao?"
+    options:
+      - "Mint a fresh random UUID per retry for Provider A, and switch Provider B's consumer to auto-ack mode"
+      - "Skip deduplication for both providers because third-party HTTP side effects fall outside messaging contracts"
+      - "Pass a stable message/business ID as Idempotency-Key to Provider A, and use local workflow state + reconciliation for Provider B"
+      - "Execute both HTTP calls inside a PostgreSQL transaction so ROLLBACK reverts Provider B automatically on timeout"
+    options_vi:
+      - "Sinh UUID ngẫu nhiên mới ở mỗi lần retry cho Provider A và chuyển consumer của Provider B sang auto-ack"
+      - "Bỏ qua chống trùng cho cả hai bên vì side effect HTTP ngoài không nằm trong phạm vi messaging contract"
+      - "Truyền message/business ID ổn định làm Idempotency-Key cho Provider A, còn với Provider B dùng workflow state cục bộ kết hợp đối soát"
+      - "Đặt cả hai lệnh gọi HTTP vào trong transaction PostgreSQL để ROLLBACK tự hoàn tác Provider B khi timeout"
+    correct_index: 2
+    explanation: "External APIs require explicit idempotency contracts. Where supported, pass a deterministic business/message ID; where unsupported, track workflow state transitions and run reconciliation jobs to detect and repair ambiguous outcomes."
+    explanation_vi: "Mỗi external API cần hợp đồng idempotency riêng. Nếu provider hỗ trợ, luôn dùng message/business ID bất biến làm idempotency key; nếu không hỗ trợ, bắt buộc theo dõi trạng thái workflow cục bộ và có cơ chế đối soát (reconciliation)."

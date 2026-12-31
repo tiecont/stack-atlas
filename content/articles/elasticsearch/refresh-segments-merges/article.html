@@ -1,9 +1,113 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>index docs
-  |
-in-memory buffers
-  |
-refresh
-  |
-new searchable segment
-  |
-background merge</pre></div></section><section id="refresh"><h2>Refresh</h2><p>Document đã index chưa chắc searchable ngay tức thì cho đến refresh boundary.</p></section><section id="merge-cost"><h2>Merge cost</h2><p>Segment merge dùng CPU/disk I/O và có thể ảnh hưởng indexing latency nếu cluster thiếu headroom.</p></section>
+<p class="lead">Vòng đời dữ liệu trong Apache Lucene xoay quanh ba hoạt động độc lập: <strong>Refresh</strong> (biến dữ liệu mới thành tìm kiếm được), <strong>Flush</strong> (ghi bền vững xuống đĩa và cắt translog), và <strong>Segment Merge</strong> (hợp nhất segment nhỏ và dọn document đã xóa).</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Vòng đời Indexing Buffer, Translog, Refresh sang File System Cache và Segment Merge">
+    <defs>
+      <marker id="es-arr-6" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Lucene Write Path: Buffer -&gt; Refresh (1s) -&gt; Flush -&gt; Background Merge</text>
+    <rect x="16" y="48" width="124" height="52" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="78" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Index Buffer</text>
+    <text x="78" y="86" text-anchor="middle" fill="#334155" font-size="10">(JVM Heap)</text>
+    <rect x="16" y="124" width="124" height="50" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="78" y="146" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Translog</text>
+    <text x="78" y="162" text-anchor="middle" fill="#334155" font-size="10">fsync (Durability)</text>
+    <rect x="184" y="48" width="186" height="68" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="277" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">OS Filesystem Cache</text>
+    <text x="277" y="88" text-anchor="middle" fill="#334155" font-size="10">Segments [S1] [S2] [S3]</text>
+    <text x="277" y="104" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">Searchable (NRT)</text>
+    <rect x="418" y="48" width="204" height="68" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="520" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Merged Segment [S4]</text>
+    <text x="520" y="88" text-anchor="middle" fill="#334155" font-size="10">Xóa tombstones (.del)</text>
+    <text x="520" y="104" text-anchor="middle" fill="#334155" font-size="10">Giảm số file &amp; tăng tốc đọc</text>
+    <rect x="184" y="132" width="438" height="42" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="403" y="157" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Physical Disk (NVMe SSD) — Lucene Commit Point sau Flush</text>
+    <line x1="140" y1="74" x2="182" y2="74" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-6)"/>
+    <text x="161" y="66" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">refresh</text>
+    <line x1="370" y1="82" x2="416" y2="82" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-6)"/>
+    <text x="393" y="74" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">merge</text>
+    <line x1="277" y1="116" x2="277" y2="130" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-6)"/>
+    <text x="302" y="126" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">flush</text>
+  </svg>
+  <figcaption>Refresh mở segment mới trong OS Page Cache mà không cần fsync đĩa; Translog đảm bảo độ bền cho đến kỳ Flush kế tiếp.</figcaption>
+</figure>
+
+<section id="lifecycle-mechanics">
+  <h2>1. Phân biệt Refresh, Flush và Segment Merge</h2>
+  <p>Khi document đi vào shard, nó đồng thời được ghi vào <strong>In-Memory Buffer</strong> và nối vào <strong>Translog</strong> (Write-Ahead Log). Tại thời điểm này document vẫn chưa thể tìm thấy qua <code>_search</code>, dù đã có thể đọc bằng <code>GET /_doc/{id}</code>.</p>
+  <p>Mỗi <code>refresh_interval</code> (mặc định 1s nếu shard đang có truy vấn search), Elasticsearch chạy <strong>Refresh</strong>: chuyển nội dung buffer thành một Lucene segment bất biến mới nằm trong OS Filesystem Cache và mở lại searcher. Vì không gọi <code>fsync</code>, thao tác refresh tốn ít chi phí hơn rất nhiều so với commit vật lý, nhưng vẫn tiêu tốn CPU và vô hiệu hóa một phần query cache. Khi translog vượt ngưỡng (mặc định 512MB) hoặc theo lịch, <strong>Flush</strong> chạy Lucene commit, <code>fsync</code> toàn bộ segment xuống đĩa và cắt bỏ translog cũ.</p>
+  <p>Theo thời gian, hàng trăm segment nhỏ tích tụ làm chậm truy vấn (mỗi query phải dò trên mọi segment). Tiến trình nền <strong>Segment Merge</strong> liên tục chọn các segment kích thước tương đương để hợp nhất thành segment lớn hơn, đồng thời loại bỏ hoàn toàn các document đã bị đánh dấu xóa (<code>.del</code>) hoặc phiên bản cũ của các thao tác update.</p>
+</section>
+
+<section id="tuning-comparison">
+  <h2>2. Đánh đổi tham số Refresh &amp; Translog theo Workload</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cấu hình</th>
+        <th>Mặc định</th>
+        <th>Tối ưu Write-Heavy / Backfill</th>
+        <th>Đánh đổi</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>index.refresh_interval</code></td>
+        <td><code>1s</code></td>
+        <td><code>30s</code> hoặc <code>-1</code> (khi backfill)</td>
+        <td>Tăng độ trễ thấy dữ liệu mới, giảm mạnh số segment nhỏ &amp; I/O merge</td>
+      </tr>
+      <tr>
+        <td><code>index.translog.durability</code></td>
+        <td><code>request</code></td>
+        <td><code>async</code> (sync mỗi 5s)</td>
+        <td>Tăng tốc ghi nhưng có nguy cơ mất tối đa 5s dữ liệu nếu mất điện toàn node</td>
+      </tr>
+      <tr>
+        <td><code>indices.memory.index_buffer_size</code></td>
+        <td><code>10%</code> heap</td>
+        <td><code>20%</code> cho node chuyên ingest</td>
+        <td>Segment ban đầu lớn hơn, giảm chu kỳ merge nhưng bớt heap cho search</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="tuning-example">
+  <h2>3. Chỉnh động Refresh Interval khi nạp dữ liệu lớn và kiểm tra Segments</h2>
+  <p>Trước khi chạy job backfill hàng chục triệu bản ghi, hãy tắt tự động refresh, sau đó khôi phục về <code>5s</code> hoặc <code>1s</code> ngay khi hoàn tất.</p>
+  <pre><code class="language-http">PUT /products_v2/_settings
+Content-Type: application/json
+
+{
+  "index": {
+    "refresh_interval": "-1",
+    "number_of_replicas": 0
+  }
+}
+
+# Kiểm tra số segment và tỷ lệ document đã xóa chưa được dọn
+GET /_cat/segments/products_v2?v&amp;h=shard,segment,docs.count,docs.deleted,size</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes trong vòng đời Segment</h2>
+  <ul>
+    <li><strong>Update-heavy sinh 40–50% deleted docs:</strong> Cập nhật trường đếm lượt xem mỗi giây trên Elasticsearch làm phình đĩa và giảm hiệu năng search vì Lucene phải bỏ qua hàng triệu tombstone trước khi merge kịp thu gom.</li>
+    <li><strong>Merge Thrashing (Write Throttling):</strong> Khi tốc độ ghi vượt khả năng hợp nhất của đĩa, Lucene tự động throttle indexing xuống chỉ còn 1 luồng và bắn cảnh báo <code>now throttling indexing</code>, kéo theo tăng mạnh backlog ở Kafka consumer.</li>
+    <li><strong>Lạm dụng <code>_forcemerge</code> trên index đang ghi:</strong> Gọi <code>_forcemerge?max_num_segments=1</code> trên index vẫn đang nhận write/update sẽ tạo ra một segment siêu lớn không còn được chọn để merge lại, khiến dữ liệu xóa không bao giờ được giải phóng. Chỉ chạy <code>_forcemerge</code> trên read-only index.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Chống hiểu lầm</strong>Đừng bao giờ gọi <code>_forcemerge</code> trên active read-write index. Hãy để TieredMergePolicy của Lucene tự cân bằng kích thước segment, và chỉ forcemerge các time-series index đã đóng (read-only).</div>
+
+<section id="checklist">
+  <h2>5. Checklist vận hành Refresh &amp; Merge</h2>
+  <ul class="checklist">
+    <li>Đặt <code>refresh_interval</code> phù hợp với yêu cầu sản phẩm (ví dụ <code>5s</code>–<code>30s</code> cho analytics/catalog thay vì <code>1s</code> mặc định).</li>
+    <li>Giám sát chỉ số <code>docs.deleted / docs.count</code>; nếu thường xuyên &gt; 25%, xem lại tần suất update thừa từ pipeline.</li>
+    <li>Sử dụng ổ SSD/NVMe cho data nodes để background merge không bóp nghẹt p99 search latency.</li>
+    <li>Chỉ áp dụng <code>_forcemerge</code> trong pha warm/cold của ILM khi index đã chuyển sang trạng thái chỉ đọc.</li>
+  </ul>
+</section>

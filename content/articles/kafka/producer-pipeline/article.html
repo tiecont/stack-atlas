@@ -1,9 +1,77 @@
-<p class="lead">Producer nhanh nhờ gom record thay vì gửi từng event một. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="produce-khong-phai-mot-syscall-cho-moi-record">Produce không phải một syscall cho mỗi record</h2><p>Client thường buffer record theo partition, gom thành batch rồi gửi request lớn hơn. Điều này giảm overhead TCP/protocol và cải thiện compression.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Producer pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Producer pipeline</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">App</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Record Buffer</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Batch</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker</text></svg><figcaption>Batching đổi một chút latency lấy throughput.</figcaption></figure><h2 id="batching-va-linger">Batching và linger</h2><p><code>linger</code> cho phép producer đợi một khoảng rất ngắn để gom thêm record. Batch lớn hơn thường tăng throughput nhưng cũng có thể tăng latency. Không có một con số tốt cho mọi workload.</p><h2 id="compression">Compression</h2><p>Compression như zstd/lz4 thường hiệu quả hơn khi batch đủ lớn. Theo dõi bytes in/out và CPU thay vì bật codec theo thói quen.</p><h2 id="go-producer-bat-dong-bo">Go: producer bất đồng bộ</h2><p>Với <code>franz-go</code>, callback produce cho phép xử lý kết quả bất đồng bộ. Production code phải quan tâm lỗi delivery và shutdown/flush semantics.</p><pre><span class="code-label">go</span><code>client.Produce(ctx, &amp;kgo.Record{
-    Topic: &quot;orders&quot;,
+<p class="lead">Producer Kafka đạt thông lượng hàng trăm MB/s nhờ gom record thành batch và nén theo lô thay vì gọi network I/O từng bản ghi. Hiểu rõ bộ đệm, <code>linger.ms</code>, <code>batch.size</code> và backpressure giúp bạn tối ưu mà không làm rơi dữ liệu.</p>
+
+<h2 id="produce-khong-phai-mot-syscall-cho-moi-record">Produce không phải một syscall cho mỗi record</h2>
+<p>Khi ứng dụng gọi <code>Produce()</code>, client không gửi gói TCP ngay lập tức. Bản ghi đi qua bước serialize, tính partition rồi nằm vào bộ đệm riêng của từng partition (record accumulator). Một tiến trình gửi nền (sender) gom các batch sẵn sàng theo từng broker leader thành một <code>ProduceRequest</code> duy nhất, giảm mạnh số lượng syscall, vòng RTT và thao tác ghi đĩa trên broker.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Producer pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Producer pipeline</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">App</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Record Buffer</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Batch</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker</text></svg><figcaption>Batching đổi một chút latency lấy throughput.</figcaption></figure>
+
+<h2 id="batching-va-linger">Batching và linger</h2>
+<p>Hai tham số chi phối kích thước lô là <code>batch.size</code> (trong <code>franz-go</code> là <code>ProducerBatchMaxBytes</code>, mặc định 1 MiB) và <code>linger.ms</code> (<code>ProducerLinger</code>). Nếu <code>linger.ms=0</code>, batch được gửi ngay khi socket rỗi dù mới có 1–2 record. Tăng <code>linger.ms</code> lên 5–20 ms cho phép gom hàng trăm record vào một batch, tăng vọt thông lượng và tỷ lệ nén với chi phí độ trễ rất nhỏ.</p>
+
+<h2 id="compression">Compression</h2>
+<p>Nén hoạt động trên <strong>toàn bộ batch</strong> nên batch càng dày, từ điển lặp lại càng nhiều và hiệu quả nén càng rõ. Trên topic, luôn giữ mặc định <code>compression.type=producer</code> để broker lưu nguyên byte nén từ client thay vì phải giải nén rồi nén lại trên đường ghi.</p>
+
+<table>
+<thead>
+<tr><th>Codec</th><th>Tỷ lệ nén</th><th>CPU Producer</th><th>Độ trễ</th><th>Trường hợp nên dùng</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>none</strong></td><td>1.0x</td><td>Rất thấp</td><td>Thấp nhất</td><td>Payload đã nén sẵn (ảnh, video) hoặc mạng nội bộ dư thừa</td></tr>
+<tr><td><strong>lz4</strong></td><td>Trung bình</td><td>Thấp</td><td>Rất thấp</td><td>Dịch vụ nhạy p99 latency, lưu lượng cao</td></tr>
+<tr><td><strong>snappy</strong></td><td>Trung bình</td><td>Thấp–vừa</td><td>Thấp</td><td>Hệ thống legacy tương thích rộng</td></tr>
+<tr><td><strong>zstd</strong></td><td>Rất cao</td><td>Trung bình</td><td>Vừa</td><td>JSON/log văn bản lớn, tối ưu băng thông &amp; dung lượng đĩa</td></tr>
+</tbody>
+</table>
+
+<h2 id="go-producer-bat-dong-bo">Go: producer bất đồng bộ</h2>
+<p>Với <code>franz-go</code>, cấu hình tường minh kích thước batch, linger, codec nén và giới hạn bộ đệm giúp kiểm soát bộ nhớ chặt chẽ. Khi shutdown, bắt buộc gọi <code>client.Flush(ctx)</code> để đẩy sạch batch còn nằm trong RAM trước khi tiến trình thoát.</p>
+
+<pre><code class="language-go">client, err := kgo.NewClient(
+    kgo.SeedBrokers("kafka-1:9092", "kafka-2:9092"),
+    kgo.ProducerBatchMaxBytes(512*1024),
+    kgo.ProducerLinger(10*time.Millisecond),
+    kgo.ProducerBatchCompression(kgo.ZstdCompression(), kgo.Lz4Compression()),
+    kgo.MaxBufferedRecords(50_000),
+    kgo.RecordDeliveryTimeout(30*time.Second),
+)
+if err != nil {
+    log.Fatal(err)
+}
+defer func() {
+    flushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    _ = client.Flush(flushCtx)
+    client.Close()
+}()
+
+client.Produce(ctx, &amp;kgo.Record{
+    Topic: "orders",
     Key:   []byte(orderID),
     Value: payload,
 }, func(r *kgo.Record, err error) {
     if err != nil {
-        // observe / retry at the right layer
+        metrics.ProduceErrors.Inc()
+        log.Printf("produce failed topic=%s key=%s err=%v", r.Topic, r.Key, err)
     }
-})</code></pre><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Batching là nguồn throughput lớn của Kafka.</li><li>Latency/throughput/compression là trade-off.</li><li>Luôn quan sát delivery error.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+})</code></pre>
+
+<div class="callout warn"><strong>Đừng quên <code>Flush()</code> khi nhận <code>SIGTERM</code>.</strong> Gọi <code>Produce()</code> bất đồng bộ chỉ đưa bản ghi vào RAM buffer; nếu container bị tắt ngang mà không flush, toàn bộ các batch đang đợi <code>linger.ms</code> sẽ biến mất không dấu vết.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production điển hình</h2>
+<ul>
+<li><strong>Cạn kiệt bộ đệm và dây chuyền timeout (<code>ErrMaxBuffered</code>):</strong> Một broker nghẽn đĩa khiến batch không xả kịp, accumulator chạm trần <code>MaxBufferedRecords</code> và chặn toàn bộ goroutine HTTP gọi <code>Produce()</code>. <em>Khắc phục:</em> truyền <code>ctx</code> có deadline ngắn vào <code>Produce</code> để fail-fast hoặc shed load, không để buffer phình vô hạn gây OOM. <em>Tín hiệu:</em> <code>record-queue-time-avg</code>, <code>buffer-available-bytes</code>, <code>kgo_buffered_produce_records</code>.</li>
+<li><strong>Lỗi vĩnh viễn <code>MESSAGE_TOO_LARGE</code>:</strong> Một sự kiện JSON bất thường vượt ngưỡng <code>message.max.bytes</code> (mặc định 1 MiB) của broker khiến callback trả lỗi non-retriable và làm rơi event. <em>Khắc phục:</em> giữ <code>ProducerBatchMaxBytes &lt;= message.max.bytes</code>; với payload lớn dùng mẫu Claim Check (lưu object storage và gửi URL qua Kafka). <em>Tín hiệu:</em> <code>record-size-max</code>, <code>kafka.server:type=BrokerTopicMetrics,name=FailedProduceRequestsPerSec</code>.</li>
+<li><strong>CPU broker tăng đột biến do lệch codec nén:</strong> Producer gửi <code>lz4</code> nhưng topic ép <code>compression.type=gzip</code> buộc broker giải nén và nén lại mọi batch, làm bão hòa request handler pool. <em>Khắc phục:</em> đặt <code>compression.type=producer</code> trên topic và thống nhất <code>lz4</code> hoặc <code>zstd</code> ở phía client. <em>Tín hiệu:</em> <code>kafka.server:type=KafkaRequestHandlerPool,name=RequestHandlerAvgIdlePercent</code>, <code>compression-rate-avg</code>, <code>batch-size-avg</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Đặt <code>linger.ms</code> (5–20 ms) kết hợp <code>lz4</code> hoặc <code>zstd</code> thay vì gửi từng record rời rạc.</li>
+<li>Giữ <code>compression.type=producer</code> trên broker để tránh chi phí giải nén/nén lại làm nghẽn CPU.</li>
+<li>Luôn giới hạn <code>MaxBufferedRecords</code>/<code>MaxBufferedBytes</code> và truyền context deadline để áp dụng backpressure.</li>
+<li>Kiểm tra callback delivery error và bắt buộc gọi <code>Flush(ctx)</code> trong quy trình graceful shutdown.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

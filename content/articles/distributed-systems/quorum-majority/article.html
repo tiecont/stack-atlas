@@ -1,5 +1,121 @@
-<section id="v-d-5-node"><h2>Ví dụ 5 node</h2><div class="diagram"><pre>5 nodes
-majority = 3
+<p class="lead"><strong>Quorum đa số (Strict Majority)</strong> là nền tảng toán học giữ cho các vòng đồng thuận không bao giờ mâu thuẫn nhau: với cụm <code>N</code> node, mọi tập đa số <code>Q = floor(N/2) + 1</code> luôn giao nhau tại ít nhất một node chung, đảm bảo mọi leader mới hoặc vòng ghi kế tiếp đều nhìn thấy lịch sử đã commit gần nhất.</p>
 
-Any two majorities of 3 must overlap
-=&gt; at least one shared node</pre></div></section><section id="t-i-sao-overlap-quan-tr-ng"><h2>Tại sao overlap quan trọng</h2><p>Shared member giúp preserve knowledge giữa các decision rounds.</p></section><section id="failure-tolerance"><h2>Failure tolerance</h2><p>Một cluster 2f+1 node thường chịu được f crash failures trong majority-based consensus.</p></section>
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Giao nhau giữa hai tập Majority Quorum trong cụm 5 node đảm bảo luôn có ít nhất một node chung N3">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Quorum Intersection (N = 5, Q = 3): |Q1 ∩ Q2| &gt;= 1</text>
+<rect x="20" y="38" width="352" height="110" rx="12" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="148" y="56" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Q1: Commit Quorum (3/5)</text>
+<rect x="268" y="38" width="352" height="110" rx="12" fill="#e0f2fe" stroke="#0284c7" stroke-width="2" stroke-dasharray="6,3"/>
+<text x="492" y="56" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">Q2: Election Quorum (3/5)</text>
+<rect x="36" y="72" width="96" height="58" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="84" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Node 1</text>
+<text x="84" y="114" text-anchor="middle" fill="#0f766e" font-size="9">Log idx=42</text>
+<rect x="148" y="72" width="96" height="58" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="196" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Node 2</text>
+<text x="196" y="114" text-anchor="middle" fill="#0f766e" font-size="9">Log idx=42</text>
+<rect x="276" y="66" width="88" height="72" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="320" y="88" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Node 3</text>
+<text x="320" y="105" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">SHARED</text>
+<text x="320" y="122" text-anchor="middle" fill="#78350f" font-size="9">Carries idx=42</text>
+<rect x="396" y="72" width="96" height="58" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+<text x="444" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Node 4</text>
+<text x="444" y="114" text-anchor="middle" fill="#475569" font-size="9">Lagging idx=40</text>
+<rect x="508" y="72" width="96" height="58" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+<text x="556" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Node 5</text>
+<text x="556" y="114" text-anchor="middle" fill="#475569" font-size="9">Candidate</text>
+<rect x="20" y="160" width="600" height="26" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="177" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">Pigeonhole Principle: 3 + 3 &gt; 5 =&gt; N3 bắt buộc nằm trong cả Q1 và Q2, chặn bầu candidate lạc hậu</text>
+</svg>
+<figcaption>Vì mọi cặp tập đa số 3/5 đều có ít nhất 1 node giao nhau (Node 3), trạng thái đã commit ở vòng trước luôn được bảo toàn sang vòng bầu cử hoặc vòng ghi sau.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="toan-hoc-giao-nhau-cua-quorum">Nguyên lý giao nhau và công thức chịu lỗi <code>2f + 1</code></h2>
+<p>Theo nguyên lý Dirichlet (Pigeonhole Principle), nếu chọn bất kỳ hai tập con <code>Q1</code> và <code>Q2</code> đều có kích thước tối thiểu <code>floor(N/2) + 1</code> từ một cụm <code>N</code> node, tổng số phần tử <code>|Q1| + |Q2| &gt; N</code> nên phần giao <code>Q1 ∩ Q2</code> chắc chắn khác rỗng. Trong consensus, tính chất này tạo ra hai đảm bảo cốt tử: (1) không thể có hai phân vùng độc lập cùng đạt đa số để bầu ra hai leader trong cùng một term, và (2) mọi quorum bầu cử ở term mới đều chứa ít nhất một node đã lưu mọi entry được commit ở term trước.</p>
+<p>Để chịu được đồng thời <code>f</code> lỗi crash mà vẫn duy trì đủ quorum <code>N - f &gt;= floor(N/2) + 1</code>, cụm cần tối thiểu <strong><code>N = 2f + 1</code></strong> node. Đây cũng là lý do các cụm đồng thuận <strong>luôn dùng số node lẻ</strong>: một cụm 4 node vẫn cần <code>Q = 3</code> nên chỉ chịu được tối đa <code>f = 1</code> lỗi giống hệt cụm 3 node, nhưng xác suất gặp lỗi phần cứng trên 4 máy lại cao hơn và chi phí replicate lớn hơn.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="bang-kich-thuoc-cluster">So sánh kích thước Cluster và mức chịu lỗi</h2>
+<table>
+<thead>
+<tr><th>Số node (<code>N</code>)</th><th>Quorum (<code>Q</code>)</th><th>Chịu lỗi (<code>f</code>)</th><th>Độ trễ &amp; Chi phí</th><th>Khuyến nghị Production</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>1 node</strong></td><td>1</td><td>0</td><td>Thấp nhất</td><td>Chỉ dùng local dev / CI test, không có HA</td></tr>
+<tr><td><strong>3 nodes</strong></td><td>2</td><td>1</td><td>Nhanh; nhân bản tới 2 peer</td><td>Tiêu chuẩn HA cơ bản; rủi ro khi bảo trì 1 node</td></tr>
+<tr><td><strong>4 nodes (Chẵn)</strong></td><td>3</td><td>1</td><td>Tốn hơn 3 node nhưng không tăng <code>f</code></td><td><strong>Tránh dùng</strong>; dễ mất quorum khi chia đôi 2+2</td></tr>
+<tr><td><strong>5 nodes</strong></td><td>3</td><td>2</td><td>Cân bằng tốt nhất</td><td><strong>Khuyến nghị production</strong>: chịu 1 bảo trì + 1 sự cố</td></tr>
+<tr><td><strong>7+ nodes</strong></td><td>4+</td><td>3+</td><td>Tăng tải mạng/heartbeat, giảm TPS</td><td>Hiếm khi cần; chỉ dùng khi yêu cầu DR cực khắt khe</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="quorum-ack-trong-go">Thu thập Quorum Ack không bị chặn bởi Straggler trong Go</h2>
+<p>Một lợi thế quan trọng của quorum là leader chỉ cần chờ <code>Q - 1</code> peer nhanh nhất xác nhận (cộng chính mình là đủ <code>Q</code>) mà không bị kẹt bởi một follower đang chậm đĩa hoặc lag mạng:</p>
+<pre><code class="language-go">package quorum
+
+import "context"
+
+func Majority(n int) int {
+	return n/2 + 1
+}
+
+func ReplicateToQuorum(ctx context.Context, peers []string, send func(context.Context, string) error) bool {
+	needed := Majority(len(peers) + 1) // gồm cả leader
+	acks := 1
+	if acks &gt;= needed {
+		return true
+	}
+	resCh := make(chan error, len(peers))
+	for _, peer := range peers {
+		go func(p string) {
+			resCh &lt;- send(ctx, p)
+		}(peer)
+	}
+	failures := 0
+	maxFailures := len(peers) + 1 - needed
+	for range peers {
+		select {
+		case err := &lt;-resCh:
+			if err == nil {
+				if acks++; acks &gt;= needed {
+					return true
+				}
+			} else if failures++; failures &gt; maxFailures {
+				return false
+			}
+		case &lt;-ctx.Done():
+			return false
+		}
+	}
+	return false
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp về Topology và Quorum</h2>
+<ul>
+<li><strong>Triển khai trên 2 Availability Zones:</strong> Chia 4 node thành <code>2 + 2</code> hoặc 3 node thành <code>2 + 1</code> đều thất bại khi AZ chứa đa số gặp sự cố; mất điện 1 AZ làm toàn bộ cluster mất quorum.</li>
+<li><strong>Nhầm lẫn tunable quorum <code>R + W &gt; N</code> với consensus:</strong> Trong hệ thống leaderless kiểu Dynamo, <code>R + W &gt; N</code> vẫn có thể đọc dữ liệu cũ (stale read) khi ghi dở dang do thiếu cơ chế epoch/commit order thống nhất.</li>
+<li><strong>Quên tính bảo trì có kế hoạch vào ngân sách lỗi:</strong> Cụm 3 node đang nâng cấp OS trên 1 node thì ngân sách chịu lỗi còn <code>0</code>; chỉ cần thêm một sự cố ổ cứng là toàn bộ control plane dừng ghi.</li>
+<li><strong>Ép khôi phục thủ công khi mất quorum trên nhánh cũ:</strong> Chạy <code>force-new-cluster</code> trên node chưa có commit mới nhất sẽ vĩnh viễn làm mất dữ liệu đã xác nhận với client.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Quy tắc phân bổ 3 AZ cho cụm 5 node:</strong> Đặt topology <code>2 + 2 + 1</code> qua ba Availability Zones độc lập. Khi bất kỳ một AZ nào sập hoàn toàn, hai AZ còn lại vẫn giữ tối thiểu 3/5 node để duy trì quorum ghi liên tục mà không cần can thiệp thủ công.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-quorum">Checklist thiết kế Quorum cho Production</h2>
+<ul class="checklist">
+<li>Chọn kích thước cụm lẻ (3 hoặc 5 voting members); dùng non-voting learner nếu chỉ muốn mở rộng băng thông đọc.</li>
+<li>Phân bổ voting members qua tối thiểu 3 failure domains độc lập, không đặt quá <code>floor(N/2)</code> node vào cùng một AZ hoặc rack.</li>
+<li>Thiết lập cảnh báo mức <strong>Critical</strong> ngay khi số member khỏe mạnh giảm xuống bằng đúng <code>Q</code> (zero remaining fault tolerance).</li>
+<li>Tài liệu hóa rõ quy trình khôi phục từ backup/node có <code>revision</code> cao nhất trong kịch bản mất quorum thảm họa.</li>
+</ul>
+</section>

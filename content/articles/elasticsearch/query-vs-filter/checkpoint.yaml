@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-07-query-vs-filter
+article_slug: articles/elasticsearch/query-vs-filter
+title: "Query Context vs Filter Context Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: context-semantics
+    prompt: "Why does moving exact-match predicates like status: \"active\" and tenant_id out of bool.must into bool.filter improve both latency and ranking quality?"
+    prompt_vi: "Vì sao chuyển các điều kiện khớp chính xác như status: \"active\" và tenant_id từ bool.must sang bool.filter vừa cải thiện độ trễ vừa nâng cao chất lượng xếp hạng?"
+    options:
+      - "Filter clauses execute directly against PostgreSQL instead of scanning Lucene postings lists"
+      - "Filter context skips BM25 _score computation, avoids polluting relevance scores with noisy constant fields, and caches reusable roaring bitsets in the Node Query Cache"
+      - "Filter context automatically enables fielddata on text fields so sorting needs zero Doc Values"
+      - "bool.must executes sequentially across shards one by one, whereas bool.filter runs shards in parallel"
+    options_vi:
+      - "Mệnh đề filter chạy trực tiếp trên PostgreSQL thay vì quét postings list của Lucene"
+      - "Filter context bỏ qua bước tính điểm BM25 _score, không làm nhiễu thứ hạng liên quan bằng các trường trạng thái cố định, và có thể lưu bitset tái sử dụng trong Node Query Cache"
+      - "Filter context tự động bật fielddata trên trường text nên thao tác sort không cần Doc Values"
+      - "bool.must chạy tuần tự từng shard một, trong khi bool.filter chạy song song trên các shard"
+    correct_index: 1
+    explanation: "Query context (must/should) evaluates BM25 scoring per matched document, whereas Filter context (filter/must_not) answers a pure binary yes/no without scoring and qualifies for Lucene's bitset Node Query Cache."
+    explanation_vi: "Query context (must/should) tính điểm BM25 cho từng document khớp, còn Filter context (filter/must_not) chỉ kiểm tra đúng/sai nhị phân không tính điểm và tận dụng được Node Query Cache dạng bitset của Lucene."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A search service filters recent orders using range: { created_at: { gte: \"now-24h\" } } with unrounded exact timestamps. Node Query Cache hit rate plunges and evictions spike. What is the cause and fix?"
+    prompt_vi: "Một dịch vụ tìm kiếm lọc đơn hàng gần đây bằng range: { created_at: { gte: \"now-24h\" } } không làm tròn thời gian. Tỷ lệ hit của Node Query Cache tụt mạnh và eviction tăng vọt. Nguyên nhân và cách sửa là gì?"
+    options:
+      - "Unrounded \"now\" evaluates to a distinct millisecond timestamp on every request, causing constant cache misses and thrashing; round date math like \"now-24h/m\" or \"now-24h/h\""
+      - "Range queries cannot run inside bool.filter and must be placed inside bool.must to become cacheable"
+      - "\"now-24h\" forces track_total_hits: true, disabling Block-Max WAND across all segments"
+      - "Elasticsearch refuses to cache any date range spanning more than 60 minutes unless _forcemerge is run"
+    options_vi:
+      - "Chuỗi \"now\" không làm tròn sinh ra một mốc thời gian mili-giây khác nhau ở mỗi request gây cache miss và đẩy hết entry cũ (cache thrashing); cần làm tròn như \"now-24h/m\" hoặc \"now-24h/h\""
+      - "Range query không thể chạy trong bool.filter mà phải đặt vào bool.must mới được cache"
+      - "\"now-24h\" ép bật track_total_hits: true làm vô hiệu hóa tối ưu Block-Max WAND trên mọi segment"
+      - "Elasticsearch từ chối cache mọi khoảng thời gian dài hơn 60 phút trừ khi đã chạy _forcemerge"
+    correct_index: 0
+    explanation: "Each unrounded now-24h produces a unique query key every millisecond, churning the Node Query Cache. Rounding to the minute (/m) or hour (/h) lets thousands of requests share the same cached bitset."
+    explanation_vi: "Mỗi lần gọi now-24h không làm tròn tạo ra khóa truy vấn khác nhau theo từng mili-giây, làm nhiễu loạn Node Query Cache. Làm tròn theo phút (/m) hoặc giờ (/h) cho phép hàng nghìn request dùng chung một bitset đã cache."
+  - id: q3
+    section_anchor: comparison-table
+    prompt: "A bool query contains a filter clause plus two should clauses, and no must clause. Later a developer adds a must clause without specifying minimum_should_match. How does query semantics silently change?"
+    prompt_vi: "Một bool query vốn chỉ có filter và hai mệnh đề should (không có must). Sau đó lập trình viên thêm một mệnh đề must mà không khai báo minimum_should_match. Ngữ nghĩa truy vấn thay đổi ngầm như thế nào?"
+    options:
+      - "Adding must forces minimum_should_match to equal the total number of should clauses (AND semantics)"
+      - "Adding must disables the filter clause and converts all filter predicates into scored must clauses"
+      - "With no must clause, minimum_should_match defaults to 1 (at least one should must match); once must is added, it silently drops to 0, making the should clauses optional score boosters only"
+      - "Elasticsearch rejects any bool query combining must, filter, and should with HTTP 400"
+    options_vi:
+      - "Thêm must ép minimum_should_match bằng tổng số mệnh đề should (tương đương phép AND)"
+      - "Thêm must làm vô hiệu hóa mệnh đề filter và biến mọi điều kiện filter thành must có tính điểm"
+      - "Khi không có must, minimum_should_match mặc định là 1 (bắt buộc khớp ít nhất một should); khi thêm must vào, mặc định ngầm đổi thành 0 khiến các mệnh đề should trở thành tùy chọn chỉ cộng điểm"
+      - "Elasticsearch từ chối mọi bool query kết hợp đồng thời must, filter và should với mã lỗi HTTP 400"
+    correct_index: 2
+    explanation: "In Elasticsearch bool queries, default minimum_should_match is 1 when neither must nor another scoring clause exists (only filter/should), but becomes 0 as soon as a must clause is present. Always set minimum_should_match explicitly whenever using should."
+    explanation_vi: "Trong bool query của Elasticsearch, minimum_should_match mặc định là 1 khi chỉ có filter và should, nhưng lập tức về 0 ngay khi có thêm must. Luôn khai báo rõ minimum_should_match mỗi khi dùng mảng should để tránh bug logic ngầm."

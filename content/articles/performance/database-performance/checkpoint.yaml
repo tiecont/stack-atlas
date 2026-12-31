@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-11-database-performance
+article_slug: articles/performance/database-performance
+title: "Database Performance từ phía Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "A Go handler sees 80ms query latency where db.Stats().WaitDuration accounts for 65ms and PostgreSQL execution takes 15ms. Why does raising MaxOpenConns from 25 to 300 across 10 pods usually make database throughput and latency much worse?"
+    prompt_vi: "Một handler Go đo được độ trễ truy vấn 80ms, trong đó db.Stats().WaitDuration chiếm 65ms còn thời gian PostgreSQL thực thi chỉ 15ms. Vì sao việc nâng MaxOpenConns từ 25 lên 300 trên cả 10 pod thường lại làm thông lượng và độ trễ DB tệ đi thảm hại?"
+    options:
+      - "PostgreSQL forks a backend OS process per connection, so 3,000 active connections thrash CPU cache, context switches, and ProcArray locks"
+      - "Go's database/sql driver ignores any SetMaxOpenConns value above 100 and silently closes idle connections"
+      - "WaitDuration measures PostgreSQL disk IOPS rather than goroutines waiting inside the Go client pool"
+      - "Increasing MaxOpenConns forces PostgreSQL to convert all Index Scans into Sequential Scans"
+    options_vi:
+      - "PostgreSQL tạo một tiến trình OS riêng cho mỗi kết nối nên 3.000 kết nối hoạt động gây chuyển ngữ cảnh, tràn CPU cache và tranh chấp khóa ProcArray"
+      - "Driver database/sql của Go bỏ qua mọi giá trị SetMaxOpenConns lớn hơn 100 và âm thầm đóng các kết nối nhàn rỗi"
+      - "WaitDuration đo tốc độ disk IOPS trên máy chủ PostgreSQL chứ không phải thời gian goroutine chờ trong pool Go"
+      - "Tăng MaxOpenConns ép PostgreSQL chuyển toàn bộ Index Scan sang Sequential Scan"
+    correct_index: 0
+    explanation: "High WaitDuration means connections are held too long or concurrency exceeds pool capacity, not that PostgreSQL wants 3,000 backend processes. A smaller well-tuned pool (and PgBouncer transaction pooling) paired with faster queries and short transactions wins over huge pools."
+    explanation_vi: "WaitDuration cao phản ánh kết nối bị giữ lâu hoặc tải vượt sức chịu đựng, không có nghĩa PostgreSQL chịu nổi 3.000 tiến trình backend. Giữ tổng kết nối nhỏ gọn (kết hợp PgBouncer transaction pooling) cùng tối ưu query và rút ngắn transaction luôn vượt trội hơn pool khổng lồ."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "A Go service using database/sql gradually stalls until every handler blocks forever waiting for a DB connection, even though PostgreSQL CPU is near 0% and total traffic is steady. Which two Go code bugs most commonly cause this pool exhaustion?"
+    prompt_vi: "Một dịch vụ Go dùng database/sql dần bị kẹt đứng cho tới khi mọi handler chờ kết nối DB mãi mãi dù CPU của PostgreSQL gần bằng 0% và lưu lượng ổn định. Hai lỗi mã Go nào thường gây ra tình trạng cạn kiệt pool kiểu này nhất?"
+    options:
+      - "Setting SetMaxIdleConns equal to SetMaxOpenConns and setting SetConnMaxLifetime to 30 minutes"
+      - "Using keyset pagination WHERE (created_at, id) < ($1, $2) instead of OFFSET 100000"
+      - "Switching from database/sql to pgxpool with the PostgreSQL binary protocol"
+      - "Returning early before calling rows.Close() (leaking connections permanently in InUse state) or making slow HTTP/gRPC network calls inside an open sql.Tx (holding DB connections and row locks across network waits)"
+    options_vi:
+      - "Đặt SetMaxIdleConns ngang bằng SetMaxOpenConns và đặt SetConnMaxLifetime là 30 phút"
+      - "Dùng phân trang keyset WHERE (created_at, id) < ($1, $2) thay cho OFFSET 100000"
+      - "Chuyển từ database/sql sang pgxpool sử dụng giao thức nhị phân của PostgreSQL"
+      - "Return sớm trước khi đóng rows.Close() (giữ chặt kết nối ở trạng thái InUse vĩnh viễn) hoặc gọi mạng HTTP/gRPC chậm bên trong một sql.Tx đang mở (ôm kết nối DB và row lock suốt thời gian chờ mạng)"
+    correct_index: 3
+    explanation: "Forgetting defer rows.Close() on early return paths leaks InUse connections until the pool is completely empty, while performing network RPCs inside an open SQL transaction pins DB connections and row locks for hundreds of milliseconds."
+    explanation_vi: "Quên defer rows.Close() trên các nhánh return sớm làm rò rỉ kết nối ở trạng thái InUse cho tới khi pool chết đứng, còn gọi mạng bên trong sql.Tx đang mở giữ chặt kết nối DB và row lock suốt hàng trăm mili giây chờ mạng."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "Your feed endpoint runs 100 sequential single-row queries (N+1) and paginates deep history using OFFSET 100000, while database/sql uses the default MaxIdleConns = 2 with MaxOpenConns = 50. Which set of changes addresses all three bottlenecks properly?"
+    prompt_vi: "Endpoint danh sách của bạn đang chạy 100 câu truy vấn đơn lẻ tuần tự (N+1), phân trang sâu bằng OFFSET 100000, còn database/sql để mặc định MaxIdleConns = 2 trong khi MaxOpenConns = 50. Bộ thay đổi nào xử lý đúng cả ba nút thắt này?"
+    options:
+      - "Increase MaxOpenConns to 500, keep MaxIdleConns at 2 to save RAM, and add SELECT * to cache every column in Go"
+      - "Batch the N+1 queries into bounded ANY($1) or pgx.Batch calls, replace OFFSET with keyset seek pagination backed by a matching composite index, align MaxIdleConns closer to MaxOpenConns to stop connection churn, and verify with EXPLAIN (ANALYZE, BUFFERS)"
+      - "Keep the 100 N+1 queries inside a single sql.Tx while running them from 100 concurrent goroutines on the same transaction"
+      - "Remove SetConnMaxLifetime and disable indexes so PostgreSQL scans memory linearly without B-tree overhead"
+    options_vi:
+      - "Tăng MaxOpenConns lên 500, giữ MaxIdleConns ở 2 để tiết kiệm RAM và dùng SELECT * để cache hết cột trong Go"
+      - "Gộp truy vấn N+1 thành batch giới hạn kích thước bằng ANY($1) hoặc pgx.Batch, thay OFFSET bằng phân trang keyset kèm composite index khớp thứ tự, nâng MaxIdleConns sát MaxOpenConns để tránh đóng/mở kết nối liên tục và kiểm chứng bằng EXPLAIN (ANALYZE, BUFFERS)"
+      - "Giữ nguyên 100 câu N+1 trong một sql.Tx duy nhất rồi gọi song song từ 100 goroutine trên cùng transaction đó"
+      - "Bỏ SetConnMaxLifetime và xóa các index để PostgreSQL quét tuyến tính không tốn chi phí B-tree"
+    correct_index: 1
+    explanation: "Batching collapses 100 round-trips into 1, keyset pagination avoids scanning and discarding 100,000 rows, raising MaxIdleConns prevents repeated TCP/TLS/auth reconnect churn when traffic fluctuates, and EXPLAIN (ANALYZE, BUFFERS) verifies real page hits/reads."
+    explanation_vi: "Batching gộp 100 round-trip thành 1, phân trang keyset tránh quét bỏ 100.000 dòng, nâng MaxIdleConns tránh cảnh pool liên tục đóng về 2 rồi mở lại kết nối TCP/TLS/auth, còn EXPLAIN (ANALYZE, BUFFERS) kiểm chứng chính xác số trang nhớ thực tế."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-01-distributed-transaction-problem
+article_slug: articles/distributed-systems/distributed-transaction-problem
+title: "Vấn đề Distributed Transaction Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "why-acid-breaks"
+    prompt: "When an e-commerce checkout spans Order (PostgreSQL), Inventory (PostgreSQL/Redis), and an external Payment PSP (Stripe), why does local ACID fail and why does the article model explicit intermediate states (`PENDING`, `STOCK_RESERVED`, `PAYMENT_PENDING`, `COMPENSATING`, `CANCELLED`) in Go?"
+    prompt_vi: "Khi luồng đặt hàng đi qua ba dịch vụ độc lập Order (PostgreSQL), Inventory (PostgreSQL/Redis) và cổng thanh toán ngoài Payment PSP (Stripe), vì sao local ACID không còn hiệu lực và vì sao bài viết mô hình hóa tường minh các trạng thái trung gian (`PENDING`, `STOCK_RESERVED`, `PAYMENT_PENDING`, `COMPENSATING`, `CANCELLED`) trong Go?"
+    options:
+      - "Because PostgreSQL disables `ROLLBACK` once a Go service imports `slices.Contains` for state validation"
+      - "Because separate DBs/PSPs lack global rollback and isolation, so persisted monotonic states let restarting workers recover cleanly"
+      - "Because explicit intermediate states automatically lock rows across Order, Inventory, and Stripe until `CONFIRMED`"
+      - "Because persisting only `OPEN` and `DONE` consumes more PostgreSQL disk space than a six-state enum"
+    options_vi:
+      - "Vì PostgreSQL vô hiệu hóa `ROLLBACK` một khi service Go dùng `slices.Contains` để kiểm tra trạng thái"
+      - "Vì nhiều DB/PSP tách biệt không có rollback hay cô lập toàn cục, nên lưu trạng thái đơn điệu giúp worker restart biết bước phục hồi"
+      - "Vì các trạng thái trung gian tường minh sẽ tự động khóa dòng xuyên suốt Order, Inventory và Stripe tới lúc `CONFIRMED`"
+      - "Vì chỉ lưu hai trạng thái `OPEN` và `DONE` tốn nhiều dung lượng đĩa PostgreSQL hơn một enum sáu trạng thái"
+    correct_index: 1
+    explanation: "Across separate service databases and third-party PSPs, there is no global `ROLLBACK` or cross-service lock isolation (Dirty / Intermediate State Visibility occurs). Persisting explicit intermediate states (`allowedTransitions`) gives every recovering worker deterministic next steps for retry, reconciliation, or compensation."
+    explanation_vi: "Qua nhiều database độc lập và PSP bên thứ ba, không còn lệnh `ROLLBACK` hay khóa cô lập toàn cục (lộ trạng thái trung gian). Lưu bền vững các trạng thái trung gian tường minh (`allowedTransitions`) giúp bất kỳ worker nào hồi phục sau crash đều xác định chính xác bước tiếp theo hoặc hành động bù trừ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An Order service opens a PostgreSQL transaction, locks the order row, and calls the Payment HTTP API synchronously inside the transaction; when the call times out after 8 seconds, the handler immediately marks the order `CANCELLED` and releases inventory. Which TWO production failure modes does this handler trigger?"
+    prompt_vi: "Một Order service mở transaction PostgreSQL, khóa dòng đơn hàng rồi gọi đồng bộ HTTP API sang Payment ngay bên trong transaction; khi lời gọi timeout sau 8 giây, handler lập tức đánh dấu đơn là `CANCELLED` và hoàn tồn kho. Handler này đang kích hoạt HAI failure mode production nào?"
+    options:
+      - "Global Secondary Index replication lag and Kafka consumer group rebalance storms"
+      - "Dirty read anomalies inside a single table and high `TCC` Try-phase coordination overhead"
+      - "Monotonic state transitions blocking `CONFIRMED` writes and slow Outbox relay polling intervals"
+      - "Exhausting DB connection pools/row locks during the 8s call, and cancelling an Ambiguous Timeout when the PSP may have charged"
+    options_vi:
+      - "Độ trễ nhân bản của Global Secondary Index và bão rebalance ở Kafka consumer group"
+      - "Bất thường dirty read bên trong một bảng đơn lẻ và chi phí phối hợp pha Try cao của `TCC`"
+      - "Chuyển trạng thái đơn điệu chặn cập nhật `CONFIRMED` và chu kỳ polling của Outbox relay quá chậm"
+      - "Làm cạn connection pool/row lock suốt 8s gọi mạng, và hủy vội Ambiguous Timeout khi PSP có thể đã trừ tiền"
+    correct_index: 3
+    explanation: "Never hold a DB transaction open during outbound HTTP/gRPC/PSP calls (even dozens of concurrent slow calls exhaust the pool), and never treat a Payment timeout as a definite failure—persist `PAYMENT_PENDING` and reconcile/poll the PSP for the real outcome."
+    explanation_vi: "Tuyệt đối không giữ mở DB transaction khi gọi HTTP/gRPC/PSP qua mạng (vài chục request chậm đồng thời sẽ làm cạn sạch pool), và không bao giờ coi Payment timeout là thất bại chắc chắn—phải giữ trạng thái chờ và đối soát/polling PSP để biết kết quả thật."
+  - id: q3
+    section_anchor: "coordination-tradeoffs"
+    prompt: "According to Design Rule #1 and the coordination trade-off table, how should an architect choose among Single Local ACID TX, 2PC/XA, Outbox + Saga, and TCC?"
+    prompt_vi: "Theo Quy tắc thiết kế số 1 và bảng so sánh các mô hình phối hợp giao dịch phân tán, kỹ sư kiến trúc nên chọn giữa Single Local ACID TX, 2PC/XA, Outbox + Saga và TCC như thế nào?"
+    options:
+      - "Keep tightly coupled data in one Local ACID TX first; across services prefer Outbox + Saga (or TCC for strict holds) over 2PC/XA"
+      - "Default to 2PC/XA across all microservices because it preserves strict ACID with zero availability impact on coordinator crash"
+      - "Split every entity into a separate DB and implement 3-phase TCC on every microservice, even for tightly coupled CRUD tables"
+      - "Use Single Local ACID TX across PostgreSQL, Redis, and Stripe by wrapping their network clients inside one Go `sql.Tx`"
+    options_vi:
+      - "Ưu tiên gom bảng gắn chặt vào cùng Local ACID TX trước; qua ranh giới service chọn Outbox + Saga (hoặc TCC) thay vì 2PC/XA"
+      - "Mặc định dùng 2PC/XA cho mọi microservice vì nó giữ strict ACID mà không ảnh hưởng availability khi coordinator crash"
+      - "Tách mọi thực thể ra từng database riêng và cài đặt đủ 3 pha TCC kể cả với các bảng CRUD luôn thay đổi cùng nhau"
+      - "Dùng Single Local ACID TX xuyên PostgreSQL, Redis và Stripe bằng cách bọc các network client vào chung một `sql.Tx` trong Go"
+    correct_index: 0
+    explanation: "Rule #1: the best distributed transaction is one you avoid creating prematurely by keeping coupled tables in one Bounded Context / Modular Monolith. When service separation is genuinely justified, `Outbox + Saga` avoids cross-network DB locks (unlike 2PC/XA which blocks on coordinator crash), while `TCC` adds 3-phase Try-Confirm-Cancel reservation where tighter resource isolation (inventory, credit limits) is required."
+    explanation_vi: "Quy tắc số 1: cách tốt nhất xử lý giao dịch phân tán là không tách database quá sớm nếu bảng thuộc chung Bounded Context / Modular Monolith. Khi thực sự cần vượt ranh giới service, `Outbox + Saga` tránh khóa DB qua mạng (khác 2PC/XA bị blocking khi coordinator chết), còn `TCC` phù hợp khi cần cô lập giữ chỗ chặt (tồn kho, hạn mức) qua 3 pha Try-Confirm-Cancel."

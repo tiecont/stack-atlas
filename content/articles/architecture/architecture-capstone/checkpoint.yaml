@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-12-architecture-capstone
+article_slug: articles/architecture/architecture-capstone
+title: "Capstone: Kiến trúc Marketplace tiến hóa theo thời gian Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "thiet-ke-port-tien-hoa"
+    prompt: "In the Marketplace Capstone evolution plan, why does Orders call Payments via a narrow PaymentPort carrying an IdempotencyKey and a StranglerPaymentPort (atomic.Bool) starting in Phase 1?"
+    prompt_vi: "Trong lộ trình tiến hóa Marketplace Capstone, vì sao ngay từ Phase 1 module Orders đã gọi Payments qua một PaymentPort gọn kèm IdempotencyKey và StranglerPaymentPort (atomic.Bool)?"
+    options:
+      - "Because Phase 1 already deploys Payments as a separate PCI microservice running on its own Kubernetes cluster"
+      - "Because Go does not allow two packages in the same binary to share an ACID transaction unless wrapped in atomic.Bool"
+      - "To force every checkout in Phase 1 through Kafka so the system never needs a synchronous payment authorization call"
+      - "So extracting Payments in Phase 4 only requires swapping from the local in-process adapter to a remote RPC adapter via feature flag without rewriting Orders, while remaining safe against network retries and allowing instant rollback"
+    options_vi:
+      - "Vì ngay từ Phase 1 hệ thống đã triển khai Payments thành một microservice PCI riêng trên cụm Kubernetes độc lập"
+      - "Vì Go không cho phép hai package trong cùng binary chia sẻ một ACID transaction nếu không bọc trong atomic.Bool"
+      - "Để ép mọi giao dịch checkout ở Phase 1 đi qua Kafka nhằm loại bỏ hoàn toàn lời gọi xác thực thanh toán đồng bộ"
+      - "Để khi tách Payments ở Phase 4 chỉ cần đổi từ adapter nội bộ sang adapter RPC qua mạng bằng feature flag mà không phải viết lại Orders, vẫn an toàn khi retry qua mạng và có thể rollback tức thì"
+    correct_index: 3
+    explanation: "Designing the `PaymentPort` boundary with an `IdempotencyKey` and dual local/remote dispatch (`StranglerPaymentPort`) early makes Phase 4 extraction a reversible adapter switch instead of a risky rewrite."
+    explanation_vi: "Thiết kế sẵn `PaymentPort` có `IdempotencyKey` cùng cơ chế chuyển mạch local/remote (`StranglerPaymentPort`) giúp bước tách dịch vụ ở Phase 4 trở thành thao tác đổi adapter có thể đảo ngược ngay thay vì viết lại mã nguồn."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A team launches their Marketplace as a Phase 1 monolith, but engineers take shortcuts by writing direct SQL JOIN queries across orders, payments, and users tables. What failure strikes when PCI/audit requirements arrive in Phase 4?"
+    prompt_vi: "Một nhóm khởi đầu Marketplace bằng monolith ở Phase 1, nhưng lập trình viên tiện tay viết các câu SQL JOIN trực tiếp xuyên qua bảng orders, payments và users. Hậu quả gì xảy ra khi yêu cầu PCI/audit kích hoạt Phase 4?"
+    options:
+      - "PostgreSQL immediately refuses to start whenever three tables from different bounded contexts appear in one JOIN"
+      - "Payments cannot be extracted into a dedicated isolated database without breaking and rewriting numerous cross-table queries scattered across the monolith"
+      - "The Search Projection in OpenSearch stops receiving Kafka outbox events because of foreign key locks on users"
+      - "The monolith automatically transforms into a distributed monolith with 10 separate CI/CD pipelines"
+    options_vi:
+      - "PostgreSQL lập tức từ chối khởi động mỗi khi có ba bảng từ các bounded context khác nhau nằm chung một câu JOIN"
+      - "Không thể tách Payments sang database độc lập để cô lập PCI/audit mà không làm vỡ và phải đập bỏ hàng loạt câu query chéo bảng nằm rải rác trong monolith"
+      - "Search Projection trên OpenSearch ngừng nhận sự kiện outbox từ Kafka do bị khóa ngoại trên bảng users chặn lại"
+      - "Monolith tự động biến thành distributed monolith với 10 pipeline CI/CD chạy độc lập"
+    correct_index: 1
+    explanation: "Modular Monolith only stays evolvable if schema boundaries are strictly respected; cross-module SQL JOINs couple persistence layers together and turn future service extraction into a costly rewrite."
+    explanation_vi: "Modular Monolith chỉ giữ được khả năng tiến hóa nếu kỷ luật ranh giới schema được tôn trọng tuyệt đối; các câu SQL JOIN chéo bảng trói chặt tầng dữ liệu và khiến việc tách service về sau phải đập bỏ nhiều query cũ."
+  - id: q3
+    section_anchor: "ma-tran-quyet-dinh"
+    prompt: "In the 5-phase Marketplace roadmap, which measurable constraints justify triggering Phase 2 (Kafka + Search Projection) and Phase 3 (extracting Notifications) rather than starting with 10 microservices on day one?"
+    prompt_vi: "Trong lộ trình 5 giai đoạn của Marketplace, những ràng buộc đo được nào biện minh cho việc kích hoạt Phase 2 (Kafka + Search Projection) và Phase 3 (tách Notifications) thay vì vẽ 10 microservice ngay ngày đầu?"
+    options:
+      - "Hiring two extra backend engineers triggers Phase 2, and adopting OpenTelemetry tracing triggers Phase 3"
+      - "Reaching 1,000 lines of Go code in a single binary triggers Phase 2, and adding a second SQL migration file triggers Phase 3"
+      - "Multi-filter full-text search pushing OLTP PostgreSQL CPU above 70% triggers Phase 2, and burst email campaigns saturating the core worker pool trigger Phase 3"
+      - "Applying Event Sourcing and CQRS uniformly across Identity, Catalog, and Payments triggers both Phase 2 and Phase 3 simultaneously"
+    options_vi:
+      - "Tuyển thêm hai kỹ sư backend kích hoạt Phase 2, còn việc tích hợp OpenTelemetry tracing kích hoạt Phase 3"
+      - "Một binary Go vượt quá 1.000 dòng mã kích hoạt Phase 2, còn thêm file SQL migration thứ hai kích hoạt Phase 3"
+      - "Truy vấn tìm kiếm full-text đa bộ lọc đẩy CPU OLTP PostgreSQL vượt 70% kích hoạt Phase 2, còn chiến dịch gửi email theo đợt làm nghẽn worker pool chính kích hoạt Phase 3"
+      - "Áp dụng đồng loạt Event Sourcing và CQRS cho toàn bộ Identity, Catalog và Payments kích hoạt đồng thời cả Phase 2 và Phase 3"
+    correct_index: 2
+    explanation: "Each evolutionary phase introduces real operational cost (brokers, consumer lag, DLQs, extra CI/CD), so extraction should be unlocked only by measured bottlenecks—OLTP CPU saturation for Search and worker pool contention for Notifications."
+    explanation_vi: "Mỗi giai đoạn tiến hóa đều kéo theo chi phí vận hành thật (broker, consumer lag, DLQ, thêm CI/CD), nên chỉ tách khi xuất hiện nút thắt đo được như CPU OLTP quá tải bởi tìm kiếm hoặc worker pool bị nghẽn do chiến dịch gửi email."

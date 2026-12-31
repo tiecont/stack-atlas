@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-12-runtime-toolbox
+article_slug: articles/golang/runtime-toolbox
+title: "Runtime Toolbox: trace, GODEBUG và production diagnosis Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "When investigating why goroutines in a Go service are serializing on locks, pausing during GC cycles, or stalling on syscalls across a timeline rather than finding aggregate CPU hot spots, which diagnostic tool fits best?"
+    prompt_vi: "Khi cần điều tra lý do các goroutine chạy tuần tự do khóa, tạm dừng theo chu kỳ GC hoặc tắc ở syscall theo dòng thời gian thay vì tìm hàm tốn CPU cộng dồn, công cụ nào phù hợp nhất?"
+    options:
+      - "A CPU pprof profile sampled at 100 Hz aggregating self and cumulative time per stack frame across requests"
+      - "A heap inuse_space profile snapshotting live allocations retained after the most recent GC sweep"
+      - "Running go vet across packages to detect static lock-copying and printf defects at compile time"
+      - "Go execution trace (go tool trace), showing scheduling, blocking, syscalls, and GC over time"
+    options_vi:
+      - "CPU pprof lấy mẫu ở 100 Hz để cộng dồn thời gian tự thân và tích lũy theo từng stack frame"
+      - "Heap profile inuse_space chụp ảnh các vùng cấp phát còn sống sau chu kỳ quét GC gần nhất"
+      - "Chạy go vet trên các package để phát hiện tĩnh lỗi copy lock và format string lúc biên dịch"
+      - "Go execution trace (go tool trace) hiển thị lập lịch, blocking, syscall và GC theo dòng thời gian"
+    correct_index: 3
+    explanation: "While pprof excels at aggregate CPU or allocation hot spots, execution trace (go test -trace / go tool trace) records time-ordered goroutine scheduling, sync/network/syscall blocking, and GC pauses."
+    explanation_vi: "Trong khi pprof mạnh về điểm nóng CPU hay bộ nhớ cộng dồn, execution trace (go test -trace / go tool trace) ghi lại dòng thời gian trạng thái goroutine, blocking do khóa/mạng/syscall và các pha GC."
+  - id: q2
+    section_anchor: s4
+    prompt: "An API service's p99 latency jumps from 40ms to 850ms while host CPU stays under 15%. Following the production runbook, what should you inspect before adding CPU cores?"
+    prompt_vi: "Độ trễ p99 của một API tăng từ 40ms lên 850ms trong khi CPU của host vẫn dưới 15%. Theo runbook chẩn đoán production, bạn nên kiểm tra gì trước khi tăng thêm nhân CPU?"
+    options:
+      - "Raise GOGC=400 across all replicas to reduce garbage collection frequency and pause time immediately"
+      - "Downstream latency, goroutine blocking, connection pools, and mutex contention"
+      - "Rewrite hot JSON encoding loops with unsafe byte slices to trim per-request CPU instruction counts"
+      - "Increase GOMAXPROCS above the container CPU quota so the scheduler creates extra logical processors"
+    options_vi:
+      - "Tăng GOGC=400 trên toàn bộ replica để giảm ngay tần suất dọn rác và thời gian tạm dừng"
+      - "Độ trễ downstream, goroutine blocking, connection pool và mutex contention"
+      - "Viết lại phần encode JSON bằng unsafe byte slice để cắt giảm số lệnh CPU cho mỗi request"
+      - "Tăng GOMAXPROCS vượt mức CPU quota của container để scheduler tạo thêm logical processor"
+    correct_index: 1
+    explanation: "High p99 latency paired with low CPU usage signals waiting rather than compute saturation; checking downstream dependencies, connection pools, goroutine blocking, and lock contention via metrics and targeted profiles prevents scaling CPU unnecessarily."
+    explanation_vi: "p99 cao kèm CPU thấp cho thấy hệ thống đang chờ chứ không thiếu CPU; kiểm tra downstream, connection pool, goroutine blocking và tranh chấp khóa qua metrics cùng profile mục tiêu giúp tránh scale sai hướng."
+  - id: q3
+    section_anchor: s5
+    prompt: "Why should production teams rely on continuous runtime metrics for baseline monitoring and reserve execution tracing and GODEBUG flags (like gctrace=1 or schedtrace=1000) for short, targeted investigations?"
+    prompt_vi: "Vì sao nên dùng runtime metrics liên tục cho giám sát nền, còn execution trace và cờ GODEBUG (như gctrace=1, schedtrace=1000) chỉ nên dùng ngắn hạn cho điều tra mục tiêu?"
+    options:
+      - "Heavy tracing adds runtime overhead and GODEBUG knobs evolve across Go releases"
+      - "Runtime metrics already dump complete per-goroutine timelines to disk without needing trace tools"
+      - "GODEBUG flags remain completely inert on Linux unless binaries are compiled with the -race detector"
+      - "Execution trace only logs compile-time escape analysis and omits runtime scheduler or lock events"
+    options_vi:
+      - "Trace nặng gây overhead đáng kể và các cờ GODEBUG có thể thay đổi theo từng bản Go"
+      - "Runtime metrics đã tự ghi toàn bộ dòng thời gian từng goroutine ra đĩa mà không cần công cụ trace"
+      - "Cờ GODEBUG hoàn toàn vô tác dụng trên Linux trừ khi binary được biên dịch kèm cờ -race"
+      - "Execution trace chỉ ghi lại kết quả escape analysis lúc biên dịch và bỏ qua sự kiện khóa hay lập lịch"
+    correct_index: 0
+    explanation: "Diagnostics follows symptom -> metrics -> hypothesis -> targeted profile/trace: continuous metrics keep overhead negligible, while release-verified GODEBUG controls and short trace captures confirm a specific hypothesis without generating gigabytes of unguided output."
+    explanation_vi: "Chẩn đoán đi theo quy trình triệu chứng -> metrics -> giả thuyết -> profile/trace mục tiêu: metrics liên tục giữ chi phí thấp, còn cờ GODEBUG đã đối chiếu docs phiên bản và trace ngắn giúp kiểm chứng đúng giả thuyết."

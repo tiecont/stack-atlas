@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: ci-cd-pipeline-architecture
+article_slug: articles/devops/ci-cd-pipeline-architecture
+title: "Kiến trúc CI/CD Pipeline: Build Một lần và Promote Bất biến Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: build-once-promote
+    prompt: "Why is rebuilding a container image separately for staging and production considered a critical CI/CD anti-pattern?"
+    prompt_vi: "Tại sao việc biên dịch lại container image riêng cho staging và production bị coi là một anti-pattern nghiêm trọng trong CI/CD?"
+    options:
+      - "Because OCI registries charge double storage fees when two images share the same Dockerfile"
+      - "Because Docker cannot tag an image more than once after pushing to a registry"
+      - "Because transitive dependencies, base image updates, or build flags can silently diverge, invalidating staging verification"
+      - "Because Kubernetes refuses to pull images that were built more than ten minutes apart"
+    options_vi:
+      - "Vì OCI registry tính phí lưu trữ gấp đôi khi hai image dùng chung một Dockerfile"
+      - "Vì Docker không thể gắn quá một tag cho image sau khi đã đẩy lên registry"
+      - "Vì thư viện transitive, bản cập nhật base image hoặc cờ biên dịch có thể âm thầm sai khác, làm vô hiệu hóa toàn bộ kiểm thử ở staging"
+      - "Vì Kubernetes từ chối tải các image được build cách nhau quá mười phút"
+    correct_index: 2
+    explanation: "Rebuilding breaks the guarantee that production runs the exact bytes validated in staging. Promote the immutable SHA-256 digest and vary only runtime configuration."
+    explanation_vi: "Rebuild phá vỡ đảm bảo rằng production chạy đúng tập byte đã kiểm chứng ở staging. Hãy promote cùng một SHA-256 digest bất biến và chỉ thay đổi cấu hình tại runtime."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "What production hazard occurs when a deployment workflow sets `concurrency.cancel-in-progress: true` on an environment deploy job?"
+    prompt_vi: "Rủi ro vận hành nào xảy ra khi workflow triển khai cấu hình `concurrency.cancel-in-progress: true` cho job deploy môi trường?"
+    options:
+      - "The CI runner leaks its OIDC token to public pull requests"
+      - "SemVer tags are sorted lexicographically instead of numerically"
+      - "BuildKit cache layers are permanently deleted from the container registry"
+      - "A new commit can abort an active rollout or Helm/migration step mid-flight, leaving the environment locked or half-upgraded"
+    options_vi:
+      - "Runner CI bị rò rỉ OIDC token ra các pull request công khai"
+      - "Các tag SemVer bị sắp xếp theo thứ tự chuỗi thay vì theo số học"
+      - "Các layer cache của BuildKit bị xóa vĩnh viễn khỏi container registry"
+      - "Commit mới có thể cắt ngang một đợt rollout hoặc bước Helm/migration đang chạy dở, khiến môi trường bị khóa cứng hoặc nâng cấp nửa vời"
+    correct_index: 3
+    explanation: "Cancellation is helpful for PR validation, but deployment jobs must serialize (`cancel-in-progress: false`) so stateful rollout steps finish cleanly before the next deployment starts."
+    explanation_vi: "Tự hủy job cũ chỉ nên dùng cho bước kiểm tra PR; các job triển khai phải xếp hàng tuần tự (`cancel-in-progress: false`) để tránh cắt ngang rollout hoặc migration đang dở dang."
+  - id: q3
+    section_anchor: semver-and-workflow
+    prompt: "Why should production CD jobs authenticate to AWS or GCP using short-lived OIDC federation tokens scoped to protected refs instead of static IAM keys?"
+    prompt_vi: "Tại sao các job CD lên production nên xác thực với AWS hoặc GCP bằng OIDC token ngắn hạn giới hạn theo nhánh/tag được bảo vệ thay vì khóa IAM tĩnh?"
+    options:
+      - "It eliminates long-lived credentials that can be exfiltrated, enforces branch/environment subject claims, and automatically rotates per job"
+      - "Static IAM keys are technically incompatible with OCI SHA-256 image digests"
+      - "OIDC federation removes the need for RBAC or least-privilege IAM roles in cloud accounts"
+      - "OIDC tokens bypass environment approval gates so deployments run faster"
+    options_vi:
+      - "Loại bỏ khóa dài hạn có nguy cơ bị lộ, ràng buộc chính xác nhánh/môi trường qua subject claim và tự động xoay vòng theo từng job"
+      - "Khóa IAM tĩnh về mặt kỹ thuật không tương thích với SHA-256 digest của OCI image"
+      - "Liên kết OIDC giúp loại bỏ hoàn toàn nhu cầu phân quyền RBAC hay IAM least-privilege trên tài khoản cloud"
+      - "OIDC token bỏ qua các cổng duyệt môi trường để deployment chạy nhanh hơn"
+    correct_index: 0
+    explanation: "OIDC federation issues short-lived tokens cryptographically bound to workflow identity, repository, branch, and environment claims, eliminating static secret sprawl."
+    explanation_vi: "Liên kết OIDC cấp token ngắn hạn gắn chặt với danh tính workflow, repository, nhánh và môi trường, triệt tiêu rủi ro quản lý và rò rỉ khóa tĩnh dài hạn."

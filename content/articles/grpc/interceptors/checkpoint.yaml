@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-07-interceptors
+article_slug: articles/grpc/interceptors
+title: "Unary và Stream Interceptors Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "Why can a UnaryServerInterceptor pass an authenticated context directly via handler(newCtx, req), whereas a StreamServerInterceptor requires wrapping grpc.ServerStream?"
+    prompt_vi: "Vì sao trong UnaryServerInterceptor chỉ cần gọi handler(newCtx, req) để truyền context chứa JWT claims, còn StreamServerInterceptor lại bắt buộc phải bọc grpc.ServerStream?"
+    options:
+      - "Because Streaming RPCs strip incoming HTTP/2 Metadata headers before interceptors execute on the server"
+      - "Because grpc.ChainStreamInterceptor automatically clears custom context.WithValue keys on every call"
+      - "Because grpc.StreamHandler takes no ctx parameter and reads context from ss.Context(), requiring an embedded ServerStream struct overriding Context()"
+      - "Because Go prohibits storing JWT claims inside context.Context whenever a handler calls RecvMsg in a loop"
+    options_vi:
+      - "Vì Streaming RPC tự động xóa các header HTTP/2 Metadata đến trước khi chuỗi interceptor trên server thực thi"
+      - "Vì grpc.ChainStreamInterceptor mặc định xóa sạch mọi khóa được gắn qua context.WithValue trên mỗi lời gọi"
+      - "Vì chữ ký grpc.StreamHandler không nhận tham số ctx mà đọc từ ss.Context(), nên phải nhúng grpc.ServerStream vào struct bọc và ghi đè Context()"
+      - "Vì Go cấm lưu thông tin JWT claims trong context.Context nếu handler gọi RecvMsg bên trong vòng lặp"
+    correct_index: 2
+    explanation: "Unlike UnaryHandler(ctx, req), StreamHandler(srv, stream) reads context solely through stream.Context(); embedding grpc.ServerStream and overriding Context() (plus SendMsg/RecvMsg for per-message telemetry) passes the enriched context safely."
+    explanation_vi: "Khác với UnaryHandler(ctx, req), StreamHandler(srv, stream) chỉ đọc context từ stream.Context(); do đó phải nhúng grpc.ServerStream và ghi đè phương thức Context() (cùng SendMsg/RecvMsg nếu đo từng message)."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "A gRPC server panics immediately at startup when given two grpc.UnaryInterceptor options; after fixing that, unauthenticated callers still succeed on a Server Streaming RPC. What caused both issues?"
+    prompt_vi: "Một gRPC server bị panic ngay lúc khởi động khi truyền hai tùy chọn grpc.UnaryInterceptor; sau khi sửa xong, client không có token vẫn gọi trót lọt một Server Streaming RPC. Nguyên nhân của hai lỗi này là gì?"
+    options:
+      - "Registering StatsHandler together with ChainUnaryInterceptor disabled JWT verification on all streaming methods"
+      - "Passing grpc.UnaryInterceptor twice panics at startup (use one ChainUnaryInterceptor), and omitting ChainStreamInterceptor left all Streaming RPCs without Auth or Recovery"
+      - "Allowing grpc.health.v1.Health/Check past Auth automatically whitelisted every Server Streaming RPC on the server"
+      - "Ordering Metrics outside Recovery prevented the Auth interceptor from running on Streaming RPC handlers"
+    options_vi:
+      - "Đăng ký StatsHandler cùng với ChainUnaryInterceptor đã tắt bước xác thực JWT trên mọi phương thức stream"
+      - "Truyền grpc.UnaryInterceptor hai lần gây panic lúc khởi động (phải gom vào một ChainUnaryInterceptor), và quên đăng ký ChainStreamInterceptor khiến toàn bộ Streaming RPC bị hổng Auth và Recovery"
+      - "Bỏ qua xác thực cho grpc.health.v1.Health/Check trong Auth đã tự động mở quyền cho mọi Server Streaming RPC"
+      - "Đặt Metrics bên ngoài Recovery khiến Auth interceptor không chạy đối với các handler Streaming RPC"
+    correct_index: 1
+    explanation: "gRPC Go panics if grpc.UnaryInterceptor is passed more than once (always combine in grpc.ChainUnaryInterceptor), and Unary/Stream chains are independent—always register Auth and Recovery symmetrically on both chains."
+    explanation_vi: "gRPC Go sẽ panic ngay lúc khởi động nếu gọi grpc.UnaryInterceptor hai lần (luôn gom vào grpc.ChainUnaryInterceptor), và hai chuỗi Unary/Stream tách biệt nhau nên phải triển khai đối xứng Auth và Recovery trên cả hai."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "When choosing between gRPC Interceptors and grpc.StatsHandler (such as otelgrpc.NewServerHandler()), what is the core architectural trade-off?"
+    prompt_vi: "Khi lựa chọn giữa gRPC Interceptors và grpc.StatsHandler (như otelgrpc.NewServerHandler()), đâu là sự đánh đổi kiến trúc cốt lõi?"
+    options:
+      - "StatsHandler can actively reject unauthorized requests with codes.Unauthenticated, whereas Interceptors are strictly passive observers"
+      - "One Unary Interceptor automatically covers both Unary and Streaming RPCs, whereas StatsHandler must be registered twice"
+      - "StatsHandler only sees application-level handler entry/exit and misses wire payload sizes and early transport cancellations"
+      - "StatsHandler passively observes both Unary and Stream at transport level (ideal for OTel tracing/wire bytes), while Interceptors actively block, modify ctx, or recover panics"
+    options_vi:
+      - "StatsHandler có thể chủ động từ chối request thiếu quyền bằng codes.Unauthenticated, còn Interceptor chỉ quan sát thụ động"
+      - "Một Unary Interceptor tự động bao phủ cả Unary lẫn Stream, trong khi StatsHandler phải đăng ký riêng hai lần"
+      - "StatsHandler chỉ nhìn thấy lúc vào/ra handler mức ứng dụng nên bỏ sót kích thước byte wire và hủy sớm ở tầng transport"
+      - "StatsHandler quan sát thụ động cả Unary lẫn Stream ở tầng transport (tối ưu cho OTel tracing/byte wire), còn Interceptor có thể chặn sớm, sửa ctx hoặc bắt panic"
+    correct_index: 3
+    explanation: "otelgrpc recommends grpc.StatsHandler so traces capture early transport cancellations across both Unary and Stream calls with one handler, while ordered Interceptors (Metrics/Logging -> Recovery -> Auth -> Validation) enforce active request controls."
+    explanation_vi: "otelgrpc khuyến nghị dùng grpc.StatsHandler để một cài đặt duy nhất bắt đủ span cho cả Unary lẫn Stream kể cả khi hủy sớm ở tầng transport, còn chuỗi Interceptor theo thứ tự đảm nhận chặn/xác thực/recovery."

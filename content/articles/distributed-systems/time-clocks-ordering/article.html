@@ -1,1 +1,72 @@
-<p class="lead">Trong distributed system, “xảy ra trước” khó hơn nhìn timestamp. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="wall-clock-khong-tuyet-doi">Wall clock không tuyệt đối</h2><p>Clock drift và sync khiến hai máy có thể disagree thời gian. Timestamp hữu ích cho observability nhưng không tự tạo causal ordering hoàn hảo.</p><h2 id="happens-before">Happens-before</h2><p>Nếu A gửi message và B nhận rồi tạo event C, ta biết A causally trước C dù wall-clock timestamp có thể bất thường.</p><h2 id="logical-clocks">Logical clocks</h2><p>Lamport clock giúp tạo partial causal order; vector clock mang thêm thông tin concurrency nhưng tốn metadata hơn. Nhiều backend engineer không cần implement chúng, nhưng nên hiểu vấn đề chúng giải quyết.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Causal order"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Causal order</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Event A</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Message</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Event B</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Event C</text></svg><figcaption>Message tạo quan hệ happens-before.</figcaption></figure><h2 id="version-numbers">Version numbers</h2><p>Trong application, version/sequence per aggregate thường là công cụ đơn giản để chống state regression do event out-of-order.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Wall clock không phải causal truth.</li><li>Ordering cần xác định domain.</li><li>Version/sequence thường đủ cho business entity.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Trong distributed system, “xảy ra trước” khó hơn nhìn timestamp. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="wall-clock-khong-tuyet-doi">Wall clock không tuyệt đối</h2>
+<p>Đồng hồ tường (time-of-day clock) trên mỗi máy dựa vào dao động thạch anh vốn tự trôi (clock drift) khoảng 10–50 ppm, tức lệch vài giây mỗi ngày nếu không đồng bộ. Khi NTP hiệu chỉnh, đồng hồ có thể <strong>nhảy lùi</strong> hoặc nhảy vọt đột ngột. Trên cùng một máy, ta dùng <em>monotonic clock</em> (trong Go, <code>time.Now()</code> tự đính kèm monotonic reading cho <code>time.Since</code>) để đo khoảng thời gian an toàn; nhưng monotonic clock hoàn toàn vô nghĩa khi so sánh giữa hai máy chủ khác nhau. Vì vậy, wall-clock timestamp hữu ích cho log và observability, không bao giờ là bằng chứng tuyệt đối cho thứ tự nhân quả.</p>
+
+<h2 id="happens-before">Happens-before</h2>
+<p>Leslie Lamport định nghĩa quan hệ nhân quả <code>A → B</code> (A xảy ra trước B) không dựa trên đồng hồ vật lý mà dựa trên luồng thông tin: nếu A và B cùng trên một process theo thứ tự thực thi, hoặc A là hành động gửi message và B là hành động nhận message đó, thì <code>A → B</code>. Nếu không tồn tại chuỗi message nối giữa X và Y, hai sự kiện đó là <strong>concurrent (đồng thời)</strong> dù timestamp vật lý của chúng lệch nhau 50ms.</p>
+
+<h2 id="logical-clocks">Logical clocks</h2>
+<p><strong>Lamport Clock</strong> dùng một số nguyên đơn điệu: mỗi sự kiện cục bộ tăng counter lên 1; khi nhận message mang counter <code>m</code>, node cập nhật <code>L = max(L, m) + 1</code>. Nó đảm bảo <code>A → B ⇒ L(A) &lt; L(B)</code>, nhưng chiều ngược lại không đúng (không phân biệt được nhân quả hay đồng thời). <strong>Vector Clock</strong> lưu vector counter theo từng node để phát hiện chính xác hai sự kiện đồng thời (conflict), đổi lại kích thước metadata phình theo số node. Trong database hiện đại như CockroachDB, <strong>Hybrid Logical Clock (HLC)</strong> kết hợp thời gian vật lý với counter logic để vừa gần giờ thật vừa giữ tính đơn điệu nhân quả; còn Google Spanner dùng phần cứng GPS/đồng hồ nguyên tử (TrueTime) trả về khoảng bất định <code>[earliest, latest]</code> rồi chủ động đợi qua khoảng bất định trước khi commit.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Causal order"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Causal order</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Event A</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Message</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Event B</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Event C</text></svg><figcaption>Message tạo quan hệ happens-before.</figcaption></figure>
+
+<h2 id="version-numbers">Version numbers</h2>
+<p>Trong đa số hệ thống nghiệp vụ, bạn không cần tự viết Vector Clock. Một cột <code>version</code> tăng dần cho mỗi aggregate (đơn hàng, tài khoản) kết hợp Compare-And-Swap trong database đủ để chặn sự kiện đến muộn ghi đè trạng thái mới, trong khi HLC giải quyết sắp xếp liên node:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">type HLC struct {
+	mu      sync.Mutex
+	physMs  int64
+	logical uint32
+}
+
+// OnReceive cap nhat HLC bao toan happens-before ngay ca khi wall clock lech
+func (c *HLC) OnReceive(remotePhysMs int64, remoteLogical uint32) (int64, uint32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	nowMs := time.Now().UnixMilli()
+	nextPhys := max(nowMs, max(c.physMs, remotePhysMs))
+	switch {
+	case nextPhys == c.physMs &amp;&amp; nextPhys == remotePhysMs:
+		c.logical = max(c.logical, remoteLogical) + 1
+	case nextPhys == c.physMs:
+		c.logical++
+	case nextPhys == remotePhysMs:
+		c.logical = remoteLogical + 1
+	default:
+		c.logical = 0
+	}
+	c.physMs = nextPhys
+	return c.physMs, c.logical
+}</code></pre>
+
+<table>
+<thead>
+<tr><th>Loại đồng hồ</th><th>Đơn điệu cục bộ</th><th>So sánh liên máy</th><th>Phát hiện concurrency</th><th>Ứng dụng thực tế</th></tr>
+</thead>
+<tbody>
+<tr><td>Wall Clock (NTP)</td><td>Không (có thể nhảy lùi)</td><td>Xấp xỉ (±tens of ms)</td><td>Không</td><td>Log, audit UI, TTL thô</td></tr>
+<tr><td>Monotonic Clock</td><td>Có</td><td>Không</td><td>Không</td><td>Đo timeout, latency trên 1 host</td></tr>
+<tr><td>Lamport Clock</td><td>Có</td><td>Partial causal order</td><td>Không</td><td>Fencing, distributed snapshot</td></tr>
+<tr><td>Vector Clock</td><td>Có</td><td>Chính xác nhân quả</td><td>Có</td><td>Dynamo/Riak conflict detection</td></tr>
+<tr><td>HLC / TrueTime</td><td>Có</td><td>Bounded physical + causal</td><td>Một phần (có cận sai số)</td><td>CockroachDB, Spanner</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Mất dữ liệu âm thầm với Last-Write-Wins (LWW):</strong> Node B có đồng hồ nhanh hơn Node A 200ms; ghi sau của A vẫn mang timestamp nhỏ hơn B nên bị loại bỏ hoàn toàn dù thực tế xảy ra sau. <em>Chẩn đoán:</em> metric <code>ntp_offset_seconds</code> lệch lớn giữa các node trong cụm. <em>Khắc phục:</em> tránh LWW dựa trên client/wall clock cho dữ liệu quan trọng; chuyển sang version CAS hoặc lưu sibling conflict để merge.</li>
+<li><strong>Lease hết hạn giả hoặc duration âm do NTP step:</strong> Dùng <code>time.Unix()</code> để tính thời gian còn lại của lock khiến đồng hồ nhảy tới trước làm hết hạn lease tức thì. <em>Khắc phục:</em> chỉ dùng monotonic clock cho đo khoảng thời gian, bật NTP slewing (<code>chrony</code>) thay vì step mạnh, và gắn fencing token ở tầng storage.</li>
+<li><strong>State regression từ message đến sai thứ tự:</strong> Event <code>ORDER_SHIPPED</code> xử lý trước rồi event <code>ORDER_PAID</code> bị retry đến muộn ghi đè ngược trạng thái. <em>Khắc phục:</em> kẹp <code>aggregate_version</code> vào event và chỉ apply khi <code>WHERE version &lt; $incoming_version</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Wall clock không tạo ra causal truth; chỉ dùng monotonic clock để đo khoảng thời gian cục bộ.</li>
+<li>Ordering phải xác định theo phạm vi (per-key/per-aggregate) thay vì đòi hỏi toàn cục.</li>
+<li>Version number và HLC là công cụ thực dụng nhất để chống state regression trong production.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

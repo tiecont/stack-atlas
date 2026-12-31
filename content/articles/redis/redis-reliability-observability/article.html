@@ -1,1 +1,66 @@
-<p class="lead">Redis nhanh khi khỏe, vì vậy application rất dễ vô tình phụ thuộc mạnh vào nó. Production design cần định nghĩa Redis failure có làm request fail hay chỉ degrade.</p><h2 id="1-timeout-ng-n-v-r">1. Timeout ngắn và rõ</h2><p>Cache thường nằm trước database nên timeout của cache nên đủ ngắn để còn budget fallback. Không để một Redis call chậm ăn hết request deadline.</p><h2 id="2-memory-v-eviction">2. Memory và eviction</h2><p>Khi memory đầy, behavior phụ thuộc maxmemory policy. Eviction rate tăng thường là dấu hiệu working set vượt capacity.</p><h2 id="3-metrics">3. Metrics</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Signals cần quan sát"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Signals cần quan sát</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Latency</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hit ratio</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Memory</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Evictions</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Errors</text></svg><figcaption>Một cache healthy cần cả latency, capacity và effectiveness metrics.</figcaption></figure><h2 id="4-persistence-cache-correctness">4. Persistence ≠ cache correctness</h2><p>Redis có persistence/replication options, nhưng nếu role của Redis chỉ là rebuildable cache, app vẫn nên chịu được data loss của cache.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Cache timeout phải nằm trong request budget.</li><li>Theo dõi effectiveness và saturation.</li><li>Failure policy phải explicit: fail-open hay fail-closed theo use case.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết failure policy cho profile cache, auth session và rate limiter khi Redis down.</div>
+<p class="lead">Redis cực kỳ nhanh khi mọi thứ khỏe mạnh, nên các dịch vụ Go rất dễ vô tình trở nên phụ thuộc chặt vào nó mà không nhận ra. Kỹ thuật vận hành production đòi hỏi thiết lập ranh giới rõ ràng cho timeout, connection pool, chiến lược eviction bộ nhớ, persistence và đặc biệt là chính sách suy giảm: khi Redis chậm hoặc sập, từng tính năng sẽ <strong>fail-open</strong> hay <strong>fail-closed</strong>?</p>
+
+<h2 id="1-timeout-ng-n-v-r">1. Timeout ngắn, Pool chuẩn và chống Retry Storm</h2>
+<p>Vì cache nằm ở lớp phía trước database, tổng thời gian dành cho một lệnh Redis phải nhỏ hơn rất nhiều so với request deadline (thường chỉ 20–50 ms). Nếu để mặc định <code>ReadTimeout = 3s</code> của <code>go-redis</code> kết hợp <code>MaxRetries = 3</code>, một node Redis bị treo TCP có thể giam giữ goroutine tới 12 giây trước khi chịu trả lỗi và không còn một mili-giây nào để fallback sang PostgreSQL.</p>
+<pre><code class="language-go">rdb := redis.NewClient(&amp;redis.Options{
+	Addr:            cfg.RedisAddr,
+	DialTimeout:     200 * time.Millisecond,
+	ReadTimeout:     40 * time.Millisecond,
+	WriteTimeout:    40 * time.Millisecond,
+	PoolTimeout:     30 * time.Millisecond, // Không chờ quá lâu lấy connection từ pool
+	PoolSize:        64,                    // Cân đối theo số pod &amp; maxclients của Redis
+	MinIdleConns:    8,
+	ConnMaxIdleTime: 5 * time.Minute,
+	MaxRetries:      1,                     // Giữ retry cực thấp để tránh khuếch đại tải khi sự cố
+})</code></pre>
+<p>Chú ý phép nhân <code>PoolSize × số pods</code>: nếu bạn chạy 80 pod Go và mỗi pod đặt <code>PoolSize = 200</code>, tổng kết nối tiềm năng lên tới 16.000, dễ vượt ngưỡng <code>maxclients</code> (mặc định 10.000) và tốn hàng trăm MB RAM cho client output buffer của Redis.</p>
+
+<h2 id="2-memory-v-eviction">2. Quản trị Bộ nhớ, Fragmentation và Chính sách Eviction</h2>
+<p>Luôn cấu hình giới hạn <code>maxmemory</code> thấp hơn khoảng 20–30% dung lượng RAM vật lý của máy chủ/container để dành khoảng trống cho phân mảnh bộ nhớ (<code>mem_fragmentation_ratio</code>) và cơ chế Copy-on-Write (CoW) khi Redis fork tiến trình nền tạo snapshot RDB hoặc nén AOF. Khi <code>used_memory</code> chạm <code>maxmemory</code>, hành vi phụ thuộc hoàn toàn vào <code>maxmemory-policy</code>:</p>
+<ul>
+<li><strong><code>allkeys-lfu</code> (Khuyến nghị mặc định cho cache):</strong> loại bỏ các khóa có tần suất truy cập thấp nhất (Morris counter + decay theo thời gian), chống lại hiệu ứng quét khóa một lần (scan pollution) tốt hơn hẳn LRU.</li>
+<li><strong><code>allkeys-lru</code>:</strong> loại bỏ khóa lâu chưa được dùng nhất (xấp xỉ qua mẫu <code>maxmemory-samples</code>); hợp với dữ liệu có tính mới mạnh (recency-driven) như tin tức.</li>
+<li><strong><code>volatile-lru</code> / <code>volatile-lfu</code>:</strong> chỉ đuổi các khóa có gắn TTL; cẩn thận nguy cơ lỗi <code>OOM</code> nếu tồn tại nhiều khóa không có TTL.</li>
+<li><strong><code>noeviction</code>:</strong> từ chối mọi lệnh ghi mới bằng lỗi OOM; bắt buộc dùng khi Redis chứa dữ liệu không được phép tự ý xóa như queue, distributed lock hay rate-limit state.</li>
+</ul>
+
+<h2 id="3-metrics">3. Bộ chỉ số Observability cốt lõi</h2>
+<p>Chỉ nhìn CPU hoặc ping thành công không đủ để biết lớp cache đang hoạt động hiệu quả. Cần giám sát song song bốn trụ cột: <strong>Latency</strong> (p50/p99 từng lệnh), <strong>Effectiveness</strong> (hit ratio, miss QPS thực xuống DB), <strong>Capacity &amp; Saturation</strong> (<code>used_memory / maxmemory</code>, <code>mem_fragmentation_ratio</code>, <code>evicted_keys</code>, <code>connected_clients</code>, <code>PoolStats().Timeouts</code>), và <strong>Errors</strong> (timeout, EOF, circuit breaker state).</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Signals cần quan sát"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Signals cần quan sát</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Latency</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hit ratio</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Memory</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Evictions</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Errors</text></svg><figcaption>Một cache healthy cần cả latency, capacity và effectiveness metrics.</figcaption></figure>
+
+<h2 id="4-persistence-cache-correctness">4. Persistence và Ma trận Chính sách Failure (Fail-Open vs Fail-Closed)</h2>
+<p>Nếu Redis chỉ đóng vai trò cache có thể dựng lại từ PostgreSQL, tắt RDB/AOF trên node chính giúp loại bỏ hoàn toàn các cú khựng latency do <code>fork()</code> Copy-on-Write và ghi đĩa. Quan trọng hơn cả persistence là quyết định dứt khoát hành vi ứng dụng cho từng vai trò dữ liệu khi Redis ngừng phản hồi:</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Use case trên Redis</th><th>Maxmemory Policy</th><th>Persistence</th><th>Chính sách khi Redis down</th><th>Lý do kỹ thuật</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Profile / Catalog Cache</strong></td><td><code>allkeys-lfu</code></td><td>Tắt (hoặc chỉ bật trên replica)</td><td><strong>Fail-open có giới hạn</strong> (bulkhead DB)</td><td>DB là nguồn gốc; giữ dịch vụ sống nhưng chặn bão query</td></tr>
+<tr><td><strong>Auth Session / Revoked JWT</strong></td><td><code>noeviction</code> (cụm riêng)</td><td>AOF <code>everysec</code> + Replica HA</td><td><strong>Fail-closed</strong> (hoặc fallback DB session)</td><td>Bỏ qua kiểm tra thu hồi token gây lỗ hổng bảo mật</td></tr>
+<tr><td><strong>API Rate Limiter</strong></td><td><code>allkeys-lru</code> / <code>noeviction</code></td><td>Tắt</td><td><strong>Fail-open + Local fallback limiter</strong></td><td>Không chặn khách hợp lệ, nhưng vẫn có trần cứng bảo vệ origin</td></tr>
+<tr><td><strong>Distributed Lock / Dedup</strong></td><td><code>noeviction</code> (cụm riêng)</td><td>AOF + Sentinel/Cluster</td><td><strong>Fail-closed</strong> (trả 503 / retry job)</td><td>Mất khóa hoặc dedup gây xử lý thanh toán trùng lặp</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Cú khựng (Latency Spike) vì <code>BGSAVE</code> Fork + Copy-on-Write:</strong> Cụm cache dùng 14 GB trên máy 16 GB RAM vẫn bật mặc định RDB snapshot mỗi 5 phút. Mỗi lần <code>fork()</code> sao chép bảng trang (page table) làm Redis đóng băng 150–400 ms; khi có tải ghi mạnh, CoW nhân đôi dung lượng RAM tiêu thụ và kích hoạt OOM Killer giết chết tiến trình Redis. <em>Khắc phục:</em> tắt RDB/AOF trên cụm cache thuần, tắt Transparent Huge Pages (<code>THP = never</code>) trên Linux host và giữ <code>maxmemory &lt;= 70%</code> RAM vật lý nếu cần persistence.</li>
+<li><strong>Trộn lẫn Cache và Session/Lock trên cùng một Redis instance:</strong> Đặt dữ liệu session và distributed lock chung cụm với cache dùng <code>allkeys-lru</code>. Khi một chiến dịch marketing nạp đột biến khóa catalog, Redis đuổi sạch khóa session và lock đang giữ, khiến hàng loạt người dùng bị văng đăng nhập và job chạy trùng. <em>Khắc phục:</em> tách cứng cụm Redis (ít nhất hai cụm độc lập): cụm Cache thuần (<code>allkeys-lfu</code>, không persistence) và cụm State/Session/Lock (<code>noeviction</code>, có HA &amp; AOF).</li>
+<li><strong>Cạn kiệt Connection Pool vì <code>PubSub</code> hoặc lệnh blocking (<code>BLPOP</code>):</strong> Dùng chung một <code>*redis.Client</code> cho cả truy vấn ngắn và các kết nối giữ dài hoặc pipeline lỗi không đóng, kết hợp <code>PoolSize</code> quá nhỏ, dẫn đến lỗi <code>redis: connection pool timeout</code> lan rộng. <em>Khắc phục:</em> tách client riêng cho lệnh blocking, xuất metric từ <code>rdb.PoolStats()</code> (<code>Hits</code>, <code>Misses</code>, <code>Timeouts</code>, <code>TotalConns</code>) lên Prometheus và cảnh báo ngay khi <code>Timeouts &gt; 0</code>.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>redis_latest_fork_usec</code>, <code>redis_mem_fragmentation_ratio</code> (cảnh báo nếu <code>&gt; 1.5</code> hoặc <code>&lt; 1.0</code> có nghĩa đang swap đĩa!), <code>redis_evicted_keys_total</code>, <code>redis_rejected_connections_total</code>, và <code>go_redis_pool_timeouts_total</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tách biệt miền sự cố:</strong> Tuyệt đối không đặt khóa cache tái tạo được (<code>allkeys-lfu</code>) chung cụm Redis với khóa trạng thái không thể bị đuổi như session, distributed lock hay hàng đợi (<code>noeviction</code>).</div>
+<ul class="checklist">
+<li>Đặt <code>DialTimeout</code>, <code>ReadTimeout</code>, <code>WriteTimeout</code> ngắn (20–50 ms) và <code>MaxRetries</code> thấp (0–1) để bảo vệ request deadline.</li>
+<li>Cấu hình <code>maxmemory</code> có khoảng dư an toàn và chọn đúng <code>maxmemory-policy</code> theo bản chất workload (<code>allkeys-lfu</code> cho cache thuần).</li>
+<li>Định nghĩa rõ chính sách fail-open có giới hạn hay fail-closed cho từng nhóm tính năng và kiểm thử thực tế khi ngắt mạng Redis.</li>
+<li>Xuất đầy đủ metric ở cả phía server (<code>INFO</code>: memory, fragmentation, evictions, fork latency) lẫn phía Go client (<code>rdb.PoolStats()</code>).</li>
+</ul>

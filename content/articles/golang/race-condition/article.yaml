@@ -7,16 +7,24 @@ category: concurrency
 tags:
 - golang
 - concurrency
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: go-concurrency
-prerequisites: []
-related: []
+prerequisites:
+- season-03-concurrency-02-channel
+related:
+- season-03-concurrency-04-mutex
+- season-03-concurrency-05-rwmutex
+exercises:
+- go-worker-pool
+checkpoint_id: articles/golang/race-condition
 status: published
 url: /articles/golang/race-condition/
 authors:
 - tiecont
 legacy_urls:
 - /season-03-concurrency/03-race-condition.html
+created_at: '2025-11-16'
+updated_at: '2026-10-09'
 schema_version: 1

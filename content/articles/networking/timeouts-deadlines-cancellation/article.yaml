@@ -6,16 +6,26 @@ domain: networking
 category: networking
 tags:
 - networking
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: networking-with-go
-prerequisites: []
-related: []
+- path_id: security-observability-engineer
+  module_id: network-edge-defense
+prerequisites:
+- season-04-networking-with-go-01-network-mental-model
+related:
+- season-04-networking-with-go-11-tls-https
+- season-04-networking-with-go-12-http2-multiplexing
+exercises:
+- go-context-timeout
+checkpoint_id: articles/networking/timeouts-deadlines-cancellation
 status: published
 url: /articles/networking/timeouts-deadlines-cancellation/
 authors:
 - tiecont
 legacy_urls:
 - /season-04-networking-with-go/10-timeouts-deadlines-cancellation.html
+created_at: '2026-02-11'
+updated_at: '2026-09-06'
 schema_version: 1

@@ -1,1 +1,54 @@
-<p class="lead">Một leader serialize write, followers replicate log/state. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="write-path">Write path</h2><p>Client gửi write tới leader. Leader append/apply rồi replicas theo dõi. Read có thể đi leader hoặc follower tùy consistency policy.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Leader-follower"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Leader-follower</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Leader</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 1</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 2</text></svg><figcaption>Leader tạo write order; followers tạo redundancy/read scale.</figcaption></figure><h2 id="replication-lag">Replication lag</h2><p>Follower async có thể stale. Read từ follower ngay sau write có thể không thấy dữ liệu mới nếu không có read-your-writes routing.</p><h2 id="failover">Failover</h2><p>Khi leader chết, hệ thống phải chọn leader mới. Replica quá stale có thể gây mất committed assumptions; election policy là phần correctness.</p><h2 id="where-you-see-it">Where you see it</h2><p>PostgreSQL streaming replication, Kafka partition leadership và nhiều database đều dùng biến thể mô hình này.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Leader đơn giản hóa write ordering.</li><li>Follower lag tạo stale reads.</li><li>Failover correctness phụ thuộc replication/election.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Một leader serialize write, followers replicate log/state. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="write-path">Write path</h2>
+<p>Trong mô hình Leader–Follower (hay Primary–Replica), mọi lệnh ghi bắt buộc đi qua duy nhất một node <strong>Leader</strong>. Leader áp dụng thay đổi vào bộ lưu trữ cục bộ và ghi tuần tự vào nhật ký thay đổi (như WAL của PostgreSQL hoặc binlog của MySQL), sau đó phát luồng log này tới các <strong>Follower</strong>. Vì có một điểm nối duy nhất sắp xếp thứ tự ghi, hệ thống tránh được hoàn toàn bài toán xung đột ghi đồng thời (write–write conflict). Các lệnh đọc có thể chia tải sang follower để scale throughput, nhưng mức độ tươi mới của dữ liệu phụ thuộc chặt vào chế độ replication: bất đồng bộ (async), bán đồng bộ (semi-sync — đợi ít nhất 1 follower xác nhận), hay đồng bộ toàn bộ (sync).</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Leader-follower"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Leader-follower</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Leader</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 1</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Follower 2</text></svg><figcaption>Leader tạo write order; followers tạo redundancy/read scale.</figcaption></figure>
+
+<h2 id="replication-lag">Replication lag</h2>
+<p>Ở chế độ async, follower luôn chạy sau leader một khoảng thời gian gọi là <strong>replication lag</strong>. Ngày bình thường lag chỉ vài mili-giây, nhưng khi leader chạy một lệnh batch <code>UPDATE</code> hàng triệu dòng, tái tạo index, hoặc follower gặp nghẽn disk I/O do chạy report nặng, lag có thể nhảy vọt lên hàng chục giây hoặc nhiều phút. Hệ thống định tuyến đọc khỏe mạnh cần liên tục đo lag và tạm loại bỏ các follower tụt quá ngưỡng an toàn:</p>
+
+<pre><span class="code-label">sql</span><code class="language-sql">-- Kiem tra replication lag theo byte va theo thoi gian tren PostgreSQL primary
+SELECT
+    application_name,
+    state,
+    sync_state,
+    pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes,
+    EXTRACT(EPOCH FROM replay_lag) * 1000 AS replay_lag_ms
+FROM pg_stat_replication
+ORDER BY replay_lag_bytes DESC;</code></pre>
+
+<h2 id="failover">Failover</h2>
+<p>Khi leader gặp sự cố, hệ thống phải chọn một follower đủ cập nhật để thăng cấp (promote) thành leader mới và chuyển hướng toàn bộ traffic ghi. Đây là thời điểm nguy hiểm nhất của kiến trúc Leader–Follower: nếu thăng cấp một async follower đang trễ 5MB WAL, mọi giao dịch đã báo commit trên leader cũ nhưng chưa kịp replicate sang follower này sẽ <strong>bị mất hoàn toàn</strong>. Tệ hơn nữa, nếu leader cũ thực ra chỉ bị treo mạng rồi sống lại mà vẫn nghĩ mình là leader, hai node sẽ rẽ nhánh timeline (split-brain) và tạo ra hai tập bản ghi xung đột.</p>
+
+<h2 id="where-you-see-it">Where you see it</h2>
+<p>PostgreSQL streaming replication (quản lý failover bởi Patroni/etcd), MySQL InnoDB group/async replication, Kafka partition leader + ISR (In-Sync Replicas), và Redis Sentinel đều là những biến thể thực tế của mô hình này.</p>
+
+<table>
+<thead>
+<tr><th>Chế độ Replication</th><th>Write Latency</th><th>Nguy cơ mất dữ liệu (RPO)</th><th>Khả năng chịu lỗi Follower</th><th>Độ an toàn Failover</th></tr>
+</thead>
+<tbody>
+<tr><td>Asynchronous</td><td>Thấp nhất (chỉ local flush)</td><td>Có thể mất giao dịch trong cửa sổ lag</td><td>Cao (follower chết không chặn ghi)</td><td>Thấp nếu promote tự động mù quáng</td></tr>
+<tr><td>Semi-Sync (1 sync standby)</td><td>Tăng thêm 1 RTT tới standby gần nhất</td><td>RPO = 0 nếu chỉ 1 node chết</td><td>Tốt (nếu có &gt;= 2 followers dự phòng)</td><td>Cao (chọn đúng sync standby)</td></tr>
+<tr><td>Full Synchronous (mọi node)</td><td>Bị kéo bởi follower chậm nhất</td><td>RPO = 0 trên toàn cụm</td><td>Kém (1 follower treo làm dừng mọi ghi)</td><td>Cao nhưng ít dùng ngoài thực tế</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Mất dữ liệu đã commit sau auto-failover (Async):</strong> Leader cũ vừa commit giao dịch thanh toán và phát event ra Kafka nhưng chết đĩa trước khi WAL kịp tới follower; Patroni promote follower tạo ra trạng thái Kafka có đơn hàng nhưng DB không tồn tại. <em>Chẩn đoán:</em> đối chiếu mã giao dịch ở consumer với timeline cũ của PostgreSQL. <em>Khắc phục:</em> bật semi-sync (<code>synchronous_commit = on</code> với <code>FIRST 1</code>) cho dữ liệu lõi và đặt giới hạn <code>maximum_lag_on_failover</code>.</li>
+<li><strong>Hiệu ứng sụp đổ read pool vì replication lag:</strong> Một truy vấn báo cáo lớn làm lag tăng vượt ngưỡng 2 giây, router đẩy toàn bộ traffic đọc sang primary làm CPU primary chạm 100%, khiến WAL sinh ra chậm hơn và các replica còn lại càng lag nặng. <em>Khắc phục:</em> tách riêng replica dành cho OLAP/analytics khỏi pool OLTP, đặt giới hạn <code>max_standby_streaming_delay</code> và áp tải dự phòng (headroom) cho primary.</li>
+<li><strong>Zombie primary sau khi mạng hồi phục:</strong> Leader cũ tỉnh dậy và tiếp tục nhận ghi từ các connection cũ chưa bị cắt. <em>Khắc phục:</em> dùng fencing bằng etcd lease (Patroni tự demote sang read-only khi mất lock), cắt connection ở proxy (PgBouncer/HAProxy) và chạy <code>pg_rewind</code> trước khi cho tái gia nhập cụm.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Một leader duy nhất đơn giản hóa thứ tự ghi nhưng tạo điểm nghẽn và bài toán failover nghiêm túc.</li>
+<li>Replication lag là biến số động; router đọc phải giám sát lag và bảo vệ primary khỏi bão fallback.</li>
+<li>Failover an toàn đòi hỏi semi-sync/ISR, kiểm tra độ trễ trước khi promote và fencing leader cũ.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

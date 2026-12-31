@@ -1,1 +1,110 @@
-<section id="cpu"><h2>CPU</h2><p>CPU limit ảnh hưởng scheduling và throughput. HPA dựa CPU cần hiểu request/limit semantics.</p></section><section id="memory"><h2>Memory</h2><p>Memory limit phải có headroom cho heap, stacks, buffers và native/runtime overhead.</p></section><section id="runtime-knobs"><h2>Runtime knobs</h2><ul><li>GOMAXPROCS awareness</li><li>GOMEMLIMIT</li><li>GC behavior</li><li>connection pools</li></ul></section>
+<p class="lead">Go runtime được thiết kế để khai thác tối đa CPU và RAM của máy chủ, nhưng trong container Linux, tiến trình của bạn bị đóng khung bởi <strong>cgroup CPU quota</strong> và <strong>memory limit</strong>. Nếu không điều chỉnh <code>GOMAXPROCS</code>, <code>GOMEMLIMIT</code> và kích thước connection pool theo biên giới tài nguyên này, Go service rất dễ rơi vào tình trạng CPU throttling tăng vọt p99 hoặc bị Linux OOMKiller chấm dứt đột ngột với mã thoát <code>137</code>.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Phân bổ giới hạn CPU cgroup với GOMAXPROCS và giới hạn bộ nhớ container với GOMEMLIMIT trong Go runtime">
+<defs>
+<marker id="rlm-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="rlm-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Go Runtime Inside Container Resource Boundaries (cgroups v2)</text>
+<rect x="16" y="42" width="292" height="142" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>
+<text x="162" y="61" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">CPU Boundary &amp; Scheduler</text>
+<rect x="30" y="72" width="264" height="30" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+<text x="162" y="91" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">K8s requests: 1 CPU (Scheduling + HPA base)</text>
+<rect x="30" y="108" width="264" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+<text x="162" y="127" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">CFS Quota (e.g. 2 CPU =&gt; 200ms / 100ms)</text>
+<rect x="30" y="144" width="264" height="28" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.2"/>
+<text x="162" y="162" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Match GOMAXPROCS to Quota =&gt; Low Throttling</text>
+<rect x="326" y="42" width="298" height="142" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6"/>
+<text x="475" y="61" text-anchor="middle" fill="#334155" font-size="11" font-weight="700">Memory Boundary (Container Limit = 1 GiB)</text>
+<rect x="342" y="70" width="266" height="26" rx="5" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+<text x="475" y="87" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">100% Hard Limit (1024 MiB) =&gt; OOMKill (137)</text>
+<rect x="342" y="100" width="266" height="24" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="475" y="116" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Headroom (~15%): Stacks, Runtime, Off-heap</text>
+<line x1="336" y1="128" x2="614" y2="128" stroke="#0d9488" stroke-width="2" stroke-dasharray="5,3"/>
+<text x="475" y="140" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">GOMEMLIMIT = 860 MiB (~85% Soft Cap)</text>
+<rect x="342" y="146" width="266" height="28" rx="5" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.4"/>
+<text x="475" y="164" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Live Go Heap + GOGC Buffer (GC Pacer)</text>
+</svg>
+<figcaption>Cân chỉnh GOMAXPROCS khớp với CPU quota giúp tránh CFS throttling, trong khi đặt GOMEMLIMIT khoảng 80–85% cgroup limit giữ đủ headroom để tránh OOMKill.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="go-runtime-va-cgroups">Tương tác giữa Go Runtime và Linux Cgroups</h2>
+<p>Về mặt <strong>CPU</strong>, Linux CFS (Completely Fair Scheduler) áp đặt CPU limit theo từng chu kỳ 100ms. Nếu pod có giới hạn 2 CPU nhưng chạy trên node 64 core và Go runtime giữ mặc định <code>GOMAXPROCS=64</code> (trước Go 1.25 hoặc khi không dùng <code>automaxprocs</code>), hàng chục OS thread sẽ cùng đốt sạch 200ms quota chỉ trong vài mili-giây đầu tiên rồi bị kernel đóng băng toàn bộ tiến trình tới hết chu kỳ 100ms. Hệ quả là tail latency (p99) nhảy vọt dù CPU trung bình trông rất thấp. Từ Go 1.25+, runtime bắt đầu đọc trực tiếp cgroup CPU limit cho <code>GOMAXPROCS</code>; ở các bản Go 1.24 trở về trước, hãy dùng <code>uber-go/automaxprocs</code> hoặc truyền rõ biến môi trường <code>GOMAXPROCS</code>. Đồng thời lưu ý rằng Kubernetes HPA tính phần trăm sử dụng CPU dựa trên <code>requests.cpu</code> chứ không phải <code>limits.cpu</code>.</p>
+<p>Về mặt <strong>Memory</strong>, tổng RSS của container không chỉ có Go heap mà còn bao gồm goroutine stacks, metadata của runtime, bộ đệm mạng và thư viện native/cgo. Chỉ dựa vào <code>GOGC=100</code> dễ làm heap phình vượt giới hạn container trong các đợt traffic đột biến. Biến <code>GOMEMLIMIT</code> (từ Go 1.19+) đặt trần mềm (soft limit) cho tổng bộ nhớ do Go runtime quản lý: khi đặt ở mức <strong>80–85%</strong> của <code>limits.memory</code>, bộ thu gom rác sẽ chủ động chạy sớm hơn trước khi chạm ngưỡng OOMKill.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-runtime-knobs">Các nút tinh chỉnh tài nguyên cho Go trong Container</h2>
+<table>
+<thead>
+<tr><th>Tham số / Knob</th><th>Cơ chế tác động</th><th>Thiết lập khuyến nghị</th><th>Rủi ro khi cấu hình sai</th></tr>
+</thead>
+<tbody>
+<tr><td><strong><code>GOMAXPROCS</code></strong></td><td>Số lượng P (logical processor) của Go scheduler</td><td>Bằng hoặc làm tròn từ CPU limit (hoặc cgroup-aware)</td><td>Quá cao gây CFS throttling và context-switch nặng</td></tr>
+<tr><td><strong><code>GOMEMLIMIT</code></strong></td><td>Trần mềm cho tổng bộ nhớ Go runtime quản lý</td><td>80–85% của <code>limits.memory</code> (vd: <code>860MiB</code> / 1GiB)</td><td>Đặt sát 100% gây OOMKill; sát live heap gây GC thrashing</td></tr>
+<tr><td><strong><code>GOGC</code></strong></td><td>Tỷ lệ tăng trưởng heap trước mỗi chu kỳ GC</td><td>Giữ mặc định <code>100</code> (chỉ tăng khi đã đo CPU GC)</td><td>Đặt <code>off</code> mà live heap vượt <code>GOMEMLIMIT</code> làm treo CPU</td></tr>
+<tr><td><strong>Connection Pools</strong></td><td><code>SetMaxOpenConns</code>, worker concurrency limit</td><td>Chia tỷ lệ theo CPU/RAM của mỗi pod nhân số replica</td><td>Pod nhỏ nhưng pool lớn làm cạn RAM và sập DB khi HPA scale</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="k8s-resource-config">Cấu hình Resource Boundary cho Go Pod trên Kubernetes</h2>
+<p>Cố định <code>requests.memory == limits.memory</code> (Guaranteed QoS về bộ nhớ) để giảm nguy cơ eviction, căn <code>GOMEMLIMIT</code> ở ~85% và giữ <code>GOMAXPROCS</code> đồng bộ với hạn mức CPU:</p>
+<pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+spec:
+  replicas: 4
+  template:
+    spec:
+      containers:
+        - name: api
+          image: registry.example.com/orders-api@sha256:9f86d081884c7d659a2feaa0c55ad015
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "1Gi"
+          env:
+            # Khớp với limits.cpu=2 (tránh throttling trên node nhiều core)
+            - name: GOMAXPROCS
+              value: "2"
+            # ~85% của 1GiB (1024MiB), chừa ~164MiB cho off-heap, stacks, page cache
+            - name: GOMEMLIMIT
+              value: "860MiB"
+            - name: GOGC
+              value: "100"
+            # Căn DB pool theo từng pod: 4..12 pods x 15 conns &lt;= DB max_connections
+            - name: DB_MAX_OPEN_CONNS
+              value: "15"</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp về CPU và Memory</h2>
+<ul>
+<li><strong>GC Thrashing (Death Spiral):</strong> Khi live heap thật sự chạm sát <code>GOMEMLIMIT</code> (ví dụ cache trong RAM không giới hạn eviction), GC chạy liên tục ngốn phần lớn CPU để giành lại từng megabyte, làm latency tăng vọt dù pod không bị OOMKill ngay.</li>
+<li><strong>Đặt <code>GOMEMLIMIT</code> bằng 100% cgroup limit:</strong> <code>GOMEMLIMIT</code> không tính phần bộ nhớ ngoài tầm kiểm soát của Go runtime (như thư viện CGO, mmap hoặc OS thread stack đột biến), nên container vẫn bị kernel kill với exit code 137.</li>
+<li><strong>Đặt <code>limits.cpu</code> quá chặt (ví dụ <code>200m</code>) cho API độ trễ thấp:</strong> Một chu kỳ GC hoặc burst traffic nhỏ dễ bị CFS throttle kéo dài 80–90ms mỗi chu kỳ 100ms, làm phá vỡ SLO p99.</li>
+<li><strong>Bỏ quên phép nhân giữa HPA và Connection Pool:</strong> Mỗi pod cấu hình <code>MaxOpenConns=50</code> chạy ổn ở 4 pod, nhưng khi HPA scale lên 25 pod, 1250 kết nối đồng loạt làm kiệt sức PostgreSQL.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc vận hành:</strong> Đừng tinh chỉnh <code>GOGC</code> hay <code>GOMEMLIMIT</code> theo cảm tính. Hãy đo đồng thời bốn chỉ số trên production: <code>container_cpu_cfs_throttled_periods_total</code>, <code>container_memory_working_set_bytes</code>, <code>go_memstats_heap_inuse_bytes</code> và tỷ lệ CPU dành cho GC (<code>go_gc_duration_seconds</code>).</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-resources">Checklist tối ưu Resource Limits cho Go Service</h2>
+<ul class="checklist">
+<li>Đảm bảo <code>GOMAXPROCS</code> khớp với CPU quota của container (qua Go 1.25+ cgroup support, <code>automaxprocs</code> hoặc env var).</li>
+<li>Đặt <code>requests.memory</code> bằng <code>limits.memory</code> và cấu hình <code>GOMEMLIMIT</code> trong khoảng 80–85% memory limit.</li>
+<li>Áp đặt giới hạn dung lượng cứng cho mọi in-memory cache, buffer channel và request body (<code>http.MaxBytesReader</code>).</li>
+<li>Tính tổng kết nối DB tối đa theo công thức <code>maxReplicas * DB_MAX_OPEN_CONNS</code> nhỏ hơn ngưỡng an toàn của PostgreSQL/PgBouncer.</li>
+<li>Thiết lập cảnh báo cho cả OOMKill, CPU throttling trên 5–10% và GC CPU overhead bất thường.</li>
+</ul>
+</section>

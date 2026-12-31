@@ -1,1 +1,126 @@
-<section id="configmap"><h2>ConfigMap</h2><p>Phù hợp config không nhạy cảm như feature defaults, endpoint names, tuning values.</p></section><section id="secret"><h2>Secret</h2><p>Dùng cho credential và key material, nhưng vẫn cần RBAC, encryption-at-rest strategy và rotation.</p></section><section id="injection"><h2>Injection</h2><ul><li>environment variable</li><li>mounted file</li><li>external secret integration</li></ul></section>
+<p class="lead">Tách cấu hình và khóa mật khỏi container image là nguyên tắc nền tảng của 12-Factor App, nhưng dùng <strong>Kubernetes Secret</strong> một cách ngây thơ (base64 trong Git, truyền bừa vào <code>env</code>) vẫn tạo ra lỗ hổng bảo mật nghiêm trọng và khó xoay vòng khóa (secret rotation).</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Luồng đồng bộ bí mật an toàn từ KMS/Vault qua External Secrets Operator vào Mounted tmpfs Volume của Pod">
+    <defs>
+      <marker id="k8s-arr-4" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Enterprise Secret Flow: KMS/Vault -&gt; ESO -&gt; K8s Secret (etcd KMS) -&gt; tmpfs</text>
+    <rect x="16" y="54" width="128" height="66" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="80" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Vault / AWS SM</text>
+    <text x="80" y="96" text-anchor="middle" fill="#92400e" font-size="9">Audit + Auto Rotate</text>
+    <text x="80" y="110" text-anchor="middle" fill="#334155" font-size="9">Source of Truth</text>
+    <rect x="174" y="54" width="132" height="66" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="240" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">ExternalSecrets</text>
+    <text x="240" y="96" text-anchor="middle" fill="#6b21a8" font-size="9">Operator Sync</text>
+    <text x="240" y="110" text-anchor="middle" fill="#334155" font-size="9">Git chỉ giữ ref</text>
+    <rect x="336" y="54" width="128" height="66" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="400" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">K8s Secret</text>
+    <text x="400" y="96" text-anchor="middle" fill="#0369a1" font-size="9">etcd Encrypted</text>
+    <text x="400" y="110" text-anchor="middle" fill="#334155" font-size="9">Least-Privilege RBAC</text>
+    <rect x="492" y="46" width="132" height="82" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="558" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Go App Pod</text>
+    <text x="558" y="88" text-anchor="middle" fill="#166534" font-size="9">Mount /run/secrets</text>
+    <text x="558" y="104" text-anchor="middle" fill="#334155" font-size="9">RAM-backed tmpfs</text>
+    <text x="558" y="118" text-anchor="middle" fill="#334155" font-size="9">Hot-reload / Rollout</text>
+    <rect x="16" y="144" width="608" height="36" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="320" y="166" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">CẢNH BÁO: Base64 trong Secret YAML KHÔNG phải mã hóa — tuyệt đối không commit lên Git!</text>
+    <line x1="144" y1="87" x2="172" y2="87" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-4)"/>
+    <line x1="306" y1="87" x2="334" y2="87" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-4)"/>
+    <line x1="464" y1="87" x2="490" y2="87" stroke="#16a34a" stroke-width="2" marker-end="url(#k8s-arr-4)"/>
+  </svg>
+  <figcaption>External Secrets Operator giúp GitOps chỉ lưu tham chiếu tới Vault/KMS thay vì mật khẩu thô, đồng thời hỗ trợ đồng bộ vòng đời xoay khóa tự động.</figcaption>
+</figure>
+
+<section id="config-vs-secret">
+  <h2>1. Phân tách rạch ròi ConfigMap và Secret</h2>
+  <p><strong>ConfigMap</strong> dùng cho cấu hình không nhạy cảm có thể thay đổi theo môi trường (staging vs production) như <code>LOG_LEVEL</code>, <code>OTEL_ENDPOINT</code>, feature flag defaults, hay file cấu hình Nginx/OTel Collector. <strong>Secret</strong> dành riêng cho dữ liệu nhạy cảm như mật khẩu DB, TLS private keys, signing keys và API tokens.</p>
+  <p>Điểm cốt lõi cần nhớ: mặc định trong Kubernetes, Secret chỉ được mã hóa dạng <strong>Base64</strong> (ai có quyền <code>get secrets</code> đều đọc được ngay) và chỉ an toàn ở trạng thái nghỉ (at-rest) khi cluster bật <strong>etcd EncryptionConfiguration với KMS provider</strong>. Trong mô hình GitOps (ArgoCD/Flux), tuyệt đối không lưu Secret thật trong repository; hãy dùng <strong>External Secrets Operator (ESO)</strong> hoặc CSI Secrets Store Driver để kéo bí mật từ Vault/AWS Secrets Manager/GCP Secret Manager.</p>
+</section>
+
+<section id="injection-tradeoffs">
+  <h2>2. So sánh Env Var vs Mounted Volume cho Config và Secret</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>Environment Variables (<code>env</code>/<code>envFrom</code>)</th>
+        <th>Mounted File Volume (<code>tmpfs</code>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Cập nhật khi thay đổi</strong></td>
+        <td>Không tự cập nhật — bắt buộc restart Pod</td>
+        <td>Kubelet tự cập nhật symlink sau ~60s (trừ khi dùng <code>subPath</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Rủi ro rò rỉ</strong></td>
+        <td>Dễ lộ qua crash dump, <code>/proc/1/environ</code>, debug log</td>
+        <td>An toàn hơn: chỉ nằm trên RAM <code>tmpfs</code> với quyền <code>0400</code></td>
+      </tr>
+      <tr>
+        <td><strong>Cấu hình đa dòng (TLS/YAML)</strong></td>
+        <td>Bất tiện, dễ lỗi ký tự xuống dòng</td>
+        <td>Tự nhiên và sạch sẽ cho certificates và file config lớn</td>
+      </tr>
+      <tr>
+        <td><strong>Immutable Config/Secret</strong></td>
+        <td>Nên bật <code>immutable: true</code> + đổi tên theo hash</td>
+        <td>Giảm mạnh tải watch lên <code>kube-apiserver</code> ở cluster lớn</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="eso-manifest">
+  <h2>3. Cấu hình ExternalSecret và Mount File an toàn trong Pod</h2>
+  <p>Kết hợp <code>defaultMode: 0400</code>, <code>readOnly: true</code> và đặt annotation checksum (ví dụ <code>checksum/config</code> trong Helm) để Deployment tự động rolling update có kiểm soát mỗi khi config thay đổi.</p>
+  <pre><code class="language-yaml">apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: order-api-secrets
+  namespace: orders
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  target:
+    name: order-api-runtime-secret
+    creationPolicy: Owner
+  data:
+    - secretKey: db-url
+      remoteRef:
+        key: prod/orders/database
+        property: url
+---
+# Trong Pod spec: mount dưới dạng read-only tmpfs file (không dùng subPath nếu muốn auto-update)
+volumes:
+  - name: runtime-secrets
+    secret:
+      secretName: order-api-runtime-secret
+      defaultMode: 0400</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes phổ biến với ConfigMap &amp; Secret</h2>
+  <ul>
+    <li><strong>Cập nhật ConfigMap/Secret nhưng ứng dụng không nhận giá trị mới:</strong> Nếu truyền qua <code>env</code> hoặc mount với <code>subPath</code>, Kubelet sẽ không bao giờ cập nhật giá trị mới vào container đang chạy; cần trigger rollout bằng hash annotation hoặc dùng Reloader/immutable versioned ConfigMap.</li>
+    <li><strong>Quá tải <code>kube-apiserver</code> do hàng nghìn Pod watch cùng ConfigMap:</strong> Trên cluster lớn, đặt <code>immutable: true</code> cho ConfigMap/Secret mới phát hành giúp Kubelet ngừng duy trì watch liên tục và ngăn sửa tay ngoài ý muốn.</li>
+    <li><strong>Khởi động ứng dụng với config rỗng khi Secret bị thiếu:</strong> Nếu đánh dấu <code>optional: true</code> bừa bãi cho signing key hoặc DB URL, Go service có thể boot lên ở trạng thái không an toàn. Luôn validate toàn bộ required config ngay trong <code>main()</code> và fail fast.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Zero-Downtime Secret Rotation</strong>Để xoay mật khẩu DB hoặc JWT signing key không downtime, ứng dụng Go phải hỗ trợ dual-key (vd xác thực đồng thời <code>kid_old</code> và <code>kid_new</code> trong cửa sổ chuyển tiếp) thay vì chỉ chấp nhận duy nhất một khóa.</div>
+
+<section id="checklist">
+  <h2>5. Checklist quản trị Config &amp; Secrets Production</h2>
+  <ul class="checklist">
+    <li>Bật mã hóa etcd at-rest bằng KMS và giới hạn RBAC quyền đọc Secret chỉ cho ServiceAccount/Operator cần thiết.</li>
+    <li>Dùng External Secrets Operator (hoặc Vault/CSI) thay vì commit Secret base64 vào Git.</li>
+    <li>Ưu tiên mount Secret thành file read-only <code>0400</code> thay vì dump vào environment variables.</li>
+    <li>Ứng dụng Go validate toàn bộ cấu hình bắt buộc lúc startup và không bao giờ in giá trị Secret ra structured log.</li>
+  </ul>
+</section>

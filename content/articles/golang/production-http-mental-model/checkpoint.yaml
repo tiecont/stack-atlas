@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-01-production-http-mental-model
+article_slug: articles/golang/production-http-mental-model
+title: "Production HTTP Server: nhìn toàn bộ request lifecycle Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 4-thi-t-k-b-ng-slo-v-budget
+    prompt: "How should timeout budgets be nested across an ingress load balancer, http.Server.WriteTimeout, handler context.WithTimeout, and a PostgreSQL query in a production Go API?"
+    prompt_vi: "Ngân sách timeout giữa ingress load balancer, http.Server.WriteTimeout, context.WithTimeout trong handler và truy vấn PostgreSQL cần được lồng nhau như thế nào trong Go API production?"
+    options:
+      - "DB query timeout > Handler deadline > Server WriteTimeout > Ingress timeout, letting the proxy cut first"
+      - "Set identical 5-second timeouts across ingress, server, handler, and DB so every tier expires together"
+      - "Keep all http.Server timeouts at 0 and rely solely on the ingress proxy's 30-second gateway timeout"
+      - "Ingress > Server WriteTimeout > Handler context > DB query, so the service returns clean errors before 504"
+    options_vi:
+      - "DB query timeout > Handler deadline > Server WriteTimeout > Ingress timeout để proxy cắt trước"
+      - "Đặt mức 5 giây y hệt nhau ở cả ingress, server, handler và DB để tất cả các tầng hết hạn cùng lúc"
+      - "Giữ toàn bộ timeout của http.Server bằng 0 và chỉ dựa vào gateway timeout 30 giây của ingress proxy"
+      - "Ingress > Server WriteTimeout > Handler context > DB query để service kịp trả mã lỗi sạch trước 504"
+    correct_index: 3
+    explanation: "Strictly shrinking nested timeouts from outside in lets inner dependencies fail within the handler budget so the Go service returns a clean error instead of getting abruptly cut off with 504 Gateway Timeout."
+    explanation_vi: "Lồng timeout nhỏ dần từ ngoài vào trong giúp truy vấn tầng trong hủy sớm trong ngân sách handler, để service trả phản hồi lỗi sạch thay vì bị load balancer cắt ngang bằng 504."
+  - id: q2
+    section_anchor: 1-request-i-qua-nh-ng-t-ng-n-o
+    prompt: "A Go API starts directly with http.ListenAndServe(\":8080\", mux). During a mobile outage and Slowloris header-trickle attack, the pod exhausts file descriptors and freezes despite low CPU. Why?"
+    prompt_vi: "Một Go API khởi chạy trực tiếp bằng http.ListenAndServe(\":8080\", mux). Khi mạng di động rớt sóng và bị tấn công Slowloris gửi header nhỏ giọt, pod cạn file descriptor rồi treo dù CPU thấp. Vì sao?"
+    options:
+      - "Default http.Server leaves all timeouts at 0 (infinite), letting slow clients pin sockets and goroutines"
+      - "net/http serves all connections sequentially on a single goroutine when ListenAndServe is called directly"
+      - "http.ListenAndServe disables TCP keep-alive reuse, forcing each request to leak two permanent sockets"
+      - "Default http.Server sets MaxHeaderBytes to 0, stalling the accept queue on any header larger than 4 KiB"
+    options_vi:
+      - "http.Server mặc định để mọi timeout bằng 0 (vô hạn), khiến client chậm giữ chặt socket và goroutine"
+      - "net/http chỉ chạy một goroutine tuần tự cho toàn bộ kết nối khi gọi trực tiếp ListenAndServe"
+      - "http.ListenAndServe tắt tái sử dụng TCP keep-alive khiến mỗi request làm rò rỉ hai socket vĩnh viễn"
+      - "http.Server mặc định đặt MaxHeaderBytes bằng 0 làm treo hàng đợi accept với mọi header trên 4 KiB"
+    correct_index: 0
+    explanation: "Production servers must configure an explicit &http.Server{...} with ReadHeaderTimeout, ReadTimeout, WriteTimeout, IdleTimeout, and MaxHeaderBytes so stalled or malicious clients cannot pin resources forever."
+    explanation_vi: "Production phải cấu hình &http.Server tường minh gồm ReadHeaderTimeout, ReadTimeout, WriteTimeout, IdleTimeout và MaxHeaderBytes để chặn kết nối chậm hoặc Slowloris chiếm cạn tài nguyên."
+  - id: q3
+    section_anchor: 2-critical-path-v-optional-work
+    prompt: "In POST /orders, checking inventory and writing the order takes 20ms, while sending an email and firing a partner webhook take up to 5s. Why offload those side effects via a transactional outbox or async queue?"
+    prompt_vi: "Trong POST /orders, kiểm tra tồn kho và lưu đơn mất 20ms, còn gửi email và bắn webhook đối tác có thể mất tới 5 giây. Vì sao nên tách các tác vụ phụ đó sang transactional outbox hoặc hàng đợi bất đồng bộ?"
+    options:
+      - "Go HTTP handlers cannot call more than one external network host within a single r.Context()"
+      - "Using a transactional outbox eliminates eventual consistency and guarantees instantaneous email delivery"
+      - "Synchronous optional hops bloat p99 latency, compound availability loss, and spread auxiliary slowness"
+      - "Spawning a background goroutine reusing r.Context() inside the handler guarantees post-response delivery"
+    options_vi:
+      - "Go HTTP handler không thể gọi quá một host mạng bên ngoài trong cùng một r.Context()"
+      - "Dùng transactional outbox loại bỏ hoàn toàn eventual consistency và đảm bảo email gửi tới tức thì"
+      - "Tác vụ phụ đồng bộ làm phình p99 latency, nhân giảm độ sẵn sàng chuỗi và lây lan lỗi sang luồng chính"
+      - "Tạo goroutine nền dùng chung r.Context() trong handler đảm bảo tác vụ vẫn chạy tiếp sau khi trả response"
+    correct_index: 2
+    explanation: "Keep only business-invariant steps on the critical path: three serial 99.9% dependencies drop chain availability to ~99.7%, and a slow email service can exhaust order-API goroutines (and note that r.Context() cancels as soon as the response finishes)."
+    explanation_vi: "Chỉ giữ bước bắt buộc của nghiệp vụ trên critical path: ba dependency 99.9% nối tiếp làm độ sẵn sàng rớt xuống ~99.7% và dịch vụ phụ chậm sẽ kéo sập API đặt hàng (lưu ý goroutine nền dùng r.Context() cũng sẽ bị hủy ngay khi trả response)."

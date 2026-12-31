@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-10-load-balancing-discovery
+article_slug: articles/grpc/load-balancing-discovery
+title: "Load Balancing và Service Discovery Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "Why does a default Kubernetes ClusterIP Service fail to distribute gRPC traffic evenly after HPA scales a service from 2 to 10 pods?"
+    prompt_vi: "Vì sao Kubernetes ClusterIP Service mặc định không chia đều được lưu lượng gRPC sau khi HPA scale dịch vụ từ 2 lên 10 pod?"
+    options:
+      - "Because CoreDNS caches ClusterIP A records permanently and stops updating backend pod IP lists"
+      - "Because HTTP/2 restricts each Kubernetes Service to at most one concurrent RPC stream at a time"
+      - "Because grpc.NewClient defaults to round_robin, which ignores Virtual IPs assigned by kube-proxy"
+      - "Because ClusterIP balances at L4 per TCP connection (iptables/IPVS), and HTTP/2 multiplexes millions of RPCs over one long-lived TCP connection pinned to the original pod"
+    options_vi:
+      - "Vì CoreDNS lưu cache bản ghi A của ClusterIP vĩnh viễn và ngừng cập nhật danh sách IP các pod mới"
+      - "Vì HTTP/2 giới hạn mỗi Kubernetes Service chỉ chạy được tối đa một RPC stream đồng thời tại một thời điểm"
+      - "Vì grpc.NewClient mặc định dùng round_robin và tự động bỏ qua địa chỉ Virtual IP do kube-proxy cấp"
+      - "Vì ClusterIP chỉ cân bằng tải L4 theo từng kết nối TCP (iptables/IPVS), còn HTTP/2 ghép hàng triệu RPC lên một kết nối TCP sống lâu ghim chặt vào pod ban đầu"
+    correct_index: 3
+    explanation: "With L4 connection-level balancing, existing HTTP/2 TCP sockets stay pinned to the initial 2 pods while the 8 newly scaled pods sit near 0% CPU; gRPC requires L7 per-RPC balancing via client Resolver+Balancer, an L7 proxy, or xDS."
+    explanation_vi: "Do L4 chỉ chọn pod đúng một lần lúc mở kết nối TCP, toàn bộ lưu lượng vẫn dồn vào 2 pod cũ trong khi 8 pod mới gần như 0% CPU; gRPC đòi hỏi cân bằng tải L7 theo từng RPC qua client Resolver+Balancer, L7 proxy hoặc xDS."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "An engineer configures client-side round_robin against a regular ClusterIP Service and adds server MaxConnectionAge: 5m without MaxConnectionAgeGrace. Traffic still hits one pod, and active RPCs abruptly fail every 5 minutes. Why?"
+    prompt_vi: "Một kỹ sư bật client-side round_robin trỏ vào ClusterIP Service thường và đặt server MaxConnectionAge: 5m mà thiếu MaxConnectionAgeGrace. Tải vẫn dồn vào 1 pod và các RPC đang chạy bị cắt ngang mỗi 5 phút. Vì sao?"
+    options:
+      - "Because the dns:/// resolver cannot query CoreDNS inside Kubernetes without an Envoy sidecar"
+      - "Because round_robin only load-balances Streaming RPCs while forcing Unary RPCs onto pick_first"
+      - "Because a normal ClusterIP resolves to 1 Virtual IP giving round_robin just 1 SubConn (needs Headless clusterIP: None), and omitting MaxConnectionAgeGrace kills connections abruptly instead of draining after GOAWAY"
+      - "Because enabling MaxConnectionAge turns off grpc.health.v1.Health probes across all client SubConns"
+    options_vi:
+      - "Vì bộ phân giải dns:/// không thể truy vấn CoreDNS bên trong Kubernetes nếu thiếu sidecar Envoy"
+      - "Vì chính sách round_robin chỉ chia tải cho Streaming RPC còn Unary RPC vẫn bị giữ ở chế độ pick_first"
+      - "Vì ClusterIP thường chỉ trả về 1 Virtual IP khiến round_robin chỉ có 1 SubConn (phải dùng Headless clusterIP: None), còn thiếu MaxConnectionAgeGrace làm cắt cưỡng bức kết nối thay vì chờ RPC xong sau GOAWAY"
+      - "Vì cấu hình MaxConnectionAge tự động tắt kiểm tra sức khỏe grpc.health.v1.Health trên mọi SubConn"
+    correct_index: 2
+    explanation: "Client-side round_robin requires a Headless Service (clusterIP: None) so dns:/// discovers every pod IP to build per-pod SubConns, and MaxConnectionAge must pair with MaxConnectionAgeGrace so active RPCs complete cleanly after GOAWAY."
+    explanation_vi: "Client-side round_robin bắt buộc dùng Headless Service (clusterIP: None) để dns:/// trả về toàn bộ IP pod mở SubConn, và MaxConnectionAge phải đi cùng MaxConnectionAgeGrace để các RPC đang chạy hoàn tất sau khung GOAWAY."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "Why does pure client-side round_robin over a Headless Service hit scaling limits when 500 client pods call 500 server pods, and what alternatives solve it?"
+    prompt_vi: "Vì sao mô hình client-side round_robin qua Headless Service gặp giới hạn khi 500 client pod gọi 500 server pod, và những giải pháp nào khắc phục?"
+    options:
+      - "Full-mesh round_robin opens 250,000 long-lived TCP SubConns (500 x 500), creating heavy FD/RAM/keepalive overhead; solve via xDS endpoint subsetting or an L7 proxy tier (Envoy/Linkerd)"
+      - "Kubernetes Headless DNS stops returning more than 8 pod A records, leaving 492 backend pods completely invisible"
+      - "Client-side round_robin adds two extra L7 proxy hops per RPC compared to Envoy sidecars, doubling P99 latency"
+      - "Returning to a standard ClusterIP Service with pick_first cuts socket count while balancing every RPC evenly across all 500 pods"
+    options_vi:
+      - "Full-mesh round_robin mở tới 250.000 kết nối TCP dài hạn (500 x 500) gây áp lực lớn lên FD/RAM/keepalive; cần dùng endpoint subsetting qua xDS hoặc tầng L7 proxy trung gian (Envoy/Linkerd)"
+      - "DNS của Headless Service trong Kubernetes chỉ trả tối đa 8 bản ghi A nên 492 pod backend còn lại bị bỏ qua"
+      - "Client-side round_robin thêm hai proxy hop L7 trên mỗi RPC so với chạy Envoy sidecar làm tăng gấp đôi độ trễ p99"
+      - "Quay về dùng ClusterIP thường với pick_first giúp giảm số socket mà vẫn chia đều từng RPC sang cả 500 pod"
+    correct_index: 0
+    explanation: "Direct Headless round_robin offers zero proxy hops at small/medium scale, but N x M full-mesh connections explode at large scale; xDS subsetting or an L7 proxy/sidecar tier caps connection fan-out while preserving L7 distribution."
+    explanation_vi: "Headless round_robin trực tiếp có độ trễ thấp nhất ở quy mô nhỏ-vừa, nhưng N x M kết nối full-mesh sẽ bùng nổ ở cụm cực lớn; subsetting qua xDS hoặc tầng L7 proxy kiểm soát số kết nối mà vẫn chia tải đều ở tầng L7."

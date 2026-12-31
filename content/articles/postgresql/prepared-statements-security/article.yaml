@@ -7,16 +7,26 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-tuning-production
+prerequisites:
+- season-06-postgresql-with-go-15-jsonb-arrays-and-types
+related:
+- season-17-security-for-go-backend-07-input-validation-injection
+- season-06-postgresql-with-go-17-retry-deadlock-serialization
+- season-06-postgresql-with-go-18-pool-sizing-under-load
+exercises:
+- sql-cohort-retention
+- sql-top-k-per-group
+checkpoint_id: articles/postgresql/prepared-statements-security
 status: published
 url: /articles/postgresql/prepared-statements-security/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/16-prepared-statements-security.html
+created_at: '2025-06-04'
+updated_at: '2026-09-22'
 schema_version: 1

@@ -1,6 +1,122 @@
-<section id="log"><h2>Log</h2><div class="diagram"><pre>Leader log:
-1 SET x=1
-2 SET y=2
-3 DELETE z
+<p class="lead">Trong thực tế, giao thức đồng thuận hiếm khi dùng để chốt một biến đơn lẻ mà được dùng để xây dựng <strong>Replicated State Machine (RSM)</strong>: mọi node đồng thuận trên cùng một chuỗi lệnh <strong>append-only log</strong> rồi thực thi tất định theo đúng thứ tự, từ đó đạt được trạng thái bộ nhớ và đĩa hoàn toàn giống nhau.</p>
 
-Followers replicate same ordered prefix</pre></div></section><section id="state-machine"><h2>State machine</h2><p>Mỗi node apply cùng log theo cùng thứ tự để tạo cùng state machine state.</p></section><section id="commit"><h2>Commit</h2><p>Entry chỉ được xem là committed khi protocol thỏa điều kiện quorum/safety tương ứng.</p></section>
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Replicated State Machine từ Client tới Replicated Log và Deterministic State Machine">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Replicated State Machine: Ordered Log =&gt; Identical State</text>
+<rect x="16" y="72" width="90" height="58" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="61" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client</text>
+<text x="61" y="113" text-anchor="middle" fill="#6b21a8" font-size="9">SET y=2</text>
+<line x1="106" y1="101" x2="138" y2="101" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<rect x="144" y="38" width="276" height="128" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="282" y="56" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Replicated Log (Leader + Followers)</text>
+<rect x="158" y="68" width="60" height="44" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="188" y="86" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">1:T1</text>
+<text x="188" y="102" text-anchor="middle" fill="#0f766e" font-size="8">SET x=1</text>
+<rect x="224" y="68" width="60" height="44" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="254" y="86" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">2:T1</text>
+<text x="254" y="102" text-anchor="middle" fill="#0f766e" font-size="8">SET y=2</text>
+<rect x="290" y="68" width="58" height="44" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="319" y="86" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">3:T2</text>
+<text x="319" y="102" text-anchor="middle" fill="#0f766e" font-size="8">DEL z</text>
+<rect x="354" y="68" width="54" height="44" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4,2"/>
+<text x="381" y="86" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">4:T2</text>
+<text x="381" y="102" text-anchor="middle" fill="#92400e" font-size="8">Pending</text>
+<rect x="158" y="122" width="190" height="22" rx="5" fill="#d1fae5" stroke="#0d9488" stroke-width="1"/>
+<text x="253" y="137" text-anchor="middle" fill="#065f46" font-size="9" font-weight="700">commitIndex = 3 (Quorum Safe)</text>
+<rect x="354" y="122" width="54" height="22" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="381" y="137" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">Uncomm.</text>
+<line x1="420" y1="90" x2="458" y2="90" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<text x="439" y="82" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Apply</text>
+<rect x="464" y="46" width="158" height="110" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="543" y="66" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">State Machine</text>
+<text x="543" y="83" text-anchor="middle" fill="#0f172a" font-size="9">lastApplied: 1 -&gt; 2 -&gt; 3</text>
+<rect x="480" y="94" width="126" height="48" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="543" y="113" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">KV: {x: 1, y: 2}</text>
+<text x="543" y="130" text-anchor="middle" fill="#475569" font-size="9">Deterministic Output</text>
+<text x="320" y="186" text-anchor="middle" fill="#475569" font-size="9" font-weight="700">Invariant: lastApplied &lt;= commitIndex &lt;= lastLogIndex trên mọi replica</text>
+</svg>
+<figcaption>Mỗi node chỉ apply các entry có index nhỏ hơn hoặc bằng commitIndex vào state machine cục bộ để đảm bảo mọi bản sao đều hội tụ về đúng một trạng thái.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-replicated-state-machine">Ba mốc trạng thái Log và yêu cầu Tất định (Determinism)</h2>
+<p>Mỗi bản ghi trong Replicated Log mang bộ ba <code>(Index, Term, Command)</code>. Để tránh trả dữ liệu chưa bền vững cho ứng dụng, giao thức phân tách nghiêm ngặt ba chỉ số tăng đơn điệu trên mỗi node: <strong><code>lastLogIndex</code></strong> (đã ghi xuống WAL cục bộ nhưng có thể bị ghi đè nếu chưa đủ quorum), <strong><code>commitIndex</code></strong> (đã được quorum xác nhận an toàn theo quy tắc giao thức và không bao giờ bị mất), và <strong><code>lastApplied</code></strong> (đã thực thi lên state machine như cây B-tree hoặc KV store).</p>
+<p>Một yêu cầu thường bị bỏ sót khi triển khai RSM là <strong>hàm <code>Apply(cmd)</code> phải hoàn toàn tất định (deterministic)</strong>: với cùng một trạng thái đầu vào và cùng một <code>Command</code>, mọi replica phải sinh ra trạng thái đầu ra giống hệt nhau. Mọi giá trị phụ thuộc môi trường như <code>time.Now()</code>, UUID ngẫu nhiên, hay thứ tự duyệt <code>map</code> trong Go phải được leader giải quyết trước khi ghi vào log dưới dạng hằng số cụ thể. Ngoài ra, vì leader có thể crash ngay sau khi commit nhưng trước khi kịp trả HTTP/gRPC response, client retry cần mang theo <strong><code>(ClientID, SeqNum)</code></strong> để state machine khử trùng lặp (idempotency).</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-mo-hinh-nhan-ban">So sánh Replicated Log với các chiến lược Replication khác</h2>
+<table>
+<thead>
+<tr><th>Chiến lược</th><th>Dữ liệu truyền trên mạng</th><th>Yêu cầu tất định</th><th>Đảm bảo nhất quán</th><th>Độ phức tạp phục hồi</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Replicated Log (RSM)</strong></td><td>Lệnh gọn (<code>SET/CAS/DEL</code>)</td><td>Bắt buộc tuyệt đối</td><td>Linearizable qua quorum</td><td>Cần snapshot + log compaction</td></tr>
+<tr><td><strong>Physical WAL Shipping</strong></td><td>Trang đĩa / block nhị phân</td><td>Không cần ở tầng app</td><td>Sync hoặc Async tùy cấu hình</td><td>Nhanh nhưng gắn chặt định dạng DB</td></tr>
+<tr><td><strong>State-Transfer Replication</strong></td><td>Toàn bộ object/state sau ghi</td><td>Không bắt buộc</td><td>Cao nếu đi qua consensus</td><td>Tốn băng thông khi state lớn</td></tr>
+<tr><td><strong>Async Statement Replay</strong></td><td>Câu lệnh SQL thô</td><td>Rất dễ lệch (<code>NOW()</code>, <code>LIMIT</code>)</td><td>Eventual; có thể mất giao dịch</td><td>Khó phát hiện drift âm thầm</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="apply-tat-dinh-trong-go">Triển khai <code>Apply</code> tất định kèm Idempotency trong Go</h2>
+<p>State machine kiểm tra thứ tự <code>Index</code> nghiêm ngặt và dùng bảng <code>lastSeq</code> để bỏ qua các lệnh bị client retry sau khi đã commit trước đó:</p>
+<pre><code class="language-go">package rsm
+
+import "fmt"
+
+type Command struct {
+	ClientID string
+	SeqNum   uint64
+	Key      string
+	Value    string
+	ExpireAt int64 // Leader tính timestamp trước khi append vào log
+}
+
+type KVStateMachine struct {
+	lastApplied uint64
+	data        map[string]string
+	lastSeq     map[string]uint64
+}
+
+func (sm *KVStateMachine) Apply(index uint64, cmd Command) error {
+	if index != sm.lastApplied+1 {
+		return fmt.Errorf("out-of-order apply: got %d want %d", index, sm.lastApplied+1)
+	}
+	sm.lastApplied = index
+	if prev, ok := sm.lastSeq[cmd.ClientID]; ok &amp;&amp; cmd.SeqNum &lt;= prev {
+		return nil // Deduplicate retry mà không đổi trạng thái
+	}
+	sm.data[cmd.Key] = cmd.Value
+	sm.lastSeq[cmd.ClientID] = cmd.SeqNum
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes làm lệch Replicated State Machine</h2>
+<ul>
+<li><strong>Gọi <code>time.Now()</code> hoặc <code>rand</code> bên trong <code>Apply()</code>:</strong> Cùng một log entry nhưng follower hết hạn TTL ở thời điểm khác leader, khiến state giữa các node âm thầm phân kỳ dù log giống hệt nhau.</li>
+<li><strong>Apply entry chưa commit để giảm độ trễ:</strong> Nếu leader hiện tại mất kết nối và entry đó bị leader mới ghi đè, state machine đã áp dụng lệnh sai và không thể tự rollback.</li>
+<li><strong>Duyệt Go <code>map</code> không sắp xếp khi tạo lệnh hay tính checksum:</strong> Thứ tự iteration ngẫu nhiên trong Go tạo ra kết quả hoặc snapshot hash khác nhau giữa các replica.</li>
+<li><strong>Thiếu client deduplication:</strong> Client nhận lỗi timeout dù lệnh <code>INCR balance 100</code> đã commit, sau đó retry làm cộng tiền hai lần trong cùng một log hợp lệ.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Log giống nhau không tự động cứu được hàm <code>Apply</code> bất tất định:</strong> Giao thức consensus chỉ cam kết mọi node nhận cùng một dãy bytes; chỉ cần một lời gọi <code>time.Now()</code> hay duyệt map không thứ tự bên trong state machine là toàn bộ replica sẽ âm thầm lệch trạng thái vĩnh viễn.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-replicated-log">Checklist xây dựng Replicated Log &amp; State Machine</h2>
+<ul class="checklist">
+<li>Đóng gói mọi giá trị không tất định (timestamp, UUID, TTL tuyệt đối) tại leader trước khi ghi entry vào log.</li>
+<li>Kiểm tra bất biến <code>entry.Index == lastApplied + 1</code> và <code>lastApplied &lt;= commitIndex</code> tại mọi bước apply.</li>
+<li>Lưu bảng <code>(ClientID, SeqNum)</code> ngay trong state machine (và trong snapshot) để xử lý retry chính xác một lần (linearizable once).</li>
+<li>So sánh định kỳ checksum trạng thái giữa các replica trong chaos test để phát hiện sớm mọi lỗi drift.</li>
+</ul>
+</section>

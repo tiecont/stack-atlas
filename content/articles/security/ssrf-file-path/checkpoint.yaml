@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-08-ssrf-file-path
+article_slug: articles/security/ssrf-file-path
+title: "SSRF, Path Traversal và Unsafe Fetch Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why does calling net.LookupIP before http.Get(url) fail against DNS Rebinding, and how does Go's safe HTTP client close the vulnerability?"
+    prompt_vi: "Vì sao gọi net.LookupIP kiểm tra trước khi gọi http.Get(url) vẫn bị vượt qua bởi DNS Rebinding, và Safe HTTP Client trong Go bịt lỗ hổng này bằng cách nào?"
+    options:
+      - "net.LookupIP only resolves IPv4 records, whereas regex checks blocking \"localhost\" and \"169.254\" prevent both DNS Rebinding and IPv6 tricks"
+      - "Validating r.URL.Hostname() before http.Get automatically pins the resolved IP inside http.Transport whenever Client.Timeout is configured"
+      - "Setting CheckRedirect to return http.ErrUseLastResponse alone prevents DNS Rebinding because net.Dialer caches DNS results permanently"
+      - "Attacker DNS can return a public IP for net.LookupIP and 169.254.169.254 on the second lookup during TCP dial (TOCTOU); validating ip.Unmap() inside net.Dialer.Control checks the exact IP right before connect(), paired with blocking/revalidating 3xx redirects"
+    options_vi:
+      - "net.LookupIP chỉ phân giải địa chỉ IPv4, trong khi lọc chuỗi regex chặn \"localhost\" và \"169.254\" ngăn được cả DNS Rebinding lẫn IPv6"
+      - "Kiểm tra r.URL.Hostname() trước http.Get tự động ghim cố định IP đã phân giải trong http.Transport miễn là đã đặt Client.Timeout"
+      - "Chỉ cần đặt CheckRedirect trả http.ErrUseLastResponse là đủ chặn DNS Rebinding vì net.Dialer lưu đệm kết quả DNS vĩnh viễn"
+      - "DNS của attacker có thể trả IP công khai ở lần net.LookupIP đầu rồi trả 169.254.169.254 lúc mở kết nối TCP (TOCTOU); kiểm tra ip.Unmap() trong net.Dialer.Control chốt đúng IP ngay trước syscall connect(), kết hợp chặn/xác thực lại từng hop 3xx"
+    correct_index: 3
+    explanation: "Validating DNS before http.Get introduces a TOCTOU window where an attacker's DNS server rebinds to 169.254.169.254 on the actual TCP dial. Inspecting ip.Unmap() inside net.Dialer.Control validates the exact socket IP before connect(), and blocking/revalidating redirects stops 302 pivots."
+    explanation_vi: "Gọi net.LookupIP trước http.Get tạo kẽ hở TOCTOU (DNS Rebinding) khi lần phân giải thứ hai trả về 169.254.169.254. Kiểm tra ip.Unmap() trong net.Dialer.Control xác thực đúng IP trước khi gọi connect(), kết hợp chặn hoặc kiểm tra lại 3xx để ngăn redirect vào IP nội bộ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go fetcher blocks ip.IsPrivate() and ip.IsLoopback(), yet attackers still reach a K8s proxy at 100.64.12.5, OOMKill pods with a huge compressed public response, and overwrite /app/config.yaml via an uploaded ZIP. What three guards were missing?"
+    prompt_vi: "Một Go fetcher đã chặn ip.IsPrivate() và ip.IsLoopback(), nhưng kẻ tấn công vẫn truy cập được proxy K8s ở 100.64.12.5, làm OOMKill pod bằng response nén khổng lồ từ URL công khai và ghi đè /app/config.yaml qua tệp ZIP. Ba chốt bảo vệ nào bị thiếu?"
+    options:
+      - "Blocking CGNAT (100.64.0.0/10) + ip.Unmap(), bounding reads with io.LimitReader + timeouts against response bombs, and normalized path/symlink confinement (os.OpenRoot) against Zip Slip"
+      - "Replacing netip.ParseAddr with URL regexes, enabling IMDSv2 with hop limit 1, and passing ZIP entry names through filepath.Join(base, entry)"
+      - "Blocking HTTP 302 redirects on port 443, setting http.Client.Timeout to 10 seconds, and storing uploaded attachments under random UUID keys"
+      - "Using net.Dialer.Control instead of net.LookupIP, restricting URLs to HTTPS, and disabling automatic gzip decoding for partner webhooks"
+    options_vi:
+      - "Thiếu chặn dải CGNAT (100.64.0.0/10) + ip.Unmap(), thiếu io.LimitReader + timeout chống response bomb/slowloris, và thiếu kiểm tra đường dẫn tương đối/chặn symlink (os.OpenRoot) chống Zip Slip"
+      - "Dùng regex lọc URL thay cho netip.ParseAddr, ép IMDSv2 với hop limit 1, và ghép tên tệp trong ZIP bằng filepath.Join(base, entry)"
+      - "Chặn chuyển hướng HTTP 302 trên cổng 443, đặt http.Client.Timeout 10 giây và lưu tệp đính kèm bằng khóa UUID ngẫu nhiên"
+      - "Dùng net.Dialer.Control thay net.LookupIP, giới hạn giao thức HTTPS và tắt tự động giải nén gzip cho phản hồi webhook"
+    correct_index: 0
+    explanation: "ip.IsPrivate() misses CGNAT (100.64.0.0/10) used heavily in Kubernetes/cloud networks and requires ip.Unmap() for IPv4-mapped IPv6. Public URLs still trigger OOM/slowloris without io.LimitReader + timeouts, and ZIP entries like ../../../app/config.yaml exploit Zip Slip unless paths and symlinks are strictly confined."
+    explanation_vi: "ip.IsPrivate() không chặn dải CGNAT 100.64.0.0/10 hay dạng IPv4-mapped IPv6 nếu thiếu ip.Unmap(). URL công khai vẫn gây response bomb/slowloris nếu thiếu io.LimitReader + Timeout, còn entry nén kiểu ../../../app/config.yaml gây Zip Slip nếu không khóa ranh giới thư mục và chặn symlink."
+  - id: q3
+    section_anchor: "hardening-checklist"
+    prompt: "Which infrastructure and filesystem strategy best complements application-level SSRF and path-traversal checks in production?"
+    prompt_vi: "Chiến lược hạ tầng mạng và hệ thống tệp nào bổ trợ tốt nhất cho lớp kiểm tra SSRF và path traversal ở ứng dụng trên production?"
+    options:
+      - "Keep webhook workers inside main API pods with IMDSv1 enabled for fast IAM fetches, and save uploads locally using sanitized client filenames via filepath.Join"
+      - "Isolate fetchers into a dedicated egress proxy/pod pool blocked from VPC internals and IMDS via NetworkPolicy + IMDSv2 (hop limit = 1), and store files by UUID in S3/GCS or confine local reads via os.OpenRoot"
+      - "Rely solely on filepath.Clean for local disk access while blocking only 127.0.0.1 in net.Dialer.Control so internal cloud services remain diagnostic-accessible"
+      - "Allow following up to 10 HTTP redirects automatically for partner compatibility, and extract user ZIP entries into /tmp with symlinks into the app directory"
+    options_vi:
+      - "Chạy worker gửi webhook chung trong API pod chính có bật IMDSv1 để lấy token IAM nhanh, và lưu tệp cục bộ bằng tên tệp client qua filepath.Join"
+      - "Tách workload fetch/webhook ra egress proxy hoặc pod pool riêng bị NetworkPolicy chặn VPC nội bộ và IMDS kết hợp IMDSv2 (hop limit = 1), đồng thời lưu tệp bằng UUID trên S3/GCS hoặc khóa đọc đĩa cục bộ bằng os.OpenRoot"
+      - "Chỉ dựa vào filepath.Clean khi đọc tệp cục bộ và chỉ chặn 127.0.0.1 trong net.Dialer.Control để giữ quyền gọi dịch vụ cloud nội bộ khi chẩn đoán"
+      - "Cho phép tự động theo tối đa 10 bước HTTP redirect để tương thích đối tác, và giải nén tệp ZIP vào /tmp rồi gắn symlink vào thư mục ứng dụng"
+    correct_index: 1
+    explanation: "Defense in depth pairs Dialer.Control (or domain allow-lists) with network-level isolation (dedicated egress proxy + NetworkPolicy blocking VPC/169.254.169.254) and IMDSv2 (PUT token + hop limit = 1). Storing files by UUID in object storage or using Go 1.24+ os.OpenRoot eliminates traversal and symlink escapes."
+    explanation_vi: "Cần kết hợp lớp kiểm tra ứng dụng với cô lập hạ tầng (egress proxy riêng, NetworkPolicy chặn VPC/169.254.169.254, ép IMDSv2 hop limit = 1). Lưu tệp theo khóa UUID trên object storage hoặc khóa đọc đĩa cục bộ bằng os.OpenRoot (Go 1.24+) chặn triệt để thoát thư mục và symlink."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-seccomp-capabilities
+article_slug: articles/linux/linux-seccomp-capabilities
+title: "Linux Capabilities và Seccomp-BPF cho Sandbox Thực thi Mã Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: seccomp-bpf-internals
+    prompt: "In a sandbox Seccomp-BPF filter modeled after isolation_linux.go, why should the filter return ENOSYS (rather than EPERM) for the clone3() syscall?"
+    prompt_vi: "Trong bộ lọc Seccomp-BPF của sandbox theo mô hình isolation_linux.go, vì sao cần trả về ENOSYS (thay vì EPERM) cho lời gọi hệ thống clone3()?"
+    options:
+      - "Because ENOSYS terminates the entire container cgroup immediately upon any thread spawn"
+      - "Because Seccomp-BPF cannot dereference clone3()'s user-space struct arguments, and returning ENOSYS causes glibc/runtimes to fall back transparently to clone() where CLONE_NEW* bits in args[0] can be inspected safely"
+      - "Because clone3() is only available on 32-bit x86 kernels and must be ignored on amd64"
+      - "Because returning EPERM automatically clears PR_SET_NO_NEW_PRIVS"
+    options_vi:
+      - "Vì ENOSYS lập tức kết thúc toàn bộ cgroup của container khi có yêu cầu tạo luồng"
+      - "Vì Seccomp-BPF không thể dereference tham số struct trong user-space của clone3(), và trả ENOSYS giúp glibc/runtime tự động lùi về clone() nơi có thể kiểm tra trực tiếp bitmask CLONE_NEW* ở args[0]"
+      - "Vì clone3() chỉ tồn tại trên nhân x86 32-bit và cần bỏ qua trên amd64"
+      - "Vì trả về EPERM sẽ tự động xóa cờ PR_SET_NO_NEW_PRIVS"
+    correct_index: 1
+    explanation: "Seccomp-BPF cannot inspect pointer arguments safely due to TOCTOU; returning ENOSYS triggers standard runtime fallback from clone3() to clone(), allowing BPF_JSET inspection of CLONE_NEW* flags in register args[0]."
+    explanation_vi: "Seccomp-BPF không thể đọc con trỏ bộ nhớ user-space vì rủi ro TOCTOU; trả ENOSYS kích hoạt cơ chế fallback chuẩn của runtime từ clone3() sang clone() để lọc trực tiếp cờ CLONE_NEW* trong thanh ghi args[0]."
+  - id: q2
+    section_anchor: seccomp-bpf-internals
+    prompt: "What security bypass becomes possible on Linux x86-64 if a Seccomp-BPF filter checks syscall numbers (offset 0) without first validating seccomp_data.arch (offset 4)?"
+    prompt_vi: "Lỗ hổng vượt rào bảo mật nào có thể xảy ra trên Linux x86-64 nếu bộ lọc Seccomp-BPF kiểm tra số hiệu syscall (offset 0) mà quên xác minh trước seccomp_data.arch (offset 4)?"
+    options:
+      - "The process can re-add dropped capabilities back into its Bounding Set"
+      - "The kernel disables Mount namespace isolation for /proc"
+      - "Unprivileged processes can bypass PR_SET_DUMPABLE=0 to attach gdb to PID 1"
+      - "Untrusted code can invoke blocked syscalls using the 32-bit x86 (int 0x80) or x32 ABI where syscall numbers map to completely different kernel calls"
+    options_vi:
+      - "Tiến trình có thể tự thêm lại các capability đã xóa vào Bounding Set"
+      - "Kernel tự động vô hiệu hóa lớp cô lập Mount namespace cho /proc"
+      - "Tiến trình không đặc quyền có thể vượt qua PR_SET_DUMPABLE=0 để gắn gdb vào PID 1"
+      - "Mã không tin cậy có thể gọi các syscall bị chặn thông qua ABI x86 32-bit (int 0x80) hoặc x32 vốn có bảng ánh xạ số syscall hoàn toàn khác"
+    correct_index: 3
+    explanation: "On x86-64 kernels with IA32 emulation enabled, syscall numbers under 32-bit ABI differ completely from 64-bit numbers; checking AUDIT_ARCH first eliminates cross-ABI bypasses."
+    explanation_vi: "Trên nhân x86-64 có hỗ trợ ABI 32-bit, bảng số syscall 32-bit hoàn toàn khác 64-bit; kiểm tra AUDIT_ARCH ngay bước đầu tiên triệt tiêu hoàn toàn nguy cơ vượt bộ lọc xuyên ABI."
+  - id: q3
+    section_anchor: isolation-linux-mental-model
+    prompt: "Why does isolation_linux.go run mount setup (open_tree, move_mount, private /proc) inside a self-reexec child BEFORE calling dropAllCapabilities() and installChildSeccompFilter()?"
+    prompt_vi: "Vì sao isolation_linux.go thực hiện thiết lập mount (open_tree, move_mount, private /proc) trong tiến trình con self-reexec TRƯỚC KHI gọi dropAllCapabilities() và installChildSeccompFilter()?"
+    options:
+      - "Because Go binaries cannot call syscall.Exec unless CAP_SYS_ADMIN remains active inside the child"
+      - "Because Seccomp-BPF filters are automatically removed by the kernel after syscall.Exec"
+      - "Because mount setup requires temporary user-namespace CAP_SYS_ADMIN and mount syscalls, which are then irreversibly dropped and blocked by Seccomp-BPF right before executing untrusted code"
+      - "Because open_tree() only works after PR_SET_NO_NEW_PRIVS has cleared all ambient capabilities"
+    options_vi:
+      - "Vì binary Go không thể gọi syscall.Exec nếu không giữ CAP_SYS_ADMIN trong tiến trình con"
+      - "Vì bộ lọc Seccomp-BPF tự động bị kernel gỡ bỏ sau khi gọi syscall.Exec"
+      - "Vì bước dựng mount cần tạm CAP_SYS_ADMIN trong user namespace và các syscall mount, sau đó toàn bộ quyền và syscall đó bị cắt vĩnh viễn và khóa bằng Seccomp-BPF ngay trước khi chạy mã không tin cậy"
+      - "Vì open_tree() chỉ hoạt động sau khi PR_SET_NO_NEW_PRIVS đã xóa toàn bộ ambient capabilities"
+    correct_index: 2
+    explanation: "The helper uses temporary user-namespace capabilities strictly to assemble the isolated mount tree, then permanently drops all capabilities and locks out mount/namespace syscalls via Seccomp-BPF before execve()."
+    explanation_vi: "Tiến trình helper chỉ mượn đặc quyền tạm trong user namespace để dựng cây mount cô lập, rồi xóa vĩnh viễn toàn bộ capabilities và khóa các syscall mount/namespace bằng Seccomp-BPF trước khi execve()."

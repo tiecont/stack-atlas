@@ -1,1 +1,154 @@
-<section id="uses"><h2>Uses</h2><ul><li>gradual rollout</li><li>kill switch</li><li>tenant targeting</li><li>A/B experiment</li></ul></section><section id="risk"><h2>Risk</h2><p>Flag không được dọn sẽ thành permanent branching complexity.</p></section><section id="rule"><h2>Rule</h2><div class="callout ">Feature flag cho rollout, không phải thay version control hoặc authorization.</div></section>
+<p class="lead">Deploy một binary mới lên production không đồng nghĩa với việc phải bật ngay tính năng mới cho 100% người dùng. <strong>Feature flags</strong> tách biệt thao tác hạ tầng (<em>deploy</em>) khỏi quyết định sản phẩm và vận hành (<em>release</em>), cho phép mở dần lưu lượng, khoanh vùng theo tenant và tắt khẩn cấp (kill switch) trong vài giây mà không cần build lại hay chờ rolling rollback.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc đánh giá Feature Flag cục bộ qua atomic snapshot không chặn hot path trong Go service">
+<defs>
+<marker id="ff-arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+<marker id="ff-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="ff-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="ff-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Local Flag Evaluation Architecture (Zero Network Hop on Hot Path)</text>
+<rect x="16" y="44" width="132" height="54" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.6"/>
+<text x="82" y="66" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Flag Control Plane</text>
+<text x="82" y="83" text-anchor="middle" fill="#475569" font-size="9">Rules + Kill Switch</text>
+<line x1="148" y1="71" x2="206" y2="71" stroke="#9333ea" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#ff-arr-purple)"/>
+<text x="177" y="62" text-anchor="middle" fill="#7e22ce" font-size="8" font-weight="700">Async Sync</text>
+<rect x="16" y="122" width="132" height="54" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>
+<text x="82" y="144" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Incoming Request</text>
+<text x="82" y="161" text-anchor="middle" fill="#475569" font-size="9">TenantID / UserID</text>
+<line x1="148" y1="149" x2="206" y2="149" stroke="#0284c7" stroke-width="1.8" marker-end="url(#ff-arr-sky)"/>
+<rect x="212" y="44" width="206" height="136" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="1.8"/>
+<text x="315" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Go Service (In-Memory Evaluator)</text>
+<rect x="228" y="74" width="174" height="32" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.2"/>
+<text x="315" y="94" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">atomic.Pointer[FlagSnapshot]</text>
+<rect x="228" y="114" width="174" height="52" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+<text x="315" y="133" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">1. Kill Switch / Allowlist</text>
+<text x="315" y="149" text-anchor="middle" fill="#0f172a" font-size="9">2. Hash(flag+tenant) % 100</text>
+<line x1="418" y1="90" x2="472" y2="72" stroke="#0d9488" stroke-width="1.8" marker-end="url(#ff-arr-teal)"/>
+<text x="444" y="72" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">true (10%)</text>
+<line x1="418" y1="138" x2="472" y2="152" stroke="#d97706" stroke-width="1.8" marker-end="url(#ff-arr-amber)"/>
+<text x="444" y="158" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">false / fallback</text>
+<rect x="478" y="46" width="144" height="52" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.6"/>
+<text x="550" y="68" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">New Path (v2)</text>
+<text x="550" y="84" text-anchor="middle" fill="#475569" font-size="9">Log flag_variant=v2</text>
+<rect x="478" y="124" width="144" height="52" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6"/>
+<text x="550" y="146" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">Stable Path (v1)</text>
+<text x="550" y="162" text-anchor="middle" fill="#475569" font-size="9">Safe Default Path</text>
+</svg>
+<figcaption>Đồng bộ rule bất đồng bộ vào snapshot bất biến trong bộ nhớ giúp đánh giá feature flag ở mức nano-giây và đảm bảo service vẫn chạy an toàn khi flag server mất kết nối.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-feature-flags">Kiến trúc đánh giá Flag an toàn và Quản trị vòng đời</h2>
+<p>Khi triển khai feature flag trong Go backend, yêu cầu kỹ thuật quan trọng nhất là <strong>đánh giá cục bộ (local evaluation), không khóa (lock-free) và có tính xác định (deterministic)</strong>. Một goroutine nền định kỳ kéo (hoặc nhận stream) tập rule mới từ Flag Control Plane (như OpenFeature/LaunchDarkly/Unleash hoặc config store nội bộ), biên dịch thành snapshot bất biến và hoán đổi nguyên tử qua <code>atomic.Pointer</code>. Nhờ đó, mỗi HTTP request đánh giá flag chỉ tốn vài chục nano-giây, không tạo network hop và không bao giờ fail khi control plane gián đoạn.</p>
+<p>Để mở dần lưu lượng (gradual rollout 1% -&gt; 10% -&gt; 50% -&gt; 100%) mà không gây nhảy trạng thái giữa các request của cùng một khách hàng, ta băm cặp <code>flagKey + ":" + tenantID</code> bằng thuật toán ổn định như FNV-1a rồi lấy phần dư <code>% 100</code>. Đặc biệt, luôn gắn kết quả đánh giá flag vào structured log và OpenTelemetry span attribute để phân tách ngay error rate giữa nhóm bật và nhóm tắt flag.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="phan-loai-feature-flags">Phân loại Feature Flags và Vòng đời quản trị</h2>
+<table>
+<thead>
+<tr><th>Loại Flag</th><th>Mục đích chính</th><th>Tuổi thọ khuyến nghị</th><th>Yêu cầu dọn dẹp &amp; rủi ro</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Release Flag</strong></td><td>Progressive rollout tính năng mới theo %</td><td>Ngắn (1–4 tuần)</td><td>Bắt buộc tạo ticket xóa nhánh cũ sau khi đạt 100%</td></tr>
+<tr><td><strong>Ops / Kill Switch</strong></td><td>Tắt nhanh nhánh tốn tài nguyên (vd: recommendation)</td><td>Dài hạn</td><td>Phải được test định kỳ để chắc nhánh fallback còn chạy</td></tr>
+<tr><td><strong>Tenant Targeting</strong></td><td>Bật sớm cho beta/internal tenant</td><td>Ngắn tới trung bình</td><td>Không trộn lẫn với logic gói cước hay RBAC bảo mật</td></tr>
+<tr><td><strong>Experiment (A/B)</strong></td><td>Đo lường chuyển đổi giữa các biến thể</td><td>Theo thời gian thí nghiệm</td><td>Cần phân bổ bucket nhất quán và ghi nhận telemetry đầy đủ</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-flag-evaluator">Lock-free Deterministic Flag Evaluator trong Go</h2>
+<p>Ví dụ evaluator gọn nhẹ hỗ trợ kill switch, tenant allowlist, phân bổ phần trăm xác định và hoán đổi snapshot an toàn không cần <code>sync.Mutex</code> trên hot path:</p>
+<pre><code class="language-go">package flags
+
+import (
+	"hash/fnv"
+	"slices"
+	"sync/atomic"
+)
+
+type Rule struct {
+	Enabled       bool
+	KillSwitch    bool
+	RolloutPct    uint32 // 0..100
+	AllowTenants  []string
+}
+
+type Snapshot struct {
+	Rules map[string]Rule
+}
+
+type Evaluator struct {
+	snap atomic.Pointer[Snapshot]
+}
+
+func NewEvaluator(initial map[string]Rule) *Evaluator {
+	e := &amp;Evaluator{}
+	e.Update(initial)
+	return e
+}
+
+// Update hoán đổi nguyên tử toàn bộ snapshot bất biến từ background syncer.
+func (e *Evaluator) Update(rules map[string]Rule) {
+	cp := make(map[string]Rule, len(rules))
+	for k, v := range rules {
+		cp[k] = v
+	}
+	e.snap.Store(&amp;Snapshot{Rules: cp})
+}
+
+func (e *Evaluator) IsEnabled(flagKey, tenantID string) bool {
+	s := e.snap.Load()
+	if s == nil {
+		return false
+	}
+	rule, ok := s.Rules[flagKey]
+	if !ok || rule.KillSwitch || !rule.Enabled {
+		return false
+	}
+	if slices.Contains(rule.AllowTenants, tenantID) {
+		return true
+	}
+	if rule.RolloutPct == 0 {
+		return false
+	}
+	if rule.RolloutPct &gt;= 100 {
+		return true
+	}
+	return bucket(flagKey, tenantID) &lt; rule.RolloutPct
+}
+
+func bucket(flagKey, subject string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(flagKey + ":" + subject))
+	return h.Sum32() % 100
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp khi dùng Feature Flags</h2>
+<ul>
+<li><strong>Flag Debt tích tụ vĩnh viễn:</strong> Hàng chục release flag không bao giờ được gỡ bỏ tạo ra tổ hợp nhánh <code>if/else</code> lồng nhau, làm tăng gấp nhiều lần độ phức tạp kiểm thử và rủi ro bật nhầm nhánh code chết từ năm ngoái.</li>
+<li><strong>Gọi mạng đồng bộ mỗi lần kiểm tra flag:</strong> Biến dịch vụ feature flag thành điểm lỗi đơn (SPOF) trên đường găng request, làm tăng p99 latency và sập dây chuyền khi flag backend chậm.</li>
+<li><strong>Dùng Feature Flag thay cho Authorization / RBAC:</strong> Kiểm tra quyền truy cập dữ liệu nhạy cảm bằng flag dễ dẫn tới lỗ hổng nghiêm trọng nếu xảy ra lỗi đồng bộ hoặc cấu hình nhầm phần trăm rollout.</li>
+<li><strong>Quên kiểm thử cả hai nhánh (bật và tắt):</strong> Đội dev chỉ chạy test với flag bật khiến khi cần kích hoạt kill switch trong incident, nhánh fallback cũ bị lỗi do đã lệch schema dữ liệu.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc cốt lõi:</strong> Feature flag phục vụ kiểm soát rollout và phục hồi sự cố, tuyệt đối không phải sự thay thế cho version control hay hệ thống phân quyền. Mỗi release flag mới phải gắn kèm người sở hữu (owner) và ngày dọn dẹp bắt buộc.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-flags">Checklist vận hành Feature Flags an toàn</h2>
+<ul class="checklist">
+<li>Đánh giá flag hoàn toàn trong bộ nhớ từ snapshot bất biến (<code>atomic.Pointer</code>), với giá trị fallback mặc định an toàn.</li>
+<li>Sử dụng băm xác định theo <code>flagKey + tenantID</code> để tránh hành vi chập chờn giữa các request của cùng người dùng.</li>
+<li>Chỉ kiểm tra flag tại ranh giới rõ ràng (entry point/strategy interface), tránh rải câu lệnh <code>if flag</code> sâu vào nhiều tầng domain.</li>
+<li>Đưa trạng thái flag đã đánh giá vào structured log và trace span để đối chiếu tức thì khi xảy ra lỗi.</li>
+<li>Thiết lập quy trình dọn dẹp release flag sau khi rollout 100% ổn định, kèm unit test cho cả nhánh <code>true</code> và <code>false</code>.</li>
+</ul>
+</section>

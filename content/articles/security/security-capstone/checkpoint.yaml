@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-14-security-capstone
+article_slug: articles/security/security-capstone
+title: "Capstone: Secure Multi-tenant API Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "In a shared-schema multi-tenant PostgreSQL API, how do you guarantee that forgetting WHERE tenant_id = $1 in a new query still cannot leak cross-tenant rows?"
+    prompt_vi: "Trong API multi-tenant dùng chung schema trên PostgreSQL, làm sao đảm bảo ngay cả khi một câu truy vấn mới quên WHERE tenant_id = $1 vẫn không rò rỉ dữ liệu chéo tenant?"
+    options:
+      - "Read tenant_id from a client X-Tenant-ID header and enforce WHERE tenant_id = $1 through code review under the table owner DB role"
+      - "Namespace Redis keys by tenant_id while querying PostgreSQL through a single SUPERUSER connection pool to keep latency low"
+      - "Run session-level SET app.tenant_id once when each sql.DB connection opens so subsequent queries avoid per-transaction overhead"
+      - "Take tenant_id solely from the verified principal AND enforce PostgreSQL RLS (ENABLE + FORCE) under a non-owner/non-BYPASSRLS role using transaction-scoped SET LOCAL app.tenant_id"
+    options_vi:
+      - "Đọc tenant_id từ header X-Tenant-ID của client và kiểm soát WHERE tenant_id = $1 qua code review dưới DB role chủ bảng (table owner)"
+      - "Gắn tiền tố tenant_id vào khóa Redis trong khi để ứng dụng kết nối PostgreSQL qua một pool quyền SUPERUSER nhằm giảm độ trễ"
+      - "Chạy SET app.tenant_id mức session một lần lúc mở kết nối trong sql.DB pool để tránh chi phí thiết lập lại ở mỗi transaction"
+      - "Lấy tenant_id duy nhất từ principal đã xác minh VÀ bật PostgreSQL RLS (ENABLE + FORCE) dưới app role không phải owner/BYPASSRLS kết hợp SET LOCAL app.tenant_id theo từng transaction"
+    correct_index: 3
+    explanation: "Defense in depth pairs app-layer principal tenant checks with an independent PostgreSQL RLS barrier (ENABLE + FORCE ROW LEVEL SECURITY, restricted non-owner app role, and transaction-scoped set_config('app.tenant_id', $1, true))."
+    explanation_vi: "Phòng thủ đa lớp kết hợp trích xuất tenant_id từ principal ở tầng ứng dụng với lớp chắn độc lập PostgreSQL RLS (ENABLE + FORCE ROW LEVEL SECURITY, app role tách biệt không có BYPASSRLS và gán SET LOCAL theo phạm vi transaction)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After enabling PostgreSQL RLS, Tenant B intermittently sees Tenant A's records under load, and a new report query returns all tenants' rows. What two defects explain this?"
+    prompt_vi: "Dù đã bật PostgreSQL RLS, khi tải cao Tenant B thỉnh thoảng thấy dữ liệu của Tenant A và một truy vấn báo cáo mới trả về dòng của mọi tenant. Hai lỗi nào gây ra hiện tượng này?"
+    options:
+      - "WithTenantTx deferred tx.Rollback() before tx.Commit(), and PostgreSQL skips RLS policies on read-only SELECT transactions"
+      - "Short-lived 15-minute access tokens expired mid-query falling back to the default tenant, and http.MaxBytesReader dropped tenant claims"
+      - "Using session-level SET app.tenant_id leaked tenant context across pooled sql.DB connections, and the app connected as the table owner/BYPASSRLS role without FORCE RLS"
+      - "Cosign image verification failed on worker pods, causing PostgreSQL RLS and Redis rate limiters to fall back into fail-open mode"
+    options_vi:
+      - "Hàm WithTenantTx gọi defer tx.Rollback() trước tx.Commit(), và PostgreSQL bỏ qua chính sách RLS đối với truy vấn SELECT chỉ đọc"
+      - "Access Token ngắn hạn 15 phút hết hạn giữa lúc truy vấn nên DB quay về tenant mặc định, còn http.MaxBytesReader cắt mất claim tenant"
+      - "Dùng SET app.tenant_id mức session làm rò ngữ cảnh sang kết nối tái sử dụng trong sql.DB pool, và app dùng table owner hoặc role BYPASSRLS mà thiếu FORCE RLS"
+      - "Xác minh chữ ký Cosign thất bại trên worker pod khiến PostgreSQL RLS và Redis rate limiter tự chuyển sang chế độ fail-open"
+    correct_index: 2
+    explanation: "Session-level SET lingers when connections return to sql.DB, leaking Tenant A's context to Tenant B; always use SET LOCAL / set_config(..., true). Additionally, PostgreSQL exempts table owners and BYPASSRLS roles from RLS unless FORCE ROW LEVEL SECURITY and a separate app role are used."
+    explanation_vi: "SET mức phiên bám lại trên kết nối khi trả về sql.DB pool làm rò ngữ cảnh Tenant A sang Tenant B (phải dùng SET LOCAL). Ngoài ra, PostgreSQL bỏ qua RLS với chủ bảng hoặc role có BYPASSRLS trừ khi khai báo FORCE ROW LEVEL SECURITY và dùng app role riêng."
+  - id: q3
+    section_anchor: "defense-layers"
+    prompt: "Why must tenant_id still be embedded in Redis keys, S3 prefixes, rate-limit keys, and async worker/webhook contexts even with PostgreSQL RLS enabled?"
+    prompt_vi: "Vì sao vẫn bắt buộc đưa tenant_id vào khóa Redis, tiền tố S3, khóa rate limit và ngữ cảnh worker/webhook ngay cả khi đã bật chuẩn PostgreSQL RLS?"
+    options:
+      - "Each subsystem is a separate trust boundary outside SQL: unscoped Redis keys (invoice:{id}) leak cache data across tenants, unscoped quotas allow noisy neighbors, and workers can bypass ownership or SSRF guards"
+      - "PostgreSQL RLS only synchronizes row policies into Redis and S3 automatically when tenant_id appears inside the HTTP URL query string"
+      - "Prefixing Redis cache keys with tenant_id eliminates the need for CI cross-tenant BOLA integration tests and Go race detection"
+      - "Kafka consumers automatically inherit the HTTP handler's SET LOCAL app.tenant_id transaction context whenever keys are prefixed in Redis"
+    options_vi:
+      - "Mỗi tầng đó là một trust boundary độc lập ngoài SQL: khóa Redis kiểu invoice:{id} lộ cache chéo tenant, thiếu quota theo tenant gây noisy neighbor và worker có thể lọt kiểm tra quyền hoặc SSRF"
+      - "PostgreSQL RLS chỉ tự động đồng bộ chính sách cô lập sang Redis và S3 khi tenant_id được truyền trên query string của URL"
+      - "Gắn tiền tố tenant_id vào khóa Redis giúp bỏ hoàn toàn bộ integration test cross-tenant BOLA và cờ kiểm tra race trong CI"
+      - "Kafka consumer tự động kế thừa transaction SET LOCAL app.tenant_id của HTTP handler miễn là khóa Redis đã có tiền tố tenant"
+    correct_index: 0
+    explanation: "PostgreSQL RLS only governs SQL queries. Outside the DB, keys like t:{tenant_id}:invoice:{id}, S3 prefixes, per-tenant rate limits, audit events, and worker ownership/SSRF checks prevent cross-tenant leaks and lateral abuse."
+    explanation_vi: "PostgreSQL RLS chỉ bảo vệ lớp SQL. Ngoài DB, cần đưa tenant_id vào khóa Redis (t:{tenant_id}:invoice:{id}), S3 prefix, rate-limit key, audit event và xác thực ngữ cảnh/SSRF ở worker để không rò rỉ dữ liệu chéo tenant."

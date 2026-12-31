@@ -1,1 +1,89 @@
-<p class="lead">RabbitMQ là broker oriented quanh routing messages từ exchanges tới queues. Hiểu topology giúp bạn biết message được copy/routed ở đâu thay vì chỉ gọi publish/consume API.</p><h2 id="1-topology">1. Topology</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="RabbitMQ path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">RabbitMQ path</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Producer</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Exchange</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Binding</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Queue</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text></svg><figcaption>Producer publish tới exchange; bindings quyết định queue nhận message.</figcaption></figure><h2 id="2-exchange-types">2. Exchange types</h2><p>Direct route theo exact key, topic theo pattern, fanout broadcast tới bound queues. Chọn theo routing semantics.</p><h2 id="3-prefetch">3. Prefetch</h2><p>Prefetch giới hạn số unacked messages mỗi consumer, giúp fairness/backpressure và tránh một worker giữ quá nhiều work.</p><h2 id="4-durable-kh-ng-c-ngh-a-m-i-th-t-ng-b-n">4. Durable không có nghĩa mọi thứ tự động bền</h2><p>Queue durability, message persistence, publisher confirms và broker configuration đều ảnh hưởng durability contract.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Exchange route, queue buffer, consumer ack.</li><li>Prefetch là concurrency/backpressure control.</li><li>Durability cần end-to-end config.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế RabbitMQ topology cho email jobs với retry queue và DLQ.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.rabbitmq.com/tutorials" target="_blank" rel="noopener">RabbitMQ Tutorials</a></li></ul></div>
+<p class="lead">RabbitMQ được thiết kế xoay quanh mô hình định tuyến linh hoạt từ exchange tới queue theo giao thức AMQP 0-9-1. Hiểu rõ topology giúp bạn kiểm soát chính xác nơi message được sao chép, lưu đệm và đẩy sang DLX thay vì chỉ gọi API publish/consume.</p>
+
+<h2 id="1-topology">1. Topology</h2>
+<p>Trong RabbitMQ, producer không bao giờ gửi thẳng tới queue mà gửi vào <strong>exchange</strong> kèm <code>routing_key</code>. Các <strong>binding</strong> quyết định queue nào nhận bản sao message. Trên production hiện đại, hãy ưu tiên <strong>Quorum Queue</strong> (sao chép theo Raft, chống mất dữ liệu và hỗ trợ <code>x-delivery-limit</code>) thay cho Classic Mirrored Queue đã bị loại bỏ.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="RabbitMQ path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">RabbitMQ path</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Producer</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Exchange</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Binding</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Queue</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text></svg><figcaption>Producer publish tới exchange; bindings định tuyến tới queue đích hoặc dead-letter exchange.</figcaption></figure>
+
+<h2 id="2-exchange-types">2. Exchange types</h2>
+<p>Bốn loại exchange giải quyết bốn nhu cầu định tuyến: <strong>Direct</strong> khớp chính xác routing key cho work queue; <strong>Topic</strong> khớp mẫu wildcard (<code>orders.*.vn</code>, <code>#</code>) cho event phân nhánh; <strong>Fanout</strong> phát tán tới mọi queue đã bind mà bỏ qua key; <strong>Headers</strong> định tuyến theo thuộc tính header khi routing key không đủ biểu đạt.</p>
+
+<h2 id="3-prefetch">3. Prefetch</h2>
+<p>Cấu hình QoS <code>prefetchCount</code> giới hạn số message unacked mà broker được phép đẩy tới một consumer cùng lúc. Nếu giữ mặc định <code>0</code> (không giới hạn), một worker có mạng nhanh có thể hút toàn bộ hàng đợi vào RAM rồi treo hoặc OOM trong khi worker khác ngồi không. Giá trị <code>16–64</code> kết hợp manual ACK thường cân bằng tốt giữa throughput và độ công bằng.</p>
+
+<h2 id="4-durable-kh-ng-c-ngh-a-m-i-th-t-ng-b-n">4. Durable không có nghĩa mọi thứ tự động bền</h2>
+<p>Khai báo <code>durable=true</code> trên queue chỉ đảm bảo <em>định nghĩa queue</em> sống sót qua restart. Để message thực sự bền vững end-to-end, phải hội đủ bốn lớp: Quorum Queue nhân bản Raft, <code>DeliveryMode: Persistent (2)</code>, bật <strong>Publisher Confirms</strong> chờ broker xác nhận ghi đĩa, và <code>mandatory=true</code> để bắt message không khớp binding nào.</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// Khai báo Quorum Queue có DLX, bật Publisher Confirms và QoS prefetch
+args := amqp.Table{
+	"x-queue-type":              "quorum",
+	"x-dead-letter-exchange":    "orders.dlx",
+	"x-delivery-limit":          int32(5),
+}
+_, err := ch.QueueDeclare("orders.email", true, false, false, false, args)
+_ = ch.Qos(32, 0, false) // Giới hạn 32 unacked messages mỗi consumer
+_ = ch.Confirm(false)    // Bật Publisher Confirms đồng bộ/bất đồng bộ
+
+conf, err := ch.PublishWithDeferredConfirmWithContext(ctx,
+	"orders.events", "order.paid", true, false,
+	amqp.Publishing{DeliveryMode: amqp.Persistent, ContentType: "application/json", Body: body},
+)
+if err != nil || !conf.Wait() {
+	return errors.New("broker chưa xác nhận ghi bền vững")
+}</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Loại Queue RabbitMQ</th>
+      <th>Độ bền &amp; HA</th>
+      <th>Poison message limit</th>
+      <th>Replay lịch sử</th>
+      <th>Chi phí tài nguyên</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Classic Queue</td>
+      <td>Đơn node, mất khi hỏng đĩa</td>
+      <td>Không hỗ trợ sẵn</td>
+      <td>Không</td>
+      <td>Thấp nhất</td>
+    </tr>
+    <tr>
+      <td>Quorum Queue</td>
+      <td>Raft quorum đa node</td>
+      <td>Có (<code>x-delivery-limit</code>)</td>
+      <td>Không</td>
+      <td>Trung bình (ghi WAL Raft)</td>
+    </tr>
+    <tr>
+      <td>RabbitMQ Stream</td>
+      <td>Append-only log nhân bản</td>
+      <td>Consumer tự quản lý</td>
+      <td>Có theo offset/time</td>
+      <td>Tối ưu throughput lớn</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Message không khớp binding biến mất âm thầm</h3>
+  <p><strong>Nguyên nhân:</strong> Producer đổi routing key nhưng không bật <code>mandatory=true</code>; exchange nhận message xong lặng lẽ vứt bỏ mà vẫn trả Publisher Confirm thành công. <strong>Khắc phục:</strong> Gắn Alternate Exchange (<code>AE</code>) hứng message lạc hoặc bật <code>mandatory=true</code> bắt sự kiện <code>NotifyReturn</code>. <strong>Tín hiệu giám sát:</strong> <code>rabbitmq_channel_messages_unroutable_dropped_total</code>.</p>
+
+  <h3>5.2. Quên đặt QoS prefetch gây Memory Alarm khóa toàn bộ publisher</h3>
+  <p><strong>Nguyên nhân:</strong> Backlog tăng kết hợp <code>prefetch=0</code> và queue Classic phình RAM chạm ngưỡng <code>vm_memory_high_watermark</code>; broker chặn toàn bộ kết nối publish trên cả cụm. <strong>Khắc phục:</strong> Đặt <code>Qos</code> hữu hạn, dùng Quorum Queue xả xuống đĩa sớm và giới hạn <code>x-max-length</code>. <strong>Tín hiệu giám sát:</strong> <code>rabbitmq_queue_messages_unacked</code> và <code>rabbitmq_alarms_memory_used_watermark</code>.</p>
+
+  <h3>5.3. Xử lý quá 30 phút kích hoạt consumer_timeout ngắt channel</h3>
+  <p><strong>Nguyên nhân:</strong> Một batch job nặng giữ unacked message vượt ngưỡng mặc định 30 phút của RabbitMQ, khiến broker đóng channel và giao lại toàn bộ lô unacked. <strong>Khắc phục:</strong> Giảm prefetch xuống 1–4 cho job dài, tách tác vụ nhỏ hơn và đặt deadline trong code nhỏ hơn timeout broker. <strong>Tín hiệu giám sát:</strong> <code>rabbitmq_queue_messages_redelivered_total</code> và <code>rabbitmq_channel_closed_total</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí cấu hình RabbitMQ an toàn trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Dùng Quorum Queue kèm <code>x-delivery-limit</code> và <code>x-dead-letter-exchange</code> cho mọi hàng đợi nghiệp vụ quan trọng.</li>
+    <li>Bật đầy đủ bộ ba bền vững: Quorum Queue, <code>DeliveryMode: Persistent</code> và Publisher Confirms.</li>
+    <li>Không bao giờ để <code>prefetch=0</code>; chỉnh QoS phù hợp với thời gian xử lý trung bình và ngân sách RAM của pod.</li>
+    <li>Cấu hình Alternate Exchange hoặc <code>mandatory=true</code> để phát hiện ngay lỗi sai routing key sau khi deploy.</li>
+  </ul>
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.rabbitmq.com/tutorials" target="_blank" rel="noopener">RabbitMQ Tutorials</a></li></ul></div>

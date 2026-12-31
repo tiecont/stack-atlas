@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-07-log-matching
+article_slug: articles/distributed-systems/log-matching
+title: "Log Matching và Conflict Repair Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "quy-nap-log-matching-va-sua-xung-dot"
+    prompt: "How does Raft's AppendEntries RPC preserve the Log Matching Property inductively across the cluster without shipping the full log on every round?"
+    prompt_vi: "AppendEntries RPC trong Raft duy trì tính chất Log Matching theo lối quy nạp trên toàn cụm bằng cách nào mà không cần gửi toàn bộ log ở mỗi vòng?"
+    options:
+      - "By sending a SHA-256 Merkle root of the entire replicated log inside every heartbeat packet"
+      - "By requiring every follower to truncate its log back to index 0 whenever a new leader is elected"
+      - "By attaching only the total log length and forcing the follower to append entries unconditionally"
+      - "By including (prevLogIndex, prevLogTerm) for the entry immediately preceding the new batch; the follower accepts only if it has an entry with that exact index and term, inductively guaranteeing identical prefixes"
+    options_vi:
+      - "Bằng cách gửi mã băm gốc Merkle SHA-256 của toàn bộ log trong mỗi gói tin heartbeat"
+      - "Bằng cách bắt mọi follower cắt bỏ toàn bộ log về index 0 mỗi khi có leader mới đắc cử"
+      - "Bằng cách chỉ đính kèm tổng độ dài log và buộc follower nối thêm các entry mới vô điều kiện"
+      - "Bằng cách đính kèm cặp (prevLogIndex, prevLogTerm) của entry liền trước lô mới; follower chỉ chấp nhận khi log của nó khớp đúng index và term đó, đảm bảo quy nạp toàn bộ tiền tố trước đó giống hệt nhau"
+    correct_index: 3
+    explanation: "Because at most one leader per term creates one entry at a given index, matching (prevLogIndex, prevLogTerm) guarantees both logs hold the exact same entry there and—by induction through prior AppendEntries checks—the entire prefix before it matches identically."
+    explanation_vi: "Do mỗi term chỉ có tối đa một leader tạo duy nhất một entry tại mỗi index, việc khớp cặp (prevLogIndex, prevLogTerm) đảm bảo cả hai log chứa đúng cùng entry đó và theo quy nạp từ các bước AppendEntries trước, toàn bộ tiền tố đứng trước cũng hoàn toàn trùng khớp."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Under packet reordering on a noisy network, a follower receives AppendEntries #2 (indices 11–15, Term 6) first and commits them, then receives a delayed shorter AppendEntries #1 (indices 11–12, Term 6). What catastrophic bug happens if the follower blindly executes `truncateFrom(prevLogIndex + 1)` before appending?"
+    prompt_vi: "Khi mạng gây đảo thứ tự gói tin, follower nhận AppendEntries #2 (index 11–15, Term 6) trước và đã commit chúng, sau đó mới nhận gói cũ ngắn hơn AppendEntries #1 (index 11–12, Term 6). Lỗi nghiêm trọng nào xảy ra nếu follower cắt log mù quáng bằng `truncateFrom(prevLogIndex + 1)` trước khi append?"
+    options:
+      - "The follower sends an unnecessary InstallSnapshot request to the leader for index 10"
+      - "The follower silently truncates away valid, already-committed entries 13–15, violating Raft Safety and risking data loss"
+      - "The follower increments its currentTerm to 7 and starts an election storm"
+      - "The leader's nextIndex[follower] overflows past matchIndex"
+    options_vi:
+      - "Follower gửi yêu cầu InstallSnapshot không cần thiết tới leader tại mốc index 10"
+      - "Follower cắt bỏ âm thầm các entry 13–15 hợp lệ đã được commit, phá vỡ Raft Safety và có nguy cơ làm mất dữ liệu"
+      - "Follower tự tăng currentTerm lên 7 và kích hoạt bão bầu cử"
+      - "Biến nextIndex[follower] trên leader bị tràn vượt quá matchIndex"
+    correct_index: 1
+    explanation: "A follower must iterate through incoming entries and ONLY truncate at the first index where an existing entry conflicts (different Term). Blind truncation at prevLogIndex + 1 destroys valid suffix entries already replicated and possibly committed; moreover, `truncateFrom(idx)` should assert `idx > commitIndex`."
+    explanation_vi: "Follower phải duyệt từng entry đến và CHỈ truncate tại điểm đầu tiên phát hiện khác Term. Cắt mù quáng tại prevLogIndex + 1 sẽ xóa mất phần đuôi hợp lệ đã nhận và có thể đã commit; hơn nữa cần kiểm tra assertion `idx > commitIndex` trước mọi thao tác truncate."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-backtracking"
+    prompt: "A follower rejoins after being partitioned across 4 terms with 50,000 divergent uncommitted entries, while the leader still retains entries back to the divergence point. Why do production implementations like etcd/raft prefer Conflict-Term Skip (`XTerm`, `XIndex`, `XLen`) over naive `nextIndex--`?"
+    prompt_vi: "Một follower gia nhập lại sau khi bị tách mạng qua 4 term với 50.000 entry chưa commit bị lệch, trong khi leader vẫn giữ đủ log tới điểm phân kỳ. Vì sao các bản triển khai production như etcd/raft ưu tiên Conflict-Term Skip (`XTerm`, `XIndex`, `XLen`) hơn là giảm tuyến tính `nextIndex--`?"
+    options:
+      - "Because Conflict-Term Skip bypasses fsync on the follower WAL during catch-up"
+      - "Because Conflict-Term Skip eliminates the need for InstallSnapshot even after leader log compaction"
+      - "Because returning (XTerm, XIndex, XLen) lets the leader skip an entire conflicting term in 1 RTT (O(T) RPCs instead of O(K) = 50,000 RPCs), converging orders of magnitude faster"
+      - "Because `nextIndex--` violates the Log Matching Property when divergent terms exceed 2"
+    options_vi:
+      - "Vì Conflict-Term Skip bỏ qua bước fsync WAL trên follower trong quá trình đồng bộ lại"
+      - "Vì Conflict-Term Skip loại bỏ hoàn toàn nhu cầu gửi InstallSnapshot kể cả khi leader đã compact log"
+      - "Vì việc trả về bộ ba (XTerm, XIndex, XLen) giúp leader nhảy cóc qua cả một term lệch trong 1 RTT (tốn O(T) vòng RPC thay vì O(K) = 50.000 vòng), giúp hội tụ nhanh hơn gấp nhiều lần"
+      - "Vì giảm tuyến tính `nextIndex--` làm vi phạm tính chất Log Matching khi số term lệch lớn hơn 2"
+    correct_index: 2
+    explanation: "Linear decrement (`nextIndex--`) takes O(K) round trips—50,000 RPCs here—whereas Conflict-Term Skip returns the conflicting term `XTerm` and its first index `XIndex` (or log length `XLen`), reducing backtracking to ~1 RTT per divergent term (O(T)). If `prevLogIndex < snapshotIndex`, the leader switches to `InstallSnapshot`."
+    explanation_vi: "Giảm tuyến tính (`nextIndex--`) tốn O(K) vòng mạng (50.000 RPC), trong khi Conflict-Term Skip trả về term xung đột `XTerm` và index đầu tiên `XIndex` (hoặc độ dài `XLen`), giảm backtracking xuống khoảng 1 RTT cho mỗi term lệch (O(T)). Nếu `prevLogIndex < snapshotIndex`, leader mới chuyển sang `InstallSnapshot`."

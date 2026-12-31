@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-04-query-scan-types
+article_slug: articles/postgresql/query-scan-types
+title: "Query, Scan và Type Mapping Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-null
+    prompt: "Why should monetary amounts and event timestamps be mapped as BIGINT minor units (or decimal) and TIMESTAMPTZ (UTC) rather than float64 and TIMESTAMP WITHOUT TIME ZONE at the Go/PostgreSQL boundary?"
+    prompt_vi: "Vì sao tiền tệ và mốc thời gian nên ánh xạ bằng BIGINT đơn vị nhỏ nhất (hoặc decimal) và TIMESTAMPTZ (UTC) thay vì float64 và TIMESTAMP WITHOUT TIME ZONE ở biên Go/PostgreSQL?"
+    options:
+      - "PostgreSQL cannot build B-tree indexes on NUMERIC or TIMESTAMP columns, forcing sequential heap scans on every range filter."
+      - "float64 introduces binary rounding drift across financial sums, while TIMESTAMP WITHOUT TIME ZONE silently shifts meaning with session TimeZone."
+      - "pgx/v5 refuses to scan PostgreSQL NUMERIC or TIMESTAMP values unless they are first cast to sql.NullString inside SQL."
+      - "TIMESTAMPTZ embeds the full IANA timezone name string inside every row, while BIGINT occupies half the disk bytes of float64."
+    options_vi:
+      - "PostgreSQL không thể tạo B-tree index trên cột NUMERIC hay TIMESTAMP nên ép quét tuần tự toàn bảng cho mọi phép lọc khoảng."
+      - "float64 tạo sai số làm tròn nhị phân khi cộng trừ tài chính, còn TIMESTAMP WITHOUT TIME ZONE bị lệch ý nghĩa âm thầm theo TimeZone của phiên."
+      - "pgx/v5 từ chối scan kiểu NUMERIC hay TIMESTAMP của PostgreSQL trừ khi ép kiểu sang sql.NullString ngay trong SQL."
+      - "TIMESTAMPTZ lưu nguyên chuỗi tên múi giờ IANA trong từng dòng, còn BIGINT chỉ chiếm một nửa dung lượng đĩa so với float64."
+    correct_index: 1
+    explanation: "Binary float64 cannot represent decimal fractions like 0.10 exactly, causing reconciliation drift; TIMESTAMPTZ stores an unambiguous UTC instant unaffected by session TimeZone settings."
+    explanation_vi: "Kiểu float64 nhị phân không biểu diễn chính xác phân số thập phân như 0.10 nên gây lệch đối soát; TIMESTAMPTZ lưu thời điểm tuyệt đối theo UTC và không bị méo theo biến TimeZone của phiên."
+  - id: q2
+    section_anchor: 1-queryrow-vs-query
+    prompt: "PostgreSQL logs 'canceling statement due to statement timeout' halfway through streaming 1,000 rows, yet the Go API responds HTTP 200 OK with only 400 items and no error logged. What happened?"
+    prompt_vi: "Log PostgreSQL báo 'canceling statement due to statement timeout' khi đang stream được 400/1.000 dòng, nhưng Go API vẫn trả HTTP 200 OK với 400 phần tử mà không ghi nhận lỗi. Chuyện gì xảy ra?"
+    options:
+      - "rows.Next() returned false on mid-stream cancellation, and the repository omitted checking rows.Err() after the loop."
+      - "rows.Scan() silently skips timed-out rows and advances to EOF whenever nullable columns are scanned into pgtype.Text."
+      - "PostgreSQL statement_timeout only returns errors for DML writes and treats canceled SELECT streams as partial success."
+      - "defer rows.Close() cleared the underlying stream cancellation error before the HTTP handler serialized the slice."
+    options_vi:
+      - "rows.Next() trả về false khi stream bị hủy giữa chừng, và repository đã bỏ quên bước kiểm tra rows.Err() sau vòng lặp."
+      - "rows.Scan() âm thầm bỏ qua các dòng bị timeout và chạy tới EOF mỗi khi cột nullable được scan vào pgtype.Text."
+      - "statement_timeout của PostgreSQL chỉ trả lỗi cho lệnh ghi DML, còn luồng SELECT bị hủy sẽ trả về thành công một phần."
+      - "defer rows.Close() đã xóa sạch lỗi hủy luồng bên dưới trước khi HTTP handler tuần tự hóa slice trả về client."
+    correct_index: 0
+    explanation: "rows.Next() returns false both at normal EOF and when a network drop or statement_timeout aborts mid-stream. Checking rows.Err() immediately after the for rows.Next() loop (enforced via rowserrcheck) catches silent truncation."
+    explanation_vi: "rows.Next() trả về false cả khi hết dữ liệu bình thường lẫn khi rớt mạng hay dính statement_timeout giữa chừng. Bắt buộc kiểm tra rows.Err() ngay sau vòng lặp (kèm linter rowserrcheck) để không trả danh sách bị cắt cụt."
+  - id: q3
+    section_anchor: 2-scan-explicit
+    prompt: "Why should production Go repositories prohibit SELECT * and map dynamic ORDER BY parameters through a static Go allowlist map?"
+    prompt_vi: "Vì sao repository Go trên production cần cấm SELECT * và ánh xạ tham số ORDER BY động qua bảng allowlist tĩnh phía Go?"
+    options:
+      - "SELECT * bypasses PostgreSQL's planner cache, whereas $1 placeholders support dynamic column names only in simple protocol mode."
+      - "Listing columns explicitly converts NULL database values into Go zero-values automatically without needing pointers or pgtype."
+      - "Static Go allowlist maps prevent row-level deadlocks by forcing consistent lock ordering on read-only SELECT statements."
+      - "Adding a column in rolling deploys breaks positional Scan on SELECT *, and $1 placeholders bind only values—never identifiers or sort order."
+    options_vi:
+      - "SELECT * bỏ qua bộ đệm kế hoạch của PostgreSQL, còn placeholder $1 chỉ thay thế được tên cột ở chế độ simple protocol."
+      - "Liệt kê cột tường minh sẽ tự động chuyển giá trị NULL thành zero-value của Go mà không cần con trỏ hay pgtype."
+      - "Bảng allowlist tĩnh phía Go giúp ngăn deadlock bằng cách ép thứ tự khóa dòng cố định cho các câu SELECT chỉ đọc."
+      - "Thêm cột khi rolling deploy làm vỡ thứ tự Scan của SELECT *, còn placeholder $1 chỉ bind được giá trị chứ không thay được tên cột hay hướng sort."
+    correct_index: 3
+    explanation: "Explicit column lists keep Scan contracts intact when migrations add columns during rolling updates, while a static server-side allowlist eliminates SQL injection where $1 parameters cannot be used."
+    explanation_vi: "Liệt kê cột tường minh giữ hợp đồng Scan không bị vỡ khi migration thêm cột giữa rolling deploy, còn allowlist tĩnh phía server chặn SQL injection ở các identifier mà placeholder $1 không dùng được."

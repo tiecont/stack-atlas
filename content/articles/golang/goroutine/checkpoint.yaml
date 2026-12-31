@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-01-goroutine
+article_slug: articles/golang/goroutine
+title: "Goroutine trong Go: hiểu từ con số 0 Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: what
+    prompt: "How does a Go backend handle thousands of concurrent tasks (HTTP requests, Redis calls, Kafka reads, and background jobs) without assigning a dedicated OS thread to each task?"
+    prompt_vi: "Một backend Go xử lý hàng nghìn tác vụ đồng thời (HTTP request, gọi Redis, đọc Kafka, background job) mà không cần cấp riêng một OS thread cho từng tác vụ bằng cách nào?"
+    options:
+      - "The compiler merges every go statement into a single-threaded sequential event loop like JavaScript"
+      - "Each go call forks a lightweight Linux child process sharing read-only memory via Copy-on-Write"
+      - "The runtime pins each goroutine to one hardware core permanently and rejects tasks once cores fill"
+      - "The Go scheduler multiplexes many lightweight goroutines onto a smaller pool of OS threads"
+    options_vi:
+      - "Trình biên dịch gộp mọi lệnh go vào một event loop đơn luồng tuần tự giống JavaScript"
+      - "Mỗi lệnh go tạo một tiến trình con Linux nhẹ dùng chung trang nhớ chỉ đọc qua Copy-on-Write"
+      - "Runtime gắn cố định từng goroutine vào một nhân CPU và từ chối việc mới khi mọi nhân đều bận"
+      - "Go scheduler ghép nhiều goroutine nhẹ do runtime quản lý lên một nhóm nhỏ OS thread"
+    correct_index: 3
+    explanation: "Goroutines are runtime-managed units of concurrent execution far lighter than OS threads; the Go scheduler distributes many goroutines across fewer OS threads so I/O waits do not stall the server."
+    explanation_vi: "Goroutine là đơn vị thực thi đồng thời nhẹ do Go runtime quản lý; Go scheduler phân phối nhiều goroutine lên ít OS thread hơn để việc chờ I/O không làm đứng cả server."
+  - id: q2
+    section_anchor: main
+    prompt: "A Go CLI calls go sayHello() in main() without synchronization and exits cleanly with status 0, yet the output from sayHello() frequently never prints. Why?"
+    prompt_vi: "Một công cụ CLI Go gọi go sayHello() trong main() mà không đồng bộ rồi thoát với mã 0, nhưng dòng in từ sayHello() thường xuyên biến mất. Nguyên nhân là gì?"
+    options:
+      - "Standard output from fmt.Println is buffered and discarded inside non-main goroutines automatically"
+      - "Returning from main() terminates the process immediately without waiting for child goroutines"
+      - "Functions launched with go stay paused until main() invokes runtime.Gosched() explicitly"
+      - "The runtime drops any background goroutine whose signature omits a sync.WaitGroup parameter"
+    options_vi:
+      - "Đầu ra chuẩn của fmt.Println tự động bị đệm và hủy bỏ trong các goroutine không phải main"
+      - "Khi main() kết thúc, tiến trình Go thoát ngay mà không tự chờ các goroutine con chạy xong"
+      - "Hàm gọi với từ khóa go sẽ đứng chờ cho tới khi main() gọi tường minh runtime.Gosched()"
+      - "Go runtime âm thầm hủy mọi goroutine nền không có tham số sync.WaitGroup trong chữ ký hàm"
+    correct_index: 1
+    explanation: "Go does not wait for spawned child goroutines when main() exits; synchronize completion with sync.WaitGroup, channels, or higher-level primitives instead of guessing with time.Sleep."
+    explanation_vi: "Go không tự đợi goroutine con hoàn thành khi main() kết thúc; cần dùng sync.WaitGroup, channel hoặc cơ chế đồng bộ phù hợp thay vì đoán bằng time.Sleep."
+  - id: q3
+    section_anchor: bounded
+    prompt: "A batch job executes for _, item := range items { go process(item) } across 1,000,000 items where each call queries a database capped at 100 connections. Why does this pattern fail in production?"
+    prompt_vi: "Một batch job chạy for _, item := range items { go process(item) } trên 1.000.000 mục, mỗi mục truy vấn database chỉ chịu được 100 kết nối. Vì sao cách viết này vẫn làm sập production?"
+    options:
+      - "Go enforces a hard runtime limit of 65,536 live goroutines per process and panics above it"
+      - "Spawning goroutines inside a range loop forces sequential execution via implicit loop locking"
+      - "Unbounded goroutines flood downstream capacity; concurrency must be bounded to DB limits"
+      - "Every spawned goroutine opens a dedicated TCP listener socket, exhausting OS ports immediately"
+    options_vi:
+      - "Go áp đặt giới hạn cứng 65.536 goroutine sống trên mỗi tiến trình và sẽ panic nếu vượt ngưỡng"
+      - "Tạo goroutine trong vòng lặp range tự động ép chạy tuần tự do khóa ngầm trên biến lặp"
+      - "Tạo goroutine vô hạn gây bão truy vấn vượt năng lực downstream; cần giới hạn theo sức chịu của DB"
+      - "Mỗi goroutine mở một cổng TCP listener riêng làm cạn ngay dải cổng tạm của hệ điều hành"
+    correct_index: 2
+    explanation: "Lightweight goroutines never expand a 100-connection database's capacity; launching 1,000,000 concurrent callers creates a request storm and memory spike, so work must be bounded (e.g., via a worker pool)."
+    explanation_vi: "Goroutine nhẹ không làm database có thêm sức chịu ngoài giới hạn 100 kết nối; sinh 1.000.000 goroutine cùng lúc sẽ tạo cơn bão request và phình RAM, nên phải giới hạn concurrency bằng worker pool."

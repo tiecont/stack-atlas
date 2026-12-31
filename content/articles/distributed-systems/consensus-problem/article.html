@@ -1,1 +1,71 @@
-<p class="lead">Consensus giải quyết agreement dưới failure assumptions cụ thể. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="van-de">Vấn đề</h2><p>Các node cần đồng ý leader/log order/config dù message delay, retry và node crash. “Broadcast rồi vote” ngây thơ không đủ khi failure timing phức tạp.</p><h2 id="majority-quorum">Majority quorum</h2><p>Raft/Paxos-style systems thường dựa majority để các quyết định quan trọng overlap và bảo toàn lịch sử đã commit.</p><h2 id="terms-epochs">Terms / epochs</h2><p>Generation number giúp phân biệt leader cũ và mới. Đây là nền tảng để reject stale actor.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Consensus intuition"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Consensus intuition</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Candidates</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Majority</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Leader</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Replicated Log</text></svg><figcaption>Agreement cần quorum và monotonic generation.</figcaption></figure><h2 id="khong-can-tu-viet">Không cần tự viết</h2><p>Backend engineer thường không nên tự implement consensus. Nhưng hiểu nó giúp reasoning về etcd, KRaft, Consul và distributed databases.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Consensus là agreement protocol.</li><li>Majority tạo overlap giữa decisions.</li><li>Terms/epochs chống stale leadership.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Consensus giải quyết agreement dưới failure assumptions cụ thể. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="van-de">Vấn đề</h2>
+<p>Các node trong một cụm cần đạt đồng thuận tuyệt đối về một thứ tự log, cấu hình cụm hoặc ai là leader — ngay cả khi gói tin bị trễ, nhân đôi, sắp xếp lại hoặc có node sập bất ngờ. Cách nghĩ ngây thơ "ai muốn làm leader thì broadcast rồi đếm phiếu" sụp đổ ngay lập tức khi hai node cùng phát tín hiệu trong một network partition. Định lý bất khả thi <strong>FLP (Fischer–Lynch–Paterson)</strong> chứng minh rằng trong mạng hoàn toàn bất đồng bộ (không có cận trên độ trễ), không tồn tại thuật toán tất định nào đảm bảo cả <em>Safety</em> (không bao giờ đồng ý hai giá trị khác nhau) lẫn <em>Liveness</em> (luôn kết thúc được). Vì vậy các thuật toán thực tế như Raft và Paxos chọn đặt <strong>Safety là bất biến tuyệt đối</strong>, còn Liveness đạt được bằng ngẫu nhiên hóa thời gian bầu cử (randomized election timeout) dưới giả định mạng đồng bộ từng phần.</p>
+
+<h2 id="majority-quorum">Majority quorum</h2>
+<p>Mọi quyết định quan trọng trong Raft (bầu leader và commit một log entry) đều đòi hỏi sự đồng ý của <strong>đa số tuyệt đối</strong> <code>⌊N/2⌋ + 1</code> node. Tính chất toán học cốt lõi của đa số là <em>hai tập đa số bất kỳ luôn có ít nhất một node giao nhau</em>. Nhờ điểm giao này, một leader mới đắc cử chắc chắn tiếp xúc với ít nhất một node đã lưu mọi log entry từng được commit trước đó. Nhưng chỉ đạt đa số phiếu thôi chưa đủ: trong Raft, voter chỉ bỏ phiếu cho ứng viên có log <strong>đủ mới (up-to-date)</strong> ít nhất bằng log của chính mình (so sánh <code>lastLogTerm</code> trước, bằng nhau thì so <code>lastLogIndex</code>), đảm bảo mọi entry đã commit đều có mặt trên leader mới mà không cần chép ngược từ follower.</p>
+
+<h2 id="terms-epochs">Terms / epochs</h2>
+<p><strong>Term</strong> (trong Raft) hay <strong>ballot/epoch</strong> (trong Paxos) là một số nguyên đơn điệu đại diện cho từng nhiệm kỳ lãnh đạo. Mỗi RPC đều đính kèm <code>term</code>. Bất kỳ node nào nhận message có <code>term</code> lớn hơn lập tức cập nhật term và tự giáng cấp về follower; ngược lại, mọi yêu cầu mang <code>term</code> nhỏ hơn bị từ chối thẳng thừng. Một chi tiết cực kỳ tinh tế (lỗi Figure 8 nổi tiếng trong bài báo Raft): leader mới <em>không bao giờ</em> tự động commit log entry của term cũ chỉ vì nó đã có mặt trên đa số node — leader chỉ commit entry của <strong>chính term hiện tại</strong>, từ đó gián tiếp kéo theo việc commit an toàn các entry trước đó.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Consensus intuition"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Consensus intuition</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Candidates</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Majority</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Leader</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Replicated Log</text></svg><figcaption>Agreement cần quorum và monotonic generation.</figcaption></figure>
+
+<h2 id="khong-can-tu-viet">Không cần tự viết</h2>
+<p>Kỹ sư backend hiếm khi cần tự lập trình Raft từ đầu, nhưng hiểu chính xác luật kiểm tra term và log-up-to-date giúp bạn vận hành đúng etcd, Kafka KRaft, Consul, CockroachDB và TiKV:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">type VoteReq struct {
+	Term         uint64
+	CandidateID  string
+	LastLogTerm  uint64
+	LastLogIndex uint64
+}
+
+func (n *RaftNode) HandleRequestVote(req VoteReq) (granted bool, term uint64) {
+	if req.Term &lt; n.currentTerm {
+		return false, n.currentTerm // Tu choi ung vien tu nhiem ky cu
+	}
+	if req.Term &gt; n.currentTerm {
+		n.currentTerm, n.votedFor, n.role = req.Term, "", RoleFollower
+	}
+	myLastTerm, myLastIdx := n.lastLogMeta()
+	upToDate := req.LastLogTerm &gt; myLastTerm ||
+		(req.LastLogTerm == myLastTerm &amp;&amp; req.LastLogIndex &gt;= myLastIdx)
+
+	if (n.votedFor == "" || n.votedFor == req.CandidateID) &amp;&amp; upToDate {
+		n.votedFor = req.CandidateID
+		n.persistState() // Bat buoc fsync term + votedFor truoc khi tra phieu
+		return true, n.currentTerm
+	}
+	return false, n.currentTerm
+}</code></pre>
+
+<table>
+<thead>
+<tr><th>Kích thước cụm (N)</th><th>Quorum cần thiết</th><th>Số node lỗi chịu được</th><th>Chi phí Write Replication</th><th>Khuyến nghị vận hành</th></tr>
+</thead>
+<tbody>
+<tr><td>3 nodes</td><td>2</td><td>1</td><td>Thấp (1 RTT tới node nhanh thứ 2)</td><td>Mặc định cho đa số cụm nhỏ/vừa</td></tr>
+<tr><td>4 nodes (số chẵn)</td><td>3</td><td>1 (tệ hơn về rủi ro!)</td><td>Cao hơn 3 nodes nhưng không tăng chịu lỗi</td><td>Tránh dùng — vừa đắt vừa yếu hơn 3 nodes</td></tr>
+<tr><td>5 nodes</td><td>3</td><td>2</td><td>Trung bình</td><td>Production trọng yếu (bảo trì 1 + sự cố 1)</td></tr>
+<tr><td>7 nodes</td><td>4</td><td>3</td><td>Cao hơn, tăng lưu lượng heartbeat</td><td>Chỉ khi bắt buộc chịu đa-AZ thất bại kép</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Bầu cử liên tục vì đĩa fsync chậm (etcd WAL latency):</strong> Raft bắt buộc <code>fsync</code> WAL xuống đĩa trước khi gửi heartbeat hoặc ACK <code>AppendEntries</code>. Nếu etcd chạy chung đĩa HDD/SSD giá rẻ với container log, <code>wal_fsync_duration_seconds</code> vượt 100ms làm follower hết election timeout và liên tục lật leader. <em>Chẩn đoán:</em> cảnh báo <code>etcdserver: leader changed</code> kèm p99 <code>wal_fsync</code> &gt; 25ms. <em>Khắc phục:</em> gắn ổ NVMe riêng cho thư mục WAL của consensus store và không chia sẻ I/O.</li>
+<li><strong>Node bị cô lập mạng phá rối cụm khi nối lại (Disruptive server):</strong> Một follower bị tách mạng liên tục tăng <code>currentTerm</code> lên rất cao trong lúc tự ứng cử thất bại; khi mạng nối lại, gói <code>RequestVote</code> mang term lớn hơn ép leader khỏe mạnh phải thoái vị dù follower kia không đủ điều kiện thắng cử. <em>Khắc phục:</em> bật giao thức <strong>PreVote</strong> (mặc định trong etcd hiện đại) để kiểm tra khả năng gom phiếu trước khi tăng term thật.</li>
+<li><strong>Tất cả node chạy cùng lúc không có jitter gây Split Vote:</strong> Nếu đặt election timeout cố định thay vì ngẫu nhiên trong khoảng <code>[T, 2T]</code>, các ứng viên liên tục tự bỏ phiếu cho mình và chia đều phiếu khiến cụm bị livelock không chọn được leader.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Consensus đảm bảo Safety tuyệt đối bằng majority quorum giao nhau và luật kiểm tra log đủ mới.</li>
+<li>Luôn chọn kích thước cụm số lẻ (3 hoặc 5 nodes) và cấp đĩa NVMe chuyên dụng cho WAL fsync.</li>
+<li>Term/epoch kết hợp PreVote là cơ chế cốt lõi chống lại leader cũ và node bị partition gây nhiễu.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

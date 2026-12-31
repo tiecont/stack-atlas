@@ -1,1 +1,134 @@
-<section id="examples"><h2>Examples</h2><ul><li>linearizable reads</li><li>read-your-writes</li><li>monotonic reads</li><li>eventual consistency</li></ul></section><section id="product-impact"><h2>Product impact</h2><p>Profile avatar có thể eventual; account balance thường cần stronger invariant.</p></section><section id="rule"><h2>Rule</h2><div class="callout ">Chọn consistency theo business invariant, không theo sở thích database.</div></section>
+<p class="lead"><strong>Consistency Model</strong> của data store là bản hợp đồng quan sát giữa ứng dụng và tập bản sao: sau khi một lệnh ghi hoàn tất, các lệnh đọc kế tiếp được phép nhìn thấy phiên bản dữ liệu nào. Chọn sai hợp đồng sẽ khiến người dùng vừa cập nhật đã thấy dữ liệu biến mất, hoặc ngược lại, kéo sập throughput vì lạm dụng đồng bộ mạnh cho mọi truy vấn.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Thang cấp độ Consistency của Data Store từ Eventual, Session, Causal đến Linearizable cùng hợp đồng đọc ghi tương ứng">
+<defs>
+<marker id="arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#475569"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Data-Store Read/Write Contracts: Từ Yếu Đến Mạnh</text>
+<rect x="18" y="42" width="138" height="114" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="87" y="62" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">1. Eventual</text>
+<text x="87" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Hội tụ khi ngừng ghi</text>
+<text x="87" y="98" text-anchor="middle" fill="#475569" font-size="9">Đọc mọi replica gần</text>
+<text x="87" y="116" text-anchor="middle" fill="#b45309" font-size="9" font-weight="700">Latency thấp nhất</text>
+<text x="87" y="142" text-anchor="middle" fill="#334155" font-size="9">Avatar, View Count</text>
+<line x1="156" y1="98" x2="174" y2="98" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+<rect x="178" y="42" width="138" height="114" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="247" y="62" text-anchor="middle" fill="#075985" font-size="11" font-weight="700">2. Session</text>
+<text x="247" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Read-Your-Writes</text>
+<text x="247" y="98" text-anchor="middle" fill="#0f172a" font-size="9">Monotonic Reads</text>
+<text x="247" y="116" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">Token LSN / Sticky</text>
+<text x="247" y="142" text-anchor="middle" fill="#334155" font-size="9">User Profile, Cart</text>
+<line x1="316" y1="98" x2="334" y2="98" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+<rect x="338" y="42" width="138" height="114" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="407" y="62" text-anchor="middle" fill="#6b21a8" font-size="11" font-weight="700">3. Causal / Prefix</text>
+<text x="407" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Giữ thứ tự A -&gt; B</text>
+<text x="407" y="98" text-anchor="middle" fill="#475569" font-size="9">Không đảo Hỏi/Đáp</text>
+<text x="407" y="116" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">Vector / Lamport</text>
+<text x="407" y="142" text-anchor="middle" fill="#334155" font-size="9">Chat, Comment Feed</text>
+<line x1="476" y1="98" x2="494" y2="98" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+<rect x="498" y="42" width="124" height="114" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="560" y="62" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">4. Linearizable</text>
+<text x="560" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Real-time Recency</text>
+<text x="560" y="98" text-anchor="middle" fill="#475569" font-size="9">1 bản sao logic duy nhất</text>
+<text x="560" y="116" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Raft / Quorum Sync</text>
+<text x="560" y="142" text-anchor="middle" fill="#334155" font-size="9">Balance, Lock, Auth</text>
+<rect x="18" y="166" width="604" height="22" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="181" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">Càng sang phải: Bất biến mạnh hơn | Chi phí điều phối (RTT) cao hơn | Availability khi Partition thấp hơn</text>
+</svg>
+<figcaption>Mỗi cấp độ consistency định nghĩa một hợp đồng đọc/ghi cụ thể cho tầng ứng dụng; hầu hết sản phẩm thực tế kết hợp nhiều mức cùng lúc theo từng domain.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="hop-dong-doc-ghi-cua-data-store">Hợp đồng Đọc/Ghi thực chiến trên Data Store</h2>
+<p>Cần tách bạch <strong>Data-Store Consistency</strong> (cam kết trên một hoặc nhiều bản sao giữa các lệnh đọc/ghi) với ACID Isolation (cô lập giao dịch đồng thời trên nhiều bảng). Trong ứng dụng thực tế, hợp đồng đọc/ghi phân thành bốn mức rõ ràng:</p>
+<p><strong>Linearizability</strong> hứa hẹn tính mới theo thời gian thực: ngay sau khi <code>Write(x=2)</code> trả về thành công, mọi <code>Read(x)</code> từ bất kỳ client hay region nào đều phải thấy <code>2</code> hoặc mới hơn. Để đạt được mức này mà không đọc nhầm leader đã mất quyền, hệ thống dùng Raft ReadIndex, leader lease có đồng hồ bị chặn hoặc quorum đồng bộ. Chi phí là độ trễ tăng theo RTT xuyên vùng.</p>
+<p><strong>Session Guarantees</strong> giải quyết phần lớn nỗi đau UX mà không cần chi phí linearizable toàn cục: <strong>Read-Your-Writes (RYW)</strong> đảm bảo chính người dùng vừa sửa hồ sơ sẽ thấy bản cập nhật của mình ngay; <strong>Monotonic Reads</strong> đảm bảo phiên đó không bao giờ nhảy lùi về trạng thái cũ hơn lần đọc trước. <strong>Causal / Consistent Prefix</strong> bảo toàn thứ tự nhân quả giữa nhiều đối tượng (ví dụ không bao giờ hiển thị câu trả lời trước câu hỏi), trong khi <strong>Eventual / Bounded Staleness</strong> cho phép đọc bản sao gần nhất trong giới hạn trễ cho trước (như Spanner <code>max_staleness = 15s</code>).</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="ma-tran-hop-dong-consistency">Ma trận áp dụng Consistency theo nghiệp vụ</h2>
+<table>
+<thead>
+<tr><th>Hợp đồng Consistency</th><th>Bất thường bị chặn</th><th>Cơ chế thực thi ở Data Store</th><th>Nghiệp vụ phù hợp</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Linearizable</strong></td><td>Stale read từ mọi client sau ACK</td><td>Primary ReadIndex, Raft Lease, Spanner TrueTime</td><td>Số dư ví, trừ tồn kho, đổi mật khẩu, distributed lock</td></tr>
+<tr><td><strong>Session (RYW + Monotonic)</strong></td><td>Tự sửa không thấy; F5 lùi thời gian</td><td>Bookmark LSN/token trong session; sticky replica</td><td>Chỉnh sửa hồ sơ, trạng thái đơn hàng, giỏ hàng</td></tr>
+<tr><td><strong>Causal / Prefix</strong></td><td>Thấy hệ quả trước nguyên nhân</td><td>Causal token (Cosmos DB), cùng partition key</td><td>Chuỗi bình luận, tin nhắn nhóm, thông báo hệ thống</td></tr>
+<tr><td><strong>Eventual / Bounded Stale</strong></td><td>Không chặn stale trong cửa sổ lag</td><td>Async follower gần nhất, CDN/Edge cache</td><td>Ảnh đại diện, bộ đếm lượt xem, danh mục sản phẩm</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="thuc-thi-session-token-go">Thực thi Read-Your-Writes và Monotonic Reads bằng LSN Token</h2>
+<p>Sau mỗi lệnh ghi, tầng lưu trữ trả về <code>CommitLSN</code> để gắn vào cookie hoặc header phiên. Ở lần đọc kế tiếp, router chỉ chọn follower đã replay tối thiểu tới mốc LSN đó và tự động nâng đơn điệu <code>session.MinLSN</code>:</p>
+<pre><code class="language-go">package consistency
+
+import (
+	"context"
+	"time"
+)
+
+type SessionToken struct {
+	MinLSN uint64
+}
+
+type Node interface {
+	QueryUser(ctx context.Context, userID string) (string, uint64, error)
+	AppliedLSN() uint64
+}
+
+type SessionRouter struct {
+	primary  Node
+	replicas []Node
+}
+
+func (r *SessionRouter) ReadProfile(ctx context.Context, userID string, tok *SessionToken) (string, error) {
+	// Ưu tiên follower đã đuổi kịp tối thiểu MinLSN của phiên hiện tại
+	for _, rep := range r.replicas {
+		if rep.AppliedLSN() &gt;= tok.MinLSN {
+			data, lsn, err := rep.QueryUser(ctx, userID)
+			if err == nil {
+				if lsn &gt; tok.MinLSN {
+					tok.MinLSN = lsn // Đảm bảo Monotonic Reads cho lần sau
+				}
+				return data, nil
+			}
+		}
+	}
+	// Fallback về Primary để giữ hợp đồng Read-Your-Writes khi replica lag
+	pCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	data, lsn, err := r.primary.QueryUser(pCtx, userID)
+	if err == nil &amp;&amp; lsn &gt; tok.MinLSN {
+		tok.MinLSN = lsn
+	}
+	return data, err
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes khi chọn sai hợp đồng</h2>
+<ul>
+<li><strong>Mất Read-Your-Writes gây gửi trùng giao dịch:</strong> User cập nhật địa chỉ giao hàng hoặc tạo đơn, reload trang rơi vào replica trễ không thấy bản ghi nên bấm gửi thêm lần nữa.</li>
+<li><strong>Du hành ngược thời gian (Non-Monotonic Read):</strong> Load balancer xoay vòng giữa replica A (lag 10ms) và replica B (lag 900ms), khiến trạng thái đơn hàng nhảy từ <code>PAID</code> ngược về <code>PENDING</code>.</li>
+<li><strong>Vỡ thứ tự nhân quả trên nhiều shard:</strong> Bài đăng nằm ở shard 1 replicate chậm hơn bình luận nằm ở shard 2, làm người xem đọc được phản hồi cho nội dung chưa tồn tại.</li>
+<li><strong>Ép Linearizable tràn lan làm nghẽn Primary:</strong> Đẩy mọi truy vấn đọc danh mục, hồ sơ công khai về Primary khiến CPU bão hòa và đẩy p99 vùng xa lên hàng trăm mili-giây không cần thiết.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc thiết kế:</strong> Hãy chọn mức consistency dựa trên hậu quả sai lệch của business invariant, không theo mặc định của database; kết hợp session token cho luồng người dùng và linearizability cho giao dịch tiền tệ.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-consistency">Checklist thiết kế hợp đồng Consistency</h2>
+<ul class="checklist">
+<li>Lập bảng phân loại từng endpoint theo yêu cầu: Linearizable, Session RYW, Causal hay Eventual.</li>
+<li>Trả kèm watermark LSN hoặc version sau lệnh ghi để thực thi RYW mà vẫn tận dụng được read replica.</li>
+<li>Ghìm phiên đọc theo mốc <code>MinLSN</code> tăng đơn điệu nhằm loại bỏ lỗi non-monotonic khi cân bằng tải.</li>
+<li>Đặt fallback về Primary có timeout ngắn khi mọi follower đều trễ vượt quá ngưỡng cho phép.</li>
+<li>Kiểm thử tự động với replica lag giả lập 500ms–2s để phát hiện sớm bug UX trên staging.</li>
+</ul>
+</section>

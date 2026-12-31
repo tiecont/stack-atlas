@@ -1,0 +1,263 @@
+<p class="lead">Trong NestJS, một chiếc <strong>TypeScript interface</strong> không hề tồn tại ở runtime để chặn dữ liệu độc hại hay ẩn cột nhạy cảm. Để bảo vệ biên giới API trước mass assignment, rò rỉ trường nội bộ (như <code>passwordHash</code>) và sai lệch tài liệu giữa backend với frontend, hệ thống production phải kết hợp chặt chẽ <strong>Input Validation</strong>, <strong>Explicit Output Serialization</strong> và <strong>Contract-driven OpenAPI</strong>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Luồng kiểm soát dữ liệu vào và ra trong NestJS qua ValidationPipe, Domain Service, Output DTO Serialization và OpenAPI Schema">
+    <defs>
+      <marker id="arr-nestjs-validation-openapi-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-nestjs-validation-openapi-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-validation-openapi-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="23" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">API Boundary: Input Validation, Output Serialization &amp; OpenAPI Contract</text>
+
+    <rect x="18" y="46" width="122" height="70" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="79" y="68" text-anchor="middle" fill="#991b1b" font-size="10.5" font-weight="700">Untrusted JSON</text>
+    <text x="79" y="85" text-anchor="middle" fill="#7f1d1d" font-size="8.5">extra fields · types</text>
+    <text x="79" y="100" text-anchor="middle" fill="#7f1d1d" font-size="8.5">role: "ADMIN" (?)</text>
+
+    <rect x="164" y="46" width="150" height="70" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="239" y="67" text-anchor="middle" fill="#0369a1" font-size="10.5" font-weight="700">ValidationPipe</text>
+    <text x="239" y="84" text-anchor="middle" fill="#334155" font-size="8.5">whitelist + forbidExtra</text>
+    <text x="239" y="100" text-anchor="middle" fill="#334155" font-size="8.5">class-transformer</text>
+
+    <rect x="338" y="46" width="144" height="70" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="410" y="67" text-anchor="middle" fill="#0f766e" font-size="10.5" font-weight="700">Domain Service</text>
+    <text x="410" y="84" text-anchor="middle" fill="#334155" font-size="8.5">Validated Input DTO</text>
+    <text x="410" y="100" text-anchor="middle" fill="#334155" font-size="8.5">DB Entity (internal)</text>
+
+    <rect x="506" y="46" width="196" height="70" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="604" y="67" text-anchor="middle" fill="#7e22ce" font-size="10.5" font-weight="700">Output Response DTO</text>
+    <text x="604" y="84" text-anchor="middle" fill="#334155" font-size="8.5">excludeExtraneousValues</text>
+    <text x="604" y="100" text-anchor="middle" fill="#7e22ce" font-size="8.5">Zero secret/column leak</text>
+
+    <line x1="140" y1="81" x2="162" y2="81" stroke="#0284c7" stroke-width="1.7" marker-end="url(#arr-nestjs-validation-openapi-blue)"/>
+    <line x1="314" y1="81" x2="336" y2="81" stroke="#0d9488" stroke-width="1.7" marker-end="url(#arr-nestjs-validation-openapi-teal)"/>
+    <line x1="482" y1="81" x2="504" y2="81" stroke="#9333ea" stroke-width="1.7" marker-end="url(#arr-nestjs-validation-openapi-purple)"/>
+
+    <rect x="164" y="144" width="538" height="54" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="433" y="166" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Single Source of Truth: OpenAPI 3.x Spec + CI Drift Gate</text>
+    <text x="433" y="184" text-anchor="middle" fill="#78350f" font-size="9">SwaggerModule.createDocument() -&gt; openapi.json -&gt; Typed Client SDK &amp; Breaking-Change Check</text>
+
+    <line x1="239" y1="116" x2="239" y2="142" stroke="#9333ea" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-validation-openapi-purple)"/>
+    <line x1="604" y1="116" x2="604" y2="142" stroke="#9333ea" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-validation-openapi-purple)"/>
+  </svg>
+  <figcaption>Mọi payload từ ngoài phải đi qua ValidationPipe cấu hình chặt trước khi vào Domain; mọi entity trả ra đều phải ánh xạ sang Output DTO tường minh và đồng bộ hóa vào OpenAPI spec trong CI.</figcaption>
+</figure>
+
+<section id="validation-boundary">
+  <h2>1. Chặn Mass Assignment và ép kiểu an toàn ở ranh giới Input</h2>
+  <p>Khi một JSON body đến controller, Express/Fastify chỉ chuyển chuỗi JSON thành một plain JavaScript object. NestJS dùng <code>ValidationPipe</code> (phối hợp với <code>class-transformer</code> và <code>class-validator</code>) để biến plain object đó thành instance của lớp DTO và kiểm tra toàn bộ decorator ràng buộc. Tuy nhiên, nếu khởi tạo <code>new ValidationPipe()</code> với cấu hình mặc định, bạn vẫn đối mặt hai lỗ hổng nghiêm trọng: mọi trường dư thừa không nằm trong DTO (ví dụ kẻ tấn công chèn <code>"isAdmin": true</code> hoặc <code>"planTier": "enterprise"</code>) vẫn đi thẳng vào object, và các trường không gắn decorator validation sẽ lọt qua kiểm duyệt.</p>
+  <p>Bộ ba cờ bắt buộc cho hầu hết hệ thống production là <code>transform: true</code>, <code>whitelist: true</code> và <code>forbidNonWhitelisted: true</code>. Cờ <code>whitelist: true</code> tự động loại bỏ mọi thuộc tính không mang ít nhất một decorator của <code>class-validator</code>; cờ <code>forbidNonWhitelisted: true</code> đi xa hơn bằng cách trả ngay <code>400 Bad Request</code> khi client gửi trường lạ — rất giá trị để phát hiện sớm lỗi typo từ client và chặn tấn công dò tham số (mass assignment). Riêng với <code>transformOptions.enableImplicitConversion: true</code>, cần cân nhắc cực kỳ thận trọng: nó tiện cho query string (<code>?page=2</code> thành số <code>2</code>), nhưng lại có hành vi gây bất ngờ với boolean (chuỗi <code>"false"</code> vẫn bị chuyển thành <code>true</code> vì <code>Boolean("false") === true</code> trong JavaScript). Giải pháp chuẩn production là <strong>tắt</strong> <code>enableImplicitConversion</code> ở tầng global và dùng tường minh <code>@Type(() =&gt; Number)</code> hoặc <code>@Transform()</code> có kiểm soát chặt cho từng trường query.</p>
+  <p>Ngoài ra, với các DTO lồng nhau (nested objects) hoặc mảng object, thiếu một trong hai decorator <code>@ValidateNested({ each: true })</code> và <code>@Type(() =&gt; ChildDto)</code> sẽ khiến toàn bộ object con hoàn toàn bị bỏ qua khi validate! Đây là lỗi phổ biến nhất khi review mã nguồn NestJS ở các API tạo đơn hàng hoặc cấu hình webhook.</p>
+</section>
+
+<section id="validation-library-tradeoffs">
+  <h2>2. So sánh class-validator, Zod và chiến lược Output Serialization</h2>
+  <p>Bên cạnh bộ đôi mặc định <code>class-validator</code> + <code>class-transformer</code>, nhiều đội ngũ hiện đại cân nhắc <code>Zod</code> (hoặc <code>nestjs-zod</code>) để chia sẻ schema trực tiếp sang frontend trong monorepo. Bảng dưới đây so sánh chi tiết các đánh đổi thực tế ở cả chiều Input và Output:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>class-validator + class-transformer</th>
+        <th>Zod + Custom ZodValidationPipe</th>
+        <th>Kiến nghị Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Tích hợp NestJS Swagger</strong></td>
+        <td>Tự nhiên qua <code>@nestjs/swagger</code> và Swagger CLI Plugin</td>
+        <td>Cần adapter bên thứ ba (<code>nestjs-zod</code> / <code>zod-to-openapi</code>)</td>
+        <td>Dùng <code>class-validator</code> nếu ưu tiên ổn định lâu dài với <code>@nestjs/swagger</code></td>
+      </tr>
+      <tr>
+        <td><strong>An toàn kiểu &amp; Discriminated Union</strong></td>
+        <td>Yếu với union phức tạp, dễ quên <code>@Type()</code> cho nested DTO</td>
+        <td>Mạnh mẽ (<code>z.discriminatedUnion</code>, <code>z.infer</code> đồng bộ runtime/compile)</td>
+        <td>Dùng Zod cho config env, webhook polymorphic payloads hoặc monorepo shared contracts</td>
+      </tr>
+      <tr>
+        <td><strong>Hiệu năng Parse &amp; GC</strong></td>
+        <td>Chậm hơn khi reflection sâu trên mảng lớn hàng nghìn phần tử</td>
+        <td>Nhanh hơn trên schema phẳng, không dùng <code>reflect-metadata</code></td>
+        <td>Với batch ingestion cực lớn, cân nhắc <code>typia</code> hoặc JSON Schema (Ajv)</td>
+      </tr>
+      <tr>
+        <td><strong>Output Serialization</strong></td>
+        <td><code>ClassSerializerInterceptor</code> với <code>strategy: 'excludeAll'</code> + <code>@Expose()</code></td>
+        <td><code>ResponseSchema.parse(entity)</code> hoặc hàm mapper tường minh</td>
+        <td>Ưu tiên <strong>explicit allowlist</strong> (chỉ xuất trường được khai báo) thay vì blocklist</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Ở chiều phản hồi (Output), sai lầm chết người nhất là trả thẳng thực thể database (TypeORM/Prisma/pg row) ra controller rồi trông chờ vài decorator <code>@Exclude()</code> để giấu cột nhạy cảm. Chỉ cần một đồng nghiệp thêm cột mới như <code>mfaSecretEncrypted</code> hay <code>stripeCustomerToken</code> vào bảng database nhưng quên gắn <code>@Exclude()</code>, API lập tức rò rỉ bí mật ra ngoài. Nguyên tắc vàng là <strong>default-deny serialization</strong>: luôn map thực thể nội bộ sang một Response DTO chuyên biệt bằng hàm mapper tĩnh (zero reflection overhead, dễ audit bằng TypeScript compiler) hoặc dùng <code>plainToInstance(UserResponseDto, entity, { excludeExtraneousValues: true })</code> kèm <code>@Expose()</code>.</p>
+</section>
+
+<section id="implementation-dto-openapi">
+  <h2>3. Triển khai DTO Validation, Explicit Serialization và OpenAPI Spec</h2>
+  <p>Ví dụ sau trình bày cấu hình <code>ValidationPipe</code> toàn cục, một Input DTO có nested validation và chuyển đổi boolean an toàn, một Output DTO chỉ phơi bày trường được phép, cùng cấu hình <code>SwaggerModule</code> xuất <code>ProblemDetailsDto</code> vào tài liệu OpenAPI (chỉ bật ở môi trường cho phép):</p>
+  <pre><code class="language-typescript">import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiCookieAuth,
+  ApiCreatedResponse,
+  ApiExtraModels,
+  ApiProperty,
+  ApiTags,
+  DocumentBuilder,
+  SwaggerModule,
+} from '@nestjs/swagger';
+import { Expose, Transform, Type, plainToInstance } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+
+export class LineItemInputDto {
+  @ApiProperty({ example: 'plan-pro-annual' })
+  @IsString()
+  @MaxLength(64)
+  sku!: string;
+
+  @ApiProperty({ minimum: 1, maximum: 500 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  quantity!: number;
+}
+
+export class CreateOrderDto {
+  @ApiProperty({ example: 'billing@acme.example' })
+  @IsEmail()
+  @MaxLength(254)
+  customerEmail!: string;
+
+  @ApiProperty({ required: false, default: false })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === true || value === 'true') return true;
+    if (value === false || value === 'false') return false;
+    return value;
+  })
+  @IsBoolean()
+  autoRenew?: boolean;
+
+  @ApiProperty({ type: [LineItemInputDto] })
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => LineItemInputDto)
+  items!: LineItemInputDto[];
+}
+
+export class OrderResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  @Expose()
+  id!: string;
+
+  @ApiProperty({ example: 'PENDING' })
+  @Expose()
+  status!: string;
+
+  @ApiProperty({ example: 4900 })
+  @Expose()
+  totalCents!: number;
+
+  static fromDomain(order: {
+    id: string;
+    status: string;
+    totalCents: number;
+    internalMarginCents: number;
+  }): OrderResponseDto {
+    return plainToInstance(OrderResponseDto, order, {
+      excludeExtraneousValues: true,
+    });
+  }
+}
+
+export class ProblemDetailsDto {
+  @ApiProperty() type!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty() status!: number;
+  @ApiProperty() detail!: string;
+  @ApiProperty() instance!: string;
+}
+
+@ApiTags('orders')
+@ApiCookieAuth('sessionCookie')
+@ApiExtraModels(ProblemDetailsDto)
+@Controller('v1/orders')
+export class OrdersController {
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({ type: OrderResponseDto })
+  @ApiBadRequestResponse({ type: ProblemDetailsDto })
+  async create(@Body() dto: CreateOrderDto): Promise<OrderResponseDto> {
+    const created = {
+      id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      status: 'PENDING',
+      totalCents: dto.items.reduce((sum, item) => sum + item.quantity * 100, 0),
+      internalMarginCents: 1200, // Never exposed in JSON response
+    };
+    return OrderResponseDto.fromDomain(created);
+  }
+}</code></pre>
+  <p>Để ngăn chặn <strong>OpenAPI Contract Drift</strong> giữa backend và frontend/mobile, hãy tạo một script CLI khởi tạo NestJS application ở chế độ khô (không bind port HTTP) gọi <code>SwaggerModule.createDocument()</code> rồi ghi ra file <code>openapi.json</code> kiểm soát trong Git. Trong pipeline CI, chạy lệnh sinh spec và so sánh <code>git diff --exit-code openapi.json</code> cùng công cụ phát hiện breaking change (như <code>oasdiff</code>): nếu một pull request xóa hoặc đổi kiểu trường phản hồi mà không nâng phiên bản endpoint, CI sẽ chặn merge ngay lập tức.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes về Validation, Serialization và OpenAPI</h2>
+  <ul>
+    <li><strong>Quên <code>@Type()</code> hoặc <code>@ValidateNested()</code> trên mảng DTO con:</strong> Khi client gửi mảng <code>items</code> chứa object sai kiểu hoặc thừa trường, <code>class-validator</code> không tạo instance con nên toàn bộ validation bên trong <code>LineItemInputDto</code> im lặng không chạy, để lọt dữ liệu bẩn vào thẳng SQL query.</li>
+    <li><strong>Bật <code>enableImplicitConversion: true</code> làm sai lệch kiểu Boolean và Number:</strong> Chuỗi query <code>?isActive=false</code> bị chuyển thành <code>Boolean("false") === true</code>, còn chuỗi rỗng <code>""</code> bị chuyển thành số <code>0</code> thay vì lỗi <code>400</code>. Điều này gây bug nghiệp vụ cực kỳ khó phát hiện trong các bộ lọc tìm kiếm và cờ bật/tắt tính năng.</li>
+    <li><strong>Lộ Swagger UI công khai ngoài production cùng chi tiết cấu trúc lỗi nội bộ:</strong> Phơi bày <code>/docs</code> và <code>/docs-json</code> không bảo vệ trên môi trường production giúp kẻ tấn công nắm trọn danh sách endpoint quản trị, schema tham số và cấu trúc phân quyền. Chỉ bật <code>SwaggerModule.setup()</code> khi <code>OPENAPI_DOCS_ENABLED=true</code> ở dev/staging hoặc sau lớp VPN/SSO nội bộ.</li>
+    <li><strong>Tấn công DoS bằng payload lồng sâu hoặc mảng khổng lồ không giới hạn:</strong> Không đặt <code>limit</code> cho JSON body parser (ví dụ <code>express.json({ limit: '1536kb' })</code>) và không gắn <code>@ArrayMaxSize()</code>, <code>@MaxLength()</code> trên DTO khiến một request JSON vài chục MB với hàng trăm nghìn phần tử làm nghẽn cứng event loop V8 trong pha <code>class-transformer</code>.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng bao giờ tin TypeScript type ở ranh giới mạng</strong>Một thuộc tính không có decorator validation (chẳng hạn chỉ viết <code>name: string;</code> mà quên <code>@IsString()</code>) sẽ bị <code>whitelist: true</code> tự động xóa trắng thành <code>undefined</code> hoặc bị <code>forbidNonWhitelisted: true</code> từ chối với mã 400. Mọi trường trong Input DTO đều phải mang ít nhất một decorator xác thực tường minh.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Validation, DTO và OpenAPI Contract</h2>
+  <ul class="checklist">
+    <li>Cấu hình global <code>ValidationPipe</code> với <code>transform: true</code>, <code>whitelist: true</code>, <code>forbidNonWhitelisted: true</code> và giới hạn kích thước JSON body ở adapter.</li>
+    <li>Không bật <code>enableImplicitConversion: true</code> toàn cục; dùng <code>@Type()</code> hoặc <code>@Transform()</code> tường minh cho số và boolean từ query/params.</li>
+    <li>Mọi mảng và object lồng nhau trong Input DTO đều có <code>@ArrayMaxSize()</code>, <code>@ValidateNested()</code> và <code>@Type(() =&gt; ChildDto)</code>.</li>
+    <li>Áp dụng Output DTO allowlist (<code>excludeExtraneousValues: true</code> + <code>@Expose()</code> hoặc static mapper), tuyệt đối không trả thẳng entity database.</li>
+    <li>Tự động xuất và kiểm tra diff cho <code>openapi.json</code> trong CI; tắt Swagger UI công khai ở môi trường production trừ khi có cổng bảo vệ nội bộ.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/techniques/validation">NestJS Documentation — Validation</a></li>
+    <li><a href="https://docs.nestjs.com/techniques/serialization">NestJS Documentation — Serialization</a></li>
+    <li><a href="https://docs.nestjs.com/openapi/introduction">NestJS Documentation — OpenAPI (Swagger)</a></li>
+    <li><a href="https://docs.nestjs.com/openapi/cli-plugin">NestJS Documentation — Swagger CLI Plugin</a></li>
+    <li><a href="https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/">OWASP API Security Top 10 — Broken Object Property Level Authorization</a></li>
+  </ul>
+</section>

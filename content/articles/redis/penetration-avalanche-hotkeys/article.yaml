@@ -7,16 +7,24 @@ category: caching
 tags:
 - redis
 - caching
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: redis-caching
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: redis-caching-patterns
+prerequisites:
+- season-07-redis-caching-08-stampede-singleflight
+related:
+- season-07-redis-caching-10-redis-concurrency-atomicity
+- season-07-redis-caching-11-redis-reliability-observability
+labs:
+- redis-stampede-eviction
+checkpoint_id: articles/redis/penetration-avalanche-hotkeys
 status: published
 url: /articles/redis/penetration-avalanche-hotkeys/
 authors:
 - tiecont
 legacy_urls:
 - /season-07-redis-caching/09-penetration-avalanche-hotkeys.html
+created_at: '2025-07-13'
+updated_at: '2026-12-22'
 schema_version: 1

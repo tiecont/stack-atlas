@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-12-supply-chain
+article_slug: articles/security/supply-chain
+title: "Dependency và Supply-chain Security Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "How do Go's built-in dependency controls (MVS, go.sum + GOSUMDB) and govulncheck work together to reduce both tampering risk and alert noise?"
+    prompt_vi: "Các cơ chế phụ thuộc của Go (MVS, go.sum + GOSUMDB) và govulncheck phối hợp thế nào để vừa chống giả mạo mã nguồn vừa giảm báo động giả?"
+    options:
+      - "MVS yields deterministic builds, go.sum + sum.golang.org detects silent post-release tag tampering, and govulncheck uses call-graph reachability to report only CVEs your code actually calls"
+      - "go.sum automatically scans transitive dependencies for zero-day flaws at compile time, while govulncheck only compares module versions in go.mod against a list"
+      - "Setting GOSUMDB=off keeps cryptographic tag verification active via go.mod while accelerating builds, and MVS always selects the newest minor release"
+      - "govulncheck signs built container images with Cosign and validates 40-character GitHub Action commit SHAs during go build"
+    options_vi:
+      - "MVS giúp build tất định, go.sum kết hợp sum.golang.org phát hiện tráo mã nguồn sau khi phát hành tag, còn govulncheck phân tích call-graph reachability để chỉ báo những CVE mã ứng dụng thực sự gọi tới"
+      - "go.sum tự động quét lỗ hổng zero-day ở các phụ thuộc bắc cầu khi biên dịch, còn govulncheck chỉ đối chiếu số phiên bản trong go.mod"
+      - "Đặt GOSUMDB=off vẫn giữ nguyên xác minh băm chống tráo tag thông qua go.mod để tăng tốc build, và MVS luôn chọn bản minor mới nhất"
+      - "govulncheck ký container image bằng Cosign và xác minh chuỗi commit SHA 40 ký tự của GitHub Actions ngay trong bước go build"
+    correct_index: 0
+    explanation: "MVS ensures deterministic dependency selection, go.sum verified against sum.golang.org prevents silent tag rewrites, and govulncheck performs call-graph reachability analysis so teams focus on CVEs actually invoked by their binary."
+    explanation_vi: "MVS mang lại bản build tất định, go.sum đối chiếu sum.golang.org chặn tráo đổi mã nguồn sau phát hành tag, còn govulncheck phân tích reachability theo call-graph giúp loại bỏ phần lớn nhiễu false-positive."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go repo uses actions/checkout@v4, sets GOSUMDB=off globally for one internal module, runs pull_request_target executing untrusted fork tests, and deploys ubuntu:latest as root. What fails?"
+    prompt_vi: "Một repo Go dùng actions/checkout@v4, đặt GOSUMDB=off toàn cục chỉ cho một module nội bộ, chạy pull_request_target trên code PR từ fork ngoài và deploy ubuntu:latest quyền root. Những rủi ro nào tồn tại?"
+    options:
+      - "Only pull_request_target is unsafe because go.sum still queries sum.golang.org when GOSUMDB=off and GitHub tags like @v4 are immutable"
+      - "Only the ubuntu base image is risky because GOPRIVATE disables checksum verification globally and :latest always pins to a signed Cosign digest"
+      - "Mutable @v4/:latest tags can be hijacked without PR diffs, global GOSUMDB=off drops public checksum checks (use GOPRIVATE), pull_request_target leaks CI secrets to fork PRs, and ubuntu+root expands RCE impact"
+      - "Static Go binaries (CGO_ENABLED=0) cannot run on distroless:nonroot images, making root on ubuntu:latest mandatory to prevent runtime crashes"
+    options_vi:
+      - "Chỉ pull_request_target nguy hiểm vì go.sum vẫn tự đối chiếu sum.golang.org khi đặt GOSUMDB=off và tag @v4 trên GitHub là bất biến"
+      - "Chỉ base image ubuntu có rủi ro vì GOPRIVATE cũng tắt kiểm tra checksum toàn cục còn tag :latest luôn trỏ về digest đã ký Cosign"
+      - "Tag động @v4/:latest dễ bị tráo không sinh diff PR, GOSUMDB=off toàn cục làm mất kiểm tra checksum mọi thư viện công khai (phải dùng GOPRIVATE), pull_request_target làm lộ secret CI cho fork PR, và ubuntu+root tăng mạnh thiệt hại RCE"
+      - "Binary Go tĩnh (CGO_ENABLED=0) không chạy được trên distroless:nonroot nên buộc phải chạy quyền root trên ubuntu:latest"
+    correct_index: 2
+    explanation: "Mutable tags (@v4, :latest) can be retargeted silently; private modules belong in GOPRIVATE rather than disabling GOSUMDB globally; pull_request_target exposes base-repo secrets to untrusted fork code; and ubuntu+root gives attackers shell/curl tools after any RCE."
+    explanation_vi: "Tag động (@v4, :latest) có thể bị trỏ sang mã độc không tạo diff; module nội bộ chỉ nên khai báo qua GOPRIVATE thay vì tắt GOSUMDB toàn cục; pull_request_target mang secret repo gốc nên chạy code fork sẽ làm lộ secret; còn ubuntu+root cung cấp sẵn shell/curl cho kẻ tấn công."
+  - id: q3
+    section_anchor: "hardened-ci-pipeline"
+    prompt: "Which CI/CD and deployment practice establishes verifiable build provenance from source to Kubernetes for a Go service?"
+    prompt_vi: "Quy trình CI/CD và triển khai Kubernetes nào tạo lập chuỗi tin cậy build provenance đầy đủ cho một dịch vụ Go?"
+    options:
+      - "Grant workflow-wide write-all permissions with a static registry password, compile with CGO on Alpine for debug shells, and deploy semantic tags like :v1.4.2"
+      - "Omit go.sum from Git so CI fetches fresh hashes per build, run govulncheck only before quarterly releases, and save SBOMs on developer laptops"
+      - "Trigger pull_request_target for faster external contributor builds, disable GOSUMDB in CI, and visually check container tags before kubectl apply"
+      - "Lock workflow defaults to contents: read (per-job OIDC id-token: write), SHA-pin actions/base images, build CGO_ENABLED=0 -trimpath into distroless:nonroot with SBOM + Cosign, and enforce @sha256:... admission"
+    options_vi:
+      - "Cấp quyền write-all toàn workflow cùng mật khẩu registry tĩnh, biên dịch bật CGO trên Alpine để giữ shell debug và deploy theo tag :v1.4.2"
+      - "Không commit go.sum vào Git để CI tự tải hash mới mỗi lần build, chỉ chạy govulncheck mỗi quý và lưu SBOM trên máy lập trình viên"
+      - "Dùng pull_request_target để tăng tốc build cho PR từ fork, tắt GOSUMDB trong CI và kiểm tra tag image bằng mắt trước khi kubectl apply"
+      - "Khóa mặc định contents: read (cấp id-token: write từng job cho OIDC), pin SHA mọi action/base image, build CGO_ENABLED=0 -trimpath vào distroless:nonroot kèm SBOM + Cosign và deploy theo @sha256:... qua admission controller"
+    correct_index: 3
+    explanation: "Least-privilege CI permissions + short-lived OIDC eliminate static tokens, 40-char SHA/digest pinning stops tag hijacking, static binaries in distroless:nonroot minimize runtime attack surface, and Cosign + SBOM + Kyverno/Policy Controller enforce signed @sha256:... deployments."
+    explanation_vi: "Khóa quyền CI tối thiểu + OIDC loại bỏ static registry token, pin SHA/digest chặn tráo tag, static binary (-trimpath, CGO_ENABLED=0) trên distroless:nonroot thu nhỏ bề mặt runtime, còn Cosign + SBOM + admission controller đảm bảo chỉ chạy image @sha256:... đã ký."

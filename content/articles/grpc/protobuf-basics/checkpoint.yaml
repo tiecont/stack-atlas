@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-02-protobuf-basics
+article_slug: articles/grpc/protobuf-basics
+title: "Protocol Buffers Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "How does Protobuf's binary wire format let an older service decode a message containing newly added fields without crashing?"
+    prompt_vi: "Định dạng nhị phân trên đường truyền của Protobuf cho phép dịch vụ phiên bản cũ giải mã bản tin có chứa trường mới thêm mà không bị lỗi bằng cách nào?"
+    options:
+      - "The sender prepends a JSON field-name directory specifying the byte offset of every attribute in the payload"
+      - "Each field is tagged with Varint (field_number << 3) | wire_type (VARINT, I64/I32, LEN), allowing older parsers to skip unknown field numbers by exact byte length"
+      - "proto3 aligns every scalar field to an 8-byte slot so unknown fields always advance the decoder by 8 bytes"
+      - "Clients and servers negotiate schema revisions in HTTP/2 SETTINGS and strip newer fields before writing DATA frames"
+    options_vi:
+      - "Bên gửi chèn một bảng tên trường dạng JSON ghi rõ vị trí byte của mọi thuộc tính ở phần đầu payload"
+      - "Mỗi trường có thẻ Varint (field_number << 3) | wire_type (VARINT, I64/I32, LEN) giúp parser cũ đọc wire_type để nhảy qua đúng số byte của trường lạ"
+      - "proto3 căn lề mọi trường scalar vào ô cố định 8 byte nên trường chưa biết luôn dịch bộ giải mã đúng 8 byte"
+      - "Client và server đàm phán phiên bản schema trong khung HTTP/2 SETTINGS và cắt trường mới trước khi gửi DATA"
+    correct_index: 1
+    explanation: "Because Protobuf encodes numeric field tags plus wire_type instead of field names, unknown fields are self-delimiting on the wire, enabling safe forward compatibility across rolling upgrades."
+    explanation_vi: "Vì Protobuf dùng cặp field number và wire_type thay cho tên trường, mọi trường mới đều tự mang thông tin độ dài trên đường truyền giúp reader cũ bỏ qua an toàn khi nâng cấp cuốn chiếu."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "An engineer deletes string legacy_code = 4 and reuses tag 4 for int32 tier = 4, causing InvalidArgument parse errors; elsewhere, a PATCH RPC cannot tell if a caller omitted discount or sent discount = 0. What caused both issues?"
+    prompt_vi: "Một kỹ sư xóa string legacy_code = 4 rồi tái dùng tag 4 cho int32 tier = 4 gây lỗi giải mã InvalidArgument; ở RPC PATCH khác, server không phân biệt được client bỏ trống discount hay gửi discount = 0. Nguyên nhân là gì?"
+    options:
+      - "Field tags 1..15 become read-only after first compile, and proto3 transmits zero scalars as explicit null markers"
+      - "Renaming a field always breaks binary wire compatibility, and int32 cannot represent zero without ZigZag encoding"
+      - "Reusing a retired tag with a different wire type (LEN vs VARINT) breaks wire compatibility (must lock old tags/names with reserved), while proto3 scalars default to implicit presence unless optional or paired with FieldMask"
+      - "Omitting _UNSPECIFIED = 0 on an enum automatically turns off optional field presence across the entire .proto file"
+    options_vi:
+      - "Các tag 1..15 bị khóa chỉ đọc sau lần biên dịch đầu, còn proto3 luôn truyền số 0 dưới dạng ký hiệu null tường minh"
+      - "Đổi tên trường luôn phá vỡ tương thích nhị phân trên wire, và int32 không biểu diễn được số 0 nếu thiếu ZigZag"
+      - "Tái dùng tag đã xóa sang wire type khác (LEN vs VARINT) phá vỡ tương thích wire (phải khóa bằng reserved), còn scalar proto3 mặc định implicit presence trừ khi khai báo optional hoặc kèm FieldMask"
+      - "Bỏ qua giá trị _UNSPECIFIED = 0 trong enum sẽ tự động tắt explicit presence trên mọi trường của file .proto"
+    correct_index: 2
+    explanation: "Always lock deleted field numbers and names with reserved (and enforce buf breaking in CI) so old clients/caches never misinterpret data, and use proto3 optional or google.protobuf.FieldMask when zero differs from unset."
+    explanation_vi: "Luôn khóa cả số tag lẫn tên trường đã xóa vào reserved (và chặn sớm qua buf breaking trong CI) tránh hiểu sai dữ liệu cũ, đồng thời dùng optional hoặc google.protobuf.FieldMask cho thao tác PATCH cần phân biệt 0 với bỏ trống."
+  - id: q3
+    section_anchor: "sec-checklist"
+    prompt: "Which set of proto3 design conventions prevents accidental privilege defaults, bloated negative-number encoding, and schema coupling across RPCs?"
+    prompt_vi: "Bộ quy ước thiết kế hợp đồng proto3 nào giúp ngăn lỗi gán nhầm quyền mặc định, tránh phình byte số âm và không làm trói buộc giữa các RPC?"
+    options:
+      - "Reuse one User message directly for CreateUser and UpdateUser requests, and place ROLE_ADMIN = 0 first to save bytes"
+      - "Use int32 for frequently negative deltas and reserve tags 1..15 exclusively for rarely populated debug fields"
+      - "Embed multi-megabyte attachments inside a single Protobuf message to avoid managing streaming lifecycles"
+      - "Version packages (user.v1), separate request/response per RPC, set enum 0 to ..._UNSPECIFIED, use sint32/sint64 for negative-heavy fields, and save tags 1..15 (1-byte tags) for hot fields"
+    options_vi:
+      - "Dùng chung một message User làm request cho cả CreateUser lẫn UpdateUser, và đặt ROLE_ADMIN = 0 đầu tiên để gọn mã hóa"
+      - "Dùng int32 cho các trường hay chứa số âm và dành riêng dải tag 1..15 cho những trường debug ít khi xuất hiện"
+      - "Lồng trực tiếp tệp đính kèm hàng chục MB vào trong một Protobuf message đơn để tránh quản lý vòng đời streaming"
+      - "Gắn version package (user.v1), tách request/response riêng từng RPC, đặt enum 0 là ..._UNSPECIFIED, dùng sint32/sint64 cho số hay âm và ưu tiên tag 1..15 (tốn 1 byte) cho hot fields"
+    correct_index: 3
+    explanation: "Enum 0 as _UNSPECIFIED prevents omitted role fields from granting admin rights, ZigZag sint32/sint64 avoids 10-byte Varints on negatives, tags 1..15 cost 1 byte vs 2 bytes, and per-RPC wrappers allow clean evolution."
+    explanation_vi: "Đặt giá trị 0 của enum là _UNSPECIFIED ngăn client quên gán quyền bị mặc định admin, sint32/sint64 tránh Varint 10 byte cho số âm, tag 1..15 chỉ tốn 1 byte và tách riêng request/response giúp dễ thêm trường như idempotency_key."

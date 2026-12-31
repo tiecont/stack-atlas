@@ -1,0 +1,128 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.toneNeutral {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.toneBrand {
+  border-color: color-mix(in srgb, var(--brand) 40%, var(--line));
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+  color: var(--brand);
+}
+
+.toneAccent {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: var(--accent);
+  color: var(--ink-on-accent);
+}
+
+.toneSuccess {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.toneWarning {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.toneDanger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.toneInfo {
+  border-color: var(--info-border);
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.pulseWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--success-bg);
+  color: var(--success-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.pulseDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: atlasPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes atlasPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.tierRead {
+  border-color: color-mix(in srgb, var(--tier-read-fg) 25%, transparent);
+  background: var(--tier-read-bg);
+  color: var(--tier-read-fg);
+}
+
+.tierCheckpoint {
+  border-color: color-mix(in srgb, var(--tier-checkpoint-fg) 25%, transparent);
+  background: var(--tier-checkpoint-bg);
+  color: var(--tier-checkpoint-fg);
+}
+
+.tierPracticed {
+  border-color: color-mix(in srgb, var(--tier-practiced-fg) 25%, transparent);
+  background: var(--tier-practiced-bg);
+  color: var(--tier-practiced-fg);
+}
+
+.tierApplied {
+  border-color: color-mix(in srgb, var(--tier-applied-fg) 25%, transparent);
+  background: var(--tier-applied-bg);
+  color: var(--tier-applied-fg);
+}
+
+.tierVerified {
+  border-color: color-mix(in srgb, var(--tier-verified-fg) 25%, transparent);
+  background: var(--tier-verified-bg);
+  color: var(--tier-verified-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulseDot {
+    animation: none;
+  }
+}

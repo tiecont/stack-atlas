@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>`io.Reader` và `io.Writer` là hai abstraction trung tâm của Go ecosystem. Nếu một component có thể đọc bytes tuần tự, nó có thể trở thành nguồn cho rất nhiều API mà không cần biết dữ liệu đến từ file, network hay memory.</p><p>Đây là ví dụ điển hình cho triết lý interface nhỏ + composition.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><code>io.Reader</code> và <code>io.Writer</code> là hai interface một-method làm trục ghép nối cho toàn bộ Go standard library. Bất kỳ nguồn nào triển khai <code>Read(p []byte) (int, error)</code> đều nối thẳng được với <code>gzip</code>, <code>sha256</code>, <code>json.NewDecoder</code> hay HTTP body mà không cần biết dữ liệu đến từ file, socket hay RAM.</p><p>Giá trị cốt lõi nằm ở <strong>streaming composition</strong>: xử lý luồng byte theo buffer cố định (mặc định 32 KB) thay vì nạp cả payload khổng lồ vào bộ nhớ.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,18 +6,67 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Reader</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Stream bytes</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Writer</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>func hash(r io.Reader) (string, error) {
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">// Vừa stream ra dst vừa tính SHA-256, chặn cứng ở maxBytes
+func saveAndHash(dst io.Writer, body io.Reader, maxBytes int64) (string, error) {
+    limited := io.LimitReader(body, maxBytes+1)
     h := sha256.New()
-    if _, err := io.Copy(h, r); err != nil {
-        return &quot;&quot;, err
+    n, err := io.Copy(dst, io.TeeReader(limited, h))
+    if err != nil {
+        return "", fmt.Errorf("stream copy: %w", err)
+    }
+    if n &gt; maxBytes {
+        return "", ErrPayloadTooLarge
     }
     return hex.EncodeToString(h.Sum(nil)), nil
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Streaming giúp tránh `ReadAll` cho payload lớn. `io.Copy` nối Reader và Writer hiệu quả. Nhiều package như `gzip`, `bufio`, `http`, `os`, `crypto` có thể compose quanh hai interface này.</p><p>Đọc standard library là cách học Go rất tốt: naming, error semantics và interface design đều phản ánh idiom của ecosystem.</p><pre><span class="code-label">Example</span><code>src, _ := os.Open(&quot;large.bin&quot;)
-defer src.Close()
-dst, _ := os.Create(&quot;copy.bin&quot;)
-defer dst.Close()
-_, err := io.Copy(dst, src)</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Upload file, proxy response, compress stream, hash object, parse request body — tất cả đều hưởng lợi từ streaming. Một backend engineer nên mặc định hỏi “có cần materialize toàn bộ dữ liệu vào memory không?”</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>`io.ReadAll` với body không giới hạn.</li><li>Quên đóng resource khi bạn sở hữu lifecycle của nó.</li><li>Bọc quá nhiều buffer mà không đo performance.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Reader/Writer là protocol nhỏ cho streaming.</li><li>Composition của standard library thường tốt hơn tự tạo framework.</li><li>Đối với dữ liệu lớn, stream trước, buffer khi có lý do.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Theo contract <code>io.Reader</code>, lần đọc cuối có thể trả đồng thời <code>n &gt; 0</code> và <code>err == io.EOF</code> — caller phải xử lý <code>p[:n]</code> trước khi xử lý lỗi. Khi nối stream, <code>io.Copy</code> tự tận dụng fast path <code>io.WriterTo</code>/<code>io.ReaderFrom</code> (như <code>sendfile</code>/<code>splice</code> trên Linux) để hạn chế copy qua user space.</p><p>Khi ghi hoặc đọc nhiều chunk nhỏ (CSV, JSONL, protocol text), bọc qua <code>bufio.Reader</code>/<code>bufio.Writer</code> giúp gom nhiều thao tác thành ít syscall — nhưng luôn phải kiểm tra lỗi của <code>Flush()</code> trước khi đóng file.</p><pre><span class="code-label">go</span><code class="language-go">func writeLines(path string, lines []string) (err error) {
+    f, err := os.Create(path)
+    if err != nil { return err }
+    defer func() { err = errors.Join(err, f.Close()) }()
+
+    bw := bufio.NewWriterSize(f, 64*1024)
+    for _, line := range lines {
+        if _, err = bw.WriteString(line + "\n"); err != nil { return err }
+    }
+    return bw.Flush()
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Công cụ I/O</th>
+      <th>Mức RAM</th>
+      <th>Đặc tính</th>
+      <th>Dùng khi nào</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>io.ReadAll</code></td>
+      <td><code>O(size)</code></td>
+      <td>Nạp toàn bộ vào <code>[]byte</code></td>
+      <td>Chỉ payload nhỏ đã bọc <code>io.LimitReader</code></td>
+    </tr>
+    <tr>
+      <td><code>io.Copy</code> / <code>CopyBuffer</code></td>
+      <td>Cố định (32 KB)</td>
+      <td>Hỗ trợ zero-copy <code>ReaderFrom</code>/<code>WriterTo</code></td>
+      <td>Proxy, upload/download, hash, nén stream</td>
+    </tr>
+    <tr>
+      <td><code>bufio.Reader</code>/<code>Writer</code></td>
+      <td>Cố định (4 KB+)</td>
+      <td>Gom thao tác nhỏ giảm syscall</td>
+      <td>Parse dòng, xuất CSV/JSONL tốc độ cao</td>
+    </tr>
+    <tr>
+      <td><code>http.MaxBytesReader</code></td>
+      <td>Không đáng kể</td>
+      <td>Chặn cứng giới hạn byte</td>
+      <td>Mọi API nhận request body bên ngoài</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Với upload file, proxy HTTP hay xuất báo cáo lớn, luôn hỏi: <em>“Có cần giữ toàn bộ trong RAM không?”</em>. Kết hợp <code>io.Copy</code>, <code>io.LimitReader</code> và <code>gzip.NewWriter</code> giữ heap phẳng ngay cả khi hàng trăm stream chạy đồng thời.</p><div class="callout"><strong>Production note:</strong> Khi dùng <code>http.Client</code>, nếu không đọc cạn và đóng <code>resp.Body</code>, transport sẽ bỏ kết nối thay vì tái sử dụng keep-alive. Hãy drain giới hạn bằng <code>io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))</code> trước khi <code>Close()</code>.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Gọi <code>io.ReadAll(r.Body)</code> không giới hạn kích thước trên endpoint public.</li><li>Quên gọi <code>bw.Flush()</code> hoặc <code>gz.Close()</code> trước khi đóng file làm cụt dữ liệu.</li><li>Dùng <code>bufio.Scanner</code> mặc định (64 KB/dòng) đọc JSONL lớn gây <code>token too long</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li><code>io.Reader</code>/<code>io.Writer</code> là giao thức chuẩn để stream không phụ thuộc kích thước payload.</li><li>Luôn bọc đầu vào mạng bằng <code>http.MaxBytesReader</code> hoặc <code>io.LimitReader</code>.</li><li>Buffer chỉ hữu ích để gom syscall nhỏ và phải luôn check lỗi <code>Flush()</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>OOMKill pod vì <code>io.ReadAll</code> không giới hạn:</strong> Client gửi body hàng GB khiến <code>bytes.growSlice</code> nhân đôi RAM liên tục tới khi bị kernel giết (exit 137). <em>Chẩn đoán:</em> <code>go tool pprof -inuse_space</code> chỉ vào <code>io.ReadAll</code>. <em>Khắc phục:</em> bọc <code>http.MaxBytesReader</code> hoặc stream qua <code>json.NewDecoder</code> + <code>io.LimitReader</code>.</li><li><strong>File nén/response cụt đuôi do đóng sai thứ tự:</strong> Đóng <code>os.File</code> trước khi <code>gzip.Writer.Close()</code> hoặc <code>bufio.Writer.Flush()</code> làm mất trailer checksum. <em>Chẩn đoán:</em> client báo <code>unexpected EOF</code>. <em>Khắc phục:</em> flush và đóng wrapper ngoài cùng trước, check đủ lỗi.</li><li><strong>Goroutine leak trên <code>io.Pipe</code> khi reader thoát sớm:</strong> Phía <code>PipeWriter</code> block vĩnh viễn nếu <code>PipeReader</code> return lỗi mà không gọi <code>Close()</code>. <em>Chẩn đoán:</em> <code>pprof/goroutine</code> kẹt tại <code>io.(*pipe).write</code>. <em>Khắc phục:</em> luôn <code>defer pr.Close()</code> ở phía đọc.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

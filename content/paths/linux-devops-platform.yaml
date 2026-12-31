@@ -1,0 +1,84 @@
+id: linux-devops-platform
+title: Linux & DevOps Platform Foundations
+description: Master Linux kernel primitives (processes, namespaces, cgroups, epoll, seccomp, eBPF), container
+  builds, CI/CD, Terraform IaC, GitOps, and Kubernetes platform networking.
+status: published
+domain: linux
+difficulty:
+  start: beginner
+  end: advanced
+modules:
+- id: linux-kernel-internals
+  title: Linux Kernel, Processes, I/O & Networking
+  group: Linux Systems
+  order: 1
+  domain: linux
+  category: systems-programming
+  article_ids:
+  - linux-process-memory-model
+  - linux-namespaces-cgroups
+  - linux-filesystem-io-epoll
+  - linux-networking-stack
+- id: linux-security-operations
+  title: Daemons, Seccomp Isolation & eBPF Diagnostics
+  group: Linux Systems
+  order: 2
+  domain: linux
+  category: systems-programming
+  article_ids:
+  - linux-systemd-signals-daemons
+  - linux-seccomp-capabilities
+  - linux-performance-ebpf-perf
+  - linux-operations-capstone
+- id: devops-containers-cicd
+  title: Containers, CI/CD Pipelines & Terraform IaC
+  group: DevOps & Delivery
+  order: 3
+  domain: devops
+  category: platform-delivery
+  article_ids:
+  - devops-delivery-mental-model
+  - docker-multistage-distroless
+  - ci-cd-pipeline-architecture
+  - iac-terraform-state-drift
+- id: devops-gitops-supply-chain
+  title: GitOps, Supply Chain Signing & Runtime Secrets
+  group: DevOps & Delivery
+  order: 4
+  domain: devops
+  category: platform-delivery
+  article_ids:
+  - gitops-progressive-delivery
+  - supply-chain-sbom-signing
+  - secrets-runtime-injection
+  - devops-platform-capstone
+- id: platform-network-protocols
+  title: Production Network Protocols & Proxies
+  group: Platform Infrastructure
+  order: 5
+  domain: networking
+  category: networking
+  article_ids:
+  - season-04-networking-with-go-01-network-mental-model
+  - season-04-networking-with-go-02-tcp-byte-stream
+  - season-04-networking-with-go-05-dns-resolution
+  - season-04-networking-with-go-06-http-on-the-wire
+  - season-04-networking-with-go-11-tls-https
+  - season-04-networking-with-go-12-http2-multiplexing
+  - season-04-networking-with-go-14-reverse-proxy-gateway
+  - season-04-networking-with-go-15-grpc-debugging-lab
+- id: platform-k8s-runtime
+  title: Kubernetes Cluster & Workload Runtime
+  group: Platform Infrastructure
+  order: 6
+  domain: kubernetes
+  category: orchestration
+  article_ids:
+  - season-19-kubernetes-for-go-backend-01-kubernetes-mental-model
+  - k8s-kubernetes-architecture
+  - k8s-local-kind-cluster
+  - season-19-kubernetes-for-go-backend-02-pods-deployments
+  - season-19-kubernetes-for-go-backend-03-service-discovery
+  - season-19-kubernetes-for-go-backend-04-ingress-gateway
+  - season-19-kubernetes-for-go-backend-06-requests-limits
+  - season-19-kubernetes-for-go-backend-12-kubernetes-debugging

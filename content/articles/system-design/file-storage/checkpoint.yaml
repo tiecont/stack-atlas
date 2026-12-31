@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-09-file-storage
+article_slug: articles/system-design/file-storage
+title: "Design File Storage Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-luong-tai-len-multipart-va-metadata"
+    prompt: "At 100M uploads/day (~200 TB/day, 10 GB/s peak), how does Control Plane vs Data Plane separation structure a safe, resumable multipart upload?"
+    prompt_vi: "Với 100 triệu lượt tải lên/ngày (~200 TB/ngày, đỉnh 10 GB/s), việc tách Control Plane khỏi Data Plane tổ chức luồng multipart upload an toàn và nối tiếp được ra sao?"
+    options:
+      - "Stream all file bytes through Go app servers so the API inspects MIME headers synchronously before copying chunks into Object Storage"
+      - "Control Plane handles /init auth/quota + 15m pre-signed part URLs (x-amz-checksum-sha256); client uploads parts straight to a quarantine bucket; /complete triggers async AV + magic-byte scan before CDN promotion"
+      - "Issue one permanent public PUT URL straight into the CDN bucket so browsers upload 5 GB videos in a single call and serve them immediately"
+      - "Insert binary file parts as BLOB rows in the Metadata PostgreSQL database so metadata and file bytes commit atomically in one transaction"
+    options_vi:
+      - "Đẩy toàn bộ byte tệp đi qua các Go app server để API kiểm tra header MIME đồng bộ rồi mới sao chép các mảnh sang Object Storage"
+      - "Control Plane xử lý /init (auth/quota + pre-signed URL 15 phút gắn x-amz-checksum-sha256); client tải thẳng các mảnh lên bucket quarantine; /complete kích hoạt quét AV + magic-bytes bất đồng bộ trước khi đẩy sang CDN"
+      - "Cấp một URL PUT công khai vĩnh viễn thẳng vào bucket CDN để trình duyệt tải video 5 GB trong một request và phát xuống ngay lập tức"
+      - "Lưu từng mảnh tệp nhị phân dạng BLOB trong PostgreSQL Metadata DB để metadata và dữ liệu tệp commit trong cùng một transaction ACID"
+    correct_index: 1
+    explanation: "Proxying 10 GB/s through app servers wastes compute and doubles internal bandwidth. Keeping app servers on JSON metadata (/init, /complete), uploading 8–64 MB chunks directly to a quarantine bucket with SHA-256 checksums, and promoting only after AV + magic-byte + EXIF checks secures both cost and safety."
+    explanation_vi: "Proxy 10 GB/s qua tầng app gây tốn hàng trăm instance và nhân đôi băng thông. Giữ app chỉ lo JSON metadata (Control Plane), upload trực tiếp mảnh 8–64 MB có checksum SHA-256 lên bucket quarantine và chỉ promote sang CDN sau khi quét mã độc, xác thực magic-bytes và xóa EXIF."
+  - id: q2
+    section_anchor: "su-co-bao-mat-chi-phi-va-cach-khac-phuc"
+    prompt: "Object Storage bills spike from hidden data despite flat finished-object counts, and an uploaded SVG steals session cookies when victims open it. What caused both and how do you fix them?"
+    prompt_vi: "Hóa đơn Object Storage phình to dù số tệp hoàn tất không đổi, và một tệp SVG tải lên đánh cắp được cookie phiên khi nạn nhân mở trực tiếp. Nguyên nhân và cách khắc phục là gì?"
+    options:
+      - "Abandoned uploads left orphaned multipart chunks (enable 24h AbortIncompleteMultipartUpload lifecycle), and serving user SVG/HTML on the main domain enabled Stored XSS (serve on an isolated CDN domain with attachment + nosniff)"
+      - "Cache-Control: immutable duplicated files across CDN edges, and checking the browser's Content-Type header alone stops SVG XSS on the primary domain"
+      - "x-amz-checksum-sha256 headers doubled stored byte counts in Object Storage, and removing pre-signed URL expiry disables SVG script execution"
+      - "AV workers stalled files in SCANNING due to EXIF tags, and serving SVGs through HTTP 302 redirects on the main domain strips embedded scripts"
+    options_vi:
+      - "Upload bỏ dở để lại rác mảnh multipart vẫn bị tính phí (bật Lifecycle AbortIncompleteMultipartUpload sau 24h), và phát HTML/SVG trên cùng domain chính gây Stored XSS (phục vụ qua domain CDN tách biệt kèm attachment + nosniff)"
+      - "Bật Cache-Control: immutable khiến CDN nhân bản tệp tốn phí, và chỉ kiểm tra header Content-Type của trình duyệt là đủ chặn XSS từ SVG trên domain chính"
+      - "Header x-amz-checksum-sha256 làm nhân đôi kích thước lưu trữ trên Object Storage, còn bỏ thời hạn pre-signed URL ngăn trình duyệt chạy script trong SVG"
+      - "Worker AV làm kẹt tệp ở trạng thái SCANNING do metadata EXIF, còn phát SVG qua redirect 302 trên domain chính sẽ lọc bỏ JavaScript nhúng"
+    correct_index: 0
+    explanation: "Incomplete multipart uploads are silently billed until purged by a 24h AbortIncompleteMultipartUpload lifecycle rule. Serving untrusted uploads on an isolated domain (e.g. usercontent.example-cdn.net) with Content-Disposition: attachment and X-Content-Type-Options: nosniff prevents Stored XSS cookie theft."
+    explanation_vi: "Các mảnh multipart bỏ dở vẫn bị tính tiền nếu thiếu luật Lifecycle AbortIncompleteMultipartUpload sau 24 giờ. Phục vụ tệp người dùng từ domain tách biệt (như usercontent.example-cdn.net) kèm Content-Disposition: attachment và X-Content-Type-Options: nosniff ngăn Stored XSS trộm cookie."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-upload-va-phan-phoi"
+    prompt: "How should upload methods map to file sizes, how should private files be shared safely, and how do you use Cache-Control: immutable without manual CDN purges?"
+    prompt_vi: "Nên chọn phương thức upload theo kích thước tệp thế nào, chia sẻ tệp riêng tư ra sao và bật Cache-Control: immutable mà không lo xóa cache CDN bằng cách nào?"
+    options:
+      - "Proxy files up to 500 MB through Go app servers for uniform logging, share internal docs via permanent random public URLs, and overwrite object keys in place"
+      - "Use single pre-signed PUT for 5 TB archives to avoid ETags, hide private files using robots.txt, and set Cache-Control: no-store across the CDN"
+      - "Use single pre-signed PUT for 5–100 MB and resumable multipart pre-signed for 100 MB–5 TB (avoiding app proxy > 5 MB), short-TTL (5–15m) signed URLs/cookies after ACL checks, and versioned/content-addressed keys for immutable caching"
+      - "Issue 24-hour pre-signed URLs without size or checksum bounds straight into the public clean bucket so large transfers never time out"
+    options_vi:
+      - "Proxy mọi tệp tới 500 MB qua Go app server để dễ ghi log, chia sẻ tài liệu nội bộ bằng link public vĩnh viễn và ghi đè trực tiếp cùng object key khi sửa"
+      - "Dùng một lệnh pre-signed PUT cho tệp 5 TB để bỏ qua ETag, giấu tệp riêng tư bằng robots.txt và đặt Cache-Control: no-store cho toàn bộ CDN"
+      - "Dùng single pre-signed PUT cho 5–100 MB và multipart pre-signed resumable cho 100 MB–5 TB (tránh proxy app > 5 MB), signed URL/cookie TTL 5–15 phút sau bước ACL cho tệp riêng tư, và key theo version/nội dung để bật immutable cache"
+      - "Cấp pre-signed URL sống 24 giờ không ràng buộc kích thước hay checksum thẳng vào bucket sạch công khai để tải tệp lớn không bị hết hạn"
+    correct_index: 2
+    explanation: "Keep app proxying only for tiny files (< 5 MB), use single pre-signed PUT for 5–100 MB and multipart pre-signed for 100 MB–5 TB. Private access needs short-TTL (5–15m) signed URLs/cookies after ACL checks, and versioned/content-addressed keys enable Cache-Control: immutable cleanly."
+    explanation_vi: "Chỉ nên proxy qua app cho tệp nhỏ (< 5 MB); dùng single pre-signed PUT cho 5–100 MB và multipart pre-signed cho 100 MB–5 TB. Tệp riêng tư dùng signed URL/cookie TTL ngắn (5–15 phút) sau kiểm tra ACL, còn object key bất biến theo version/nội dung giúp dùng Cache-Control: immutable không cần purge CDN."

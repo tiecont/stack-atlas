@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-04-leaderless-quorum
+article_slug: articles/distributed-systems/leaderless-quorum
+title: "Leaderless và Quorum Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "nguyen-ly-quorum-va-gioi-han"
+    prompt: "A Dynamo-style store runs with N=3, W=2, R=2 (satisfying R + W > N). Why is this intersection condition still insufficient to guarantee linearizability?"
+    prompt_vi: "Một cơ sở dữ liệu kiểu Dynamo chạy với cấu hình N=3, W=2, R=2 (thỏa R + W > N). Vì sao điều kiện giao nhau này vẫn không đủ để đảm bảo tính tuyến tính (linearizability)?"
+    options:
+      - "Because the Pigeonhole Principle only applies when N is an even number of replicas"
+      - "Because sloppy quorums can write outside the home preference list, LWW timestamps suffer clock skew, partial writes (< W) are not rolled back, and a rebuilt empty node silently lowers effective N"
+      - "Because ReadQuorum always waits for all N replicas before picking the highest version"
+      - "Because Dynamo coordinators require a single Paxos leader to calculate R + W > N on every read"
+    options_vi:
+      - "Vì nguyên lý Dirichlet chỉ đúng khi tổng số bản sao N là một số chẵn"
+      - "Vì sloppy quorum có thể ghi sang node ngoài danh sách gốc, timestamp LWW chịu lệch đồng hồ, lệnh ghi dở (< W) không bị rollback và node mới thay rỗng làm giảm ngầm hệ số N"
+      - "Vì hàm ReadQuorum luôn chờ đủ cả N replica rồi mới chọn phiên bản cao nhất"
+      - "Vì coordinator kiểu Dynamo cần một leader Paxos duy nhất để tính điều kiện R + W > N trên mỗi lệnh đọc"
+    correct_index: 1
+    explanation: "R + W > N guarantees overlap only on a static replica set with atomic writes. In practice, sloppy quorums bypass home replicas, concurrent LWW writes drop updates under clock skew, failed writes reaching 1 < W replicas aren't rolled back, and an unbootstrapped replacement node shrinks effective copies below W."
+    explanation_vi: "R + W > N chỉ đảm bảo giao nhau trên tập replica cố định với lệnh ghi nguyên tử. Trong thực tế, sloppy quorum ghi ra ngoài danh sách gốc, LWW dễ mất ghi khi lệch đồng hồ, lệnh ghi lỗi chỉ kịp lưu 1 < W bản không rollback, và node mới thay chưa bootstrap làm tụt số bản sao hợp lệ xuống dưới W."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Cassandra cluster with RF=3 suddenly suffers severe P99 write latency spikes whenever any single node performs SSTable compaction or JVM GC, and writes stall completely during routine rolling restarts. Which quorum configuration mistake causes both symptoms?"
+    prompt_vi: "Một cụm Cassandra với RF=3 bỗng gặp spike độ trễ ghi P99 nghiêm trọng mỗi khi chỉ một node chạy compaction SSTable hoặc JVM GC, và đường ghi bị chặn hoàn toàn khi rolling restart bảo trì. Sai lầm cấu hình quorum nào gây ra cả hai triệu chứng này?"
+    options:
+      - "Using W=2, R=2 (LOCAL_QUORUM) across three Availability Zones"
+      - "Triggering asynchronous read repair inside the coordinator after reaching R responses"
+      - "Disabling sloppy quorum for strongly overlapping preference-list workloads"
+      - "Setting W=N (ALL) on the hot write path, forcing every write to wait for the slowest replica and removing all write fault tolerance"
+    options_vi:
+      - "Dùng W=2, R=2 (LOCAL_QUORUM) phân bổ qua ba Availability Zone"
+      - "Kích hoạt read repair bất đồng bộ trong coordinator sau khi nhận đủ R phản hồi"
+      - "Tắt sloppy quorum cho các workload yêu cầu giữ chặt giao điểm trên preference list"
+      - "Đặt W=N (ALL) trên đường ghi nóng, ép mọi lệnh ghi chờ node chậm nhất và triệt tiêu hoàn toàn khả năng chịu lỗi khi ghi"
+    correct_index: 3
+    explanation: "Setting W=N (ALL) amplifies tail latency because every write waits on the single slowest node undergoing GC or compaction, and any 1-node maintenance or failure blocks all writes immediately."
+    explanation_vi: "Cấu hình W=N (ALL) khuếch đại độ trễ đuôi vì mọi lệnh ghi phải đợi đúng node chậm nhất đang chạy GC hoặc compaction, đồng thời chỉ cần 1 node bảo trì hay gặp lỗi là toàn bộ lệnh ghi bị chặn."
+  - id: q3
+    section_anchor: "so-sanh-cau-hinh-quorum"
+    prompt: "Your service runs on a multi-AZ Cassandra/ScyllaDB cluster (RF=3) for balanced general traffic, plus one endpoint that enforces globally unique usernames via strict check-and-set. How should these two paths be configured?"
+    prompt_vi: "Dịch vụ của bạn chạy trên cụm Cassandra/ScyllaDB đa AZ (RF=3) cho traffic cân bằng thông thường, cộng thêm một endpoint đảm bảo username duy nhất toàn cục bằng check-and-set nghiêm ngặt. Nên cấu hình hai đường xử lý này thế nào?"
+    options:
+      - "Use LOCAL_QUORUM (W=2, R=2) with sloppy quorum disabled for standard balanced workloads, and use Lightweight Transactions (Paxos/Raft consensus) for the strict unique-username CAS path"
+      - "Use W=1, R=1 for username registration to avoid tail latency and rely on read repair to resolve duplicate accounts"
+      - "Use W=3, R=1 for both paths because R + W > N automatically makes check-and-set linearizable"
+      - "Enable sloppy quorum with hinted handoff on the username table so registrations never fail during a partition"
+    options_vi:
+      - "Dùng LOCAL_QUORUM (W=2, R=2) và tắt sloppy quorum cho workload cân bằng thông thường, còn đường CAS đăng ký username duy nhất phải dùng Lightweight Transaction (đồng thuận Paxos/Raft)"
+      - "Dùng W=1, R=1 cho đăng ký username để tránh độ trễ đuôi và dựa vào read repair để gỡ các tài khoản trùng"
+      - "Dùng W=3, R=1 cho cả hai đường vì điều kiện R + W > N tự động biến check-and-set thành linearizable"
+      - "Bật sloppy quorum kèm hinted handoff trên bảng username để quá trình đăng ký không bao giờ lỗi khi chia cắt mạng"
+    correct_index: 0
+    explanation: "W=2, R=2 (LOCAL_QUORUM) tolerates 1 node failure per AZ with balanced p99 latency, while strict invariants like unique username registration cannot rely on Dynamo quorum math alone and require consensus-backed Lightweight Transactions (Paxos/Raft)."
+    explanation_vi: "W=2, R=2 (LOCAL_QUORUM) chịu được 1 node lỗi với độ trễ p99 cân bằng, trong khi các bất biến nghiêm ngặt như đăng ký username duy nhất không thể chỉ dựa vào công thức quorum Dynamo mà cần Lightweight Transaction chạy đồng thuận Paxos/Raft."

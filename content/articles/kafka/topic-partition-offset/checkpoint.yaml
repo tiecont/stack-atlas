@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-02-topic-partition-offset
+article_slug: articles/kafka/topic-partition-offset
+title: "Broker, Topic, Partition và Offset Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: offset
+    prompt: "Inside a Kafka partition, how do Log Start Offset (LSO), High Watermark (HW), and Log End Offset (LEO) bound what a standard consumer is allowed to read?"
+    prompt_vi: "Bên trong một Kafka partition, ba mốc Log Start Offset (LSO), High Watermark (HW) và Log End Offset (LEO) giới hạn phạm vi mà consumer thông thường được phép đọc như thế nào?"
+    options:
+      - "Consumers read all the way up to LEO immediately after the leader appends batches to its local page cache"
+      - "Consumers can only fetch offsets strictly below LSO, which marks the last batch replicated to all followers"
+      - "Consumers read between LSO and HW, since HW marks the highest offset replicated across the full ISR"
+      - "HW and LEO stay synchronized globally across every partition so offset 42 maps to the same record everywhere"
+    options_vi:
+      - "Consumer được đọc thẳng tới tận LEO ngay khi leader vừa append batch vào OS page cache cục bộ"
+      - "Consumer chỉ được fetch các offset nhỏ hơn LSO, mốc đánh dấu batch cuối đã nhân bản tới toàn bộ follower"
+      - "Consumer chỉ đọc trong khoảng từ LSO tới HW, vì HW là offset cao nhất đã được toàn bộ ISR sao chép"
+      - "HW và LEO luôn đồng bộ toàn cục giữa mọi partition nên offset 42 trỏ tới cùng một sự kiện ở mọi nơi"
+    correct_index: 2
+    explanation: "LSO is the oldest retained offset, LEO is the next offset the leader will append, and HW is the highest offset replicated by every member of the ISR. Restricting reads to <= HW prevents consumers from observing uncommitted records that could be truncated if the leader crashes."
+    explanation_vi: "LSO là offset cũ nhất còn lưu trên đĩa, LEO là vị trí kế tiếp leader sẽ ghi, còn HW là mốc lớn nhất đã được toàn bộ ISR sao chép thành công. Chỉ cho phép consumer đọc tối đa tới HW đảm bảo họ không thấy dữ liệu có nguy cơ bị cắt bỏ nếu leader crash."
+  - id: q2
+    section_anchor: partition-la-ordered-log
+    prompt: "A low-volume PII topic sets retention.ms=604800000 (7 days) with default segment.bytes=1 GiB, yet a compliance audit finds 20-day-old records still on disk. What is the root cause?"
+    prompt_vi: "Một topic PII lưu lượng thấp đặt retention.ms=604800000 (7 ngày) với segment.bytes mặc định 1 GiB, nhưng kiểm toán thấy bản ghi 20 ngày tuổi vẫn còn trên đĩa. Nguyên nhân gốc là gì?"
+    options:
+      - "Kafka deletes only closed segments; without lowering segment.ms, the low-volume active segment never rolled"
+      - "Sparse .index files pinned expired records in page cache until kafka-dump-log.sh manually flushed the directory"
+      - "Brokers ignore retention.ms on topics configured with replication-factor=3 unless compaction is also enabled"
+      - "Log retention pauses automatically until every active consumer group commits an offset past the expired segment"
+    options_vi:
+      - "Kafka chỉ xóa segment đã đóng; vì không hạ segment.ms, active segment ít lưu lượng mãi không đầy 1 GiB để roll"
+      - "Các tệp sparse .index ghim bản ghi quá hạn trong page cache cho tới khi chạy thủ công kafka-dump-log.sh"
+      - "Broker bỏ qua retention.ms trên các topic có replication-factor=3 trừ khi bật kèm log compaction"
+      - "Log retention tự động tạm dừng cho tới khi mọi consumer group commit offset vượt qua segment quá hạn"
+    correct_index: 0
+    explanation: "Kafka never truncates individual records out of an active segment—it deletes only closed segments. On low-volume topics, you must lower segment.ms to match or stay below the desired retention SLA so the active segment rolls and becomes eligible for deletion."
+    explanation_vi: "Kafka không xóa lẻ từng bản ghi trong active segment mà chỉ xóa theo đơn vị segment đã đóng. Với topic lưu lượng thấp, phải hạ segment.ms nhỏ hơn hoặc bằng chu kỳ retention mong muốn để active segment kịp đóng và được log cleaner thu hồi."
+  - id: q3
+    section_anchor: partition-count-la-quyet-dinh-kien-truc
+    prompt: "Why is creating 200+ partitions 'just in case' for a medium-traffic service topic considered an anti-pattern in Kafka capacity design?"
+    prompt_vi: "Vì sao tạo sẵn hơn 200 partition 'cho chắc ăn' cho một topic dịch vụ lưu lượng trung bình lại là một anti-pattern trong thiết kế năng lực Kafka?"
+    options:
+      - "KRaft mode enforces a hard protocol limit of 64 partitions per topic before rejecting new ProduceRequests"
+      - "Adding partitions above 100 reduces the maximum number of consumer instances allowed inside one consumer group"
+      - "Partitions beyond 128 disable sparse .index and .timeindex generation, turning offset lookups into linear scans"
+      - "Over-partitioning fragments producer batches, bloats mmap'd file descriptors (nofile, vm.max_map_count), and slows leader failover"
+    options_vi:
+      - "Chế độ KRaft áp giới hạn giao thức cứng tối đa 64 partition mỗi topic và sẽ từ chối ProduceRequest mới"
+      - "Tăng quá 100 partition làm giảm số lượng consumer instance tối đa được phép tham gia cùng consumer group"
+      - "Các partition vượt mốc 128 tắt việc tạo .index và .timeindex, biến thao tác seek offset thành quét tuyến tính"
+      - "Over-partitioning làm vỡ kích thước batch producer, phình file descriptor mmap (nofile, vm.max_map_count) và chậm leader failover"
+    correct_index: 3
+    explanation: "Partition count should be derived from max(TargetThroughput / ProducerPerPart, TargetThroughput / ConsumerPerPart). Excessive partitions shrink average batch sizes, consume RAM and OS file descriptors/mmap slots, and lengthen failover times during broker restarts."
+    explanation_vi: "Số partition nên tính theo công thức max(TargetThroughput / ProducerPerPart, TargetThroughput / ConsumerPerPart). Quá nhiều partition làm vỡ kích thước batch, phình số lượng file descriptor/mmap của hệ điều hành và kéo dài thời gian bầu lại leader khi broker khởi động lại."

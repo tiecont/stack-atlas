@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-02-benchmarking-go
+article_slug: articles/performance/benchmarking-go
+title: "Benchmark trong Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "What two classic Go microbenchmarking pitfalls were directly solved by introducing for b.Loop() in Go 1.24 compared to the legacy for i := 0; i < b.N; i++ pattern?"
+    prompt_vi: "Hai nhược điểm kinh điển nào của microbenchmark Go đã được giải quyết trực tiếp khi Go 1.24 ra mắt vòng lặp for b.Loop() thay cho mẫu for i := 0; i < b.N; i++ cũ?"
+    options:
+      - "It automatically runs benchmarks on a dedicated remote server and disables CPU turbo boost in hardware"
+      - "It replaces the need for -benchmem by reporting memory allocations only when allocs/op exceeds 10"
+      - "It executes the benchmark function concurrently across all GOMAXPROCS cores like b.RunParallel"
+      - "The compiler prevents dead-code elimination on arguments and results inside the loop body, and setup code outside the loop executes only once instead of repeating across ramp-up runs"
+    options_vi:
+      - "Nó tự động chạy benchmark trên một máy chủ từ xa độc lập và tắt cơ chế CPU turbo boost ở phần cứng"
+      - "Nó thay thế hoàn toàn cờ -benchmem bằng cách chỉ in số allocation khi allocs/op vượt quá 10"
+      - "Nó tự động chạy song song thân benchmark trên tất cả các nhân GOMAXPROCS tương tự b.RunParallel"
+      - "Trình biên dịch tự động chặn tối ưu xóa mã chết (dead-code elimination) cho đối số/kết quả trong thân vòng lặp, đồng thời phần setup bên ngoài chỉ chạy đúng một lần thay vì lặp lại qua nhiều lượt ramp-up"
+    correct_index: 3
+    explanation: "With legacy b.N loops, the harness re-invoked the benchmark function multiple times while ramping b.N (repeating setup) and the compiler could optimize away unused return values unless stored in a package-level sink. for b.Loop() fixes both cleanly."
+    explanation_vi: "Ở vòng lặp b.N cũ, bộ chạy phải gọi lại hàm benchmark nhiều lần khi tăng dần b.N (lặp lại phần setup) và trình biên dịch có thể xóa mã chết nếu không gán kết quả vào biến sink toàn cục. for b.Loop() khắc phục triệt để cả hai vấn đề."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "A PR claims a 35% speedup based on a single go test -bench run on a developer's busy laptop using an 8-element map fixture and b.StopTimer()/b.StartTimer() inside a 20ns loop. Why is that result statistically and technically untrustworthy?"
+    prompt_vi: "Một PR tuyên bố tăng tốc 35% dựa trên duy nhất một lần chạy go test -bench trên laptop đang mở nhiều ứng dụng, dùng dữ liệu mẫu chỉ gồm 8 phần tử map và gọi b.StopTimer()/b.StartTimer() bên trong vòng lặp 20ns. Vì sao kết quả này không đáng tin cậy cả về mặt thống kê lẫn kỹ thuật?"
+    options:
+      - "An 8-element fixture stays artificially inside CPU L1 cache, StopTimer/StartTimer overhead inside a tight loop exceeds the function under test, and a single noisy run suffers 10–20% thermal/turbo variance without -count=10 and benchstat (p < 0.05)"
+      - "Because go test -bench requires passing -count=1 to prevent benchstat from discarding outliers"
+      - "Because calling b.ResetTimer() before the loop adds more overhead than calling StopTimer/StartTimer on every iteration"
+      - "Because maps with fewer than 16 entries are always allocated on disk in Go's testing package"
+    options_vi:
+      - "Dữ liệu 8 phần tử nằm gọn giả tạo trong CPU L1 cache, chi phí gọi StopTimer/StartTimer trong vòng lặp ngắn còn lớn hơn cả hàm cần đo, và một lần chạy đơn lẻ chịu nhiễu 10–20% từ turbo/thermal khi không chạy -count=10 kèm benchstat (p < 0.05)"
+      - "Vì go test -bench bắt buộc truyền -count=1 để ngăn benchstat loại bỏ các mẫu ngoại lai"
+      - "Vì gọi b.ResetTimer() một lần trước vòng lặp tốn chi phí lớn hơn gọi StopTimer/StartTimer trong từng vòng lặp"
+      - "Vì map có ít hơn 16 phần tử luôn được cấp phát trên ổ đĩa trong gói testing của Go"
+    correct_index: 0
+    explanation: "Reliable microbenchmarks use multi-size sub-benchmarks reflecting real cache footprints, avoid timer toggling inside nanosecond loops, and gather repeated runs (-run='^$' -benchmem -count=10) evaluated with benchstat for statistical significance (p < 0.05)."
+    explanation_vi: "Microbenchmark tin cậy cần sub-benchmark ở nhiều kích thước phản ánh đúng L3/RAM cache, tránh bật/tắt đồng hồ trong vòng lặp nano giây, và chạy lặp nhiều mẫu (-run='^$' -benchmem -count=10) để kiểm định ý nghĩa thống kê bằng benchstat (p < 0.05)."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "Why should you always inspect ns/op, B/op, and allocs/op together—and pair sequential for b.Loop() with b.RunParallel when optimizing shared components—without claiming a 40% microbenchmark win guarantees a 40% production API speedup?"
+    prompt_vi: "Vì sao cần luôn đọc đồng thời ns/op, B/op và allocs/op—đồng thời kết hợp vòng lặp tuần tự for b.Loop() với b.RunParallel khi tối ưu thành phần dùng chung—và không bao giờ đồng nhất mức tăng tốc 40% ở microbenchmark với 40% ở API production?"
+    options:
+      - "Because -cpuprofile makes ns/op 40% faster, hiding real latency regressions in benchstat"
+      - "Because reducing allocs/op cuts multi-core GC pressure and p99 even when single-threaded ns/op barely shifts, b.RunParallel exposes lock contention/false sharing invisible in sequential loops, and production APIs may still be bottlenecked by DB locks or network RTT"
+      - "Because b.RunParallel automatically eliminates mutex contention across GOMAXPROCS cores during tests"
+      - "Because B/op only measures goroutine stack frames and ignores heap allocations completely"
+    options_vi:
+      - "Vì bật -cpuprofile làm ns/op nhanh hơn 40% nên che giấu các suy giảm độ trễ thật trong benchstat"
+      - "Vì giảm allocs/op cắt mạnh áp lực GC và p99 dưới tải đa luồng dù ns/op đơn luồng đổi ít, b.RunParallel mới phơi bày tranh chấp khóa/false sharing mà vòng lặp tuần tự không thấy, và API production vẫn có thể đang nghẽn ở DB lock hoặc network RTT"
+      - "Vì b.RunParallel tự động loại bỏ tranh chấp mutex giữa các nhân GOMAXPROCS trong lúc chạy test"
+      - "Vì B/op chỉ đo kích thước stack frame của goroutine và hoàn toàn bỏ qua các cấp phát trên heap"
+    correct_index: 1
+    explanation: "Sequential microbenchmarks measure isolated algorithmic cost, missing lock contention and false sharing that b.RunParallel reveals. Reading B/op and allocs/op predicts GC impact, while production gains only materialize if profiling confirmed the function sits on the API's hot path."
+    explanation_vi: "Microbenchmark tuần tự chỉ đo chi phí thuật toán cô lập, bỏ sót tranh chấp khóa và false sharing mà b.RunParallel mới lộ ra. Đọc B/op và allocs/op dự báo áp lực GC, còn cải thiện production chỉ xảy ra khi profile xác nhận hàm đó thực sự nằm trên hot path."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-09-http-client-transport
+article_slug: articles/networking/http-client-transport
+title: "HTTP Client, Transport và Connection Pooling Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "reuse"
+    prompt: "In Go's net/http package, what is the architectural division of responsibility between http.Client and http.Transport, and why must http.Transport be shared across goroutines?"
+    prompt_vi: "Trong gói net/http của Go, trách nhiệm giữa http.Client và http.Transport được phân chia như thế nào, và vì sao cần dùng chung một http.Transport giữa các goroutine?"
+    options:
+      - "http.Client owns the idle TCP connection pool while http.Transport only parses JSON response bodies"
+      - "http.Transport is not concurrency-safe, so each handler goroutine must allocate a fresh Transport and discard it after one call"
+      - "http.Client provides the high-level request/timeout API while http.Transport manages connection caching, keep-alive, proxy, and network policies safely across concurrent goroutines"
+      - "http.Transport is only used for HTTP/2 servers and has no effect on outbound HTTP/1.1 client connections"
+    options_vi:
+      - "http.Client nắm giữ hồ chứa kết nối TCP nhàn rỗi còn http.Transport chỉ đảm nhiệm phân tích response body dạng JSON"
+      - "http.Transport không an toàn khi chạy đồng thời nên mỗi goroutine handler bắt buộc phải tạo mới một Transport rồi bỏ sau một lời gọi"
+      - "http.Client cung cấp API mức cao và timeout còn http.Transport quản lý bộ nhớ đệm kết nối, keep-alive, proxy và chính sách mạng một cách an toàn cho nhiều goroutine đồng thời"
+      - "http.Transport chỉ dùng cho máy chủ HTTP/2 và không có tác dụng với kết nối client HTTP/1.1 đi ra ngoài"
+    correct_index: 2
+    explanation: "http.Transport caches idle connections for reuse and is explicitly safe for concurrent use. Creating a new Transport per request destroys connection pooling and drives excessive TCP/TLS handshakes and socket churn."
+    explanation_vi: "http.Transport lưu trữ các kết nối nhàn rỗi để tái sử dụng và được thiết kế an toàn cho truy cập đồng thời. Tạo mới Transport cho từng request sẽ phá vỡ connection pooling và làm tăng vọt số lần bắt tay TCP/TLS cũng như tiêu hao socket."
+  - id: q2
+    section_anchor: "body"
+    prompt: "Your service reuses a single *http.Client with MaxIdleConnsPerHost: 50, yet metrics show almost zero HTTP/1.x connection reuse whenever upstream returns a small error JSON payload that handlers ignore before returning early. What is missing in the handler's response lifecycle?"
+    prompt_vi: "Dịch vụ của bạn đã tái sử dụng một *http.Client duy nhất với MaxIdleConnsPerHost: 50, nhưng metric vẫn cho thấy gần như không có kết nối HTTP/1.x nào được tái sử dụng mỗi khi upstream trả về một chuỗi JSON lỗi nhỏ mà handler bỏ qua và return sớm. Vòng đời xử lý response đang thiếu bước nào?"
+    options:
+      - "Calling client.CloseIdleConnections() immediately after every non-200 HTTP status code"
+      - "Setting IdleConnTimeout to zero so the transport keeps unread sockets open indefinitely"
+      - "Wrapping http.Client in a sync.Mutex so only one goroutine reads responses at a time"
+      - "Draining resp.Body to EOF (within a safe limit via io.LimitReader) in addition to calling defer resp.Body.Close()"
+    options_vi:
+      - "Gọi client.CloseIdleConnections() ngay sau mọi mã trạng thái HTTP khác 200"
+      - "Đặt IdleConnTimeout bằng 0 để transport giữ các socket chưa đọc hết mở vô thời hạn"
+      - "Bọc http.Client trong một sync.Mutex để tại mỗi thời điểm chỉ có một goroutine đọc response"
+      - "Đọc cạn resp.Body tới EOF (có giới hạn an toàn bằng io.LimitReader) bên cạnh việc gọi defer resp.Body.Close()"
+    correct_index: 3
+    explanation: "Closing resp.Body is mandatory to prevent leaks, and on HTTP/1.x connections, reading the remaining body to EOF (bounded with io.LimitReader) is required so http.Transport can return the TCP connection to the idle pool for reuse."
+    explanation_vi: "Đóng resp.Body là bắt buộc để tránh rò rỉ tài nguyên, và với kết nối HTTP/1.x, việc đọc hết phần body còn lại tới EOF (có giới hạn bằng io.LimitReader) là điều kiện để http.Transport trả kết nối TCP về idle pool tái sử dụng."
+  - id: q3
+    section_anchor: "saturation"
+    prompt: "When outbound latency climbs because your service sends more concurrent requests than a downstream API can process, why is simply raising http.Transport connection pool limits a dangerous reaction?"
+    prompt_vi: "Khi độ trễ gọi ra ngoài tăng cao vì dịch vụ của bạn gửi lượng request đồng thời vượt quá năng lực xử lý của API downstream, vì sao chỉ tăng giới hạn connection pool của http.Transport lại là phản xạ nguy hiểm?"
+    options:
+      - "Because the pool acts as a resource boundary; raising connection limits without timeouts, bounded concurrency, and rate limiting just shifts saturation and overwhelms the downstream server"
+      - "Because Go's http.Transport automatically drops TLS encryption once MaxIdleConnsPerHost exceeds 100"
+      - "Because raising pool limits forces http.DefaultClient to switch all requests from TCP to UDP datagrams"
+      - "Because http.Transport only allows one goroutine per host regardless of how MaxIdleConnsPerHost is configured"
+    options_vi:
+      - "Vì connection pool cũng là một giới hạn tài nguyên; chỉ nới rộng số kết nối mà thiếu timeout, giới hạn đồng thời và rate limit chỉ đẩy nút thắt sang làm quá tải máy chủ downstream"
+      - "Vì http.Transport của Go tự động tắt mã hóa TLS khi MaxIdleConnsPerHost vượt quá 100"
+      - "Vì tăng giới hạn pool khiến http.DefaultClient tự động chuyển toàn bộ request từ TCP sang datagram UDP"
+      - "Vì http.Transport chỉ cho phép một goroutine gọi tới mỗi host bất kể MaxIdleConnsPerHost được cấu hình ra sao"
+    correct_index: 0
+    explanation: "Connection pool sizing must match concurrency, host count, latency, and downstream capacity. Blindly lifting pool caps pushes unbounded load onto an already struggling upstream instead of combining explicit client policies with timeouts, bounded concurrency, and rate limits."
+    explanation_vi: "Kích thước connection pool phải phù hợp với độ đồng thời, số host, độ trễ và sức chịu tải của downstream. Nới trần pool mù quáng chỉ dồn tải vô hạn làm sập dịch vụ phía sau thay vì kết hợp chính sách client tường minh với timeout, giới hạn đồng thời và rate limit."

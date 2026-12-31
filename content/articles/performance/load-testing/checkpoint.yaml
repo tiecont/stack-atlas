@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-03-load-testing
+article_slug: articles/performance/load-testing
+title: "Load Testing API Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "Why does a Closed-Model load test (e.g., 50 virtual users looping send-wait-repeat) suffer from Coordinated Omission and hide real production p99 spikes compared to an Open-Model test (like k6's ramping-arrival-rate)?"
+    prompt_vi: "Vì sao bài load test theo mô hình vòng kín (Closed-Model, ví dụ 50 virtual user gửi xong chờ phản hồi mới gửi tiếp) mắc bẫy Coordinated Omission và che giấu các spike p99 thực tế so với mô hình vòng mở (Open-Model như ramping-arrival-rate của k6)?"
+    options:
+      - "When the server stalls for 500ms due to GC or DB locks, closed-model VUs pause sending new requests—artificially shrinking measured queues and p99—whereas an Open-Model generator keeps emitting requests at the target arrival rate (RPS) just like independent Internet users, exposing real queue buildup and the true knee point"
+      - "Closed-Model generators run only over HTTP/1.0 while Open-Model generators force HTTP/2 multiplexing automatically"
+      - "Closed-Model tests always saturate the load generator's CPU first because they spawn unlimited goroutines per millisecond"
+      - "Open-Model tests skip measuring p99 latency and only report maximum throughput during total server collapse"
+    options_vi:
+      - "Khi server bị khựng 500ms do GC hoặc lock DB, các VU vòng kín cũng đồng loạt dừng chờ không phát request mới—làm đẹp giả tạo hàng đợi và p99—trong khi Open-Model vẫn ép phát đúng tốc độ mục tiêu (RPS) như người dùng thật trên Internet, phơi bày đúng hiện tượng phình hàng đợi và knee point"
+      - "Bộ sinh tải Closed-Model chỉ chạy được trên HTTP/1.0 còn Open-Model tự động ép dùng ghép kênh HTTP/2"
+      - "Bài test Closed-Model luôn làm bão hòa CPU của máy sinh tải trước vì tạo vô hạn goroutine mỗi mili giây"
+      - "Bài test Open-Model bỏ qua việc đo phân vị p99 mà chỉ báo cáo throughput cực đại lúc máy chủ sụp đổ"
+    correct_index: 0
+    explanation: "Coordinated Omission occurs when the load generator politely slows down whenever the server slows down, masking queueing delay. Open-Model arrival-rate executors keep driving the configured RPS regardless of server latency so the true knee point appears."
+    explanation_vi: "Coordinated Omission xảy ra khi máy sinh tải tự giảm nhịp theo độ chậm của server, che giấu hoàn toàn thời gian xếp hàng. Mô hình Open-Model giữ đúng tốc độ đến (arrival rate) bất chấp server chậm, làm lộ chính xác điểm gãy knee point."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "A load test reports an impressive 5,000 RPS with 8ms p99, yet right after launch production collapses at 1,200 RPS. Reviewing the test script reveals it requested GET /v1/orders/42 repeatedly with no warm-up and ran k6 on the same VM as the API server without capturing server telemetry. Which flaws invalidated the load test?"
+    prompt_vi: "Một bài load test báo cáo kết quả ấn tượng 5.000 RPS với p99 chỉ 8ms, nhưng vừa lên production hệ thống đã sụp ở 1.200 RPS. Xem lại kịch bản test thấy nó gọi lặp đi lặp lại duy nhất GET /v1/orders/42, không có pha warm-up, chạy k6 chung máy ảo với API server và không thu telemetry phía server. Những sai lầm nào đã làm kết quả test trở nên vô nghĩa?"
+    options:
+      - "Using check(res, ...) in k6 distorted latency metrics, and 5,000 RPS is too low to warm up Go's GC"
+      - "A single ID hit 100% cache instead of Zipfian distribution, co-located k6 competed for CPU/ports, and missing server telemetry hid the real bottleneck"
+      - "Running k6 on the same VM always makes server p99 look 10x worse than reality rather than hiding saturation"
+      - "Skipping warm-up hid the database pool because Go opens all MaxOpenConns before main() executes"
+    options_vi:
+      - "Dùng check(res, ...) trong k6 làm méo số đo độ trễ, và 5.000 RPS quá thấp để làm ấm GC của Go"
+      - "Gọi một ID duy nhất trúng 100% cache thay vì phân phối Zipfian, k6 chạy chung máy tranh CPU/port và thiếu telemetry server làm ẩn nút thắt thật"
+      - "Chạy k6 trên cùng VM luôn làm p99 phía server trông tệ hơn thực tế 10 lần chứ không che giấu bão hòa"
+      - "Bỏ qua giai đoạn warm-up làm ẩn DB pool vì Go tự mở sẵn toàn bộ MaxOpenConns trước khi hàm main() chạy"
+    correct_index: 1
+    explanation: "Hitting a single ID achieves an unrealistic 100% cache hit ratio; running the load generator on the same host confounds CPU/port saturation; and client-only metrics without the 7-signal server telemetry cannot explain why or where a knee point forms."
+    explanation_vi: "Gọi mãi một ID tạo tỷ lệ trúng cache 100% phi thực tế; chạy generator cùng máy gây nhiễu CPU và cổng tạm; còn chỉ nhìn báo cáo phía client mà thiếu bộ tín hiệu telemetry phía server thì không thể biết vì sao hệ thống gãy tải."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "You want to detect slow memory, goroutine, and file-descriptor leaks alongside PostgreSQL vacuum degradation, AND separately verify whether your API recovers cleanly without getting trapped in a retry storm after exceeding its collapse threshold. Which two load-test types match those goals?"
+    prompt_vi: "Bạn muốn vừa phát hiện các rò rỉ chậm về RAM, goroutine, file descriptor cùng suy giảm DB vacuum, vừa kiểm chứng riêng xem API có tự hồi phục êm mà không kẹt bão retry sau khi bị đẩy vượt ngưỡng sụp đổ hay không. Hai loại kịch bản load test nào tương ứng đúng với hai mục tiêu này?"
+    options:
+      - "A 30-second microbenchmark for leak detection and a single-user smoke test for recovery testing"
+      - "A Spike Test for 12-hour leak detection and a Step Test for post-collapse retry recovery"
+      - "A Soak / Endurance Test (holding 60–75% sustainable load for 2–12 hours) to uncover slow leaks and vacuum drift, and a Breakpoint / Stress Test (pushing past collapse then stepping back down) to test recovery and retry behavior"
+      - "Two Closed-Model Step Tests run back-to-back without warm-up so both leaks and recovery appear within 2 minutes"
+    options_vi:
+      - "Chạy microbenchmark 30 giây để tìm rò rỉ và chạy smoke test 1 người dùng để kiểm tra khả năng hồi phục"
+      - "Chạy Spike Test để tìm rò rỉ kéo dài 12 giờ và chạy Step Test để kiểm tra hồi phục sau bão retry"
+      - "Chạy Soak / Endurance Test (giữ 60–75% tải bền vững trong 2–12 giờ) để phơi bày rò rỉ chậm và suy giảm vacuum, kết hợp Breakpoint / Stress Test (đẩy vượt ngưỡng sụp đổ rồi hạ tải về bình thường) để kiểm chứng khả năng tự hồi phục và hành vi retry"
+      - "Chạy hai bài Step Test vòng kín nối tiếp nhau không cần warm-up để phát hiện cả rò rỉ lẫn khả năng hồi phục trong 2 phút"
+    correct_index: 2
+    explanation: "Each load test shape answers a distinct question: Step/Ramp finds the knee point, Soak/Endurance (2–12h) exposes slow resource leaks and DB drift, Spike tests cold pools/HPA lag/load shedding, and Breakpoint/Stress verifies recovery after overload."
+    explanation_vi: "Mỗi dạng bài test trả lời một câu hỏi kỹ thuật riêng: Step/Ramp tìm knee point, Soak/Endurance (2–12 giờ) bắt rò rỉ chậm và suy giảm DB vacuum, Spike kiểm tra pool lạnh/HPA lag/load shedding, còn Breakpoint/Stress kiểm chứng khả năng tự hồi phục sau sụp đổ."

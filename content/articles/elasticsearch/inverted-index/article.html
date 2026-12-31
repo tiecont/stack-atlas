@@ -1,6 +1,131 @@
-<section id="example"><h2>Example</h2><div class="diagram"><pre>Doc1: &quot;go concurrency&quot;
-Doc2: &quot;go backend&quot;
+<p class="lead">Sức mạnh truy vấn mili-giây trên hàng trăm triệu văn bản của Elasticsearch đến từ cấu trúc dữ liệu cốt lõi của Apache Lucene: <strong>Inverted Index</strong> (cho tìm kiếm toàn văn) kết hợp <strong>Doc Values</strong> (cho sorting và aggregations).</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Cấu trúc FST Term Dictionary trỏ tới Postings List trong Inverted Index">
+    <defs>
+      <marker id="es-arr-2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Inverted Index: Term Index (RAM) -&gt; Term Dictionary -&gt; Postings List</text>
+    <rect x="20" y="48" width="150" height="128" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="95" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Documents</text>
+    <text x="32" y="96" fill="#334155" font-size="10">Doc 1: "go kafka consumer"</text>
+    <text x="32" y="122" fill="#334155" font-size="10">Doc 2: "kafka partition lag"</text>
+    <text x="32" y="148" fill="#334155" font-size="10">Doc 3: "go worker pool"</text>
+    <rect x="205" y="48" width="160" height="128" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="285" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Term Dictionary (FST)</text>
+    <text x="220" y="96" fill="#0f172a" font-size="11" font-weight="700">consumer</text>
+    <text x="220" y="118" fill="#0f172a" font-size="11" font-weight="700">go</text>
+    <text x="220" y="140" fill="#0f172a" font-size="11" font-weight="700">kafka</text>
+    <text x="220" y="162" fill="#0f172a" font-size="11" font-weight="700">lag</text>
+    <rect x="405" y="48" width="215" height="128" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="512" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Postings List (DocID, TF, Pos)</text>
+    <text x="418" y="96" fill="#334155" font-size="10">-&gt; [1 (tf=1, pos=2)]</text>
+    <text x="418" y="118" fill="#334155" font-size="10">-&gt; [1 (pos=0), 3 (pos=0)]</text>
+    <text x="418" y="140" fill="#334155" font-size="10">-&gt; [1 (pos=1), 2 (pos=0)]</text>
+    <text x="418" y="162" fill="#334155" font-size="10">-&gt; [2 (tf=1, pos=2)]</text>
+    <line x1="170" y1="112" x2="203" y2="112" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-2)"/>
+    <line x1="365" y1="92" x2="403" y2="92" stroke="#475569" stroke-width="1.5" marker-end="url(#es-arr-2)"/>
+    <line x1="365" y1="114" x2="403" y2="114" stroke="#475569" stroke-width="1.5" marker-end="url(#es-arr-2)"/>
+    <line x1="365" y1="136" x2="403" y2="136" stroke="#475569" stroke-width="1.5" marker-end="url(#es-arr-2)"/>
+    <line x1="365" y1="158" x2="403" y2="158" stroke="#475569" stroke-width="1.5" marker-end="url(#es-arr-2)"/>
+  </svg>
+  <figcaption>Inverted Index đảo ngược ánh xạ từ term sang danh sách DocID được nén delta-encoding, cho phép tìm giao/hợp cực nhanh.</figcaption>
+</figure>
 
-go          -&gt; Doc1, Doc2
-concurrency -&gt; Doc1
-backend     -&gt; Doc2</pre></div></section><section id="why-fast"><h2>Why fast</h2><p>Search không scan mọi document; engine tra term dictionary và postings lists.</p></section><section id="trade-off"><h2>Trade-off</h2><p>Indexing tạo cấu trúc phụ tốn disk và write work để đổi lấy search speed.</p></section>
+<section id="internals">
+  <h2>1. Bên trong Inverted Index của Lucene</h2>
+  <p>Thay vì quét toàn bộ hàng triệu document để tìm từ khóa <code>kafka</code> (Full Table Scan, độ phức tạp O(N)), Lucene xây dựng ba lớp dữ liệu phối hợp chặt chẽ trong mỗi segment:</p>
+  <ul>
+    <li><strong>Term Index (FST — Finite State Transducer):</strong> Lưu tiền tố (prefix) của các term trong bộ nhớ để định vị nhanh offset trên đĩa với dung lượng RAM cực nhỏ.</li>
+    <li><strong>Term Dictionary (.tim):</strong> Danh sách toàn bộ các term đã sắp xếp theo thứ tự từ điển, lưu document frequency (DF) và con trỏ tới postings list.</li>
+    <li><strong>Postings List (.doc / .pos):</strong> Danh sách các <code>DocID</code> chứa term đó, sắp xếp tăng dần và nén bằng <strong>Frame of Reference (FOR) delta encoding</strong>. Nếu cần hỗ trợ <code>match_phrase</code>, Lucene lưu thêm mảng vị trí (positions) của term trong document.</li>
+  </ul>
+  <p>Khi thực hiện truy vấn <code>go AND kafka</code>, Lucene dùng skip list để tìm giao (intersection) của hai postings list <code>[1, 3]</code> và <code>[1, 2]</code>, trả về <code>Doc 1</code> chỉ trong vài micro giây mà không phải đọc nội dung JSON gốc (<code>_source</code>).</p>
+</section>
+
+<section id="index-structures">
+  <h2>2. So sánh các cấu trúc lưu trữ trong một Lucene Segment</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cấu trúc</th>
+        <th>Chiều ánh xạ</th>
+        <th>Phục vụ truy vấn</th>
+        <th>Chi phí chính</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Inverted Index</strong></td>
+        <td><code>term -&gt; [docID...]</code></td>
+        <td><code>match</code>, <code>term</code>, <code>match_phrase</code></td>
+        <td>Dung lượng đĩa + RAM cho FST nếu cardinality lớn</td>
+      </tr>
+      <tr>
+        <td><strong>Doc Values</strong></td>
+        <td><code>docID -&gt; value</code> (columnar)</td>
+        <td><code>sort</code>, <code>aggs</code>, script fields</td>
+        <td>Tốn đĩa; dựa vào OS page cache thay vì JVM heap</td>
+      </tr>
+      <tr>
+        <td><strong>BKD Tree (Points)</strong></td>
+        <td>Không gian số / geo đa chiều</td>
+        <td><code>range</code> trên số, ngày, IP, geo_point</td>
+        <td>Nhanh hơn nhiều so với inverted index cho số học</td>
+      </tr>
+      <tr>
+        <td><strong>Stored <code>_source</code></strong></td>
+        <td><code>docID -&gt; raw JSON</code></td>
+        <td>Trả payload kết quả và hỗ trợ <code>_reindex</code></td>
+        <td>Tốn I/O giải nén block LZ4/DEFLATE ở pha Fetch</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="tuning-mapping">
+  <h2>3. Tối ưu cấu trúc Index trong Mapping thực tế</h2>
+  <p>Nếu một trường chỉ dùng để hiển thị hoặc lọc chính xác mà không bao giờ tìm phrase, bạn có thể tắt <code>index_options</code> hoặc <code>norms</code> để giảm 30–50% dung lượng đĩa và tăng tỷ lệ hit OS filesystem cache.</p>
+  <pre><code class="language-json">{
+  "mappings": {
+    "properties": {
+      "title": {
+        "type": "text",
+        "index_options": "positions"
+      },
+      "sku_code": {
+        "type": "keyword",
+        "norms": false,
+        "doc_values": true
+      },
+      "debug_payload": {
+        "type": "keyword",
+        "index": false,
+        "doc_values": false
+      }
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes liên quan đến Inverted Index</h2>
+  <ul>
+    <li><strong>Leading Wildcard (<code>*timeout*</code>):</strong> Phá vỡ cấu trúc prefix của FST, buộc Lucene quét toàn bộ Term Dictionary và gây CPU spike nghiêm trọng.</li>
+    <li><strong>Bật <code>fielddata: true</code> trên trường <code>text</code>:</strong> Vì trường <code>text</code> không có Doc Values, Elasticsearch sẽ nạp ngược toàn bộ Inverted Index vào JVM Heap để sort/agg, dẫn đến <code>CircuitBreakingException</code> hoặc OOM.</li>
+    <li><strong>Lưu trường số dưới dạng <code>keyword</code> rồi chạy <code>range</code>:</strong> Mất lợi thế BKD Tree, biến truy vấn range thành duyệt hàng loạt term theo chuỗi.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Ghi nhớ thực chiến</strong>Inverted Index giúp tìm <em>document nào khớp điều kiện</em>, còn Doc Values giúp trả lời <em>giá trị của document đó là gì</em> để sắp xếp và gom nhóm mà không làm tràn JVM Heap.</div>
+
+<section id="checklist">
+  <h2>5. Checklist kiểm tra thiết kế Index</h2>
+  <ul class="checklist">
+    <li>Các trường chỉ dùng hiển thị (như URL ảnh, metadata thô) đã đặt <code>"index": false</code> để tiết kiệm đĩa.</li>
+    <li>Tuyệt đối không dùng <code>fielddata: true</code> trên trường <code>text</code>; luôn dùng sub-field <code>keyword</code> cho sorting và aggregations.</li>
+    <li>Cấm hoặc chặn truy vấn leading wildcard (<code>*abc</code>) ở tầng Search API trước khi gửi xuống cluster.</li>
+    <li>Các trường numeric, timestamp, geo sử dụng đúng kiểu BKD (<code>long</code>, <code>date</code>, <code>geo_point</code>) thay vì chuỗi.</li>
+  </ul>
+</section>

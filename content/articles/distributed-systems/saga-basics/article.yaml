@@ -7,16 +7,25 @@ category: transactions
 tags:
 - distributed-systems
 - transactions
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: distributed-transactions
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-transactions
+prerequisites:
+- season-12-distributed-transactions-01-distributed-transaction-problem
+related:
+- season-12-distributed-transactions-06-orchestration
+- season-12-distributed-transactions-07-choreography
+exercises:
+- go-retry-backoff
+- js-circuit-breaker
+checkpoint_id: articles/distributed-systems/saga-basics
 status: published
 url: /articles/distributed-systems/saga-basics/
 authors:
 - tiecont
 legacy_urls:
 - /season-12-distributed-transactions/05-saga-basics.html
+created_at: '2026-01-27'
+updated_at: '2026-12-12'
 schema_version: 1

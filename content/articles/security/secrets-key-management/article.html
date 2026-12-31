@@ -1,1 +1,123 @@
-<section id="secret-lifecycle"><h2>Secret lifecycle</h2><div class="diagram"><pre>generate -&gt; store -&gt; inject -&gt; use -&gt; rotate -&gt; revoke</pre></div></section><section id="ngu-n-secret"><h2>Nguồn secret</h2><ul><li>secret manager</li><li>Kubernetes Secret kết hợp encryption/RBAC</li><li>environment/file injection tùy platform</li></ul></section><section id="logging"><h2>Logging</h2><div class="callout ">Không log token, password, private key hoặc raw Authorization header.</div></section>
+<p class="lead">Hardcode API key trong source code, bake credential vào Docker image hay in nhầm header <code>Authorization</code> vào structured log đều biến một lỗi vận hành nhỏ thành sự cố rò rỉ dữ liệu nghiêm trọng. Quản lý secret chuẩn production là quản lý trọn vẹn <strong>vòng đời bí mật</strong> — từ khởi tạo, phân phối có thời hạn, cô lập truy cập cho đến xoay vòng không downtime.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Vòng đời quản lý Secret và Envelope Encryption với KMS, Workload Identity và xoay khóa không gián đoạn">
+    <defs>
+      <marker id="arr-sec" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="26" width="132" height="58" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="82" y="49" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">KMS / HSM Root</text>
+    <text x="82" y="65" text-anchor="middle" fill="#5b21b6" font-size="10">Wrap DEK / Sign</text>
+    <rect x="180" y="26" width="142" height="58" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="251" y="49" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Secret Manager</text>
+    <text x="251" y="65" text-anchor="middle" fill="#0369a1" font-size="10">Vault / Cloud SM</text>
+    <rect x="354" y="26" width="128" height="58" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="418" y="49" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go Pod Runtime</text>
+    <text x="418" y="65" text-anchor="middle" fill="#115e59" font-size="10">Workload ID / tmpfs</text>
+    <rect x="512" y="26" width="112" height="58" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="568" y="49" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Dual-Key Verifier</text>
+    <text x="568" y="65" text-anchor="middle" fill="#15803d" font-size="10">kid: v2 + v1</text>
+    <line x1="148" y1="55" x2="178" y2="55" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-sec)"/>
+    <line x1="322" y1="55" x2="352" y2="55" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-sec)"/>
+    <line x1="482" y1="55" x2="510" y2="55" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-sec)"/>
+    <rect x="16" y="118" width="608" height="62" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>
+    <text x="320" y="139" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Secret Lifecycle (Zero-Downtime Rotation)</text>
+    <text x="320" y="160" text-anchor="middle" fill="#78350f" font-size="10">1. Generate v2  →  2. Accept (v1 + v2)  →  3. Sign/Auth with v2  →  4. Revoke &amp; Destroy v1</text>
+  </svg>
+  <figcaption>Secret không lưu tĩnh trong Git hay image: workload tự xác thực danh tính với Secret Manager/KMS và hỗ trợ song song hai phiên bản khóa khi xoay vòng.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Vòng đời Secret, Envelope Encryption và Zero-Downtime Rotation</h2>
+  <p>Một nguyên tắc cốt lõi của mật mã hệ thống là tách <strong>phạm vi sử dụng khóa</strong>: không dùng chung một khóa cho ký JWT, mã hóa dữ liệu trong DB và tạo HMAC webhook. Khi cần mã hóa dữ liệu nhạy cảm ở tầng ứng dụng (ví dụ số thẻ, refresh token đối tác), hãy áp dụng <strong>Envelope Encryption</strong>: ứng dụng sinh Data Encryption Key (DEK) cục bộ để mã hóa dữ liệu bằng <code>AES-256-GCM</code>, rồi gọi KMS (nơi chứa Key Encryption Key — KEK không bao giờ rời khỏi HSM) để bọc (wrap) DEK và lưu DEK đã mã hóa cạnh bản ghi.</p>
+  <p>Vòng đời secret gồm 6 bước: <code>generate → store → inject → use → rotate → revoke</code>. Nếu kiến trúc không hỗ trợ <strong>xoay khóa hai giai đoạn (dual-key acceptance)</strong>, đội vận hành sẽ sợ hãi không dám rotate khóa vì sợ làm rớt phiên đang chạy. Bất biến cần đảm bảo là mọi bộ xác minh (JWT JWKS, webhook HMAC, DB password) đều chấp nhận đồng thời khóa mới <code>v2</code> và khóa cũ <code>v1</code> trong cửa sổ chuyển tiếp trước khi thu hồi hoàn toàn <code>v1</code>.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="secret-delivery">So sánh các phương thức phân phối Secret cho Go Backend</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Phương thức</th>
+        <th>Rủi ro rò rỉ</th>
+        <th>Khả năng Rotation</th>
+        <th>Đánh giá Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>File <code>.env</code> / Git</strong></td>
+        <td>Rất cao (nằm vĩnh viễn trong git history &amp; CI cache)</td>
+        <td>Thủ công, dễ quên</td>
+        <td>Chỉ dùng cho local dev với fake credentials</td>
+      </tr>
+      <tr>
+        <td><strong>Kubernetes Secret thuần</strong></td>
+        <td>Trung bình (Base64 trong etcd nếu chưa bật KMS encryption)</td>
+        <td>Cần restart pod nếu inject qua env var</td>
+        <td>Cần kết hợp encryption at rest + RBAC chặt trên namespace</td>
+      </tr>
+      <tr>
+        <td><strong>Secret Manager + CSI / tmpfs</strong></td>
+        <td>Thấp (nạp vào RAM volume, audit đầy đủ ai đọc)</td>
+        <td>Tự động cập nhật file + reload trong app</td>
+        <td>Chuẩn tốt cho API key, signing key, third-party secret</td>
+      </tr>
+      <tr>
+        <td><strong>Workload Identity / Dynamic Creds</strong></td>
+        <td>Rất thấp (không có secret dài hạn, TTL vài phút/giờ)</td>
+        <td>Tự động liên tục</td>
+        <td>Lý tưởng cho Cloud IAM (IRSA/WIF) và Vault dynamic DB role</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-redaction">
+  <h2 id="go-secret-type">Kiểu Secret tự ẩn trong Log và hỗ trợ Dual-Key Rotation</h2>
+  <p>Một nguồn rò rỉ phổ biến nhất trên production là <code>fmt.Printf("%+v", cfg)</code> hoặc <code>slog.Info("config", "cfg", cfg)</code> vô tình đẩy mật khẩu và private key vào hệ thống log tập trung. Bọc mọi bí mật bằng kiểu dữ liệu riêng cài đặt <code>Stringer</code>, <code>LogValuer</code> và <code>TextMarshaler</code> sẽ triệt tiêu lớp lỗi này ở tầng biên dịch:</p>
+  <pre><code class="language-go">type Secret string
+
+func (Secret) String() string                  { return "[REDACTED]" }
+func (Secret) GoString() string                { return "[REDACTED]" }
+func (Secret) LogValue() slog.Value            { return slog.StringValue("[REDACTED]") }
+func (Secret) MarshalText() ([]byte, error)    { return []byte("[REDACTED]"), nil }
+func (s Secret) Expose() string                { return string(s) }
+
+func VerifyWebhookHMAC(payload, sig []byte, keys []Secret) bool {
+    for _, k := range keys { // Kiểm tra cả key v2 (mới) và v1 (đang chuyển tiếp)
+        mac := hmac.New(sha256.New, []byte(k.Expose()))
+        mac.Write(payload)
+        if hmac.Equal(mac.Sum(nil), sig) {
+            return true
+        }
+    }
+    return false
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Sai lầm thường gặp khi vận hành Secret và Key</h2>
+  <ul>
+    <li><strong>Bake secret vào Docker build layer (<code>ARG</code>/<code>ENV</code>):</strong> ngay cả khi xóa file ở bước <code>RUN</code> sau, bí mật vẫn tồn tại nguyên vẹn trong image layer trước đó và lộ qua <code>docker history</code>.</li>
+    <li><strong>Đặt secret trong biến môi trường không kiểm soát:</strong> các công cụ báo lỗi crash dump, endpoint debug hoặc tiến trình con kế thừa <code>os.Environ()</code> có thể làm lộ toàn bộ biến môi trường; mount file trên <code>tmpfs</code> (chỉ RAM) an toàn hơn.</li>
+    <li><strong>Quên bật secret scanning trước khi push:</strong> một lần commit nhầm AWS key lên repo công khai thường bị bot quét và khai thác chỉ trong chưa đầy một phút.</li>
+    <li><strong>Không có kịch bản thu hồi khẩn cấp (break-glass):</strong> khi phát hiện lộ key nhưng chưa từng diễn tập rotate, team mất nhiều giờ sửa config thủ công trong khi dữ liệu tiếp tục bị hút ra ngoài.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng bao giờ log credential dù ở mức DEBUG</strong>Không ghi mật khẩu, raw header <code>Authorization</code>, <code>Cookie</code>, API key, JWT hay query string chứa token (<code>?token=...</code>) vào access log, trace attribute hoặc error tracker. Hãy truyền token qua header và cấu hình redaction ngay tại middleware ghi log.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist quản lý Secrets &amp; Keys</h2>
+  <ul class="checklist">
+    <li>Loại bỏ hoàn toàn static cloud key bằng Workload Identity (OIDC/IRSA/GKE WIF) ở mọi nơi hỗ trợ.</li>
+    <li>Dùng kiểu wrapper <code>Secret</code> ẩn giá trị khi format, serialize JSON và ghi <code>log/slog</code>.</li>
+    <li>Thiết kế sẵn cơ chế nạp nhiều phiên bản khóa (<code>kid</code> hoặc danh sách key active) để xoay vòng không downtime.</li>
+    <li>Bật secret scanning (<code>gitleaks</code> / push protection) trên pre-commit lẫn CI, và không truyền bí mật qua <code>Dockerfile ARG</code>.</li>
+    <li>Định kỳ diễn tập thu hồi và xoay vòng DB credential, signing key và third-party API token trên staging.</li>
+  </ul>
+</section>

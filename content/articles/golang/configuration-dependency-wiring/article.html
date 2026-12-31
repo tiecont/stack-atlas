@@ -1,8 +1,104 @@
-<p class="lead">Production service dễ debug hơn khi dependency graph được tạo rõ ở startup. Global singleton tiện lúc đầu nhưng làm test, lifecycle và ownership khó kiểm soát.</p><h2 id="1-composition-root">1. Composition root</h2><pre><span class="code-label">go</span><code>func main() {
-    cfg := mustLoadConfig()
-    db := mustOpenDB(cfg.DatabaseURL)
-    repo := NewUserRepo(db)
-    svc := NewUserService(repo)
-    handler := NewHandler(svc)
-    runServer(cfg, handler)
-}</code></pre><h2 id="2-fail-fast-v-i-config">2. Fail fast với config</h2><p>Port sai, DSN thiếu, secret rỗng hay timeout âm nên fail ngay lúc startup thay vì đợi request đầu tiên mới phát hiện.</p><h2 id="3-constructor-explicit">3. Constructor explicit</h2><p>Constructor nhận interface hoặc concrete dependency cần thiết giúp dependency graph nhìn thấy được bằng code và compiler.</p><h2 id="4-lifecycle-ownership">4. Lifecycle ownership</h2><p>Ai tạo resource thì nên rõ ai đóng nó. DB pool, tracer provider và server đều có shutdown lifecycle.</p><div class="callout warn"><strong>Design test</strong>Nếu unit test phải boot cả application chỉ để test một service, dependency boundary có thể đang quá chặt.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Khởi tạo dependency ở startup.</li><li>Validate config một lần, sớm.</li><li>Lifecycle ownership phải rõ.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Refactor một package đang dùng global DB thành constructor injection.</div>
+<p class="lead">Production service dễ bảo trì và dễ kiểm thử hơn rất nhiều khi toàn bộ dependency graph được lắp ráp minh bạch tại composition root lúc khởi động. Global singleton tiện tay trong tuần đầu tiên nhưng nhanh chóng phá vỡ song song hóa unit test, che giấu vòng đời tài nguyên và tạo race condition khi shutdown.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ Composition Root trong Go: nạp và validate Config, khởi tạo kết nối, inject xuống repo/service/handler và đóng ngược thứ tự khi shutdown">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Composition Root: Startup Wiring &amp; Reverse Cleanup Ownership</text>
+<rect x="16" y="48" width="122" height="68" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="77" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. Config</text>
+<text x="77" y="89" text-anchor="middle" fill="#334155" font-size="9">Load + Validate</text>
+<text x="77" y="104" text-anchor="middle" fill="#475569" font-size="9">Fail-Fast Exit</text>
+<line x1="138" y1="82" x2="158" y2="82" stroke="#334155" stroke-width="1.8"/>
+<path d="M156,77 L166,82 L156,87 Z" fill="#334155"/>
+<rect x="168" y="48" width="124" height="68" rx="10" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.5"/>
+<text x="230" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. Infra Pools</text>
+<text x="230" y="89" text-anchor="middle" fill="#334155" font-size="9">DB, Redis, Logger</text>
+<text x="230" y="104" text-anchor="middle" fill="#475569" font-size="9">defer close()</text>
+<line x1="292" y1="82" x2="312" y2="82" stroke="#334155" stroke-width="1.8"/>
+<path d="M310,77 L320,82 L310,87 Z" fill="#334155"/>
+<rect x="322" y="48" width="124" height="68" rx="10" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/>
+<text x="384" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">3. Repos &amp; Svc</text>
+<text x="384" y="89" text-anchor="middle" fill="#334155" font-size="9">Explicit Ctors</text>
+<text x="384" y="104" text-anchor="middle" fill="#475569" font-size="9">Small Interfaces</text>
+<line x1="446" y1="82" x2="466" y2="82" stroke="#334155" stroke-width="1.8"/>
+<path d="M464,77 L474,82 L464,87 Z" fill="#334155"/>
+<rect x="476" y="48" width="112" height="68" rx="10" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/>
+<text x="532" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">4. Handlers</text>
+<text x="532" y="89" text-anchor="middle" fill="#334155" font-size="9">ServeMux + MW</text>
+<text x="532" y="104" text-anchor="middle" fill="#475569" font-size="9">HTTP Boundary</text>
+<line x1="588" y1="82" x2="606" y2="82" stroke="#334155" stroke-width="1.8"/>
+<path d="M604,77 L614,82 L604,87 Z" fill="#334155"/>
+<rect x="616" y="48" width="88" height="68" rx="10" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/>
+<text x="660" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">5. Server</text>
+<text x="660" y="96" text-anchor="middle" fill="#334155" font-size="9">Listen &amp; Serve</text>
+<rect x="16" y="142" width="688" height="56" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+<text x="360" y="164" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Reverse Teardown Order on SIGTERM (LIFO Cleanup)</text>
+<text x="360" y="183" text-anchor="middle" fill="#475569" font-size="9">Stop HTTP Server (drain in-flight)  -&gt;  Stop Background Workers  -&gt;  Flush Telemetry  -&gt;  Close DB &amp; Redis Pools</text>
+</svg>
+<figcaption>Composition root nắm toàn quyền khởi tạo theo hướng từ dưới lên và giải phóng tài nguyên theo đúng chiều ngược lại.</figcaption>
+</figure>
+
+<h2 id="1-composition-root">1. Composition root trong hàm run</h2>
+<p>Thay vì nhồi mọi thứ vào <code>main()</code> rồi gọi <code>log.Fatal</code> khiến <code>defer</code> bị bỏ qua, hãy tách một hàm <code>run(ctx context.Context, getenv func(string) string) error</code>. Hàm này vừa là nơi duy nhất lắp ráp dependency graph cho production, vừa cho phép integration test gọi lại toàn bộ quá trình khởi động với biến môi trường giả lập:</p>
+<pre><span class="code-label">go</span><code class="language-go">func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Getenv); err != nil {
+		fmt.Fprintf(os.Stderr, "startup failed: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, getenv func(string) string) error {
+	cfg, err := LoadConfig(getenv)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	db, err := OpenDBPool(ctx, cfg.DatabaseDSN, cfg.DBMaxConns)
+	if err != nil {
+		return fmt.Errorf("open db: %w", err)
+	}
+	defer db.Close()
+
+	repo := NewUserRepo(db)
+	svc := NewUserService(repo, cfg.PasswordCost)
+	handler := NewRouter(NewUserHandler(svc))
+	return serveHTTP(ctx, cfg.HTTPAddr, handler, cfg.ShutdownTimeout)
+}</code></pre>
+
+<h2 id="2-fail-fast-v-i-config">2. Fail fast với config và tách rõ bí mật</h2>
+<p>Mọi tham số cấu hình cần được parse vào một struct có kiểu dữ liệu rõ ràng (<code>time.Duration</code>, <code>int</code>, URL) và kiểm định đầy đủ bằng <code>errors.Join</code> trước khi mở socket. Port ngoài biên 1–65535, DSN rỗng, khóa ký JWT ngắn hơn 32 byte hay timeout âm phải làm tiến trình thoát ngay mã 1 để Kubernetes chặn rollout từ sớm. Không để các package con tự ý gọi <code>os.Getenv</code> rải rác trong lúc xử lý request.</p>
+
+<h2 id="3-constructor-explicit">3. Constructor explicit và interface đặt ở bên tiêu thụ</h2>
+<p>Constructor của service hay handler chỉ nhận đúng những dependency nó sử dụng, ví dụ <code>NewUserService(repo UserStore, cost int)</code>, trong đó interface <code>UserStore</code> nhỏ gọn được định nghĩa ở package tiêu thụ (<code>service</code>) chứ không cần interface khổng lồ 30 method ở package <code>repository</code>. Compiler của Go sẽ đóng vai trò kiểm tra dependency graph tại thời điểm biên dịch mà không cần container reflection phức tạp.</p>
+
+<table>
+<thead>
+<tr><th>Cách nối Dependency</th><th>Độ rõ ràng Graph</th><th>Khả năng Test Song Song</th><th>Chi phí &amp; Rủi ro Production</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Global Singleton (<code>var DB</code>)</strong></td><td>Thấp (ẩn ngầm trong <code>init()</code>)</td><td>Kém (đụng trạng thái toàn cục)</td><td>Data race, khó shutdown sạch, khó cấu hình nhiều pool</td></tr>
+<tr><td><strong>Manual Composition Root</strong></td><td>Rất cao (đọc thẳng <code>run()</code>)</td><td>Xuất sắc (inject stub độc lập)</td><td>Code hơi lặp khi app cực lớn nhưng zero magic lúc runtime</td></tr>
+<tr><td><strong>Compile-time Codegen (Wire)</strong></td><td>Cao (sinh code Go tường minh)</td><td>Xuất sắc</td><td>Cần bước sinh code trong CI; thích hợp mono-service &gt; 50 thành phần</td></tr>
+<tr><td><strong>Reflection DI Container</strong></td><td>Thấp (lỗi chỉ nổ lúc runtime)</td><td>Trung bình</td><td>Mất lợi thế kiểm tra compile-time, stack trace khó đọc khi lỗi boot</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-lifecycle-ownership">4. Lifecycle ownership theo nguyên tắc ai tạo nấy đóng</h2>
+<p>Mỗi tài nguyên có trạng thái nền (<code>*sql.DB</code>, <code>*pgxpool.Pool</code>, Redis client, OTel tracer provider, HTTP server) phải có đúng một chủ sở hữu vòng đời tại composition root. Đăng ký đóng theo đúng thứ tự ngược LIFO: dừng nhận request HTTP và đợi in-flight hoàn tất trước, rồi mới xả telemetry và đóng DB pool. Nếu service con tự ý gọi <code>db.Close()</code>, các handler khác đang drain sẽ gặp lỗi <code>sql: database is closed</code> hàng loạt.</p>
+<div class="callout warn"><strong>Design test</strong>Nếu viết một unit test cho domain service mà phải khởi tạo toàn bộ config, DB và router, dependency boundary của bạn đang quá chặt hoặc đang ẩn state toàn cục.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình trong Configuration và Wiring</h2>
+<ul>
+<li><strong>Khởi tạo kết nối trong <code>init()</code>:</strong> Gọi <code>sql.Open</code> hoặc đọc file config trong hàm <code>init()</code> khiến mọi lệnh <code>go test</code> đều thất bại nếu thiếu DB cục bộ và làm mất kiểm soát thứ tự khởi tạo.</li>
+<li><strong>Gọi <code>log.Fatal</code> sau khi đã mở tài nguyên:</strong> <code>log.Fatal</code> gọi thẳng <code>os.Exit(1)</code> nên toàn bộ lệnh <code>defer</code> (flush trace, đóng pool) bị bỏ qua, dẫn tới mất log lý do lỗi hoặc treo kết nối phía server DB.</li>
+<li><strong>Truyền cả struct <code>Config</code> khổng lồ vào mọi constructor:</strong> Làm mờ phụ thuộc thật sự của từng package; khi một trường cấu hình thay đổi, hàng chục file test không liên quan phải sửa theo.</li>
+<li><strong>Biến môi trường thiếu default an toàn cho production:</strong> Dùng mặc định <code>AUTH_BYPASS=true</code> hoặc <code>DB_SSLMODE=disable</code> để tiện chạy local rồi quên override trên staging/production, tạo lỗ hổng nghiêm trọng.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Lắp ráp toàn bộ dependency graph tường minh tại composition root (<code>run()</code>).</li><li>Validate toàn bộ cấu hình một lần ngay lúc khởi động và fail-fast trước khi mở cổng.</li><li>Ưu tiên constructor injection với interface nhỏ ở bên tiêu thụ thay vì global state.</li><li>Quản lý lifecycle ownership theo thứ tự LIFO: đóng server trước khi đóng DB pool.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Refactor một package đang dùng biến global <code>var DB *sql.DB</code> thành constructor injection trong hàm <code>run(ctx, getenv) error</code> và viết hai test chạy song song bằng <code>t.Parallel()</code>.</div>

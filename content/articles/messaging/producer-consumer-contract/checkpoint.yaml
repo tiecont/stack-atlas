@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-03-producer-consumer-contract
+article_slug: articles/messaging/producer-consumer-contract
+title: "Producer, Consumer và Message Contract Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-envelope
+    prompt: "Why does separating a CloudEvents v1.0 envelope (id, source, type, dataschema, time, traceparent) from the domain payload and building Tolerant Reader consumers improve multi-version operations?"
+    prompt_vi: "Vì sao tách vỏ bọc CloudEvents v1.0 (id, source, type, dataschema, time, traceparent) khỏi domain payload và viết consumer theo mẫu Tolerant Reader giúp vận hành đa phiên bản an toàn hơn?"
+    options:
+      - "CloudEvents forces consumers to enable DisallowUnknownFields() so unknown fields route straight to the DLQ"
+      - "Tooling reads standard metadata without decoding domain data, while Tolerant Readers handle additive fields and backlog defaults"
+      - "CloudEvents envelopes automatically encrypt Base64 PDF attachments and PII fields before hitting the broker"
+      - "Separating metadata converts asynchronous Events into synchronous Commands routed to a single fixed receiver"
+    options_vi:
+      - "CloudEvents ép mọi consumer bật DisallowUnknownFields() để các bản ghi có trường lạ đi thẳng sang DLQ"
+      - "Hạ tầng đọc được metadata chuẩn không cần giải mã payload, còn Tolerant Reader chịu được trường mới thêm và giá trị mặc định"
+      - "Vỏ bọc CloudEvents tự động mã hóa toàn bộ tệp PDF Base64 và trường PII trước khi bản ghi đi tới broker"
+      - "Tách metadata tự động biến Event bất đồng bộ thành Command đồng bộ định tuyến tới đúng một dịch vụ nhận"
+    correct_index: 1
+    explanation: "Separating infrastructure metadata from domain data decouples observability and routing from payload schemas. Tolerant Readers (never enabling DisallowUnknownFields on evolving JSON events) ensure consumer v1 safely processes additive v1.1 fields during rolling deployments and replays."
+    explanation_vi: "Tách envelope chuẩn khỏi domain data giúp hạ tầng routing, tracing và DLQ hoạt động độc lập với chi tiết nghiệp vụ. Kết hợp Tolerant Reader (không bật DisallowUnknownFields) giúp consumer v1 vẫn đọc an toàn các trường optional mới ở v1.1 trong lúc rolling update và replay."
+  - id: q2
+    section_anchor: 4-event-id
+    prompt: "A consumer has a PostgreSQL processed_messages table keyed by event_id, yet duplicate side effects still happen whenever the producer retries after a timeout. Producer code calls uuid.NewString() inside the retry loop. Why did dedup fail?"
+    prompt_vi: "Consumer đã có bảng processed_messages trên PostgreSQL theo khóa event_id, nhưng side effect trùng vẫn xảy ra mỗi khi producer retry sau timeout. Code producer gọi uuid.NewString() bên trong vòng lặp retry. Vì sao dedup hỏng?"
+    options:
+      - "PostgreSQL B-tree primary keys reject standard UUID strings unless they are cast into 32-bit integers"
+      - "Network publish timeouts automatically purge uncommitted keys from the consumer's processed_messages table"
+      - "Minting a fresh Event ID per retry produced distinct IDs for one business action, bypassing the consumer's dedup key"
+      - "Event IDs are validated by brokers only for Command messages and ignored for past-tense domain Events"
+    options_vi:
+      - "Khóa chính B-tree của PostgreSQL từ chối chuỗi UUID tiêu chuẩn trừ khi chuyển đổi thành số nguyên 32-bit"
+      - "Timeout mạng lúc publish tự động xóa các khóa đang xử lý khỏi bảng processed_messages ở phía consumer"
+      - "Sinh Event ID mới ở mỗi lần retry tạo ra nhiều ID khác nhau cho cùng một hành động, vượt qua khóa dedup của consumer"
+      - "Event ID chỉ được broker kiểm tra đối với Command và bị bỏ qua hoàn toàn với các domain Event ở thì quá khứ"
+    correct_index: 2
+    explanation: "An Event ID (ideally UUIDv7 or ULID for B-tree locality) must be minted once when the business event originates (before writing to the outbox) and remain immutable across every publish retry and DLQ redrive."
+    explanation_vi: "Event ID (nên dùng UUIDv7 hoặc ULID để tối ưu B-tree index) bắt buộc phải được sinh đúng một lần gắn với giao dịch nghiệp vụ trước khi ghi outbox/publish, tuyệt đối không tạo lại ID mới khi retry hoặc replay từ DLQ."
+  - id: q3
+    section_anchor: 3-backward-compatibility
+    prompt: "A team plans to embed a 4 MB Base64 invoice PDF plus raw national ID numbers inside an OrderPaid Fat Event on a 30-day retained topic. What contract design should replace this?"
+    prompt_vi: "Một team định nhúng tệp PDF hóa đơn 4 MB dạng Base64 cùng số CCCD thô vào Fat Event OrderPaid trên topic giữ 30 ngày. Thiết kế contract nào cần thay thế?"
+    options:
+      - "Use Claim-Check (object storage URI + checksum), keep unencrypted PII off long-retained logs, stay <64-256 KB, and version breaking types"
+      - "Raise broker max.message.bytes to 64 MB so binary PDFs and PII stay permanently embedded in the broker log"
+      - "Replace the Fat Event with an ID-less Thin Event so every consumer queries the PDF synchronously during polling"
+      - "Reuse the old invoice_ref field with a new data type under order.paid.v1 to avoid creating a v2 event type"
+    options_vi:
+      - "Dùng Claim-Check (lưu object storage kèm URI + checksum), tách PII khỏi log dài hạn, giữ <64-256 KB và tách type mới khi phá vỡ schema"
+      - "Tăng max.message.bytes của broker lên 64 MB để giữ nguyên tệp PDF nhị phân và PII dài hạn trong broker log"
+      - "Đổi sang Thin Event bỏ luôn event_id để mọi consumer gọi đồng bộ API gốc tải file PDF mỗi lần poll"
+      - "Tái sử dụng trường invoice_ref cũ với kiểu dữ liệu mới ngay dưới order.paid.v1 để khỏi tạo thêm type v2"
+    correct_index: 0
+    explanation: "Oversized payloads exceed broker limits (1 MB defaults), hurt throughput, and trap immutable PII inside 30-day logs. Claim-Check keeps messages lean (<64-256 KB) and secure, while expand-and-contract or versioned event types protect compatibility."
+    explanation_vi: "Payload quá lớn dễ vượt giới hạn max.message.bytes và làm rò rỉ PII vĩnh viễn trong log 30 ngày. Mẫu Claim-Check giữ message gọn dưới 64-256 KB, bảo vệ dữ liệu nhạy cảm, còn chiến lược expand-and-contract hoặc phát hành type mới giúp tiến hóa schema an toàn."

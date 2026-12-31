@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-06-write-through-write-behind
+article_slug: articles/redis/write-through-write-behind
+title: "Write-Through và Write-Behind Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-write-behind
+    prompt: "Why is Write-Behind (Write-Back) fundamentally a durability and write-ordering problem rather than a simple cache optimization?"
+    prompt_vi: "Vì sao Write-Behind (Write-Back) về bản chất là bài toán độ bền dữ liệu (durability) và thứ tự ghi chứ không chỉ là kỹ thuật tối ưu cache đơn thuần?"
+    options:
+      - "Returning HTTP 200 after writing Redis RAM allows 10×–100× batch coalescing, but an un-flushed Redis crash or failover permanently loses acknowledged writes."
+      - "Write-Behind adds both Redis and PostgreSQL write latencies synchronously onto every single incoming HTTP request."
+      - "Write-Behind disables batch coalescing and forces exactly one PostgreSQL UPDATE per individual Redis mutation."
+      - "Write-Behind relies on PostgreSQL 2PC distributed transactions that hold global locks across the Redis cluster."
+    options_vi:
+      - "Trả HTTP 200 ngay sau khi ghi RAM Redis giúp nén lô 10×–100× xuống DB, nhưng sập Redis hay failover trước khi flush sẽ làm mất vĩnh viễn dữ liệu đã xác nhận."
+      - "Write-Behind cộng dồn đồng bộ độ trễ ghi của cả Redis lẫn PostgreSQL lên từng HTTP request đến."
+      - "Write-Behind tắt cơ chế gom lô (batch coalescing) và ép mỗi lệnh ghi Redis phải sinh đúng một câu UPDATE xuống PostgreSQL."
+      - "Write-Behind phụ thuộc giao dịch phân tán 2PC của PostgreSQL gây khóa toàn cục trên toàn cụm Redis."
+    correct_index: 0
+    explanation: "Write-Behind compresses massive write loads (view counts, telemetry) by buffering in RAM before async DB flush, but explicitly trades durability for write throughput and must never be used for financial or system-of-record data."
+    explanation_vi: "Write-Behind nén mạnh áp lực ghi (lượt xem, telemetry) nhờ đệm ở RAM rồi flush nền, nhưng đánh đổi trực tiếp độ bền dữ liệu nên tuyệt đối không dùng cho giao dịch tài chính hay system-of-record."
+  - id: q2
+    section_anchor: 3-dual-write-nguy-hi-m
+    prompt: "In a Write-Through service, Request 1 writes price=100 to PostgreSQL then pauses 50 ms for GC; Request 2 writes price=120 to DB and SETs Redis first; Request 1 resumes and SETs price=100 in Redis. How do you eliminate this out-of-order overwrite?"
+    prompt_vi: "Trong Write-Through, Request 1 ghi price=100 xuống PostgreSQL rồi dừng 50 ms do GC; Request 2 ghi price=120 vào DB và SET Redis xong trước; Request 1 tỉnh dậy và SET price=100 đè lên Redis. Cách triệt tiêu lỗi ghi đè ngược thứ tự này là gì?"
+    options:
+      - "Wrap the PostgreSQL UPDATE and Redis SET inside a single SQL BEGIN...COMMIT block so PostgreSQL rolls back Redis."
+      - "Write Redis first and PostgreSQL second, which guarantees concurrent requests apply in strict chronological order."
+      - "Disable Go's garbage collector in production so goroutines never pause between database and Redis network calls."
+      - "Carry a monotonic version and use a Lua CAS script allowing SET only when incoming_version > cached_version—or switch to Cache-Aside DEL."
+    options_vi:
+      - "Bọc lệnh UPDATE PostgreSQL và SET Redis trong cùng khối SQL BEGIN...COMMIT để PostgreSQL tự rollback Redis."
+      - "Đổi sang ghi Redis trước rồi ghi PostgreSQL sau để đảm bảo mọi request đồng thời luôn áp dụng đúng thứ tự thời gian."
+      - "Tắt Garbage Collector của Go trên production để không goroutine nào bị dừng giữa hai lệnh gọi mạng DB và Redis."
+      - "Gắn số phiên bản tăng đơn điệu và dùng Lua CAS chỉ cho phép SET khi incoming_version > cached_version—hoặc chuyển về lệnh DEL của Cache-Aside."
+    correct_index: 3
+    explanation: "Two separate network calls to PostgreSQL and Redis have no 2PC coordination and can reorder across GC pauses or network jitter. Monotonic version checks in Lua (or switching to Cache-Aside DEL) stop older writes from overwriting newer cache entries."
+    explanation_vi: "Hai lệnh mạng độc lập tới PostgreSQL và Redis không có 2PC nên luôn có thể đảo thứ tự do GC pause hoặc mạng. Chặn bằng version tăng đơn điệu trong Lua script (hoặc quay về DEL) ngăn ghi đè ngược thứ tự."
+  - id: q3
+    section_anchor: 4-backend-crud-th-ng-ch-n-n-gi-n
+    prompt: "When implementing a Write-Behind view counter on Redis Hash (views:dirty:active) flushed asynchronously into PostgreSQL, which safeguards protect buffered counts during flushes and DB slowdowns?"
+    prompt_vi: "Khi xây bộ đếm lượt xem Write-Behind trên Redis Hash (views:dirty:active) flush nền xuống PostgreSQL, cơ chế nào bảo vệ dữ liệu đang đệm lúc flush và khi DB chậm?"
+    options:
+      - "Read views:dirty:active with HGETALL and immediately run DEL before calling PostgreSQL to keep Redis RAM low."
+      - "Share the main allkeys-lru cache cluster so Redis automatically drops old unflushed batches whenever PostgreSQL slows down."
+      - "Atomically RENAME the active key before reading, UNLINK it only AFTER DB commit succeeds, isolate Redis with noeviction, and alert on flush lag/backlog."
+      - "Use the same Write-Behind Hash pattern for wallet balances and flash-sale inventory as long as flush runs every 5 seconds."
+    options_vi:
+      - "Đọc views:dirty:active bằng HGETALL rồi gọi DEL ngay trước khi gọi PostgreSQL để giữ RAM Redis luôn thấp."
+      - "Chạy chung cụm cache allkeys-lru để Redis tự động xóa bớt các lô chưa flush mỗi khi PostgreSQL bị chậm."
+      - "Dùng RENAME nguyên tử tách lô trước khi đọc, chỉ UNLINK SAU KHI DB commit thành công, cô lập Redis với noeviction và cảnh báo theo flush lag/backlog."
+      - "Áp dụng cùng mẫu Write-Behind Hash này cho số dư ví và tồn kho flash-sale miễn là chu kỳ flush dưới 5 giây."
+    correct_index: 2
+    explanation: "Atomic RENAME snapshots dirty deltas without dropping incoming HINCRBY writes, deferring UNLINK until after BulkAddViews commits allows safe retries on DB errors, and noeviction prevents Redis from silently evicting unflushed backlogs."
+    explanation_vi: "RENAME nguyên tử tách sạch lô cũ mà không mất lượt HINCRBY mới đến, chỉ UNLINK sau khi BulkAddViews commit giúp retry an toàn khi DB lỗi, còn noeviction ngăn Redis đuổi nhầm lô chưa kịp flush."

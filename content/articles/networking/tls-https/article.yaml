@@ -6,16 +6,27 @@ domain: networking
 category: networking
 tags:
 - networking
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: networking-with-go
-prerequisites: []
-related: []
+- path_id: linux-devops-platform
+  module_id: platform-network-protocols
+- path_id: security-observability-engineer
+  module_id: network-edge-defense
+prerequisites:
+- season-04-networking-with-go-10-timeouts-deadlines-cancellation
+related:
+- season-17-security-for-go-backend-02-tls-https
+- season-04-networking-with-go-12-http2-multiplexing
+- season-04-networking-with-go-13-streaming-sse-websocket
+checkpoint_id: articles/networking/tls-https
 status: published
 url: /articles/networking/tls-https/
 authors:
 - tiecont
 legacy_urls:
 - /season-04-networking-with-go/11-tls-https.html
+created_at: '2026-02-14'
+updated_at: '2026-09-13'
 schema_version: 1

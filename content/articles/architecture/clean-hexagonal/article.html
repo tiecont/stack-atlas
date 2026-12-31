@@ -1,9 +1,124 @@
-<section id="ports-adapters"><h2>Ports/adapters</h2><div class="diagram"><pre>HTTP Adapter
-      |
-    Port
-      |
-  Domain/Core
-      |
-    Port
-      |
-Postgres Adapter</pre></div></section><section id="gi-tr"><h2>Giá trị</h2><p>Core business logic có thể test mà không cần boot HTTP server hoặc database.</p></section><section id="c-nh-b-o"><h2>Cảnh báo</h2><div class="callout warn">Nếu domain đơn giản, quá nhiều interfaces/abstractions có thể tăng ceremony mà không tạo giá trị.</div></section>
+<p class="lead"><strong>Clean</strong> và <strong>Hexagonal Architecture (Ports &amp; Adapters)</strong> đảo ngược chiều phụ thuộc để domain core đứng độc lập khỏi HTTP framework, database và SDK bên ngoài. Trade-off chính là đổi thêm một lớp interface lấy khả năng unit test nhanh và dễ thay đổi hạ tầng.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Hexagonal với Driving Adapters, Inbound Port, Domain Core, Outbound Port và Driven Adapters">
+<defs>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Hexagonal Architecture: Dependency Inversion qua Ports</text>
+<rect x="16" y="46" width="110" height="46" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="71" y="67" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">HTTP Adapter</text>
+<text x="71" y="81" text-anchor="middle" fill="#475569" font-size="8">Driving (Inbound)</text>
+<rect x="16" y="112" width="110" height="46" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="71" y="133" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">gRPC / CLI</text>
+<text x="71" y="147" text-anchor="middle" fill="#475569" font-size="8">Driving (Inbound)</text>
+<line x1="126" y1="69" x2="162" y2="90" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+<line x1="126" y1="135" x2="162" y2="114" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+<rect x="168" y="42" width="304" height="120" rx="12" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="320" y="60" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Domain Core (Zero Infra Imports)</text>
+<rect x="180" y="74" width="66" height="66" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="213" y="103" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Inbound</text>
+<text x="213" y="117" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Port</text>
+<rect x="258" y="74" width="124" height="66" rx="8" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+<text x="320" y="102" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Use Cases &amp;</text>
+<text x="320" y="118" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Entities</text>
+<rect x="394" y="74" width="66" height="66" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="427" y="103" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Outbound</text>
+<text x="427" y="117" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Port</text>
+<line x1="514" y1="69" x2="478" y2="90" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-teal)"/>
+<line x1="514" y1="135" x2="478" y2="114" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-teal)"/>
+<rect x="514" y="46" width="110" height="46" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="569" y="67" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Postgres Repo</text>
+<text x="569" y="81" text-anchor="middle" fill="#475569" font-size="8">Implements Port</text>
+<rect x="514" y="112" width="110" height="46" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="569" y="133" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Stripe / Kafka</text>
+<text x="569" y="147" text-anchor="middle" fill="#475569" font-size="8">Implements Port</text>
+<text x="320" y="184" text-anchor="middle" fill="#475569" font-size="9" font-weight="600">Mũi tên phụ thuộc mã nguồn luôn hướng vào tâm: Adapter phụ thuộc Port của Domain</text>
+</svg>
+<figcaption>Domain sở hữu interface (Port); tầng HTTP và PostgreSQL triển khai adapter ở vòng ngoài nên logic nghiệp vụ test được không cần boot DB.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-ports-adapters">Cơ chế Ports &amp; Adapters và Dependency Inversion</h2>
+<p>Điểm cốt lõi của Clean và Hexagonal Architecture là <strong>Dependency Rule</strong>: mọi import đều hướng từ hạ tầng vào domain. Domain định nghĩa các <strong>Outbound Port</strong> (ví dụ <code>OrderRepository</code>) ngay tại package sử dụng nó, còn adapter PostgreSQL hay Redis ở ngoài mới implement interface đó. Nhờ vậy, khi đổi driver DB, nâng cấp HTTP router hoặc thay cổng thanh toán, logic nghiệp vụ không bị ảnh hưởng.</p>
+<p>Giá trị thực tế nhất trong Go không phải việc đổi PostgreSQL sang MySQL (rất hiếm xảy ra), mà là khả năng <strong>unit test domain logic thuần trong vài mili-giây</strong> bằng in-memory stub mà không cần dựng HTTP server hay Docker container.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-trade-off">So sánh Layered truyền thống và Hexagonal</h2>
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Layered Architecture</th><th>Clean / Hexagonal</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Chiều phụ thuộc</strong></td><td>Domain thường phụ thuộc ORM/SQL</td><td>Adapter phụ thuộc ngược vào Domain Port</td></tr>
+<tr><td><strong>Tốc độ test logic</strong></td><td>Thường cần test DB thật hoặc mock nặng</td><td>Unit test domain trực tiếp bằng fake in-memory</td></tr>
+<tr><td><strong>Độ phức tạp ban đầu</strong></td><td>Thấp; ít boilerplate mapping</td><td>Trung bình; cần tách DTO và domain model</td></tr>
+<tr><td><strong>Phù hợp nhất</strong></td><td>CRUD đơn giản, service ít biến động</td><td>Core domain nhiều invariant, nhiều nguồn I/O</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-hexagonal-go">Port nhỏ gọn theo phong cách Go</h2>
+<p>Trong Go, hãy giữ interface nhỏ tại consumer package và wire adapter ở <code>cmd/server/main.go</code>:</p>
+<pre><code class="language-go">package billing
+
+import (
+	"context"
+	"errors"
+)
+
+type Invoice struct {
+	ID          string
+	AmountCents int64
+	Paid        bool
+}
+
+// Outbound Port do domain định nghĩa, không import database/sql.
+type InvoiceStore interface {
+	Get(ctx context.Context, id string) (Invoice, error)
+	MarkPaid(ctx context.Context, id string) error
+}
+
+type Service struct {
+	store InvoiceStore
+}
+
+func NewService(store InvoiceStore) *Service { return &amp;Service{store: store} }
+
+func (s *Service) Pay(ctx context.Context, id string) error {
+	inv, err := s.store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if inv.Paid || inv.AmountCents &lt;= 0 {
+		return errors.New("invoice not payable")
+	}
+	return s.store.MarkPaid(ctx, id)
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes và Anti-patterns</h2>
+<ul>
+<li><strong>Over-abstraction cho CRUD đơn giản:</strong> Tạo 5 tầng DTO, presenter, interactor và interface 1-1 cho bảng danh mục tĩnh gây phình mã nguồn mà không giảm rủi ro.</li>
+<li><strong>Rò rỉ kiểu hạ tầng vào Domain:</strong> Để tag ORM, <code>sql.NullString</code> hoặc <code>http.Request</code> lọt vào struct domain làm phá vỡ hoàn toàn mục tiêu cô lập.</li>
+<li><strong>Port phình to như God Interface:</strong> Định nghĩa một <code>Repository</code> có 25 method khiến mọi test phải viết mock khổng lồ và vi phạm Interface Segregation.</li>
+<li><strong>Transaction boundary mơ hồ:</strong> Tách quá sâu khiến Use Case không điều phối được ACID transaction xuyên hai repository, dẫn tới lỗi dữ liệu nửa vời.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo thực dụng:</strong> Đừng áp Hexagonal máy móc cho mọi endpoint. Với luồng đọc báo cáo thuần SQL, hãy cho phép query handler đọc trực tiếp PostgreSQL thay vì ép qua ba tầng abstraction rỗng.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist áp dụng Clean / Hexagonal</h2>
+<ul class="checklist">
+<li>Đặt interface Port tại package tiêu thụ và giới hạn 2–4 method đúng theo nhu cầu nghiệp vụ.</li>
+<li>Đảm bảo package <code>domain</code> không import <code>net/http</code>, driver SQL hay SDK của nhà cung cấp ngoài.</li>
+<li>Viết unit test in-memory cho toàn bộ rule phức tạp, kết hợp integration test cho mỗi adapter thật.</li>
+<li>Giữ cơ chế truyền Unit of Work hoặc transaction callback rõ ràng khi nghiệp vụ cần ghi nhiều bảng nguyên tử.</li>
+</ul>
+</section>

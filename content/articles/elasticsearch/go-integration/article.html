@@ -1,9 +1,139 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>PostgreSQL (source of truth)
-   |
-Outbox / CDC
-   |
-Kafka
-   |
-Indexer Worker (Go)
-   |
-Elasticsearch</pre></div></section><section id="why-async"><h2>Why async</h2><p>Tách write transaction khỏi search indexing và chấp nhận eventual consistency có kiểm soát.</p></section><section id="client-concerns"><h2>Client concerns</h2><ul><li>reuse transport</li><li>deadline</li><li>bulk indexing</li><li>partial failure</li><li>versioning</li><li>metrics</li></ul></section>
+<p class="lead">Tích hợp Elasticsearch vào dịch vụ Go không chỉ là khởi tạo một HTTP client: nó đòi hỏi thiết kế rõ ràng hai đường riêng biệt — <strong>Search Read Path</strong> (timeout chặt, circuit breaker, graceful fallback) và <strong>Async Write Path</strong> (outbox/Kafka consumer, bulk batching, idempotent versioning).</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Go Integration Pattern tách biệt Search Query Client và Async Bulk Indexer">
+    <defs>
+      <marker id="es-arr-15" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Go Integration Pattern: Tách Read Search Client &amp; Async Bulk Indexer</text>
+    <rect x="18" y="46" width="166" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="101" y="68" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Go Search API</text>
+    <text x="101" y="86" text-anchor="middle" fill="#334155" font-size="9">Context Timeout 300ms</text>
+    <rect x="220" y="46" width="176" height="58" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="308" y="68" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">HTTP Transport Pool</text>
+    <text x="308" y="86" text-anchor="middle" fill="#166534" font-size="9">Keep-Alive · Retry GET only</text>
+    <rect x="18" y="122" width="166" height="58" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="101" y="144" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Go Indexer Worker</text>
+    <text x="101" y="162" text-anchor="middle" fill="#92400e" font-size="9">Kafka -&gt; BulkIndexer</text>
+    <rect x="220" y="122" width="176" height="58" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="308" y="144" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Versioned Upsert</text>
+    <text x="308" y="162" text-anchor="middle" fill="#334155" font-size="9">external ver · 429 backoff</text>
+    <rect x="442" y="60" width="180" height="104" rx="10" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5"/>
+    <text x="532" y="88" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Elasticsearch</text>
+    <text x="532" y="108" text-anchor="middle" fill="#0284c7" font-size="10">Alias: products_read</text>
+    <text x="532" y="126" text-anchor="middle" fill="#9333ea" font-size="10">Alias: products_write</text>
+    <text x="532" y="146" text-anchor="middle" fill="#334155" font-size="9">TLS + API Key Auth</text>
+    <line x1="184" y1="75" x2="218" y2="75" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-15)"/>
+    <line x1="396" y1="75" x2="440" y2="96" stroke="#16a34a" stroke-width="2" marker-end="url(#es-arr-15)"/>
+    <line x1="184" y1="151" x2="218" y2="151" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-15)"/>
+    <line x1="396" y1="151" x2="440" y2="132" stroke="#9333ea" stroke-width="2" marker-end="url(#es-arr-15)"/>
+  </svg>
+  <figcaption>Go Search Client cần cấu hình Transport giữ kết nối lâu dài, deadline chặt theo request context và đóng body chuẩn để tái sử dụng TCP socket.</figcaption>
+</figure>
+
+<section id="client-architecture">
+  <h2>1. Cấu hình Client, Connection Pool và Timeout Hai Lớp</h2>
+  <p>Khi dùng thư viện chính thức <code>github.com/elastic/go-elasticsearch/v8</code> (hoặc OpenSearch Go client), sai lầm phổ biến nhất là dùng <code>http.DefaultTransport</code> mặc định với <code>MaxIdleConnsPerHost: 2</code>. Dưới tải 500 RPS, Go sẽ liên tục đóng mở kết nối TCP/TLS mới, làm cạn ephemeral ports và tăng mạnh p99 latency. Hãy cấu hình rõ ràng <code>MaxIdleConnsPerHost</code> (ví dụ 64–128) và <code>IdleConnTimeout</code> phù hợp với keep-alive của Load Balancer.</p>
+  <p>Bên cạnh <code>context.WithTimeout</code> ở phía Go (ví dụ 350ms), hãy truyền thêm tham số server-side <strong><code>timeout=250ms</code></strong> ngay trong Elasticsearch search request. Nếu chỉ hủy context ở client mà không có timeout ở server, Elasticsearch vẫn tiếp tục chạy câu query nặng trên các shard cho đến xong dù client đã bỏ đi.</p>
+</section>
+
+<section id="integration-tradeoffs">
+  <h2>2. Đánh đổi thiết kế giữa Read Client và Write Indexer</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Khía cạnh</th>
+        <th>Search Read Client</th>
+        <th>Async Bulk Indexer Worker</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Timeout Budget</strong></td>
+        <td>Ngắn (200ms – 800ms) kèm server-side <code>timeout</code></td>
+        <td>Dài hơn (5s – 15s) cho mỗi bulk batch 5–10MB</td>
+      </tr>
+      <tr>
+        <td><strong>Chính sách Retry</strong></td>
+        <td>Tối đa 1 retry nhanh khi lỗi kết nối/503; không retry timeout</td>
+        <td>Exponential backoff + jitter cho 429/5xx; DLQ cho lỗi 400</td>
+      </tr>
+      <tr>
+        <td><strong>Payload Parsing</strong></td>
+        <td>Dùng <code>_source_includes</code> chỉ lấy đúng field UI cần</td>
+        <td>Dùng <code>esutil.BulkIndexer</code> với <code>FlushBytes</code> &amp; <code>FlushInterval</code></td>
+      </tr>
+      <tr>
+        <td><strong>Degradation</strong></td>
+        <td>Fallback cache phổ biến hoặc DB lookup đơn giản nếu ES đỏ</td>
+        <td>Tạm dừng tiêu thụ Kafka (backpressure) thay vì drop event</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-client-code">
+  <h2>3. Mẫu Production Go Client &amp; Search Wrapper an toàn</h2>
+  <p>Luôn dùng <code>defer res.Body.Close()</code> và đọc hết body (hoặc bỏ qua gọn) để Go <code>http.Transport</code> có thể tái sử dụng kết nối TCP; đồng thời truyền <code>X-Opaque-Id</code> chứa <code>trace_id</code> để truy vết ngược trong Elasticsearch Slow Logs.</p>
+  <pre><code class="language-go">func NewSearchClient(addresses []string, apiKey string) (*elasticsearch.Client, error) {
+	transport := &amp;http.Transport{
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+		DialContext: (&amp;net.Dialer{
+			Timeout:   2 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+	}
+	return elasticsearch.NewClient(elasticsearch.Config{
+		Addresses:     addresses,
+		APIKey:        apiKey,
+		Transport:     transport,
+		RetryOnStatus: []int{502, 503, 504, 429},
+		MaxRetries:    2,
+	})
+}
+
+func (s *ProductSearch) Search(ctx context.Context, traceID string, query io.Reader) ([]ProductHit, error) {
+	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+
+	res, err := s.es.Search(
+		s.es.Search.WithContext(ctx),
+		s.es.Search.WithIndex("products_read"),
+		s.es.Search.WithBody(query),
+		s.es.Search.WithTimeout(250*time.Millisecond),
+		s.es.Search.WithHeader(http.Header{"X-Opaque-Id": {traceID}}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("es search request: %w", err)
+	}
+	defer res.Body.Close()
+	if res.IsError() {
+		return nil, fmt.Errorf("es search status=%d", res.StatusCode)
+	}
+	return decodeHits(res.Body)
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các lỗi tích hợp Go + Elasticsearch hay gặp</h2>
+  <ul>
+    <li><strong>Quên đóng <code>res.Body</code> khi <code>res.IsError()</code>:</strong> Gây rò rỉ file descriptor và cạn connection pool chỉ sau vài phút gặp lỗi 429/500.</li>
+    <li><strong>Ghép chuỗi JSON query bằng <code>fmt.Sprintf</code> từ input người dùng:</strong> Dễ dẫn đến lỗi cú pháp JSON khi user gõ dấu ngoặc kép hoặc lỗ hổng <strong>Query DSL Injection</strong>. Luôn serialize qua Go <code>struct</code> hoặc typed query builder bằng <code>json.Marshal</code>.</li>
+    <li><strong>Bật <code>EnableSniffing</code> khi đứng sau Kubernetes Service / Cloud Load Balancer:</strong> Client nhận danh sách IP nội bộ không truy cập được từ ngoài cluster và tự làm hỏng kết nối.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Truy vết xuyên tầng bằng X-Opaque-Id</strong>Gắn <code>X-Opaque-Id: &lt;trace_id&gt;</code> vào header của mỗi yêu cầu Go gửi sang Elasticsearch giúp bạn nối trực tiếp một dòng Search Slow Log hoặc <code>_tasks</code> đang chạy chậm về đúng endpoint và user request trên Jaeger/Tempo.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Go Elasticsearch Client</h2>
+  <ul class="checklist">
+    <li>Đã tùy chỉnh <code>http.Transport</code> với <code>MaxIdleConnsPerHost</code> và <code>DialContext</code> timeout hợp lý.</li>
+    <li>Luôn áp dụng đồng thời Go <code>context.WithTimeout</code> và server-side <code>WithTimeout</code> + <code>X-Opaque-Id</code>.</li>
+    <li>Mọi query JSON đều được marshal từ struct an toàn, tuyệt đối không nối chuỗi raw user input.</li>
+    <li>Indexer đóng gọn <code>BulkIndexer.Close(ctx)</code> trong handler nhận <code>SIGTERM</code> để flush sạch các batch đang nằm trong RAM trước khi pod thoát.</li>
+  </ul>
+</section>

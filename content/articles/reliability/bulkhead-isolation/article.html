@@ -1,6 +1,127 @@
-<section id="ngu-n-g-c"><h2>Nguồn gốc</h2><p>Bulkhead là vách ngăn tàu: một khoang ngập nước không làm chìm toàn tàu.</p></section><section id="backend-version"><h2>Backend version</h2><div class="diagram"><pre>API
-├─ payment pool: 20 workers
-├─ email pool: 10 workers
-└─ search pool: 30 workers
+<p class="lead"><strong>Bulkhead Pattern</strong> lấy cảm hứng từ vách ngăn kín nước trên thân tàu thủy: bằng cách chia nhỏ worker pool, connection pool và semaphore theo từng dependency hoặc nhóm khách hàng, một tính năng bị treo sẽ không thể nuốt sạch tài nguyên làm chìm toàn bộ service.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ Bulkhead cô lập Concurrency Pool riêng cho Payment, Search và Email để lỗi Email không ảnh hưởng Payment">
+    <defs>
+      <marker id="rel-arr-4" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Bulkhead Isolation: Tách Vách Ngăn Concurrency &amp; Connection Pools</text>
+    <rect x="18" y="68" width="122" height="64" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="79" y="94" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Go API Server</text>
+    <text x="79" y="112" text-anchor="middle" fill="#334155" font-size="9">Shared Process</text>
+    <rect x="184" y="38" width="208" height="42" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="288" y="56" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Payment Bulkhead (max 40)</text>
+    <text x="288" y="71" text-anchor="middle" fill="#334155" font-size="9">12/40 active · Khỏe mạnh 100%</text>
+    <rect x="184" y="88" width="208" height="42" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="288" y="106" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Search Bulkhead (max 30)</text>
+    <text x="288" y="121" text-anchor="middle" fill="#334155" font-size="9">18/30 active · Pool riêng</text>
+    <rect x="184" y="138" width="208" height="42" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.8"/>
+    <text x="288" y="156" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Email Bulkhead (max 10)</text>
+    <text x="288" y="171" text-anchor="middle" fill="#991b1b" font-size="9">10/10 FULL -&gt; Reject nhanh!</text>
+    <rect x="434" y="38" width="186" height="42" rx="8" fill="#f8fafc" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="527" y="63" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment Gateway (p99: 45ms)</text>
+    <rect x="434" y="88" width="186" height="42" rx="8" fill="#f8fafc" stroke="#d97706" stroke-width="1.5"/>
+    <text x="527" y="113" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Elasticsearch (p99: 80ms)</text>
+    <rect x="434" y="138" width="186" height="42" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="527" y="163" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">SMTP Provider (TREO 10s!)</text>
+    <line x1="140" y1="88" x2="182" y2="59" stroke="#16a34a" stroke-width="2" marker-end="url(#rel-arr-4)"/>
+    <line x1="140" y1="100" x2="182" y2="109" stroke="#d97706" stroke-width="2" marker-end="url(#rel-arr-4)"/>
+    <line x1="140" y1="112" x2="182" y2="159" stroke="#dc2626" stroke-width="2" marker-end="url(#rel-arr-4)"/>
+    <line x1="392" y1="59" x2="432" y2="59" stroke="#16a34a" stroke-width="2" marker-end="url(#rel-arr-4)"/>
+    <line x1="392" y1="109" x2="432" y2="109" stroke="#d97706" stroke-width="2" marker-end="url(#rel-arr-4)"/>
+    <line x1="392" y1="159" x2="432" y2="159" stroke="#dc2626" stroke-width="2" marker-end="url(#rel-arr-4)"/>
+  </svg>
+  <figcaption>Dù nhà cung cấp Email bị treo 10 giây làm nghẽn toàn bộ 10 slot của Email Bulkhead, 40 slot của Payment vẫn hoàn toàn nguyên vẹn.</figcaption>
+</figure>
 
-Email treo ≠ Payment hết worker.</pre></div></section><section id="c-c-d-ng-isolation"><h2>Các dạng isolation</h2><ul><li>worker pool riêng</li><li>connection pool riêng</li><li>queue riêng</li><li>resource quota riêng</li><li>service/deployment riêng khi cần tách blast radius</li></ul></section>
+<section id="bulkhead-levels">
+  <h2>1. Các cấp độ Bulkhead từ trong Process tới Hạ tầng Cluster</h2>
+  <p>Trong hệ thống không có bulkhead, toàn bộ HTTP handlers chia sẻ chung một database connection pool, một HTTP transport pool và không giới hạn số goroutine gọi một đối tác chậm. Khi đối tác đó bị suy giảm từ 50ms lên 5 giây, theo <strong>Định luật Little (<code>L = λ * W</code>)</strong>, số request đang chờ tăng vọt gấp 100 lần, ngốn sạch DB connections và RAM của cả những tính năng hoàn toàn không liên quan.</p>
+  <p>Bulkhead được triển khai theo nhiều lớp chồng lên nhau: (1) <strong>Semaphore / Concurrency Limiter trong Go</strong> giới hạn tối đa số lời gọi đồng thời tới từng downstream, (2) <strong>Connection Pool tách riêng</strong> (ví dụ tách pool DB cho đường OLTP thanh toán khỏi pool chạy báo cáo/export nặng), (3) <strong>Queue / Topic tách riêng</strong> (tránh một tenant spam 1 triệu job làm nghẽn hàng đợi của các tenant khác — noisy neighbor), và (4) <strong>Deployment / Cell-based Isolation</strong> tách hẳn pod hoặc cụm cho các nhóm khách hàng Enterprise.</p>
+</section>
+
+<section id="bulkhead-tradeoffs">
+  <h2>2. So sánh các dạng Bulkhead Isolation</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cấp độ Bulkhead</th>
+        <th>Độ cô lập Blast Radius</th>
+        <th>Chi phí &amp; Hiệu quả tài nguyên</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>In-process Semaphore</strong></td>
+        <td>Cô lập concurrency từng dependency trong cùng Pod</td>
+        <td>Chi phí cực thấp (~vài chục byte), triển khai ngay trong Go</td>
+      </tr>
+      <tr>
+        <td><strong>Separate DB/HTTP Pools</strong></td>
+        <td>Ngăn query chậm làm cạn socket của API cốt lõi</td>
+        <td>Tổng connection tăng nhẹ, cần kiểm soát trần DB <code>max_connections</code></td>
+      </tr>
+      <tr>
+        <td><strong>Separate K8s Deployment</strong></td>
+        <td>Cô lập hoàn toàn CPU, Memory, OOMKill và HPA scale</td>
+        <td>Tốn thêm overhead vận hành nhưng bắt buộc cho critical vs batch</td>
+      </tr>
+      <tr>
+        <td><strong>Cell / Shard Architecture</strong></td>
+        <td>Cô lập lỗi ở mức tập khách hàng (vd tối đa 5% user bị ảnh hưởng)</td>
+        <td>Chi phí hạ tầng cao nhất; phù hợp nền tảng đa-tenant quy mô lớn</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-bulkhead-code">
+  <h2>3. Cài đặt Non-Blocking Concurrency Bulkhead bằng Channel trong Go</h2>
+  <p>Dùng buffered channel kết hợp <code>select</code> và timeout ngắn (hoặc reject ngay không chờ) để tránh tạo hàng đợi ẩn vô hạn bên trong ứng dụng.</p>
+  <pre><code class="language-go">type Bulkhead struct {
+	name string
+	sem  chan struct{}
+}
+
+func NewBulkhead(name string, maxConcurrent int) *Bulkhead {
+	return &amp;Bulkhead{name: name, sem: make(chan struct{}, maxConcurrent)}
+}
+
+var ErrBulkheadFull = errors.New("bulkhead concurrency limit reached")
+
+func (b *Bulkhead) Execute(ctx context.Context, maxWait time.Duration, fn func(context.Context) error) error {
+	waitCtx, cancel := context.WithTimeout(ctx, maxWait)
+	defer cancel()
+
+	select {
+	case b.sem &lt;- struct{}{}:
+		defer func() { &lt;-b.sem }()
+		return fn(ctx)
+	case &lt;-waitCtx.Done():
+		bulkheadRejectedTotal.WithLabelValues(b.name).Inc()
+		return ErrBulkheadFull
+	}
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes khi thiết kế Bulkhead</h2>
+  <ul>
+    <li><strong>Chia nhỏ quá mức (Over-fragmentation):</strong> Chia một DB pool 100 kết nối thành 20 pool nhỏ mỗi pool 5 kết nối khiến một pool gặp tải đột biến bị từ chối trong khi 90 kết nối ở các pool khác đang rảnh rỗi. Chỉ tách bulkhead theo ranh giới rủi ro thực sự (critical vs non-critical, fast vs slow).</li>
+    <li><strong>Quên giới hạn thời gian xếp hàng chờ slot:</strong> Nếu <code>b.sem &lt;- struct{}{}</code> chờ vô hạn thay vì có <code>maxWait</code> ngắn (vd 20–50ms), hàng nghìn goroutine vẫn xếp hàng chờ slot và gây tràn bộ nhớ.</li>
+    <li><strong>Chỉ cô lập ở tầng API nhưng dùng chung 1 hàng đợi worker:</strong> Một khách hàng tạo 100,000 tác vụ nặng vẫn chiếm trọn worker pool của mọi khách hàng khác (noisy neighbor) nếu không có per-tenant quota hoặc fair queuing.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Công thức định cỡ Bulkhead theo Little's Law</strong>Nếu Payment API cần phục vụ 200 RPS với p99 latency bình thường 50ms (0.05s), mức concurrency trung bình là <code>200 x 0.05 = 10</code>. Đặt giới hạn bulkhead khoảng <code>3x–4x</code> (30–40 slots) đủ chứa burst hợp lệ nhưng chặn đứng hiệu ứng tuyết lở khi latency vọt lên 2 giây.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Bulkhead &amp; Failure Isolation</h2>
+  <ul class="checklist">
+    <li>Mọi outbound dependency không thiết yếu (email, webhook, analytics, search) đều có bulkhead concurrency giới hạn chặt.</li>
+    <li>Tách riêng DB connection pool hoặc read replica cho các truy vấn báo cáo/export nặng khỏi luồng giao dịch OLTP.</li>
+    <li>Đặt <code>maxWait</code> ngắn (hoặc fail-fast ngay lập tức) khi bulkhead đầy và xuất metric <code>bulkhead_in_use</code> / <code>bulkhead_rejected_total</code>.</li>
+    <li>Áp dụng per-tenant concurrency quota cho các hệ thống đa-tenant để chặn triệt để bài toán noisy neighbor.</li>
+  </ul>
+</section>

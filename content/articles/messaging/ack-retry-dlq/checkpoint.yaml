@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-05-ack-retry-dlq
+article_slug: articles/messaging/ack-retry-dlq
+title: "ACK, Retry và Dead Letter Queue Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-ack-sau-khi-n-o
+    prompt: "Why does the placement of the consumer's ACK call dictate the fundamental loss-versus-duplicate trade-off?"
+    prompt_vi: "Vì sao vị trí đặt lệnh ACK của consumer quyết định sự đánh đổi cốt lõi giữa mất dữ liệu và xử lý trùng lặp?"
+    options:
+      - "Sending ACK before business side effects succeed guarantees zero duplicates and zero data loss simultaneously"
+      - "ACKing too early risks losing work on crash, while ACKing only after side effects commit avoids loss but introduces redeliveries"
+      - "Brokers only evaluate configured retry policies after receiving an explicit positive ACK from the consumer"
+      - "Moving ACK after side-effect commits causes the broker to route all failed messages straight into a DLQ"
+    options_vi:
+      - "Gửi ACK trước khi side effect thành công đảm bảo đồng thời vừa không bị trùng vừa không bị mất việc"
+      - "ACK quá sớm dễ mất việc khi crash, còn chỉ ACK sau khi side effect bền vững giúp không mất việc nhưng phải chịu được redelivery"
+      - "Broker chỉ kích hoạt chính sách retry sau khi nhận được tín hiệu ACK tường minh từ phía consumer"
+      - "Đặt lệnh ACK sau khi commit side effect khiến broker tự đẩy mọi bản ghi lỗi thẳng sang DLQ"
+    correct_index: 1
+    explanation: "Early ACK discards broker durability before work completes (data loss on crash). Late ACK keeps the message recoverable until side effects are durable, shifting the burden to idempotent handling of redeliveries."
+    explanation_vi: "ACK quá sớm làm mất quyền phục hồi từ broker nếu tiến trình sập trước khi hoàn thành công việc. ACK sau khi side effect bền vững ngăn mất dữ liệu và chuyển bài toán sang thiết kế consumer chịu được duplicate."
+  - id: q2
+    section_anchor: 3-backoff-v-jitter
+    prompt: "A downstream email provider degrades and times out on 5,000 queued jobs. Consumers immediately retry every failed message in a zero-delay loop. What production incident follows?"
+    prompt_vi: "Nhà cung cấp email bị suy giảm khiến 5.000 job xếp hàng bị timeout. Các consumer lập tức retry liên tiếp mọi bản ghi lỗi với delay bằng 0. Sự cố production nào xảy ra?"
+    options:
+      - "Retried messages automatically gain higher broker priority, helping the email provider recover twice as quickly"
+      - "The broker reclassifies repeated timeouts as permanent schema errors and halts redelivery automatically"
+      - "Zero-delay retries bypass channel prefetch limits so the queue drains immediately without impacting the provider"
+      - "A synchronized retry storm overloads the degraded provider further until exponential backoff with jitter spreads retries"
+    options_vi:
+      - "Các message retry tự động được nâng độ ưu tiên giúp nhà cung cấp email hồi phục nhanh gấp đôi"
+      - "Broker tự chuyển các lỗi timeout lặp lại thành lỗi schema vĩnh viễn và chủ động ngừng giao lại"
+      - "Retry không độ trễ vượt qua giới hạn prefetch nên hàng đợi xả sạch ngay mà không ảnh hưởng provider"
+      - "Bão retry đồng loạt đè nặng thêm lên provider đang suy yếu cho tới khi exponential backoff kèm jitter giãn nhịp thử lại"
+    correct_index: 3
+    explanation: "Immediate retries amplify load precisely when a downstream dependency is weakest. Exponential backoff slows retry cadence while jitter desynchronizes thousands of workers so they do not strike in synchronized waves."
+    explanation_vi: "Retry ngay lập tức hàng nghìn bản ghi tạo áp lực chồng chất lên đúng lúc dependency đang suy yếu. Exponential backoff giãn khoảng cách thử lại còn jitter phá vỡ sự đồng bộ giữa các worker để tránh đánh sập hoàn toàn hệ thống đích."
+  - id: q3
+    section_anchor: 2-retry-policy
+    prompt: "When designing a retry matrix across (A) email provider timeout, (B) invalid malformed email address, and (C) temporary database unavailability, which policy is operationally sound?"
+    prompt_vi: "Khi thiết kế ma trận retry cho (A) timeout từ email provider, (B) địa chỉ email sai định dạng và (C) database tạm gián đoạn, chính sách nào đúng chuẩn vận hành?"
+    options:
+      - "Retry transient faults (A, C) with bounded backoff + jitter (then DLQ), and route permanent fault (B) straight to a monitored DLQ with a replay runbook"
+      - "Retry all three error categories infinitely on a fixed 1-second timer so no message ever reaches the DLQ"
+      - "ACK and drop invalid emails (B) silently while sending transient errors (A, C) straight to DLQ on the first attempt"
+      - "Route all three errors directly into an unmonitored DLQ because DLQs function primarily as cold archive storage"
+    options_vi:
+      - "Retry có giới hạn kèm backoff + jitter cho lỗi tạm thời (A, C) rồi mới vào DLQ, còn lỗi vĩnh viễn (B) đẩy thẳng sang DLQ có giám sát và replay runbook"
+      - "Retry vô hạn cả ba nhóm lỗi theo chu kỳ cố định 1 giây để không có bản ghi nào rơi vào DLQ"
+      - "ACK rồi bỏ qua âm thầm lỗi (B), còn lỗi tạm thời (A, C) đẩy thẳng sang DLQ ngay từ lần lỗi đầu tiên"
+      - "Đẩy thẳng cả ba loại lỗi vào một DLQ không giám sát vì DLQ chủ yếu đóng vai trò kho lưu trữ lạnh"
+    correct_index: 0
+    explanation: "Transient infrastructure errors (network/provider timeout, temporary DB unavailability) benefit from bounded backoff+jitter retries. Permanent payload/validation errors will fail forever and should bypass retries straight to a monitored DLQ with a clear replay runbook."
+    explanation_vi: "Lỗi hạ tầng tạm thời (timeout provider, DB tạm gián đoạn) xứng đáng được retry có backoff + jitter và giới hạn số lần. Lỗi dữ liệu không hợp lệ (invalid email) thử lại vô ích nên cần đưa thẳng tới DLQ được giám sát kèm quy trình sửa và replay."

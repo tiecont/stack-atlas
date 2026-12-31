@@ -1,15 +1,71 @@
-<h2 id="s1">1. Deadlock là gì?</h2><p class="lead">Deadlock xảy ra khi các goroutine chờ nhau theo cách không ai còn có thể tiến lên.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Circular wait">
+<h2 id="s1">1. Deadlock là gì?</h2>
+<p class="lead">Deadlock xảy ra khi một nhóm goroutine cùng giữ tài nguyên và chờ tài nguyên của nhau theo vòng tròn, khiến không goroutine nào trong nhóm có thể tiếp tục thực thi.</p>
+<p>Deadlock hình thành khi đủ bốn điều kiện Coffman: mutual exclusion, hold and wait, no preemption và circular wait. Trong Go, biện pháp thực dụng nhất là <strong>phá vỡ circular wait</strong> bằng thứ tự khóa chuẩn hóa hoặc loại bỏ việc lồng khóa.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Circular wait">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Circular wait</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Goroutine A</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Waits for B</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Goroutine B</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">A giữ resource B cần, B giữ resource A cần.</text></svg><figcaption>A giữ resource B cần, B giữ resource A cần.</figcaption></figure><h2 id="s2">2. Deadlock với channel</h2><pre><span class="code-label">Go</span><code>ch := make(chan int)
-ch &lt;- 1 // không có receiver
-fmt.Println(&lt;-ch)</code></pre><h2 id="s3">3. Deadlock với nhiều mutex</h2><pre><span class="code-label">Go</span><code>// Goroutine A
-mu1.Lock()
-mu2.Lock()
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">A giữ resource B cần, B giữ resource A cần.</text></svg><figcaption>A giữ resource B cần, B giữ resource A cần.</figcaption></figure>
 
-// Goroutine B
-mu2.Lock()
-mu1.Lock()</code></pre><p>Hai goroutine lấy lock khác thứ tự có thể tạo circular wait.</p><h2 id="s4">4. Lock ordering</h2><p>Một cách phòng tránh mạnh là định nghĩa thứ tự global khi cần giữ nhiều lock: luôn lock A trước B, không bao giờ ngược lại.</p><h2 id="s5">5. Deadlock không phải lúc nào runtime cũng phát hiện</h2><div class="warn callout"><strong>Lưu ý</strong>Runtime chỉ có thể báo một số deadlock toàn chương trình. Partial deadlock trong server vẫn có thể tồn tại trong khi goroutine khác tiếp tục chạy.</div>
+<h2 id="s2">2. Deadlock với Channel và <code>WaitGroup</code></h2>
+<p>Ngoài gửi vào unbuffered channel thiếu receiver, deadlock production hay gặp nhất là cha gọi <code>wg.Wait()</code> trước khi đọc <code>results</code> trong khi worker con đang kẹt ở <code>results &lt;- res</code> nên không tới được <code>wg.Done()</code>.</p>
+
+<h2 id="s3">3. Deadlock với nhiều Mutex (AB-BA Lock Inversion)</h2>
+<p>Khi một giao dịch chuyển tiền khóa tài khoản nguồn trước rồi khóa tài khoản đích, hai giao dịch chạy đồng thời <code>Transfer(A, B)</code> và <code>Transfer(B, A)</code> sẽ lập tức khóa chéo nhau: goroutine 1 giữ <code>A.mu</code> chờ <code>B.mu</code>, còn goroutine 2 giữ <code>B.mu</code> chờ <code>A.mu</code>. Lưu ý thêm rằng <code>sync.Mutex</code> trong Go không hỗ trợ re-entrant, nên truyền nhầm <code>from == to</code> cũng tạo self-deadlock ngay lập tức.</p>
+
+<h2 id="s4">4. Phá vỡ vòng chờ bằng Lock Ordering chuẩn hóa</h2>
+<p>Khi buộc phải giữ đồng thời nhiều mutex, hãy áp đặt một thứ tự toàn cục (canonical ordering) — ví dụ luôn khóa struct có <code>ID</code> nhỏ hơn trước — và kiểm tra trường hợp hai thực thể trùng nhau trước khi khóa.</p>
+<pre><span class="code-label">go</span><code class="language-go">type Account struct {
+    ID      int64
+    mu      sync.Mutex
+    balance int64
+}
+
+func Transfer(from, to *Account, amount int64) error {
+    if from.ID == to.ID {
+        return errors.New("cannot transfer to same account")
+    }
+
+    // Luôn khóa theo thứ tự ID tăng dần để loại bỏ circular wait
+    first, second := from, to
+    if from.ID &gt; to.ID {
+        first, second = to, from
+    }
+
+    first.mu.Lock()
+    defer first.mu.Unlock()
+    second.mu.Lock()
+    defer second.mu.Unlock()
+
+    if from.balance &lt; amount {
+        return errors.New("insufficient balance")
+    }
+    from.balance -= amount
+    to.balance += amount
+    return nil
+}</code></pre>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Chiến lược phòng deadlock</th><th>Loại bỏ circular wait</th><th>Độ thông lượng</th><th>Đánh đổi chính</th></tr></thead>
+<tbody>
+<tr><td>Canonical Lock Ordering</td><td>Có, triệt để</td><td>Cao (khóa mịn theo thực thể)</td><td>Mọi nhánh code phải tuân thủ cùng một thứ tự</td></tr>
+<tr><td>Một coarse lock duy nhất</td><td>Có (chỉ 1 lock)</td><td>Thấp khi contention cao</td><td>Đơn giản nhất nhưng hạn chế scale đa nhân</td></tr>
+<tr><td>Copy-out rồi xử lý ngoài lock</td><td>Giảm mạnh nguy cơ lồng lock</td><td>Rất cao</td><td>Không bảo vệ invariant đa bước cần nguyên tử</td></tr>
+<tr><td>Single-owner Actor + Channel</td><td>Tránh khóa lồng mutex</td><td>Tuần tự theo shard/actor</td><td>Cần thiết kế request-reply channel có timeout</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Runtime Go chỉ phát hiện Global Deadlock, không bắt Partial Deadlock</h2>
+<div class="warn callout"><strong>Lưu ý sống còn</strong>Thông báo <code>fatal error: all goroutines are asleep - deadlock!</code> chỉ kích hoạt khi <em>toàn bộ</em> goroutine trong process đều bị chặn. Trong một HTTP server thực tế, goroutine lắng nghe socket, timer nền hay GC vẫn đang chạy — nên một <strong>partial deadlock</strong> sẽ treo cứng dần các endpoint trong khi process vẫn sống và health check <code>/healthz</code> vẫn báo 200 OK.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Partial deadlock âm thầm trong HTTP server:</strong> Goroutine accept socket vẫn sống nên process không tự crash và <code>/healthz</code> vẫn trả 200 OK dù endpoint chính đã treo cứng. Chụp <code>/debug/pprof/goroutine?debug=2</code> hoặc gửi <code>kill -QUIT &lt;pid&gt;</code> để xem các stack chờ hàng chục phút tại <code>sync.Mutex.Lock</code>.</li>
+<li><strong>Self-deadlock do gọi khóa lồng nhau hoặc <code>RLock</code> đệ quy:</strong> Tách helper nội bộ <code>*Locked()</code> không khóa và kiểm thử thứ tự khóa với <code>go-deadlock</code> trên staging.</li>
+<li><strong>Deadlock giữa <code>wg.Wait()</code> và unbuffered channel:</strong> Đưa <code>wg.Wait(); close(results)</code> sang goroutine riêng rồi mới <code>for range results</code> ở goroutine chính.</li>
+</ul>
+</section>

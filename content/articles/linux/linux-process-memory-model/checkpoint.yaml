@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-process-memory-model
+article_slug: articles/linux/linux-process-memory-model
+title: "Linux Process, Virtual Memory và Cơ chế OOM Killer Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: memory-metrics-table
+    prompt: "When summing memory consumption across 16 pre-forked worker processes sharing read-only libraries and pages, which metric accurately reflects their combined physical RAM footprint without double-counting?"
+    prompt_vi: "Khi cộng tổng mức tiêu thụ RAM vật lý của 16 worker pre-fork có dùng chung thư viện và trang nhớ, chỉ số nào phản ánh chính xác nhất mà không bị đếm trùng?"
+    options:
+      - "PSS (Proportional Set Size), which splits shared pages evenly across all sharing processes"
+      - "VSS (Virtual Set Size), which sums every mapped VMA region"
+      - "RSS (Resident Set Size), which counts 100% of every shared page per process"
+      - "MemFree from /proc/meminfo, which excludes page cache"
+    options_vi:
+      - "PSS (Proportional Set Size), chia đều các trang dùng chung cho số tiến trình đang chia sẻ"
+      - "VSS (Virtual Set Size), cộng toàn bộ các vùng VMA đã đăng ký"
+      - "RSS (Resident Set Size), cộng 100% mọi trang dùng chung cho từng tiến trình"
+      - "MemFree từ /proc/meminfo, bỏ qua toàn bộ page cache"
+    correct_index: 0
+    explanation: "PSS attributes each shared physical page proportionally (1/N) across the N processes mapping it, making the sum of PSS values across processes an accurate measure of actual RAM usage."
+    explanation_vi: "PSS phân bổ tỷ lệ (1/N) cho mỗi trang vật lý dùng chung trên N tiến trình, vì vậy tổng PSS của nhóm worker phản ánh sát nhất lượng RAM vật lý thực sự bị chiếm dụng."
+  - id: q2
+    section_anchor: virtual-memory-and-cow
+    prompt: "Why can a Redis instance consuming 65% of its container memory limit suffer an OOMKill shortly after triggering BGSAVE via fork()?"
+    prompt_vi: "Vì sao một instance Redis đang dùng 65% giới hạn RAM container lại có thể bị OOMKill ngay sau khi chạy BGSAVE bằng fork()?"
+    options:
+      - "Because fork() immediately copies 100% of physical RAM before the child starts executing"
+      - "Because concurrent writes trigger Copy-on-Write page faults, duplicating modified 4 KiB pages into new physical frames"
+      - "Because BGSAVE converts all minor page faults into uninterruptible D-state disk locks"
+      - "Because fork() resets oom_score_adj to +1000 for both parent and child"
+    options_vi:
+      - "Vì fork() lập tức sao chép toàn bộ 100% RAM vật lý trước khi tiến trình con chạy"
+      - "Vì các thao tác ghi đồng thời kích hoạt Copy-on-Write page fault, nhân bản các trang 4 KiB bị sửa sang khung RAM vật lý mới"
+      - "Vì BGSAVE biến mọi minor page fault thành khóa đĩa trạng thái D không thể ngắt"
+      - "Vì fork() đặt lại oom_score_adj thành +1000 cho cả tiến trình cha và con"
+    correct_index: 1
+    explanation: "Linux fork() marks shared pages read-only for Copy-on-Write; under heavy write traffic during BGSAVE, each mutated page is duplicated into a fresh physical frame, pushing anonymous memory past the cgroup limit."
+    explanation_vi: "fork() trên Linux đánh dấu trang dùng chung là chỉ đọc cho Copy-on-Write; dưới tải ghi lớn trong lúc BGSAVE, mỗi trang bị thay đổi sẽ bị nhân bản sang khung RAM mới khiến bộ nhớ vượt ngưỡng cgroup."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "A containerized worker repeatedly spawns short-lived CLI subprocesses without calling waitpid(). Even with plenty of free RAM and CPU, new spawns start failing with EAGAIN. What is the root cause?"
+    prompt_vi: "Một worker trong container liên tục spawn tiến trình CLI ngắn hạn nhưng không gọi waitpid(). Dù còn nhiều RAM và CPU trống, các lần spawn mới bắt đầu lỗi EAGAIN. Nguyên nhân gốc là gì?"
+    options:
+      - "Page cache fragmentation exhausted glibc malloc arenas"
+      - "Major page faults filled the kernel swap partition"
+      - "Unreaped Zombie processes exhausted the container PID table / cgroup pids.max limit"
+      - "The OOM Killer throttled virtual address space allocations"
+    options_vi:
+      - "Phân mảnh page cache làm cạn kiệt các arena của glibc malloc"
+      - "Major page fault làm đầy phân vùng swap của kernel"
+      - "Các tiến trình Zombie không được thu hoạch đã làm cạn bảng PID / giới hạn pids.max của cgroup"
+      - "OOM Killer đã bóp băng thông cấp phát không gian địa chỉ ảo"
+    correct_index: 2
+    explanation: "Exited child processes remain as Zombie entries until reaped via waitpid() or an init subreaper; accumulating zombies consumes PID slots until pids.max or kernel.pid_max rejects further forks with EAGAIN."
+    explanation_vi: "Tiến trình con đã thoát vẫn giữ lại mục Zombie cho tới khi được thu hoạch bằng waitpid() hoặc init subreaper; tích tụ Zombie làm hết slot PID khiến fork() trả về lỗi EAGAIN."

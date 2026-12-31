@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-10-secrets-key-management
+article_slug: articles/security/secrets-key-management
+title: "Secrets và Key Management Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "How do Envelope Encryption and dual-key acceptance protect application secrets while allowing zero-downtime rotation?"
+    prompt_vi: "Envelope Encryption và cơ chế chấp nhận song song hai khóa (dual-key acceptance) bảo vệ dữ liệu và cho phép xoay khóa không downtime bằng cách nào?"
+    options:
+      - "Reuse one master KMS key across JWT signing, DB encryption, and webhook HMAC so one rotation updates every system without an overlap window"
+      - "Send every raw database record directly to KMS for encryption on each query so no Data Encryption Key is ever created in app RAM"
+      - "Encrypt data locally with an AES-256-GCM DEK wrapped by an HSM-resident KMS KEK stored beside the record, and accept both key v2 and v1 during rotation before revoking v1"
+      - "Roll out key v2 and reject all v1 tokens and webhooks immediately in the same deployment to shorten the rotation script"
+    options_vi:
+      - "Dùng chung một khóa master KMS cho ký JWT, mã hóa DB và HMAC webhook để mỗi lần đổi khóa chỉ cập nhật một nơi không cần giai đoạn chuyển tiếp"
+      - "Gửi thẳng toàn bộ nội dung bản ghi DB lên KMS mã hóa/giải mã ở mọi truy vấn để không sinh Data Encryption Key trong RAM ứng dụng"
+      - "Mã hóa dữ liệu cục bộ bằng DEK (AES-256-GCM) bọc bởi KEK nằm trong HSM của KMS lưu cạnh bản ghi, và chấp nhận song song v2 lẫn v1 trong cửa sổ xoay khóa trước khi thu hồi v1"
+      - "Phát hành khóa v2 và lập tức từ chối toàn bộ token, webhook dùng v1 ngay trong cùng đợt deploy để tối giản logic xác minh"
+    correct_index: 2
+    explanation: "Separating keys per purpose and using Envelope Encryption (local AES-256-GCM DEK wrapped by KMS KEK) keeps KMS KEKs inside HSMs without network bottlenecks. Dual-key acceptance (v2 + v1) prevents dropping live sessions/webhooks during rotation."
+    explanation_vi: "Tách khóa theo phạm vi và dùng Envelope Encryption (DEK cục bộ AES-256-GCM được bọc bởi KEK nằm trong HSM của KMS) đảm bảo hiệu năng lẫn an toàn. Chấp nhận song song v2 và v1 giúp xoay khóa không làm gián đoạn phiên hay webhook đang chạy."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A service passes an API key via Dockerfile ARG (deleting the file in a later RUN), injects runtime secrets via os.Environ() into plain string fields, and logs slog.Info(\"config\", \"cfg\", cfg). Where do secrets leak?"
+    prompt_vi: "Một dịch vụ truyền API key qua Dockerfile ARG (xóa tệp ở bước RUN sau), nạp secret runtime qua os.Environ() vào struct kiểu string thường và gọi slog.Info(\"config\", \"cfg\", cfg). Bí mật bị lộ ở đâu?"
+    options:
+      - "Only in docker history, because log/slog automatically redacts struct fields holding keys and child processes never inherit os.Environ()"
+      - "The key stays in the earlier Docker layer (docker history), os.Environ() can leak to crash dumps/debug endpoints/child processes (unlike tmpfs), and plain string fields dump raw secrets into logs"
+      - "Only in centralized logs, because deleting a file in a later Dockerfile RUN step wipes its bytes from earlier immutable image layers"
+      - "Only when log level is set to DEBUG, because INFO-level slog calls strip struct string fields automatically"
+    options_vi:
+      - "Chỉ lộ qua docker history, vì log/slog tự động che các trường chứa key còn tiến trình con không kế thừa os.Environ()"
+      - "Khóa vẫn nằm nguyên trong layer Docker trước đó (docker history), os.Environ() dễ lộ qua crash dump/endpoint debug/tiến trình con (kém an toàn hơn tmpfs), và trường string thường đẩy thẳng secret vào log"
+      - "Chỉ lộ trong hệ thống log tập trung, vì bước RUN xóa tệp phía sau trong Dockerfile đã xóa sạch dữ liệu ở các layer image cũ"
+      - "Chỉ lộ khi bật mức log DEBUG, vì lệnh slog mức INFO tự động ẩn toàn bộ trường string bên trong struct"
+    correct_index: 1
+    explanation: "Docker layers are immutable so deleting a file later never removes it from image history; uncontrolled env vars expose secrets to crash dumps and child processes (tmpfs mounts are safer); and logging raw string fields leaks credentials straight to log sinks."
+    explanation_vi: "Layer Docker là bất biến nên xóa tệp ở bước sau không xóa được secret khỏi docker history; biến môi trường dễ rò qua crash dump hoặc tiến trình con kế thừa os.Environ() (mount tmpfs an toàn hơn); và trường string thường bị slog in thẳng ra log."
+  - id: q3
+    section_anchor: "go-secret-type"
+    prompt: "How does Go's wrapper Secret type prevent log leaks at the type level, and what delivery method best removes static cloud keys in production?"
+    prompt_vi: "Kiểu wrapper Secret trong Go ngăn rò rỉ log ở mức kiểu dữ liệu ra sao, và phương thức phân phối nào loại bỏ tốt nhất static cloud key trên production?"
+    options:
+      - "Keep .env files inside private Git repositories and rely on regex log scrubbing after fmt.Printf(\"%+v\", cfg) executes"
+      - "Inject secrets via plain Base64 Kubernetes Secret env vars (automatically encrypted in etcd) and return raw values from Secret.String() in staging"
+      - "Send credentials via URL query parameters (?token=...) so HTTP middleware omits Authorization headers, and rotate keys manually once a year"
+      - "Implement String(), GoString(), LogValue(), and MarshalText() returning \"[REDACTED]\" (requiring explicit .Expose()), and adopt Workload Identity (OIDC/IRSA/WIF) or Secret Manager on tmpfs"
+    options_vi:
+      - "Lưu tệp .env trong repo Git riêng tư và dựa vào bộ lọc regex trên log shipper sau khi fmt.Printf(\"%+v\", cfg) đã chạy"
+      - "Nạp secret bằng biến môi trường từ Kubernetes Secret Base64 thuần (tự mã hóa etcd) và cho Secret.String() trả giá trị thật ở staging"
+      - "Truyền token qua query string (?token=...) để access log không ghi header Authorization, và xoay khóa thủ công mỗi năm một lần"
+      - "Cài đặt String(), GoString(), LogValue() và MarshalText() trả về \"[REDACTED]\" (chỉ lấy qua .Expose()), kết hợp Workload Identity (OIDC/IRSA/WIF) hoặc Secret Manager nạp qua tmpfs"
+    correct_index: 3
+    explanation: "Implementing Stringer, GoStringer, slog.LogValuer, and TextMarshaler blocks accidental leakage across fmt, JSON/text, and slog calls, requiring an explicit .Expose(). Workload Identity eliminates static cloud keys with short-TTL tokens, and CSI/tmpfs mounts keep dynamic secrets in RAM."
+    explanation_vi: "Cài đặt String(), GoString(), LogValue() và MarshalText() chặn in nhầm bí mật qua fmt, serialize và log/slog (chỉ mở bằng .Expose()). Workload Identity loại bỏ hoàn toàn static key dài hạn, còn Secret Manager qua tmpfs giữ secret trong RAM kèm tự động reload."

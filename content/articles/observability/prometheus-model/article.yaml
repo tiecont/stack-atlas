@@ -6,16 +6,25 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-observability-telemetry
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-15-observability-06-latency-percentiles
+related:
+- season-24-system-design-13-metrics-platform
+- season-15-observability-08-grafana-dashboards
+- season-15-observability-09-distributed-tracing
+checkpoint_id: articles/observability/prometheus-model
 status: published
 url: /articles/observability/prometheus-model/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/07-prometheus-model.html
+created_at: '2026-05-18'
+updated_at: '2026-09-08'
 schema_version: 1

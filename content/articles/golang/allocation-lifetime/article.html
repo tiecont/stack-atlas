@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Memory pressure không chỉ là số lần allocation. Hai workload cùng alloc 1 GB/s nhưng khác live heap/retention có thể tạo GC behavior rất khác. Bạn cần phân biệt allocation rate — tốc độ tạo object — và live heap — object vẫn reachable.</p><p>Object trở nên reclaimable khi không còn reachable theo GC, không phải ngay lúc variable ra khỏi một block source code theo nghĩa trực giác.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Áp lực bộ nhớ trong Go không chỉ là số lần cấp phát. Hai workload cùng tạo 1 GB/s rác nhưng khác <strong>live heap</strong> sẽ tạo hành vi GC rất khác: cần tách bạch <strong>allocation rate</strong> (tốc độ cấp phát) với <strong>object retention</strong> (lượng object còn reachable).</p><p>Object chỉ reclaim được khi không còn đường đi từ GC roots (globals, goroutine stacks), không phải lúc biến rời khỏi block code. Compiler quyết định đặt biến lên stack hay heap qua <strong>escape analysis</strong>.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,15 +6,61 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Allocate</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Live object graph</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">GC / reclaim</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>type Cache struct {
-    items map[string][]byte
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">const maxPooledCap = 64 &lt;&lt; 10 // 64 KiB
+
+var bufPool = sync.Pool{
+    New: func() any { return new(bytes.Buffer) },
 }
 
-// If entries are never evicted, values stay reachable
-// regardless of how little code references them directly.</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Một object nhỏ trỏ tới object graph lớn có thể giữ nhiều memory sống. Slice/map/string có reference đến backing data nên retention bug thường đến từ ownership/lifetime, không chỉ “quên free”.</p><p>Go tự quản lý memory, nhưng resource bên ngoài như file descriptors, sockets hay DB rows vẫn cần lifecycle explicit.</p><pre><span class="code-label">Example</span><code>var ms runtime.MemStats
-runtime.ReadMemStats(&amp;ms)
-fmt.Println(ms.HeapAlloc, ms.HeapObjects)</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Cache không giới hạn, queue backlog và per-request buffers được giữ trong pool là ba nguồn memory growth phổ biến. Hãy đo heap in-use, allocation rate và application-level queue/cache size cùng nhau.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Chỉ nhìn RSS và kết luận “GC leak”.</li><li>Dùng `sync.Pool` như cache lâu dài.</li><li>Giữ pointer/reference trong global registry mà không eviction.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Allocation và retention là hai vấn đề khác nhau.</li><li>Reachability quyết định GC có thể reclaim object hay chưa.</li><li>Đo memory cùng domain metrics như cache size/queue depth.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+func encodeEvent(ev Event) ([]byte, error) {
+    buf := bufPool.Get().(*bytes.Buffer)
+    buf.Reset()
+    defer func() {
+        if buf.Cap() &lt;= maxPooledCap { // chặn buffer quá khổ bám pool
+            bufPool.Put(buf)
+        }
+    }()
+    if err := json.NewEncoder(buf).Encode(ev); err != nil {
+        return nil, err
+    }
+    return bytes.Clone(buf.Bytes()), nil
+}</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Go phân heap theo size class và tách span <code>noscan</code> (không chứa pointer) khỏi span chứa pointer. Struct phẳng gồm số nguyên và mảng byte nằm ở <code>noscan</code> nên GC không phải quét sâu; ngược lại object graph nhiều pointer làm tăng mạnh chi phí mark.</p><p><code>sync.Pool</code> giữ buffer tạm theo từng <code>P</code> giúp giảm allocation rate, nhưng bị dọn qua victim cache sau mỗi hai chu kỳ GC nên không thể thay cache dài hạn. Trên production, đọc metric heap bằng <code>runtime/metrics</code> thay vì <code>runtime.ReadMemStats</code> để tránh STW ngắn.</p><pre><span class="code-label">go</span><code class="language-go">s := []metrics.Sample{
+    {Name: &quot;/memory/classes/heap/objects:bytes&quot;},
+    {Name: &quot;/gc/heap/allocs:bytes&quot;},
+}
+metrics.Read(s)</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Vòng đời object</th>
+      <th>Áp lực GC</th>
+      <th>Rủi ro retention</th>
+      <th>Khi nào dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Stack (không escape)</td>
+      <td>Bằng 0</td>
+      <td>Không có</td>
+      <td>Biến cục bộ nhỏ không thoát hàm</td>
+    </tr>
+    <tr>
+      <td><code>sync.Pool</code> + cap guard</td>
+      <td>Giảm alloc rate</td>
+      <td>Buffer quá khổ kẹt pool</td>
+      <td>Buffer JSON/gzip ngắn hạn trên hot path</td>
+    </tr>
+    <tr>
+      <td>Cache / Registry</td>
+      <td>Cao nếu nhiều pointer</td>
+      <td>Tăng vô hạn nếu thiếu eviction</td>
+      <td>State dùng chung có giới hạn LRU/TTL</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Ba nguyên nhân memory phình phổ biến trong backend là cache thiếu giới hạn, queue backlog khi downstream chậm và buffer tạm chia sẻ sai ownership. Luôn theo dõi song song live heap, allocation rate và kích thước cache/queue; chạy <code>go build -gcflags=&quot;-m&quot;</code> để xem lý do escape thực tế từ compiler.</p><div class="callout"><strong>Production note:</strong> Ít alloc không đồng nghĩa ít RAM: giữ một mảng 2 GiB suốt vòng đời tiến trình gây áp lực nặng hơn nhiều so với alloc 20 MB/s rồi giải phóng ngay sau mỗi request.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Chỉ nhìn RSS của OS rồi kết luận leak mà không kiểm tra heap in-use.</li><li>Dùng <code>sync.Pool</code> làm cache dài hạn hoặc quên chặn <code>Cap()</code> trước khi <code>Put</code>.</li><li>Trả thẳng <code>buf.Bytes()</code> của buffer vừa trả pool gây data race.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Allocation rate quyết định nhịp GC; live heap và mật độ pointer quyết định công mark.</li><li>Đo escape bằng <code>-gcflags=&quot;-m&quot;</code> và <code>go test -benchmem</code> trước khi tối ưu.</li><li>Mọi cấu trúc sống lâu đều cần eviction và ownership rõ ràng.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Buffer quá khổ bám <code>sync.Pool</code>:</strong> Một payload 40 MiB làm phình <code>bytes.Buffer</code> rồi trả về pool trên từng <code>P</code> khiến RSS giữ hàng trăm MiB. <em>Chẩn đoán:</em> <code>pprof -inuse_space</code> trỏ vào <code>sync.(*Pool).Put</code>. <em>Khắc phục:</em> chỉ <code>Put</code> khi <code>buf.Cap() &lt;= 64&lt;&lt;10</code>.</li><li><strong>Live heap dày pointer đẩy GC CPU cao:</strong> Cache <code>map[string]*Profile</code> triệu phần tử buộc GC quét toàn bộ pointer mỗi chu kỳ. <em>Chẩn đoán:</em> <code>GODEBUG=gctrace=1</code> thấy mark kéo dài và <code>pprof -inuse_objects</code> cao. <em>Khắc phục:</em> phẳng hóa struct value để dùng span <code>noscan</code>.</li><li><strong>Hidden escape trên hot path:</strong> Gọi <code>fmt.Sprintf</code> hoặc logger <code>...any</code> trong tight loop làm biến thoát lên heap liên tục. <em>Chẩn đoán:</em> <code>go build -gcflags=&quot;-m -m&quot;</code> và <code>-benchmem</code>. <em>Khắc phục:</em> dùng <code>strconv.Append*</code> và <code>slog.Attr</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

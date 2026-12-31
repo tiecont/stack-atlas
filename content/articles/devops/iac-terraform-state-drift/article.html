@@ -1,0 +1,199 @@
+<p class="lead"><strong>Infrastructure as Code (IaC)</strong> chuyển toàn bộ hạ tầng mạng, cơ sở dữ liệu, IAM và cụm Kubernetes thành mã nguồn có thể review, kiểm thử và kiểm toán như ứng dụng. Tuy nhiên, sức mạnh và cũng là điểm nguy hiểm nhất của Terraform/OpenTofu nằm ở tệp <strong>State</strong>: bản đồ ánh xạ giữa cấu hình khai báo (desired) với tài nguyên thực tế trên cloud. Hiểu sâu về Remote State, cơ chế State Locking, phân vùng blast radius và quản trị Drift là ranh giới giữa vận hành bền vững với sự cố xóa nhầm hạ tầng production.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ vòng đời Terraform giữa mã HCL, Terraform Engine, Remote State có Locking, Cloud Provider API và luồng phát hiện Drift">
+    <defs>
+      <marker id="arr-iac-terraform-state-drift" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Terraform Control Loop: Desired HCL, Remote State Locking và Quản trị Drift</text>
+
+    <rect x="16" y="42" width="146" height="62" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="89" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">HCL Modules (Git)</text>
+    <text x="89" y="83" text-anchor="middle" fill="#0369a1" font-size="9">Desired State + PR</text>
+    <text x="89" y="96" text-anchor="middle" fill="#334155" font-size="8">Schema &amp; Policy Check</text>
+
+    <rect x="192" y="42" width="156" height="62" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="270" y="65" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Terraform / OpenTofu</text>
+    <text x="270" y="82" text-anchor="middle" fill="#92400e" font-size="9">refresh -&gt; plan -&gt; apply</text>
+    <text x="270" y="96" text-anchor="middle" fill="#334155" font-size="8">Tính DAG phụ thuộc</text>
+
+    <rect x="380" y="42" width="154" height="62" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="457" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Cloud Provider API</text>
+    <text x="457" y="83" text-anchor="middle" fill="#166534" font-size="9">VPC · RDS · EKS · IAM</text>
+    <text x="457" y="96" text-anchor="middle" fill="#334155" font-size="8">Observed Reality</text>
+
+    <rect x="192" y="136" width="156" height="66" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="270" y="158" text-anchor="middle" fill="#5b21b6" font-size="11" font-weight="700">Remote State + Lock</text>
+    <text x="270" y="175" text-anchor="middle" fill="#0f172a" font-size="9">S3/GCS Encrypted + Ver</text>
+    <text x="270" y="191" text-anchor="middle" fill="#334155" font-size="8">Mutex chống concurrent apply</text>
+
+    <rect x="562" y="42" width="142" height="160" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="633" y="66" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Drift Detection</text>
+    <text x="633" y="86" text-anchor="middle" fill="#0f172a" font-size="9">Scheduled Plan</text>
+    <text x="633" y="102" text-anchor="middle" fill="#334155" font-size="8">So sánh State vs Cloud</text>
+    <rect x="574" y="114" width="118" height="36" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.2"/>
+    <text x="633" y="129" text-anchor="middle" fill="#b91c1c" font-size="9" font-weight="700">Phát hiện ClickOps</text>
+    <text x="633" y="143" text-anchor="middle" fill="#334155" font-size="8">Exit code 2 -&gt; Alert</text>
+    <text x="633" y="172" text-anchor="middle" fill="#7f1d1d" font-size="8">Cấm auto-apply mù!</text>
+    <text x="633" y="187" text-anchor="middle" fill="#7f1d1d" font-size="8">Đồng bộ lại qua PR</text>
+
+    <rect x="16" y="136" width="146" height="66" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/>
+    <text x="89" y="158" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Saved Plan Artifact</text>
+    <text x="89" y="175" text-anchor="middle" fill="#334155" font-size="8">Review JSON plan trước</text>
+    <text x="89" y="190" text-anchor="middle" fill="#334155" font-size="8">Apply đúng file đã duyệt</text>
+
+    <line x1="162" y1="73" x2="190" y2="73" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-iac-terraform-state-drift)"/>
+    <line x1="348" y1="73" x2="378" y2="73" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-iac-terraform-state-drift)"/>
+    <line x1="258" y1="104" x2="258" y2="134" stroke="#7c3aed" stroke-width="1.7" marker-end="url(#arr-iac-terraform-state-drift)"/>
+    <line x1="282" y1="136" x2="282" y2="106" stroke="#7c3aed" stroke-width="1.7" marker-end="url(#arr-iac-terraform-state-drift)"/>
+    <line x1="534" y1="73" x2="560" y2="73" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-iac-terraform-state-drift)"/>
+    <path d="M562,170 L376,170 L376,118 L89,118 L89,106" fill="none" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-iac-terraform-state-drift)"/>
+  </svg>
+  <figcaption>Terraform không quản lý tài nguyên chỉ bằng mã HCL; mọi phép tính khác biệt đều dựa vào Remote State được khóa đồng bộ và đối chiếu định kỳ với trạng thái thực trên cloud.</figcaption>
+</figure>
+
+<section id="state-mechanics">
+  <h2>1. Vai trò thật sự của Terraform State và nguyên lý Remote Locking</h2>
+  <p>Nhiều người mới dùng Terraform nghĩ rằng tệp <code>terraform.tfstate</code> chỉ là bộ nhớ đệm để chạy nhanh hơn. Thực tế, State đóng ba vai trò sống còn: <strong>ánh xạ định danh</strong> (liên kết tên logic trong HCL như <code>aws_db_instance.orders</code> với ID vật lý như <code>db-4F9A...</code> trên AWS), <strong>lưu trữ đồ thị phụ thuộc</strong> để biết thứ tự hủy tài nguyên an toàn kể cả khi block code đã bị xóa khỏi file HCL, và <strong>theo dõi metadata thuộc tính</strong> nhằm tính chính xác phép diff mà không gọi quá tải API cloud.</p>
+  <p>Vì State chứa toàn bộ thực tại hạ tầng (và thường bao gồm cả các thuộc tính nhạy cảm ở dạng plaintext như password khởi tạo DB hay private key nếu không cẩn thận), việc lưu <code>terraform.tfstate</code> trên máy cá nhân hoặc commit vào Git là tối kỵ. Trên môi trường làm việc nhóm, State bắt buộc phải đặt tại <strong>Remote Backend</strong> (như S3 với mã hóa KMS + Object Versioning, hoặc GCS/PostgreSQL backend) đi kèm cơ chế <strong>State Locking</strong>.</p>
+  <p>Cơ chế Lock hoạt động như một khóa mutex phân tán: trước khi bắt đầu <code>plan</code> (có refresh) hoặc <code>apply</code>, Terraform yêu cầu backend tạo bản ghi lock nguyên tử (ví dụ S3 native lockfile <code>use_lockfile = true</code> trên Terraform 1.10+ hoặc bảng DynamoDB). Nếu hai kỹ sư hoặc hai pipeline CI chạy <code>apply</code> đồng thời lên cùng một state mà không có locking, hai luồng sẽ đọc cùng một snapshot cũ, cùng gửi lệnh sửa đổi tới cloud rồi luồng kết thúc sau ghi đè toàn bộ tệp state của luồng trước — dẫn tới <strong>state corruption</strong> và hàng loạt tài nguyên "mồ côi" (orphaned resources) không còn ai quản lý.</p>
+</section>
+
+<section id="state-isolation-strategies">
+  <h2>2. Phân tách Blast Radius: So sánh các kiến trúc chia State</h2>
+  <p>Đặt toàn bộ mạng VPC, cụm Kubernetes, cơ sở dữ liệu sản xuất và hàng chục dịch vụ ứng dụng vào chung một tệp state khổng lồ (monolithic state) là công thức dẫn tới thảm họa: mỗi lần <code>plan</code> mất 15 phút vì phải gọi hàng nghìn API cloud, cả tổ chức phải xếp hàng chờ một lock duy nhất, và một sai sót nhỏ ở module ứng dụng có thể vô tình kích hoạt kế hoạch tái tạo lại VPC lõi.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược phân tách State</th>
+        <th>Cơ chế cô lập</th>
+        <th>Ưu điểm vận hành</th>
+        <th>Đánh đổi &amp; Phạm vi phù hợp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Monolithic State (Anti-pattern)</strong></td>
+        <td>1 state cho mọi môi trường/tầng</td>
+        <td>Chia sẻ output trực tiếp không cần remote data source</td>
+        <td>Blast radius cực đại, lock contention liên tục, tốc độ plan cực chậm.</td>
+      </tr>
+      <tr>
+        <td><strong>Terraform CLI Workspaces</strong></td>
+        <td>Chung mã nguồn, tách file state theo tên workspace</td>
+        <td>Dễ khởi tạo nhanh môi trường tạm (ephemeral PR envs)</td>
+        <td>Dễ chạy nhầm lệnh trên workspace <code>prod</code>; khó áp đặt chính sách phân quyền IAM khác nhau theo thư mục.</td>
+      </tr>
+      <tr>
+        <td><strong>Directory-per-Environment + Layering (Khuyến nghị)</strong></td>
+        <td>Tách thư mục và state riêng theo <code>env / layer</code> (network, data, app)</td>
+        <td>Cô lập hoàn toàn blast radius, phân quyền IAM riêng từng layer, dễ review trên Git</td>
+        <td>Cần truyền tham chiếu liên tầng qua <code>terraform_remote_state</code> hoặc SSM Parameter/Outputs có hợp đồng rõ ràng.</td>
+      </tr>
+      <tr>
+        <td><strong>Terragrunt / Stack Orchestrator</strong></td>
+        <td>Tự động sinh backend config và quản lý DAG giữa nhiều state nhỏ</td>
+        <td>Giảm lặp lại code HCL ở quy mô hàng chục tài khoản cloud</td>
+        <td>Thêm tầng trừu tượng và công cụ phải bảo trì; cần kiểm soát chặt version tương thích.</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="hcl-backend-and-validation">
+  <h2>3. Cấu hình Remote Backend, Lifecycle Guardrails và Kiểm định Plan JSON</h2>
+  <p>Một cấu hình Terraform chuẩn production phải kết hợp ba lớp phòng thủ: khóa backend an toàn có mã hóa và versioning, bảo vệ tài nguyên trạng thái (như database) bằng <code>prevent_destroy</code>, và <strong>tách riêng bước xuất plan sang file nhị phân/JSON để chạy Policy-as-Code</strong> trước khi duyệt <code>apply</code>.</p>
+  <pre><code class="language-hcl">terraform {
+  required_version = "&gt;= 1.10.0, &lt; 2.0.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 5.80"
+    }
+  }
+
+  backend "s3" {
+    bucket       = "atlas-prod-tfstate-ap-southeast-1"
+    key          = "production/data-layer/rds-orders/terraform.tfstate"
+    region       = "ap-southeast-1"
+    encrypt      = true
+    use_lockfile = true # S3 native conditional-write locking (Terraform &gt;= 1.10)
+  }
+}
+
+resource "aws_db_instance" "orders" {
+  identifier              = "orders-prod-pg"
+  engine                  = "postgres"
+  engine_version          = "16.4"
+  instance_class          = "db.r6g.large"
+  allocated_storage       = 200
+  storage_encrypted       = true
+  multi_az                = true
+  deletion_protection     = true
+  backup_retention_period = 14
+
+  # Lớp bảo vệ kép: Terraform từ chối kế hoạch nếu thay đổi gây destroy DB
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Tái cấu trúc tên tài nguyên an toàn mà không destroy + recreate trên cloud
+moved {
+  from = aws_security_group.db_legacy
+  to   = module.orders_network.aws_security_group.db_access
+}</code></pre>
+  <p>Trong pipeline CI cho IaC, tuyệt đối không để bước <code>apply</code> chạy tự do lại từ đầu mà không dùng đúng tệp plan đã được kỹ sư review. Ngoài ra, việc xuất <code>terraform show -json tfplan.bin</code> cho phép kiểm chứng cấu trúc đầu ra bằng JSON Schema hoặc Open Policy Agent (OPA/Conftest) để tự động chặn mọi thay đổi xóa tài nguyên quan trọng hoặc mở cổng bảo mật <code>0.0.0.0/0</code>:</p>
+  <pre><code class="language-bash"># 1. Sinh kế hoạch xác định và kiểm tra drift định kỳ (exit code 0 = khớp, 2 = có drift)
+terraform plan -detailed-exitcode -lock-timeout=5m -out=tfplan.bin
+
+# 2. Chuyển plan sang JSON để xác thực tự động bằng OPA / JSON Schema validator
+terraform show -json tfplan.bin &gt; tfplan.json
+conftest test tfplan.json --policy ./policies/terraform/
+
+# 3. Chỉ sau khi PR được merge và policy đạt 100%, áp dụng đúng bản plan đã duyệt
+terraform apply -input=false tfplan.bin</code></pre>
+</section>
+
+<section id="drift-management">
+  <h2>4. Quản trị Configuration Drift và Refactoring không gián đoạn</h2>
+  <p><strong>Configuration Drift</strong> xảy ra khi trạng thái thực tế trên cloud lệch khỏi mã HCL và state — nguyên nhân phổ biến nhất là <em>ClickOps</em> (kỹ sư trực ca sửa tay Security Group hoặc tăng dung lượng disk trên giao diện AWS Console lúc 2 giờ sáng để dập sự cố rồi quên cập nhật lại mã nguồn) hoặc các cơ chế tự động phía cloud (như AWS autoscaling thay đổi desired capacity hay certificate manager xoay vòng tài nguyên).</p>
+  <p>Quy tắc vàng khi phát hiện drift qua tác vụ <code>terraform plan -refresh-only -detailed-exitcode</code> chạy định kỳ hàng ngày là: <strong>không bao giờ cấu hình auto-apply tự động ghi đè drift</strong>. Nếu kỹ sư vừa mở rộng dung lượng đĩa khẩn cấp trên console để cứu database sắp đầy và một cronjob tự động chạy <code>apply</code> kéo ngược cấu hình cũ về, hệ thống có thể sập ngay lập tức. Thay vào đó, hệ thống phát hiện drift cần gửi cảnh báo kèm diff chi tiết tới kênh sở hữu dịch vụ để con người quyết định một trong hai hướng qua Pull Request: cập nhật mã HCL hợp thức hóa thay đổi khẩn cấp, hoặc duyệt plan đưa cloud quay về trạng thái chuẩn trong Git.</p>
+  <p>Khi cần tái cấu trúc module hoặc đổi tên địa chỉ tài nguyên, hãy dùng block <code>moved { ... }</code> (từ Terraform 1.1+) và <code>import { ... }</code> (từ Terraform 1.5+) ngay trong mã HCL thay vì chạy lệnh <code>terraform state mv</code> trực tiếp từ laptop. Cách làm khai báo này cho phép toàn đội thấy rõ tác động chuyển đổi ngay trong bản <code>plan</code> trên PR mà không phá hủy tài nguyên đang chạy.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các sự cố nghiêm trọng thường gặp với Terraform State</h2>
+  <ul>
+    <li><strong>Cưỡng chế mở khóa (<code>terraform force-unlock</code>) khi pipeline khác vẫn đang chạy:</strong> Thấy báo lỗi lock, kỹ sư vội chạy <code>force-unlock</code> mà không xác minh job CI kia đã chết thật hay chỉ đang đợi cloud tạo RDS mất 12 phút. Hai tiến trình cùng ghi đè state làm hỏng toàn bộ bản đồ tài nguyên. <em>Khắc phục:</em> Luôn đọc trường <code>Who</code>, <code>Created</code> và <code>ID</code> trong thông báo lock, kiểm tra trạng thái job CI tương ứng trước khi can thiệp.</li>
+    <li><strong>Bỏ quên <code>ignore_changes</code> cho thuộc tính do controller ngoài điều khiển:</strong> Ví dụ Terraform khai báo <code>desired_count = 2</code> cho ECS/EKS node group trong khi Cluster Autoscaler đang scale lên 10 node vào giờ cao điểm; mỗi lần <code>terraform apply</code> lại ép hạ quy mô về 2 gây sập tải. <em>Khắc phục:</em> Khai báo <code>lifecycle { ignore_changes = [scaling_config[0].desired_size] }</code> cho mọi trường thuộc quyền quản lý của autoscaler.</li>
+    <li><strong>Rò rỉ mật khẩu và khóa riêng tư trong tệp State:</strong> Đánh dấu biến <code>sensitive = true</code> chỉ ẩn giá trị khỏi log terminal chứ <strong>không mã hóa giá trị đó bên trong JSON của <code>terraform.tfstate</code></strong>. Bất kỳ ai có quyền đọc S3 bucket state đều đọc được toàn bộ mật khẩu. <em>Khắc phục:</em> Hạn chế quyền đọc bucket state chỉ cho CI role, bật KMS encryption, và ưu tiên <code>ephemeral</code> resources / write-only attributes (<code>password_wo</code>) hoặc sinh mật khẩu trực tiếp trong Secrets Manager thay vì lưu qua Terraform state.</li>
+    <li><strong>Thay đổi thuộc tính <code>ForceNew</code> mà không rà soát bản Plan:</strong> Sửa tên tài nguyên, subnet hoặc KMS key trên RDS/EBS khiến Terraform đánh dấu <code>-/+ destroy and then create replacement</code>; nếu người duyệt chỉ nhìn lướt số lượng thay đổi mà không kiểm tra từng dòng <code>Forces replacement</code>, dữ liệu có thể bị xóa trắng. <em>Khắc phục:</em> Bật <code>prevent_destroy</code> cho tầng stateful và đặt rule OPA chặn cứng mọi hành động <code>delete</code> trên tài nguyên dữ liệu nếu thiếu nhãn duyệt đặc biệt.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo về Sensitive Values trong State</strong>Thuộc tính <code>sensitive = true</code> trong HCL chỉ che nội dung hiển thị trên CLI, không ngăn giá trị bị ghi rõ dưới dạng JSON trong Remote State. Luôn coi quyền truy cập đọc tệp state nhạy cảm ngang bằng quyền quản trị cloud của môi trường đó.</div>
+
+<section id="checklist">
+  <h2>6. Checklist vận hành Infrastructure as Code an toàn</h2>
+  <ul class="checklist">
+    <li>Remote State được bật mã hóa KMS, bật Object Versioning (khôi phục khi lỗi state) và kích hoạt State Locking bắt buộc.</li>
+    <li>Phân tách state theo môi trường và tầng kiến trúc (network, data, compute) để giới hạn blast radius và giảm tranh chấp lock.</li>
+    <li>Ghim phiên bản Terraform CLI và mọi provider bằng file khóa <code>.terraform.lock.hcl</code> commit trong Git.</li>
+    <li>Pipeline CI tách riêng bước sinh plan, chạy Policy-as-Code trên JSON plan và chỉ <code>apply</code> đúng tệp plan đã được duyệt.</li>
+    <li>Chạy tác vụ kiểm tra drift định kỳ (chỉ cảnh báo, không tự động apply) và dùng block <code>moved</code>/<code>import</code> khai báo khi refactor.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://developer.hashicorp.com/terraform/language/state">HashiCorp Terraform Docs — State &amp; Remote State Locking</a></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">HashiCorp Terraform Docs — S3 Backend &amp; Native Lockfile</a></li>
+    <li><a href="https://developer.hashicorp.com/terraform/language/modules/develop/refactoring">HashiCorp Terraform Docs — Refactoring with moved Blocks</a></li>
+    <li><a href="https://opentofu.org/docs/language/state/encryption/">OpenTofu Docs — Client-Side State Encryption</a></li>
+  </ul>
+</section>

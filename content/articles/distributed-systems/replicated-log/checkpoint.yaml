@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-05-replicated-log
+article_slug: articles/distributed-systems/replicated-log
+title: "Replicated Log Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "co-che-replicated-state-machine"
+    prompt: "In a Replicated State Machine (RSM), why does every node strictly separate `lastLogIndex`, `commitIndex`, and `lastApplied`, and what constraint governs the `Apply(index, cmd)` transition?"
+    prompt_vi: "Trong một Replicated State Machine (RSM), vì sao mỗi node phân tách nghiêm ngặt ba chỉ số `lastLogIndex`, `commitIndex` và `lastApplied`, và quy tắc nào chi phối bước chuyển trạng thái `Apply(index, cmd)`?"
+    options:
+      - "`lastApplied` is allowed to race ahead of `commitIndex` to cut write latency, and `Apply()` can freely roll back entries if a leader changes"
+      - "`lastLogIndex` tracks entries applied to RAM, `commitIndex` tracks entries dropped during compaction, and `Apply()` uses local `time.Now()` for TTL expiration"
+      - "Only the leader maintains `lastApplied`, while followers merely copy raw B-tree pages without executing `Apply()`"
+      - "`lastLogIndex` holds locally logged entries that may still be overwritten, `commitIndex` marks quorum-durable entries, and `lastApplied` must advance strictly in order (`index == lastApplied + 1` and `lastApplied <= commitIndex`) using a 100% deterministic `Apply()` function"
+    options_vi:
+      - "`lastApplied` được phép chạy trước `commitIndex` để giảm độ trễ ghi, còn `Apply()` có thể tự rollback entry khi đổi leader"
+      - "`lastLogIndex` theo dõi các entry đã nạp lên RAM, `commitIndex` theo dõi entry đã bị cắt lúc compaction, còn `Apply()` dùng `time.Now()` cục bộ để tính TTL"
+      - "Chỉ duy nhất leader duy trì `lastApplied`, còn follower chỉ sao chép nguyên trang đĩa B-tree mà không chạy `Apply()`"
+      - "`lastLogIndex` đánh dấu entry đã ghi WAL cục bộ nhưng vẫn có thể bị ghi đè, `commitIndex` là mốc đã được quorum xác nhận an toàn, còn `lastApplied` phải tiến tuần tự nghiêm ngặt (`index == lastApplied + 1` và `lastApplied <= commitIndex`) qua hàm `Apply()` hoàn toàn tất định"
+    correct_index: 3
+    explanation: "Applying uncommitted entries (`> commitIndex`) risks irreversible state corruption if a new leader overwrites them. Enforcing `entry.Index == lastApplied + 1`, `lastApplied <= commitIndex`, and full determinism ensures every replica executes the identical committed command sequence into identical state."
+    explanation_vi: "Apply entry chưa commit (`> commitIndex`) sẽ gây hỏng trạng thái không thể rollback nếu leader mới ghi đè. Giữ chặt `entry.Index == lastApplied + 1`, `lastApplied <= commitIndex` cùng tính tất định tuyệt đối đảm bảo mọi bản sao hội tụ về đúng một trạng thái duy nhất."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Chaos testing reveals that all 3 nodes in a Go Raft KV store have byte-for-byte identical committed logs, yet their state-machine checksums diverge and one user's `INCR balance 100` command was credited twice after a network timeout. What implementation bugs explain both incidents?"
+    prompt_vi: "Kiểm thử chaos cho thấy cả 3 node của một Raft KV store viết bằng Go đều có log đã commit giống hệt nhau từng byte, nhưng checksum của state machine lại lệch nhau và lệnh `INCR balance 100` của một người dùng bị cộng tiền hai lần sau một lần timeout mạng. Những lỗi cài đặt nào giải thích cả hai sự cố này?"
+    options:
+      - "The cluster used Physical WAL Shipping instead of command logging, and followers failed to run `fsync` on `lastLogIndex`"
+      - "Non-deterministic code inside `Apply()` (e.g., calling `time.Now()`, `rand`, or iterating an unsorted Go `map`) caused silent replica state drift, and missing `(ClientID, SeqNum)` deduplication in the state machine let a client retry after commit apply `INCR balance 100` a second time"
+      - "The leader resolved `ExpireAt` before appending to the log, and the `lastSeq` table was persisted inside snapshots"
+      - "Clients used ReadIndex on `INCR` commands, and Raft committed entries out of `lastApplied` order"
+    options_vi:
+      - "Cụm dùng Physical WAL Shipping thay vì ghi log lệnh, còn follower quên chạy `fsync` lên `lastLogIndex`"
+      - "Code bất tất định bên trong `Apply()` (như gọi `time.Now()`, `rand` hoặc duyệt `map` Go không sắp xếp) gây lệch trạng thái âm thầm giữa các replica, và thiếu bảng khử trùng lặp `(ClientID, SeqNum)` trong state machine khiến lần retry sau timeout của client cộng `INCR balance 100` thêm lần nữa"
+      - "Leader đã tính sẵn `ExpireAt` trước khi ghi vào log và bảng `lastSeq` được lưu kèm trong snapshot"
+      - "Client dùng ReadIndex cho lệnh `INCR` và Raft commit các entry không theo đúng thứ tự `lastApplied`"
+    correct_index: 1
+    explanation: "Consensus only guarantees identical log bytes—if `Apply()` calls `time.Now()` or iterates an unsorted Go map, replicas silently diverge. Likewise, if the leader crashes after committing `INCR` but before replying to the client, the retry will re-execute unless `(ClientID, SeqNum)` deduplication is stored in the state machine (and its snapshots)."
+    explanation_vi: "Consensus chỉ cam kết dãy byte log giống nhau — nếu `Apply()` gọi `time.Now()` hay duyệt map Go không thứ tự, các bản sao sẽ âm thầm lệch trạng thái. Tương tự, nếu leader crash sau khi commit `INCR` nhưng trước khi trả lời client, lệnh retry sẽ chạy lại trừ khi lưu bảng `(ClientID, SeqNum)` trong state machine (và trong snapshot)."
+  - id: q3
+    section_anchor: "so-sanh-mo-hinh-nhan-ban"
+    prompt: "Comparing Replicated Log (RSM) against Physical WAL Shipping, State-Transfer Replication, and Async Statement Replay, what makes RSM preferable for a strongly consistent distributed KV store—and what operational burden does it add?"
+    prompt_vi: "So sánh Replicated Log (RSM) với Physical WAL Shipping, State-Transfer Replication và Async Statement Replay, điều gì khiến RSM phù hợp nhất cho một KV store phân tán nhất quán mạnh — và nó mang theo gánh nặng vận hành nào?"
+    options:
+      - "RSM requires zero determinism in application logic and eliminates the need for snapshots or log compaction"
+      - "RSM replicates raw SQL statements like `NOW()` and `LIMIT` asynchronously for lowest latency with no risk of silent drift"
+      - "RSM ships compact commands (`SET/CAS/DEL`) for linearizable quorum consistency without the huge bandwidth cost of full State-Transfer or the silent drift of Async Statement Replay, but strictly requires deterministic `Apply()` plus snapshot & log compaction infrastructure"
+      - "RSM ships raw disk blocks identical to Physical WAL Shipping so every replica must run the exact same storage engine binary format"
+    options_vi:
+      - "RSM không cần tính tất định trong logic ứng dụng và loại bỏ hoàn toàn nhu cầu lập snapshot hay nén log"
+      - "RSM nhân bản bất đồng bộ các câu SQL thô như `NOW()` và `LIMIT` để đạt độ trễ thấp nhất mà không sợ lệch âm thầm"
+      - "RSM truyền các lệnh gọn (`SET/CAS/DEL`) để đạt nhất quán linearizable qua quorum mà tránh tốn băng thông như State-Transfer toàn phần hay lệch âm thầm như Async Statement Replay, đổi lại bắt buộc `Apply()` tất định và phải xây cơ chế snapshot + log compaction"
+      - "RSM truyền trực tiếp từng block trang đĩa giống hệt Physical WAL Shipping nên mọi replica buộc phải dùng cùng một định dạng nhị phân storage engine"
+    correct_index: 2
+    explanation: "Replicated Log (RSM) avoids copying whole modified objects over the network (State-Transfer) and avoids non-deterministic SQL drift (`NOW()`, `LIMIT` in Async Statement Replay), delivering linearizable quorum consistency via compact commands—at the cost of strict determinism and needing snapshot/compaction support."
+    explanation_vi: "Replicated Log (RSM) tránh được băng thông lớn của việc gửi nguyên object (State-Transfer) và tránh lỗi lệch dữ liệu âm thầm từ SQL (`NOW()`, `LIMIT` trong Async Statement Replay), mang lại nhất quán linearizable qua các lệnh gọn — với đánh đổi là phải giữ `Apply()` tất định tuyệt đối và có cơ chế snapshot/compaction."

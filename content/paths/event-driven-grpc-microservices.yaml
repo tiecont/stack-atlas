@@ -1,0 +1,108 @@
+id: event-driven-grpc-microservices
+title: Event-Driven & gRPC Microservices
+description: Build resilient event-driven architectures and low-latency RPC services with Messaging queues,
+  Apache Kafka internals and EOS, gRPC streaming, and clean service boundaries.
+status: published
+domain: kafka
+difficulty:
+  start: intermediate
+  end: advanced
+modules:
+- id: messaging-foundations
+  title: Asynchronous Messaging & Delivery Guarantees
+  group: Messaging & Event Logs
+  order: 1
+  domain: messaging
+  category: messaging
+  legacy_index_urls:
+  - /season-08-messaging/index.html
+  article_ids:
+  - season-08-messaging-01-messaging-mental-model
+  - season-08-messaging-02-queue-pubsub-log
+  - season-08-messaging-03-producer-consumer-contract
+  - season-08-messaging-04-delivery-semantics
+  - season-08-messaging-05-ack-retry-dlq
+  - season-08-messaging-06-idempotent-consumers
+  - season-08-messaging-07-ordering-partitioning
+  - season-08-messaging-08-backpressure-consumer-lag
+  - season-08-messaging-09-rabbitmq-mental-model
+  - season-08-messaging-10-nats-mental-model
+  - season-08-messaging-11-message-schema-observability
+  - season-08-messaging-12-messaging-capstone
+- id: kafka-core-internals
+  title: Apache Kafka Storage, Partitions & Rebalancing
+  group: Messaging & Event Logs
+  order: 2
+  domain: kafka
+  category: stream-processing
+  legacy_index_urls:
+  - /season-09-kafka-deep-dive/index.html
+  article_ids:
+  - season-09-kafka-deep-dive-01-kafka-mental-model
+  - season-09-kafka-deep-dive-02-topic-partition-offset
+  - season-09-kafka-deep-dive-03-producer-pipeline
+  - season-09-kafka-deep-dive-04-keys-partitioning
+  - season-09-kafka-deep-dive-05-replication-isr-acks
+  - season-09-kafka-deep-dive-06-idempotent-producer
+  - season-09-kafka-deep-dive-07-consumer-fetch-offset
+  - season-09-kafka-deep-dive-08-consumer-groups
+  - season-09-kafka-deep-dive-09-rebalancing
+- id: kafka-production-eos
+  title: Kafka EOS, Schema Evolution & KRaft Operations
+  group: Messaging & Event Logs
+  order: 3
+  domain: kafka
+  category: stream-processing
+  article_ids:
+  - season-09-kafka-deep-dive-10-commit-semantics
+  - season-09-kafka-deep-dive-11-ordering-guarantees
+  - season-09-kafka-deep-dive-12-retry-dlq
+  - season-09-kafka-deep-dive-13-transactions-eos
+  - season-09-kafka-deep-dive-14-retention-compaction
+  - season-09-kafka-deep-dive-15-schema-evolution
+  - season-09-kafka-deep-dive-16-kraft
+  - season-09-kafka-deep-dive-17-observability-capacity-share-groups
+  - season-09-kafka-deep-dive-18-go-franz-go-capstone
+- id: grpc-production-rpc
+  title: gRPC, Protobuf Contracts & Streaming
+  group: RPC & Microservices
+  order: 4
+  domain: grpc
+  category: rpc
+  legacy_index_urls:
+  - /season-14-grpc-with-go/index.html
+  article_ids:
+  - season-14-grpc-with-go-01-grpc-mental-model
+  - season-14-grpc-with-go-02-protobuf-basics
+  - season-14-grpc-with-go-03-code-generation-go
+  - season-14-grpc-with-go-04-unary-rpc
+  - season-14-grpc-with-go-05-streaming
+  - season-14-grpc-with-go-06-metadata-auth
+  - season-14-grpc-with-go-07-interceptors
+  - season-14-grpc-with-go-08-status-errors
+  - season-14-grpc-with-go-09-deadlines-cancellation
+  - season-14-grpc-with-go-10-load-balancing-discovery
+  - season-14-grpc-with-go-11-grpc-gateway
+  - season-14-grpc-with-go-12-grpc-observability-testing
+  - season-14-grpc-with-go-13-grpc-capstone
+- id: microservices-boundaries
+  title: Microservices Boundaries & Ownership
+  group: RPC & Microservices
+  order: 5
+  domain: architecture
+  category: architecture
+  legacy_index_urls:
+  - /season-13-microservices-architecture/index.html
+  article_ids:
+  - season-13-microservices-architecture-01-monolith-to-microservices
+  - season-13-microservices-architecture-02-service-boundaries
+  - season-13-microservices-architecture-03-data-ownership
+  - season-13-microservices-architecture-04-sync-async-communication
+  - season-13-microservices-architecture-05-api-gateway-bff
+  - season-13-microservices-architecture-06-service-discovery-load-balancing
+  - season-13-microservices-architecture-07-versioning-compatibility
+  - season-13-microservices-architecture-08-observability-across-services
+  - season-13-microservices-architecture-09-resilience-in-microservices
+  - season-13-microservices-architecture-10-deployment-ownership
+  - season-13-microservices-architecture-11-anti-patterns
+  - season-13-microservices-architecture-12-microservices-capstone

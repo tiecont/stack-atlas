@@ -1,7 +1,144 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>API Gateway
-   |
-Rate Limiter
-   |
-Redis / local counters
-   |
-Decision allow/deny</pre></div></section><section id="questions"><h2>Questions</h2><ul><li>per user/IP/key?</li><li>global hay regional?</li><li>burst allowance?</li><li>strict hay approximate?</li></ul></section><section id="trade-off"><h2>Trade-off</h2><p>Strict global limits qua nhiều region đắt hơn approximate regional limits.</p></section>
+<p class="lead">Distributed Rate Limiter là tuyến phòng thủ đầu tiên ở API Gateway nhằm chặn burst đột biến, ngăn noisy neighbor làm cạn kiệt tài nguyên và bảo vệ chi phí hạ tầng. Thiết kế phải xử lý 100k–500k quyết định allow/deny mỗi giây với overhead p99 dưới 2ms, không bị race condition khi nhiều gateway cùng kiểm tra một khóa.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Distributed rate limiter architecture with API gateway, Redis Lua atomic token bucket, and fail-open fallback">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="23" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Distributed Rate Limiter Decision Flow</text>
+    <rect x="16" y="68" width="90" height="52" rx="9" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="61" y="90" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Clients</text>
+    <text x="61" y="106" text-anchor="middle" fill="#334155" font-size="9">200k RPS</text>
+    <line x1="106" y1="94" x2="134" y2="94" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="136" y="54" width="144" height="80" rx="10" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="208" y="76" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">API Gateways</text>
+    <text x="208" y="94" text-anchor="middle" fill="#334155" font-size="9">Rule Cache + Key Hash</text>
+    <text x="208" y="110" text-anchor="middle" fill="#087f70" font-size="9" font-weight="700">Timeout budget: 5ms</text>
+    <line x1="280" y1="80" x2="322" y2="62" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="324" y="38" width="152" height="52" rx="9" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="400" y="59" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Redis Cluster (Lua)</text>
+    <text x="400" y="75" text-anchor="middle" fill="#334155" font-size="9">Atomic Token Bucket</text>
+    <line x1="280" y1="108" x2="322" y2="128" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="324" y="106" width="152" height="46" rx="9" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="400" y="125" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Local Fallback Limiter</text>
+    <text x="400" y="140" text-anchor="middle" fill="#334155" font-size="9">If Redis timeout &gt; 5ms</text>
+    <line x1="476" y1="54" x2="512" y2="54" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="514" y="36" width="108" height="36" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="568" y="51" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Allow -&gt; App</text>
+    <text x="568" y="64" text-anchor="middle" fill="#334155" font-size="8">X-RateLimit-Rem</text>
+    <line x1="476" y1="76" x2="512" y2="96" stroke="#dc2626" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="514" y="84" width="108" height="38" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="568" y="100" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">429 Too Many</text>
+    <text x="568" y="114" text-anchor="middle" fill="#334155" font-size="8">Retry-After: Xs</text>
+    <text x="320" y="182" text-anchor="middle" fill="#475569" font-size="9">10M active keys x 64 B ~= 640 MB RAM; Lua prevents GET-then-SET race conditions</text>
+  </svg>
+  <figcaption>Gateway thực thi kiểm tra giới hạn tốc độ bằng Redis Lua atomic script trong ngân sách 5ms, kèm cơ chế fallback cục bộ khi Redis gặp sự cố.</figcaption>
+</figure>
+
+<section id="sec-architecture-capacity">
+  <h2 id="kien-truc-phan-vung-khoa-va-ngan-sach-bo-nho">Kiến trúc, phân vùng khóa và ngân sách bộ nhớ</h2>
+  <p>Mỗi rule rate limit phải xác định rõ khóa định danh (<code>user_id</code>, <code>api_key</code>, <code>ip</code>, hoặc tổ hợp <code>tenant:route</code>), hạn mức (ví dụ 100 req/phút) và độ burst cho phép. Về bộ nhớ, một trạng thái Token Bucket lưu hai trường số (<code>tokens</code> và <code>last_refill_ms</code>) cộng overhead khóa Redis tốn khoảng 64 bytes; 10 triệu khóa hoạt động đồng thời chỉ tốn khoảng <strong>640 MB RAM</strong>, dễ dàng phân mảnh ngang trên Redis Cluster 3–6 shard để chịu trên 300k ops/s với p99 dưới 1.5ms nội bộ VPC.</p>
+  <p>Điểm mấu chốt để đảm bảo tính đúng đắn ở môi trường phân tán là <strong>atomicity</strong>: nếu hai gateway cùng gọi <code>GET</code> thấy còn 1 token rồi cùng <code>SET</code> xuống 0, cả hai đều cho đi qua. Do Redis đơn luồng khi thực thi Lua script, gom toàn bộ bước đọc thời gian server (<code>redis.call("TIME")</code>), nạp token, trừ token và đặt <code>PEXPIRE</code> vào một Lua script duy nhất vừa triệt tiêu race condition vừa giảm network round-trip xuống còn đúng 1 lần.</p>
+</section>
+
+<section id="sec-algorithm-tradeoffs">
+  <h2 id="so-sanh-thuat-toan-rate-limiting">So sánh thuật toán Rate Limiting</h2>
+  <p>Chọn thuật toán sai dễ gây ra hiện tượng burst gấp đôi ở ranh giới phút hoặc làm nổ RAM Redis khi traffic lớn.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Thuật toán</th>
+        <th>Bộ nhớ / khóa</th>
+        <th>Cho phép burst</th>
+        <th>Nhược điểm chính</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Fixed Window Counter</strong></td>
+        <td>Rất nhỏ (1 counter)</td>
+        <td>Có</td>
+        <td>Đột biến 2x ngay biên chuyển cửa sổ (00:59 và 01:01)</td>
+      </tr>
+      <tr>
+        <td><strong>Sliding Window Log</strong></td>
+        <td>Lớn (O(limit) timestamps)</td>
+        <td>Chính xác tuyệt đối</td>
+        <td>Tốn RAM và CPU <code>ZREMRANGEBYSCORE</code> với hạn mức lớn</td>
+      </tr>
+      <tr>
+        <td><strong>Sliding Window Counter</strong></td>
+        <td>Nhỏ (2 counters)</td>
+        <td>Mượt hơn Fixed Window</td>
+        <td>Xấp xỉ tuyến tính dựa trên giả định phân bố đều</td>
+      </tr>
+      <tr>
+        <td><strong>Token Bucket</strong></td>
+        <td>Nhỏ (2 số: tokens, ts)</td>
+        <td>Kiểm soát burst bằng <code>capacity</code></td>
+        <td>Cần chọn kỹ tỉ lệ nạp và dung lượng burst</td>
+      </tr>
+      <tr>
+        <td><strong>Leaky Bucket / GCRA</strong></td>
+        <td>Rất nhỏ (1 timestamp <code>TAT</code>)</td>
+        <td>Làm phẳng lưu lượng ra đều</td>
+        <td>Có thể từ chối burst ngắn hợp lệ nếu đặt độ trễ thấp</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-lua-go">
+  <h2 id="trien-khai-atomic-token-bucket-trong-go-va-redis">Triển khai Atomic Token Bucket trong Go và Redis</h2>
+  <p>Script Lua dùng thời gian nội bộ của Redis để tránh lệch đồng hồ (clock skew) giữa các node API Gateway.</p>
+  <pre><code class="language-go">var tokenBucketScript = redis.NewScript(`
+local key = KEYS[1]
+local rate, cap, cost = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local t = redis.call("TIME")
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local data = redis.call("HMGET", key, "tokens", "ts")
+local tokens = tonumber(data[1]) or cap
+local last = tonumber(data[2]) or now
+tokens = math.min(cap, tokens + ((now - last) / 1000.0) * rate)
+if tokens &lt; cost then
+  local waitMs = math.ceil(((cost - tokens) / rate) * 1000)
+  return {0, math.floor(tokens), waitMs}
+end
+tokens = tokens - cost
+redis.call("HMSET", key, "tokens", tokens, "ts", now)
+redis.call("PEXPIRE", key, math.ceil((cap / rate) * 2000))
+return {1, math.floor(tokens), 0}
+`)</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="diem-nong-va-su-co-khi-van-hanh-phan-tan">Điểm nóng và sự cố khi vận hành phân tán</h2>
+  <ul>
+    <li><strong>Redis chậm hoặc mất kết nối làm treo toàn bộ Gateway:</strong> Luôn đặt timeout ngắn (3–5ms) cho lệnh rate limit và cấu hình chính sách <em>fail-open</em> kèm local limiter dự phòng cho API đọc công khai, hoặc <em>fail-closed</em> cho endpoint nhạy cảm như đăng nhập/OTP.</li>
+    <li><strong>Hot key từ một tenant khổng lồ:</strong> Một khách hàng enterprise gửi 50k RPS vào cùng một key sẽ bão hòa một shard Redis; khắc phục bằng cơ chế <em>local batch token lease</em> (gateway xin trước 50 token/lần rồi trừ tại RAM cục bộ).</li>
+    <li><strong>Đồng bộ hạn mức toàn cầu xuyên multi-region:</strong> Đồng bộ mạnh qua nhiều châu lục cộng thêm 80–150ms cho mọi request; giải pháp thực tế là chia ngân sách theo từng region kèm gossip đồng bộ mỗi 1–5 giây.</li>
+    <li><strong>Client tự động retry ngay khi nhận 429:</strong> Luôn trả chuẩn header <code>Retry-After</code>, <code>X-RateLimit-Remaining</code> và áp dụng mức phạt bậc thang hoặc chặn sớm ở tầng edge/WAF khi gặp DDoS.</li>
+  </ul>
+</section>
+
+<div class="callout warn">
+  <strong>Trade-off giữa Strict Global và Approximate Regional</strong>
+  Giới hạn chính xác tuyệt đối 100% xuyên nhiều region đắt gấp nhiều lần về độ trễ và độ sẵn sàng; trừ bài toán chống gian lận tài chính hoặc billing quota cứng, giới hạn xấp xỉ sai số 2–5% theo region luôn là lựa chọn tối ưu cho production.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Thao tác đọc và trừ quota là atomic (Redis Lua hoặc GCRA), dùng đồng hồ server tập trung thay vì đồng hồ máy client.</li>
+    <li>Mọi khóa đều có <code>PEXPIRE</code> tự dọn dẹp để ngăn rò rỉ bộ nhớ Redis theo thời gian.</li>
+    <li>Đã phân định rõ chính sách fail-open (với local fallback) hay fail-closed theo mức độ rủi ro của từng nhóm endpoint.</li>
+    <li>Response khi bị chặn trả mã <code>429 Too Many Requests</code> kèm <code>Retry-After</code> và không kích hoạt cảnh báo lỗi 5xx giả.</li>
+    <li>Đã có giải pháp local token batching cho các tenant vượt ngưỡng 10k RPS để tránh nóng cục bộ một shard Redis.</li>
+  </ul>
+</section>

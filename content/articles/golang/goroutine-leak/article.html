@@ -1,14 +1,72 @@
-<h2 id="s1">1. Goroutine leak là gì?</h2><p class="lead">Một goroutine leak không nhất thiết tiêu CPU; nó chỉ cần tồn tại mãi dù công việc logic của nó đã không còn cần thiết.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Goroutine bị mắc kẹt">
+<h2 id="s1">1. Goroutine leak là gì và vì sao nó gây sập production?</h2>
+<p class="lead">Goroutine leak xảy ra khi một goroutine được khởi tạo nhưng bị chặn vĩnh viễn tại một channel, mutex hoặc thao tác I/O và không bao giờ thoát được kể cả khi request tạo ra nó đã kết thúc từ lâu.</p>
+<p>Goroutine leak không làm tăng CPU vì goroutine ngủ yên ở trạng thái <code>Gwaiting</code>, nhưng mỗi goroutine giữ sống stack tối thiểu 2KB cùng <strong>mọi đối tượng heap mà biến trên stack tham chiếu tới</strong>. GC không thể giải phóng các vùng nhớ này, khiến RAM tăng hình bậc thang cho tới khi container nhận <code>OOMKilled</code>.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Goroutine bị mắc kẹt">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Goroutine bị mắc kẹt</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Request gone</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Blocked goroutine</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Memory/resources</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Leak tích lũy theo thời gian trong service chạy lâu.</text></svg><figcaption>Leak tích lũy theo thời gian trong service chạy lâu.</figcaption></figure><h2 id="s2">2. Blocked send</h2><pre><span class="code-label">Go</span><code>go func() {
-    resultCh &lt;- expensiveWork() // không còn receiver
-}()</code></pre><p>Nếu caller timeout và bỏ đi nhưng channel không có buffer/receiver, goroutine có thể kẹt ở send mãi.</p><h2 id="s3">3. Blocked receive</h2><pre><span class="code-label">Go</span><code>for {
-    job := &lt;-jobs // jobs không bao giờ close và không còn producer
-    process(job)
-}</code></pre><h2 id="s4">4. Cách phát hiện</h2><p>Dùng goroutine profile qua <code>pprof</code>, theo dõi số goroutine theo thời gian, và xem stack traces của các goroutine có pattern lặp bất thường.</p><pre><span class="code-label">Tools</span><code>runtime.NumGoroutine()
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Leak tích lũy theo thời gian trong service chạy lâu.</text></svg><figcaption>Leak tích lũy theo thời gian trong service chạy lâu.</figcaption></figure>
 
-go tool pprof http://localhost:6060/debug/pprof/goroutine</code></pre><h2 id="s5">5. Phòng tránh</h2><p>Thiết kế ownership của channel, dùng context cancellation, đảm bảo mọi blocking point đều có đường thoát, và test shutdown path chứ không chỉ happy path.</p>
+<h2 id="s2">2. Bốn kịch bản leak kinh điển: Blocked Send và sửa dứt điểm</h2>
+<p>Kịch bản phổ biến số một là goroutine con cố gửi kết quả vào một <strong>unbuffered channel</strong> trong khi caller đã timeout và rời khỏi hàm. Cách sửa gọn nhất cho mẫu trả về đúng 1 kết quả là dùng buffer size <code>1</code> hoặc kết hợp <code>select</code> với <code>&lt;-ctx.Done()</code>.</p>
+<pre><span class="code-label">go</span><code class="language-go">// Sửa lỗi blocked send bằng buffer size 1 + context
+func queryFastest(ctx context.Context, endpoints []string) (string, error) {
+    ctx, cancel := context.WithCancel(ctx)
+    defer cancel()
+
+    // Buffer bằng len(endpoints): mọi goroutine thua cuộc đều gửi được rồi thoát
+    ch := make(chan string, len(endpoints))
+    for _, ep := range endpoints {
+        go func(url string) {
+            if res, err := fetch(ctx, url); err == nil {
+                select {
+                case ch &lt;- res:
+                case &lt;-ctx.Done():
+                }
+            }
+        }(ep)
+    }
+
+    select {
+    case first := &lt;-ch:
+        return first, nil
+    case &lt;-ctx.Done():
+        return "", ctx.Err()
+    }
+}</code></pre>
+
+<h2 id="s3">3. Blocked Receive, quên đóng <code>resp.Body</code> và Ticker không dừng</h2>
+<p>Ngoài blocked send, ba nguồn rò rỉ phổ biến là: (1) worker chờ <code>&lt;-jobs</code> không bao giờ đóng; (2) quên <code>defer resp.Body.Close()</code> ở nhánh non-200 làm rò cặp <code>readLoop</code>/<code>writeLoop</code> của <code>net/http</code>; và (3) <code>time.NewTicker</code> không được <code>Stop()</code> lúc shutdown.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Nguyên nhân Leak</th><th>Trạng thái stack trong pprof</th><th>Cách phòng tránh chuẩn</th></tr></thead>
+<tbody>
+<tr><td>Blocked send sau khi caller timeout</td><td><code>chan send, X minutes</code></td><td>Buffer đúng số sender hoặc <code>select</code> với <code>ctx.Done()</code></td></tr>
+<tr><td>Blocked receive kênh không bao giờ đóng</td><td><code>chan receive, X minutes</code></td><td>Producer <code>close(ch)</code> + lắng nghe <code>ctx.Done()</code></td></tr>
+<tr><td>Quên <code>resp.Body.Close()</code> trên HTTP client</td><td><code>IO wait</code> / <code>persistConn.readLoop</code></td><td>Luôn <code>defer resp.Body.Close()</code> ngay sau kiểm tra <code>err == nil</code></td></tr>
+<tr><td>Chờ I/O/Mutex không có timeout</td><td><code>sync.Mutex.Lock</code> / <code>select</code></td><td>Áp <code>context.WithTimeout</code> cho mọi lời gọi mạng/DB</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s4">4. Phát hiện sớm bằng pprof Diff và <code>goleak</code> trên CI</h2>
+<p>Trên production, luôn cảnh báo khi metric <code>go_goroutines</code> tăng đơn điệu không quay về nền sau giờ cao điểm. Để khoanh vùng dòng code gây leak trong 30 giây, chụp hai snapshot cách nhau vài phút rồi so sánh chênh lệch (diff) bằng <code>pprof</code>, hoặc mở endpoint <code>debug=2</code> tìm các goroutine có nhãn chờ hàng chục phút.</p>
+<pre><span class="code-label">bash</span><code class="language-bash"># So sánh goroutine tăng thêm sau 5 phút chạy tải
+curl -s http://localhost:6060/debug/pprof/goroutine &gt; g1.pb.gz
+sleep 300
+curl -s http://localhost:6060/debug/pprof/goroutine &gt; g2.pb.gz
+go tool pprof -top -diff_base=g1.pb.gz g2.pb.gz</code></pre>
+
+<h2 id="s5">5. Nguyên tắc "Không bao giờ khởi chạy goroutine không biết lúc kết thúc"</h2>
+<p>Trước khi viết từ khóa <code>go</code>, hãy trả lời rõ hai câu hỏi: điều kiện nào khiến goroutine này chắc chắn thoát, và ai chịu trách nhiệm chờ nó thoát lúc shutdown? Kết hợp kiểm thử tự động bằng <code>go.uber.org/goleak</code> trong <code>TestMain</code> sẽ chặn phần lớn goroutine leak ngay từ bước pull request.</p>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>OOMKill âm thầm dù CPU thấp:</strong> 100 timeout/phút để sót goroutine giữ 50KB payload sẽ chiếm &gt;3.5GB heap sau 12 giờ. Đối chiếu <code>go_goroutines</code> với <code>heap_inuse</code> rồi soi <code>/debug/pprof/goroutine?debug=2</code>.</li>
+<li><strong>Leak ẩn trên nhánh lỗi/timeout:</strong> Unit test chỉ chạy happy path sẽ bỏ lọt blocked send. Viết test hủy context sớm và gọi <code>goleak.VerifyNone(t)</code>.</li>
+<li><strong>Fire-and-forget <code>go sendMetric()</code> trong handler:</strong> Khi collector nghẽn, goroutine chất đống vô hạn. Đổi sang worker pool có buffer cố định và drop policy.</li>
+</ul>
+</section>

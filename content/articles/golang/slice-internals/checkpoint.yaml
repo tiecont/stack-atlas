@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-05-slice-internals
+article_slug: articles/golang/slice-internals
+title: "Slice Internals sâu hơn Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "In 'buf := make([]byte, 1<<20); small := buf[:10]', why does retaining 'small' keep 1 MiB alive even though 'len(small)' is 10, and what should developers treat as the stable contract vs runtime detail?"
+    prompt_vi: "Với 'buf := make([]byte, 1<<20); small := buf[:10]', vì sao giữ lại biến 'small' vẫn giữ sống cả 1 MiB dù 'len(small)' chỉ bằng 10, và đâu là contract ổn định so với chi tiết runtime?"
+    options:
+      - "Go's allocator splits the 1 MiB span into a 10-byte object and frees the remaining 1,048,566 bytes once buf leaves scope"
+      - "reflect.SliceHeader's exact uintptr field layout is guaranteed forever by the Go 1 language spec for zero-copy casting"
+      - "small still points to the 1 MiB backing array so GC keeps it alive; len/cap/aliasing semantics are the contract, not exact header layout"
+      - "small retains 1 MiB only because cap(small) is 1 MiB; slicing small := buf[:10:10] releases the trailing bytes immediately"
+    options_vi:
+      - "Allocator của Go tự tách span 1 MiB thành một đối tượng 10 byte và giải phóng 1.048.566 byte còn lại ngay khi buf thoát scope"
+      - "Bố cục trường uintptr chính xác của reflect.SliceHeader được đặc tả Go 1 cam kết bất biến vĩnh viễn cho việc ép kiểu zero-copy"
+      - "small vẫn trỏ vào mảng nền 1 MiB nên GC giữ sống toàn bộ; semantics len/cap/aliasing là contract, không phải bố cục header"
+      - "small chỉ giữ 1 MiB vì cap(small) là 1 MiB; chỉ cần cắt small := buf[:10:10] là các byte dư phía sau được giải phóng ngay"
+    correct_index: 2
+    explanation: "GC collects whole heap allocations, never partial tails of an array still referenced by a pointer. Rely on the language/library semantics of slicing and aliasing rather than assuming fixed internal header representations."
+    explanation_vi: "GC thu hồi trọn khối cấp phát trên heap chứ không bao giờ cắt giải phóng một phần đuôi của mảng đang có con trỏ trỏ vào. Hãy dựa vào semantics chuẩn của slicing/aliasing thay vì phụ thuộc vào bố cục header nội bộ."
+  - id: q2
+    section_anchor: s5
+    prompt: "To eliminate append growth reallocations, a developer changes a handler returning a median of 15 items (max 50,000) to preallocate 'make([]Item, 0, 50000)' on every single HTTP request. Under 500 concurrent requests, the pod OOMKills. Why?"
+    prompt_vi: "Để triệt tiêu hoàn toàn việc cấp phát lại khi append, một lập trình viên sửa handler (trung vị trả về 15 phần tử, tối đa 50.000) thành preallocate 'make([]Item, 0, 50000)' cho mỗi HTTP request. Dưới 500 request đồng thời, pod bị OOMKill. Vì sao?"
+    options:
+      - "Worst-case per-request preallocation reserves huge empty backing arrays across all concurrent requests, spiking live heap and GC load"
+      - "make([]Item, 0, 50000) allocates directly on the goroutine stack, triggering a fatal stack overflow past the 1 GiB limit"
+      - "Setting len=0 with cap=50000 disables Go's append growth heuristic and triggers an infinite loop at element 16"
+      - "Go's GC cannot sweep or reclaim any slice whose unused capacity exceeds 10 times its active length"
+    options_vi:
+      - "Preallocate theo worst case cho mỗi request giữ chỗ các mảng trống khổng lồ trên mọi request đồng thời, làm vọt live heap và GC"
+      - "make([]Item, 0, 50000) cấp phát trực tiếp trên goroutine stack, gây lỗi tràn stack nghiêm trọng khi vượt giới hạn 1 GiB"
+      - "Đặt len=0 kèm cap=50000 làm vô hiệu hóa thuật toán tăng trưởng của append và gây vòng lặp vô hạn ở phần tử thứ 16"
+      - "GC của Go không thể quét dọn hoặc thu hồi bất kỳ slice nào có phần capacity bỏ trống lớn gấp 10 lần độ dài len"
+    correct_index: 0
+    explanation: "Preallocation is a trade-off between allocation churn and wasted memory. Preallocate accurately when you know the actual input size (like 'make([]Item, 0, len(rows))'), or use a realistic median hint—never the extreme worst-case cap per request."
+    explanation_vi: "Preallocation là sự đánh đổi giữa số lần cấp phát lại và dung lượng bộ nhớ lãng phí. Chỉ nên preallocate chính xác khi biết số lượng thực (như 'make([]Item, 0, len(rows))') hoặc ước lượng theo trung vị thực tế—tuyệt đối không đặt theo worst case cho mỗi request."
+  - id: q3
+    section_anchor: s3
+    prompt: "When tuning slice-heavy batch parsers, JSON decoders, and DB scanners, what trade-off governs copying vs aliasing and preallocation?"
+    prompt_vi: "Khi tối ưu các bộ parser batch, JSON decoder và DB scanner dùng nhiều slice, nguyên tắc đánh đổi nào chi phối việc copy vs aliasing và preallocation?"
+    options:
+      - "Copy every sub-slice returned across any function boundary unconditionally because backing-array aliasing is undefined behavior in Go"
+      - "Avoid preallocating slices completely because Go's append growth strategy guarantees zero wasted memory without capacity hints"
+      - "Store slice pointers (*[]byte) inside sync.Pool only after resetting their capacity to zero so GC reclaims their backing arrays"
+      - "Copy small slices that outlive large buffers to cut retention, avoid reflexive copying on short reads, and benchmark capacity hints"
+    options_vi:
+      - "Copy vô điều kiện mọi sub-slice trả qua ranh giới hàm vì aliasing backing array là hành vi không xác định trong Go"
+      - "Tránh preallocate slice hoàn toàn vì chiến lược tăng trưởng append của Go đảm bảo 0% lãng phí bộ nhớ mà không cần gợi ý capacity"
+      - "Chỉ đưa con trỏ slice (*[]byte) vào sync.Pool sau khi đặt lại capacity về 0 để GC thu hồi sạch backing array"
+      - "Copy slice nhỏ sống lâu hơn buffer lớn để chặn retention, tránh copy theo phản xạ khi đọc ngắn hạn, và đo benchmark capacity hint"
+    correct_index: 3
+    explanation: "Aliasing is both a zero-copy speed advantage (for short-lived parsing views) and a retention/overwrite hazard (for long-lived caches or shared appends). Let object lifetime decide when to clone, and let benchmarks/pprof validate capacity hints."
+    explanation_vi: "Aliasing vừa là lợi thế zero-copy (cho các view đọc ngắn hạn trong request) vừa là rủi ro giữ bộ nhớ/ghi đè (với cache dài hạn hoặc append dùng chung). Hãy dựa vào vòng đời đối tượng để quyết định khi nào clone và dùng benchmark/pprof xác thực preallocation."

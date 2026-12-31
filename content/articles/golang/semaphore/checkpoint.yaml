@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-11-semaphore
+article_slug: articles/golang/semaphore
+title: "Semaphore Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s2
+    prompt: "In the buffered-channel semaphore pattern (sem := make(chan struct{}, 20)), why acquire sem <- struct{}{} before go func() and release via defer func() { <-sem }() inside the goroutine?"
+    prompt_vi: "Trong mẫu semaphore bằng buffered channel (sem := make(chan struct{}, 20)), vì sao nên lấy slot sem <- struct{}{} trước go func() và nhả bằng defer func() { <-sem }() trong goroutine?"
+    options:
+      - "Acquiring inside a child goroutine fails to compile because struct{} cannot cross goroutine stacks"
+      - "Acquiring before go bounds spawned goroutines too, while defer ensures release on early return/panic"
+      - "Channels of struct{} occupy zero bytes per slot only when sends execute on the main goroutine"
+      - "Deferring <-sem guarantees waiting callers wake up in strict FIFO order matching task creation"
+    options_vi:
+      - "Lấy slot trong goroutine con gây lỗi biên dịch vì kiểu struct{} không truyền qua stack goroutine được"
+      - "Lấy trước go giới hạn luôn số goroutine sinh ra, còn defer đảm bảo nhả slot kể cả khi return sớm/panic"
+      - "Channel kiểu struct{} chỉ tốn 0 byte mỗi slot khi lệnh gửi thực hiện trên goroutine main"
+      - "Đặt <-sem trong defer đảm bảo các caller chờ được đánh thức theo đúng thứ tự FIFO lúc tạo tác vụ"
+    correct_index: 1
+    explanation: "Acquiring a permit before launching go prevents spawning huge queues of parked goroutines waiting for 20 slots, and deferring <-sem guarantees permits are never leaked across any exit path."
+    explanation_vi: "Chiếm slot trước khi gọi go tránh tạo hàng loạt goroutine chỉ để chờ 20 slot, còn defer <-sem đảm bảo luôn trả slot dù hàm thoát sớm hay panic."
+  - id: q2
+    section_anchor: s2
+    prompt: "A service caps outbound calls with sem := make(chan struct{}, 20). A refactor adds an early error return before <-sem instead of using defer. After 20 transient failures, every new request hangs forever. Why?"
+    prompt_vi: "Một dịch vụ giới hạn gọi ra ngoài bằng sem := make(chan struct{}, 20). Sau một bản sửa thêm nhánh return lỗi sớm trước <-sem thay vì dùng defer, cứ đủ 20 lỗi tạm thời là mọi request mới treo vĩnh viễn. Vì sao?"
+    options:
+      - "The 20 early returns leaked every permit, leaving the buffered channel permanently full and blocking all callers"
+      - "Twenty consecutive errors automatically closed the sem channel, causing future acquisitions to block"
+      - "Go's scheduler parked the HTTP listener once 20 goroutines returned errors on the same channel"
+      - "The channel buffer dynamically shrank to zero capacity after repeated uncollected error paths"
+    options_vi:
+      - "20 lần return sớm làm rò rỉ hết 20 slot khiến buffer đầy vĩnh viễn và chặn đứng mọi caller mới"
+      - "20 lỗi liên tiếp tự động đóng channel sem khiến các lần xin slot tiếp theo bị block mãi"
+      - "Scheduler của Go tạm dừng HTTP listener khi phát hiện 20 goroutine lỗi trên cùng một channel"
+      - "Buffer của channel tự co về dung lượng 0 sau nhiều nhánh lỗi liên tiếp chưa được thu hồi"
+    correct_index: 0
+    explanation: "Every semaphore acquisition must have an unconditional matching release (via defer); leaking all 20 tokens permanently saturates the channel buffer so every subsequent caller blocks forever."
+    explanation_vi: "Mọi lần chiếm slot semaphore bắt buộc phải đi kèm lệnh nhả bằng defer; làm rò rỉ hết 20 slot khiến channel đầy vĩnh viễn và chặn toàn bộ request sau đó."
+  - id: q3
+    section_anchor: s5
+    prompt: "When is a semaphore (including golang.org/x/sync/semaphore.Weighted) a cleaner fit than a fixed long-lived worker pool?"
+    prompt_vi: "Khi nào semaphore (kể cả golang.org/x/sync/semaphore.Weighted) phù hợp gọn hơn một worker pool sống lâu?"
+    options:
+      - "When you need a durable on-disk queue that survives process crashes and replays unfinished jobs"
+      - "When every task must execute sequentially on a single goroutine to eliminate mutex synchronization"
+      - "When you want to avoid passing context.Context into HTTP handlers and downstream calls completely"
+      - "When tasks already own their lifecycle (e.g., outbound HTTP or weighted file work) and only need a concurrency cap"
+    options_vi:
+      - "Khi cần hàng đợi bền vững lưu trên đĩa chịu được crash tiến trình và chạy lại job chưa xong"
+      - "Khi mọi tác vụ phải chạy tuần tự tuyệt đối trên một goroutine duy nhất để bỏ dùng mutex"
+      - "Khi muốn bỏ hẳn việc truyền context.Context vào các HTTP handler và lời gọi downstream"
+      - "Khi tác vụ đã có sẵn lifecycle riêng (như HTTP ra ngoài hay file khác trọng lượng) và chỉ cần chặn mức đồng thời"
+    correct_index: 3
+    explanation: "Unlike a worker pool with persistent workers consuming from a queue, a semaphore gates concurrent execution in place—and Weighted semaphores let heterogeneous tasks acquire resource units proportional to their cost."
+    explanation_vi: "Khác với worker pool duy trì worker sống lâu đọc từ queue, semaphore chỉ giới hạn số tác vụ đồng thời ngay tại chỗ—và Weighted semaphore còn cấp phát trọng số theo chi phí tài nguyên riêng của từng tác vụ."

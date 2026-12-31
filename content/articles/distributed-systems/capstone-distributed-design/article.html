@@ -1,1 +1,89 @@
-<p class="lead">Tổng hợp replication, partitioning, idempotency và failure handling. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="bai-toan">Bài toán</h2><p>Thiết kế Order Reservation Service: API nhận request tạo reservation, chống duplicate, lưu state, phát event và chịu được instance crash/retry.</p><h2 id="mot-design-kha-thi">Một design khả thi</h2><p>PostgreSQL giữ source of truth + unique idempotency key; transaction ghi reservation + outbox. Relay publish Kafka; consumers idempotent. API timeout không làm client mất khả năng retry cùng key.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Capstone system"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Capstone system</text><path d="M180.0 137 L198.2 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M351.2 137 L369.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M522.5 137 L540.8 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M693.8 137 L712.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="145" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="107.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client</text><rect x="206.2" y="105" width="145" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="278.8" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Order API</text><rect x="377.5" y="105" width="145" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="450.0" y="133" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">PostgreSQL</text><text x="450.0" y="151" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">+ Outbox</text><rect x="548.8" y="105" width="145" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="621.2" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Kafka</text><rect x="720.0" y="105" width="145" height="64" rx="16" fill="#fee2e2" stroke="#94a3b8"/><text x="792.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumers</text></svg><figcaption>Mỗi boundary có failure semantics explicit.</figcaption></figure><h2 id="failure-drills">Failure drills</h2><p>Test: DB commit xong process chết; relay publish xong chưa mark; Kafka unavailable; consumer side effect xong trước commit; replica/read lag.</p><h2 id="review-checklist">Review checklist</h2><p>Cho mỗi arrow trên diagram, ghi: timeout, retry owner, idempotency, consistency, durability, observability và behavior khi dependency unavailable.</p><div class="callout good"><strong>Tiêu chuẩn hoàn thành</strong>Bạn không chỉ vẽ box; bạn có thể mô tả state transition khi từng box hoặc từng network link gặp lỗi.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Architecture tốt mô tả failure behavior.</li><li>Mỗi network edge cần timeout/retry/idempotency contract.</li><li>Distributed design là quản lý uncertainty có hệ thống.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Tổng hợp replication, partitioning, idempotency và failure handling. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="bai-toan">Bài toán</h2>
+<p>Thiết kế <strong>Order Reservation Service</strong> chịu tải production cho sàn thương mại điện tử: API tiếp nhận yêu cầu giữ chỗ tồn kho cho đơn hàng, đảm bảo tuyệt đối không bán âm kho và không trừ kho hai lần khi client timeout/retry, lưu trạng thái bền vững, phát sự kiện sang các dịch vụ hạ nguồn (Payment, Fulfillment, Analytics) theo đúng thứ tự mỗi đơn hàng, và tự phục hồi mà không hỏng dữ liệu khi bất kỳ instance API, relay, broker hay replica nào gặp sự cố.</p>
+
+<h2 id="mot-design-kha-thi">Một design khả thi</h2>
+<p>Kiến trúc kết hợp toàn bộ nguyên lý của Season 10 thành một chuỗi ranh giới minh bạch: <strong>PostgreSQL</strong> (chạy Primary + 1 Semi-Sync Standby cùng region để chống mất commit khi failover) đóng vai trò nguồn chân lý (source of truth). Trong <em>một local ACID transaction duy nhất</em>, Order API thực hiện ba việc nguyên tử: (1) claim <code>idempotency_keys(scope, key)</code> kèm <code>request_hash</code>, (2) trừ tồn kho có điều kiện <code>WHERE available &gt;= $qty</code> kết hợp cột <code>version</code> và tạo bản ghi <code>reservations(status = 'RESERVED')</code>, và (3) chèn sự kiện vào <code>outbox_events</code>. Sau commit, API trả kèm <code>wal_lsn</code> để client kiểm tra Read-Your-Writes khi polling từ read replica. Một Outbox Relay (hoặc Debezium CDC) đẩy sự kiện sang <strong>Kafka</strong> với partition key là <code>order_id</code> để giữ thứ tự nhân quả trên cùng đơn hàng, còn mọi downstream consumer đều lọc trùng bằng bảng inbox.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Capstone system"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Capstone system</text><path d="M180.0 137 L198.2 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M351.2 137 L369.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M522.5 137 L540.8 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M693.8 137 L712.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="145" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="107.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client</text><rect x="206.2" y="105" width="145" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="278.8" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Order API</text><rect x="377.5" y="105" width="145" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="450.0" y="133" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">PostgreSQL</text><text x="450.0" y="151" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">+ Outbox</text><rect x="548.8" y="105" width="145" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="621.2" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Kafka</text><rect x="720.0" y="105" width="145" height="64" rx="16" fill="#fee2e2" stroke="#94a3b8"/><text x="792.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumers</text></svg><figcaption>Mỗi boundary có failure semantics explicit.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">// Critical path: Deadline budget + Idempotency + Atomic Stock Guard + Outbox
+func ReserveOrder(ctx context.Context, db *sql.DB, req ReserveReq) (ReserveResp, error) {
+	txCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+
+	tx, err := db.BeginTx(txCtx, nil)
+	if err != nil {
+		return ReserveResp{}, err
+	}
+	defer tx.Rollback()
+
+	// 1) Claim idempotency key cung Tx (neu da ton tai =&gt; doc lai response_body da luu)
+	var inserted bool
+	if err := tx.QueryRowContext(txCtx, `
+		INSERT INTO idempotency_keys(scope, key, request_hash, status)
+		VALUES ('reserve', $1, $2, 'completed')
+		ON CONFLICT (scope, key) DO NOTHING RETURNING true`,
+		req.IdempotencyKey, req.PayloadHash,
+	).Scan(&amp;inserted); errors.Is(err, sql.ErrNoRows) {
+		return loadSavedResponse(txCtx, tx, req.IdempotencyKey, req.PayloadHash)
+	} else if err != nil {
+		return ReserveResp{}, err
+	}
+
+	// 2) Atomic invariant guard: chong oversell khong can distributed lock ngoai
+	res, err := tx.ExecContext(txCtx,
+		`UPDATE inventory SET available = available - $1, version = version + 1
+		 WHERE sku = $2 AND available &gt;= $1`, req.Qty, req.SKU)
+	if err != nil {
+		return ReserveResp{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ReserveResp{}, ErrOutOfStock
+	}
+
+	// 3) Ghi reservation + outbox event trong cung Tx
+	if err := insertReservationAndOutbox(txCtx, tx, req); err != nil {
+		return ReserveResp{}, err
+	}
+	return ReserveResp{OrderID: req.OrderID, Status: "RESERVED"}, tx.Commit()
+}</code></pre>
+
+<h2 id="failure-drills">Failure drills</h2>
+<p>Một thiết kế chỉ đáng tin sau khi sống sót qua các bài diễn tập sự cố thực tế: giết tiến trình API ngay sau khi PostgreSQL <code>COMMIT</code> trước lúc gửi HTTP response; giết Relay sau khi broker ACK nhưng chưa đánh dấu đã gửi; ngắt mạng cụm Kafka trong 15 phút để đo áp lực bảng outbox; mô phỏng consumer thực thi xong side effect rồi chết trước khi commit Kafka offset; và tiêm replication lag 5 giây lên read replica.</p>
+
+<h2 id="review-checklist">Review checklist</h2>
+<p>Cho mỗi mũi tên trên kiến trúc, phải điền rõ hợp đồng vận hành trước khi ra production:</p>
+
+<table>
+<thead>
+<tr><th>Ranh giới (Edge)</th><th>Timeout / Budget</th><th>Retry Owner &amp; Chiến lược</th><th>Cơ chế Idempotency / Consistency</th><th>Hành vi khi Dependency sập</th></tr>
+</thead>
+<tbody>
+<tr><td>Client → Order API</td><td>2000ms tổng</td><td>Client retry (full jitter, max 3)</td><td><code>Idempotency-Key</code> + <code>request_hash</code></td><td>Trả 503/504, client retry cùng key</td></tr>
+<tr><td>Order API → PostgreSQL</td><td>400ms Tx budget</td><td>Không tự retry ẩn khi <code>Unknown</code></td><td>ACID Tx + Semi-sync (<code>FIRST 1</code>) + LSN</td><td>Fail-fast, bảo vệ connection pool</td></tr>
+<tr><td>Outbox Relay → Kafka</td><td>1000ms/batch</td><td>Relay polling / CDC vô hạn có backoff</td><td><code>acks=all</code>, <code>enable.idempotence=true</code></td><td>Tích lũy an toàn trong bảng outbox</td></tr>
+<tr><td>Kafka → Consumers</td><td>30s <code>max.poll</code></td><td>Consumer retry + Dead-Letter Topic</td><td>Inbox table (<code>event_id PK</code>) + version</td><td>Pause/backoff, không drop message</td></tr>
+</tbody>
+</table>
+
+<div class="callout good"><strong>Tiêu chuẩn hoàn thành</strong>Bạn không chỉ vẽ box; bạn có thể mô tả state transition khi từng box hoặc từng network link gặp lỗi.</div>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>API commit xong rồi crash trước khi trả HTTP 200:</strong> Client thấy kết nối đứt (<code>OutcomeUnknown</code>) và gửi lại đúng <code>Idempotency-Key</code> sau 200ms; API mới thấy xung đột <code>ON CONFLICT</code> trên bảng <code>idempotency_keys</code>, kiểm tra khớp <code>request_hash</code> và phát lại nguyên vẹn phản hồi <code>RESERVED</code> mà không trừ tồn kho lần hai.</li>
+<li><strong>Outbox bảng phình to khi Kafka mất kết nối kéo dài:</strong> Kafka bảo trì lỗi 20 phút khiến hàng triệu sự kiện dồn vào <code>outbox_events</code>, làm chậm câu query polling và tăng WAL/bloat. <em>Chẩn đoán:</em> cảnh báo <code>outbox_unpublished_count</code> và độ tuổi bản ghi cũ nhất vượt 60 giây. <em>Khắc phục:</em> đánh partial index <code>WHERE published_at IS NULL</code>, phân vùng bảng theo ngày để <code>DROP PARTITION</code> thay vì <code>DELETE</code> lớn, và ưu tiên Debezium WAL CDC cho thông lượng cao.</li>
+<li><strong>Consumer chết giữa lúc trừ tiền đối tác và commit Kafka offset:</strong> Consumer gọi Payment Gateway thành công rồi bị OOMKill trước khi cập nhật offset; Kafka giao lại cùng event cho consumer khác. <em>Khắc phục:</em> truyền <code>event_id</code> làm <code>Idempotency-Key</code> cho Payment Gateway và lưu <code>processed_events(event_id)</code> trong DB nội bộ để lần xử lý lại trở thành no-op an toàn.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Kiến trúc tốt không dừng ở sơ đồ happy-path mà mô tả đầy đủ hành vi khi từng nút và từng đường mạng lỗi.</li>
+<li>Mỗi ranh giới mạng cần hợp đồng tường minh về timeout, retry owner, idempotency, durability và observability.</li>
+<li>Thiết kế hệ phân tán thực chất là nghệ thuật khoanh vùng và kiểm soát sự bất định một cách có hệ thống.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

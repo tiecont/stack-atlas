@@ -1,4 +1,126 @@
-<p class="lead">sqlc phù hợp khi bạn muốn viết SQL thật và để tool generate type-safe wrappers. Điều quan trọng vẫn là boundary giữa use case và persistence.</p><h2 id="1-sql-source-of-truth">1. SQL source of truth</h2><pre><span class="code-label">sql</span><code>-- name: GetUser :one
+<p class="lead"><code>sqlc</code> biên dịch SQL chuẩn PostgreSQL thành mã Go an toàn kiểu ngay lúc build mà không cần reflection. Chìa khóa thiết kế nằm ở ranh giới sạch giữa tầng use case, lớp adapter và vòng đời transaction.</p>
+
+<h2 id="1-sql-source-of-truth">1. SQL source of truth</h2>
+<p>Bạn viết SQL thật kèm chú thích (<code>:one</code>, <code>:many</code>, <code>:exec</code>, <code>:copyfrom</code>) dựa trên chính thư mục migration. Cấu hình <code>sql_package: "pgx/v5"</code> và <code>overrides</code> ánh xạ <code>uuid</code>/<code>timestamptz</code> sang kiểu Go chuẩn giúp loại bỏ toàn bộ boilerplate scan thủ công.</p>
+<pre><span class="code-label">sql</span><code class="language-sql">-- name: GetUserByID :one
 SELECT id, email, created_at
 FROM users
-WHERE id = $1;</code></pre><h2 id="2-generated-methods">2. Generated methods</h2><p>sqlc sinh Go types/methods dựa trên schema/query. Bạn vẫn review execution plan và transaction semantics như SQL bình thường.</p><h2 id="3-repository-v-a">3. Repository vừa đủ</h2><p>Không cần tạo generic IRepository[T] chỉ để che SQL. Interface nên xuất phát từ use case cần gì.</p><h2 id="4-transaction-integration">4. Transaction integration</h2><p>Generated queries thường có thể bind vào transaction handle để workflow dùng cùng transaction.</p><div class="callout note"><strong>Design</strong>Abstraction tốt làm business code rõ hơn; abstraction chỉ đổi tên QueryRow thành Get không tạo nhiều giá trị.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Viết SQL, generate plumbing.</li><li>Repository interface theo use case.</li><li>Generated code không thay query tuning.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Tạo 3 sqlc queries cho users và một service interface chỉ expose operations business cần.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://docs.sqlc.dev/" target="_blank" rel="noopener">sqlc docs</a></li></ul></div>
+WHERE id = $1 AND deleted_at IS NULL;</code></pre>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Kiến trúc biên dịch sqlc từ schema và queries sang lớp db.Queries, DBTX, Repository Adapter và Use Case">
+    <defs>
+      <marker id="arr-sq" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc"/>
+    <text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Ranh giới Kiến trúc: SQL → sqlc Codegen → Repository Adapter → Use Case</text>
+    <rect x="18" y="48" width="144" height="148" rx="10" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="90" y="72" text-anchor="middle" fill="#0c4a6e" font-size="12" font-weight="800">SQL Source</text>
+    <rect x="30" y="86" width="120" height="36" rx="6" fill="#ffffff" stroke="#7dd3fc"/>
+    <text x="90" y="108" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">migrations/*.sql</text>
+    <rect x="30" y="132" width="120" height="36" rx="6" fill="#ffffff" stroke="#7dd3fc"/>
+    <text x="90" y="154" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">queries/*.sql</text>
+    <line x1="162" y1="122" x2="198" y2="122" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-sq)"/>
+    <text x="180" y="112" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="800">gen</text>
+    <rect x="202" y="48" width="160" height="148" rx="10" fill="#f3e8ff" stroke="#c084fc" stroke-width="1.5"/>
+    <text x="282" y="72" text-anchor="middle" fill="#581c87" font-size="12" font-weight="800">internal/db (sqlc)</text>
+    <rect x="214" y="86" width="136" height="30" rx="6" fill="#ffffff" stroke="#a855f7"/>
+    <text x="282" y="105" text-anchor="middle" fill="#581c87" font-size="10" font-weight="700">DBTX (Pool | Tx)</text>
+    <rect x="214" y="122" width="136" height="30" rx="6" fill="#ffffff" stroke="#a855f7"/>
+    <text x="282" y="141" text-anchor="middle" fill="#581c87" font-size="10" font-weight="700">Queries + WithTx(tx)</text>
+    <rect x="214" y="158" width="136" height="28" rx="6" fill="#faf5ff" stroke="#d8b4fe"/>
+    <text x="282" y="176" text-anchor="middle" fill="#6b21a8" font-size="10" font-weight="700">Querier interface</text>
+    <line x1="362" y1="122" x2="394" y2="122" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-sq)"/>
+    <rect x="398" y="48" width="148" height="148" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="472" y="72" text-anchor="middle" fill="#92400e" font-size="12" font-weight="800">Store / Adapter</text>
+    <text x="472" y="100" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">ExecTx(ctx, fn)</text>
+    <text x="472" y="124" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">Map pgx.ErrNoRows</text>
+    <text x="472" y="146" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">Map SQLSTATE 23xxx</text>
+    <text x="472" y="170" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Convert Domain Types</text>
+    <line x1="546" y1="122" x2="578" y2="122" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-sq)"/>
+    <rect x="582" y="48" width="120" height="148" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/>
+    <text x="642" y="72" text-anchor="middle" fill="#14532d" font-size="12" font-weight="800">Use Case</text>
+    <text x="642" y="108" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">Interface hẹp</text>
+    <text x="642" y="130" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">Thuần Go</text>
+    <text x="642" y="152" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">Không lộ pgx</text>
+  </svg>
+  <figcaption>sqlc sinh tầng DBTX/Queries; Store adapter quản lý transaction và ánh xạ lỗi để use case giữ giao diện Go sạch.</figcaption>
+</figure>
+
+<h2 id="2-generated-methods">2. Generated methods</h2>
+<p><code>sqlc</code> kiểm chứng tên cột và kiểu dữ liệu theo schema, nhưng không tối ưu query plan thay bạn. Luôn kiểm tra <code>EXPLAIN (ANALYZE, BUFFERS)</code>, tránh <code>SELECT *</code> và chạy <code>sqlc vet</code> trên CI.</p>
+
+<h2 id="3-repository-v-a">3. Repository vừa đủ</h2>
+<p>Đừng tạo <code>IRepository[T]</code> chung chung chỉ để bọc 1-1 từng hàm <code>sqlc</code>. Hãy khai báo interface hẹp ngay ở gói use case đúng theo nghiệp vụ cần, còn lớp <code>Store</code> chuyên trách dịch <code>pgx.ErrNoRows</code> / <code>SQLSTATE</code> và đóng gói transaction.</p>
+
+<h2 id="4-transaction-integration">4. Transaction integration</h2>
+<p><code>sqlc</code> sinh sẵn interface <code>DBTX</code> dùng chung cho <code>*pgxpool.Pool</code> và <code>pgx.Tx</code> cùng hàm <code>WithTx(tx)</code>. Mẫu <code>ExecTx</code> giúp nhiều thao tác chạy chung một transaction mà không làm rò <code>pgx.Tx</code> vào tầng dịch vụ.</p>
+<pre><span class="code-label">go</span><code class="language-go">func (s *Store) ExecTx(ctx context.Context, fn func(q db.Querier) error) error {
+    tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+    if err != nil { return err }
+    defer tx.Rollback(ctx)
+    if err := fn(s.q.WithTx(tx)); err != nil {
+        return mapPgError(err)
+    }
+    return mapPgError(tx.Commit(ctx))
+}</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Giải pháp</th>
+      <th>An toàn kiểu build-time</th>
+      <th>Minh bạch query plan</th>
+      <th>Lọc động nhiều chiều</th>
+      <th>Overhead / Boilerplate</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>sqlc</code> + <code>pgx/v5</code></td>
+      <td>Rất cao</td>
+      <td>Tuyệt đối</td>
+      <td>Cần tách query hoặc builder phụ</td>
+      <td>0 reflection, ít code lặp</td>
+    </tr>
+    <tr>
+      <td><code>pgx</code> thuần</td>
+      <td>Thấp (scan tay)</td>
+      <td>Tuyệt đối</td>
+      <td>Rất linh hoạt</td>
+      <td>0 reflection, nhiều scan lặp</td>
+    </tr>
+    <tr>
+      <td>ORM (GORM/Ent)</td>
+      <td>Trung bình – cao</td>
+      <td>Dễ ẩn N+1 / JOIN thừa</td>
+      <td>Tiện cho CRUD động</td>
+      <td>Có overhead runtime</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout note"><strong>Design</strong>Abstraction tốt làm luồng nghiệp vụ sáng rõ hơn; lớp bọc chỉ đổi tên hàm <code>sqlc</code> mà không đóng gói invariant hay transaction chỉ gây rườm rà.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Nhồi lọc động bằng <code>($1 IS NULL OR col = $1)</code> gây Seq Scan:</strong> Ghép nhiều <code>sqlc.narg()</code> qua <code>OR</code> làm planner không tận dụng được composite/partial index. <em>Khắc phục:</em> tách các tổ hợp lọc nóng thành query riêng hoặc dùng SQL builder có allowlist cho màn hình tìm kiếm. <em>Giám sát:</em> <code>seq_tup_read</code> và p99 latency endpoint search.</li>
+    <li><strong>Rò rỉ <code>pgtype.*</code> và <code>pgx.ErrNoRows</code> ra tầng HTTP:</strong> Dùng thẳng struct sinh từ <code>sqlc</code> làm API payload hoặc không dịch <code>ErrNoRows</code> gây rò HTTP 500. <em>Khắc phục:</em> cấu hình <code>overrides</code> trong <code>sqlc.yaml</code> và dịch toàn bộ lỗi DB tại <code>Store</code>. <em>Giám sát:</em> log HTTP 500 chứa <code>no rows in result set</code> hoặc <code>SQLSTATE</code>.</li>
+    <li><strong>Lệch schema với mã sinh khi dùng <code>SELECT *</code>:</strong> Thêm cột migration nhưng quên chạy <code>sqlc generate</code> gây vỡ <code>Scan</code> ngay lúc deploy. <em>Khắc phục:</em> cấm <code>SELECT *</code>, chạy bắt buộc <code>sqlc diff</code> và <code>sqlc vet</code> trên CI. <em>Giám sát:</em> cổng CI drift check và lỗi runtime <code>number of field descriptions</code>.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn">
+  <strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li><code>sqlc.yaml</code> dùng <code>pgx/v5</code>, bật <code>emit_interface: true</code> và cấu hình <code>overrides</code> cho kiểu Go chuẩn.</li>
+    <li>Cấm <code>SELECT *</code>; CI bắt buộc chạy <code>sqlc vet</code> và kiểm tra mã sinh không bị lệch schema.</li>
+    <li>Giao dịch đa bước đi qua <code>Store.ExecTx</code> dùng <code>WithTx(tx)</code> và dịch lỗi DB sang domain error.</li>
+    <li>Truy vấn tìm kiếm đa tiêu chí đã kiểm tra <code>EXPLAIN</code>, không ép <code>OR ($1 IS NULL)</code> làm mất index.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://docs.sqlc.dev/" target="_blank" rel="noopener">sqlc docs</a></li><li><a href="https://docs.sqlc.dev/en/latest/howto/vet.html" target="_blank" rel="noopener">sqlc vet</a></li></ul></div>

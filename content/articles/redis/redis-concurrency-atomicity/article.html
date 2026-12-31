@@ -1,4 +1,114 @@
-<p class="lead">Redis xử lý commands theo model khiến từng command riêng lẻ có atomic semantics, nhưng workflow gồm nhiều commands vẫn có race window. “Redis single-threaded” không có nghĩa application transaction tự nhiên atomic.</p><h2 id="1-atomic-command">1. Atomic command</h2><p><code>INCR</code> an toàn hơn GET → parse → SET cho counter concurrent vì mutation xảy ra trong một command.</p><h2 id="2-multi-command-race">2. Multi-command race</h2><pre><span class="code-label">text</span><code>v := GET key
-if v &lt; limit {
-    SET key v+1
-}</code></pre><p>Hai clients có thể cùng đọc cùng value trước khi ghi.</p><h2 id="3-multi-exec-v-watch">3. MULTI/EXEC và WATCH</h2><p>Redis transaction groups commands; optimistic concurrency có thể dùng WATCH tùy workflow.</p><h2 id="4-lua-server-side-logic">4. Lua/server-side logic</h2><p>Script giúp đưa check-and-update thành một server-side atomic operation. Nhưng script dài/đắt có thể block Redis event processing.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Single command atomic không làm multi-command workflow atomic.</li><li>Prefer built-in atomic commands khi có.</li><li>Lua mạnh nhưng phải ngắn và bounded.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế fixed-window rate limiter bằng INCR + EXPIRE sao cho tránh race setup TTL.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://redis.io/docs/latest/develop/interact/transactions/" target="_blank" rel="noopener">Redis transactions</a></li><li><a href="https://redis.io/docs/latest/develop/programmability/eval-intro/" target="_blank" rel="noopener">Redis scripting</a></li></ul></div>
+<p class="lead">Redis thực thi các lệnh theo mô hình vòng lặp sự kiện đơn luồng (single-threaded command execution), nên từng lệnh đơn lẻ luôn có tính nguyên tử (atomic). Nhưng hiểu nhầm kinh điển nhất là nghĩ rằng “Redis đơn luồng nên logic ứng dụng gọi nhiều lệnh nối tiếp cũng an toàn”. Thực tế, giữa hai chuyến TCP từ Go tới Redis luôn mở toang một cửa sổ race condition cho hàng trăm client khác chen vào.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="So sánh Race Condition ở multi-command GET/SET với thực thi nguyên tử bằng Lua EVALSHA trong Redis">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Multi-command Race Condition vs. Lua EVALSHA Atomic</text>
+<rect x="20" y="42" width="328" height="162" rx="10" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="184" y="62" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="800">Race: GET rồi SET (2 round-trips)</text>
+<rect x="36" y="76" width="136" height="24" rx="5" fill="#fee2e2" stroke="#fca5a5"/>
+<text x="104" y="92" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">Client A: GET → 9</text>
+<rect x="196" y="76" width="136" height="24" rx="5" fill="#ffedd5" stroke="#fdba74"/>
+<text x="264" y="92" text-anchor="middle" fill="#7c2d12" font-size="10" font-weight="700">Client B: GET → 9</text>
+<rect x="36" y="114" width="136" height="24" rx="5" fill="#fee2e2" stroke="#fca5a5"/>
+<text x="104" y="130" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">A: 9 &lt; 10 → SET 10</text>
+<rect x="196" y="114" width="136" height="24" rx="5" fill="#ffedd5" stroke="#fdba74"/>
+<text x="264" y="130" text-anchor="middle" fill="#7c2d12" font-size="10" font-weight="700">B: 9 &lt; 10 → SET 10</text>
+<rect x="52" y="154" width="264" height="36" rx="6" fill="#dc2626"/>
+<text x="184" y="170" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">Cả hai đều vượt hạn mức (Lost Update)!</text>
+<text x="184" y="184" text-anchor="middle" fill="#fecaca" font-size="9">Kết quả cuối = 10 thay vì 11 (bị chặn)</text>
+<rect x="372" y="42" width="328" height="162" rx="10" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
+<text x="536" y="62" text-anchor="middle" fill="#065f46" font-size="12" font-weight="800">Atomic: Lua EVALSHA (1 round-trip)</text>
+<rect x="394" y="76" width="284" height="32" rx="6" fill="#d1fae5" stroke="#6ee7b7"/>
+<text x="536" y="96" text-anchor="middle" fill="#064e3b" font-size="10" font-weight="700">A: EVALSHA [INCR + EXPIRE + CHECK] → 10 (Allow)</text>
+<line x1="536" y1="108" x2="536" y2="124" stroke="#059669" stroke-width="2.5"/>
+<rect x="394" y="124" width="284" height="32" rx="6" fill="#e0f2fe" stroke="#7dd3fc"/>
+<text x="536" y="144" text-anchor="middle" fill="#075985" font-size="10" font-weight="700">B: EVALSHA chạy kế tiếp → 11 &gt; 10 (Deny)</text>
+<text x="536" y="178" text-anchor="middle" fill="#065f46" font-size="10" font-weight="700">Không lệnh nào chen ngang giữa script</text>
+<text x="536" y="193" text-anchor="middle" fill="#475569" font-size="9">Kèm nguyên tử hóa TTL: không bao giờ rò rỉ khóa bất tử</text>
+</svg>
+<figcaption>Mọi kịch bản đọc-kiểm tra-ghi trên nhiều lệnh đều mở cửa sổ interleaving; Lua EVALSHA nén cả nhánh điều kiện thành một khối nguyên tử trên server.</figcaption>
+</figure>
+
+<h2 id="1-atomic-command">1. Ưu tiên lệnh nguyên tử có sẵn của Redis</h2>
+<p>Trước khi viết transaction hay script phức tạp, hãy luôn kiểm tra Redis đã có sẵn lệnh tích hợp hay chưa. <code>INCR</code> / <code>DECRBY</code> / <code>HINCRBY</code> thực hiện đọc-tăng-ghi trong một bước duy nhất. <code>SET lock:order:42 token NX PX 10000</code> kết hợp kiểm tra chưa tồn tại (<code>NX</code>) và gán thời gian sống (<code>PX</code>) thành một lệnh nguyên tử, thay thế hoàn toàn cặp lỗi thời <code>SETNX</code> rồi mới <code>EXPIRE</code>. Tương tự, <code>GETDEL</code> (Redis 6.2+) cho phép lấy và tiêu thụ mã OTP một lần mà không sợ hai request dùng trùng.</p>
+
+<h2 id="2-multi-command-race">2. Bản chất lỗi của Multi-Command Read-Modify-Write</h2>
+<p>Xét bài toán giới hạn tốc độ (rate limiter) hoặc trừ ngân sách chiến dịch được viết ngây thơ bằng hai bước mạng:</p>
+<pre><code class="language-go">// SAI: Có race condition giữa Get và Set + rủi ro crash trước Expire
+val, _ := rdb.Get(ctx, key).Int()
+if val &lt; limit {
+	rdb.Set(ctx, key, val+1, time.Minute)
+}</code></pre>
+<p>Khi 20 goroutine trên 5 pod cùng kiểm tra lúc <code>val = 9</code> (với <code>limit = 10</code>), cả 20 luồng đều thấy <code>9 &lt; 10</code> và đồng loạt cho request đi qua. Ngay cả khi thay bằng <code>INCR</code> rồi gọi riêng <code>EXPIRE</code> ở lệnh tiếp theo, nếu pod Go bị OOMKill đúng giữa lệnh <code>INCR</code> và <code>EXPIRE</code>, khóa rate limit đó mất TTL vĩnh viễn và khóa tài khoản người dùng mãi mãi.</p>
+
+<h2 id="3-multi-exec-v-watch">3. MULTI/EXEC và WATCH: hiểu đúng giới hạn của Redis Transaction</h2>
+<p><code>MULTI</code>/<code>EXEC</code> trong Redis <strong>không giống ACID transaction của PostgreSQL</strong>: nó chỉ xếp hàng các lệnh rồi chạy tuần tự không bị chen ngang, nhưng <strong>không có ROLLBACK</strong> khi một lệnh giữa chừng lỗi runtime (ví dụ gọi <code>INCR</code> lên một Hash) và bạn <strong>không thể đọc kết quả lệnh trước để rẽ nhánh <code>if</code></strong> trong cùng khối <code>MULTI/EXEC</code>. Để thực hiện Check-And-Set bằng transaction, bạn phải thêm <code>WATCH key</code> (Optimistic Concurrency Control): nếu một client khác sửa khóa trước khi <code>EXEC</code> chạy, <code>EXEC</code> trả về <code>redis.TxFailedErr</code> và ứng dụng Go phải viết vòng lặp retry. Dưới độ tranh chấp (contention) cao trên khóa nóng, vòng lặp <code>WATCH</code> retry liên tục làm tăng độ trễ và lưu lượng mạng đáng kể.</p>
+
+<h2 id="4-lua-server-side-logic">4. Lua Script (<code>EVALSHA</code>) và Redis Functions</h2>
+<p>Khi cần đọc giá trị, đánh giá điều kiện <code>if/else</code> rồi mới cập nhật kèm TTL trong đúng 1 vòng mạng TCP, <strong>Lua script</strong> (hoặc <strong>Redis Functions</strong> từ Redis 7.0+) là công cụ sắc bén nhất. Thư viện <code>go-redis</code> với <code>redis.NewScript</code> tự động tính SHA1 và gọi <code>EVALSHA</code> (chỉ gửi mã băm 40 byte thay vì cả đoạn script), chỉ tự fallback sang <code>EVAL</code> nếu server chưa cache script. Dưới đây là Fixed-Window Rate Limiter an toàn tuyệt đối (không bao giờ quên TTL) cùng mẫu giải phóng khóa an toàn (Compare-and-Delete):</p>
+<pre><code class="language-go">// Rate limiter nguyên tử: INCR và tự động gắn PEXPIRE ngay lần đầu, không rò khóa bất tử
+var rateLimitScript = redis.NewScript(`
+local current = redis.call("INCR", KEYS[1])
+if current == 1 then
+    redis.call("PEXPIRE", KEYS[1], tonumber(ARGV[2]))
+end
+local limit = tonumber(ARGV[1])
+if current &gt; limit then
+    local pttl = redis.call("PTTL", KEYS[1])
+    return {0, current, pttl}
+end
+return {1, current, 0}
+`)
+
+// Giải phóng distributed lock an toàn: chỉ xóa nếu token khớp chính chủ sở hữu
+var unlockScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
+`)
+
+func AllowRequest(ctx context.Context, rdb *redis.Client, userID string, limit int, window time.Duration) (bool, error) {
+	key := fmt.Sprintf("rl:api:{%s}:%d", userID, time.Now().Unix()/int64(window.Seconds()))
+	res, err := rateLimitScript.Run(ctx, rdb, []string{key}, limit, window.Milliseconds()).Int64Slice()
+	if err != nil {
+		return false, err
+	}
+	return res[0] == 1, nil
+}</code></pre>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Cơ chế đồng bộ</th><th>Hỗ trợ nhánh <code>if</code> phụ thuộc dữ liệu</th><th>Số round-trip mạng</th><th>Hành vi dưới contention cao</th><th>Phù hợp nhất cho</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Single Atomic Command</strong> (<code>INCR</code>, <code>SET NX PX</code>)</td><td>Rất hạn chế</td><td>1</td><td>Tốt nhất (~O(1))</td><td>Counter đơn, tạo lock cơ bản, <code>GETDEL</code></td></tr>
+<tr><td><strong>Pipeline (không MULTI)</strong></td><td>Không</td><td>1 (gom lô)</td><td>Có thể xen kẽ lệnh client khác</td><td>Đọc/ghi nhiều khóa độc lập để giảm RTT</td></tr>
+<tr><td><strong>WATCH + MULTI/EXEC</strong></td><td>Có (ở phía Go trước <code>MULTI</code>)</td><td>≥ 2 (+ retry)</td><td>Tệ: tỷ lệ <code>TxFailedErr</code> tăng mạnh</td><td>Logic phức tạp ít đụng độ khóa</td></tr>
+<tr><td><strong>Lua <code>EVALSHA</code> / Functions</strong></td><td>Có (chạy ngay trong server)</td><td>1</td><td>Rất cao nếu script ngắn &lt; 1 ms</td><td>Rate limiter, unlock CAS, trừ quota nguyên tử</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Lua script chạy quá lâu chặn đứng toàn bộ Redis server:</strong> Viết vòng lặp <code>for</code> duyệt qua hàng chục nghìn phần tử hoặc gọi <code>KEYS *</code> bên trong Lua script. Vì Redis chạy Lua độc chiếm hoàn toàn event loop, suốt thời gian script thực thi mọi client khác bị đóng băng; sau mốc <code>lua-time-limit</code> (mặc định 5 giây), Redis trả lỗi <code>BUSY Redis is busy running a script</code> cho toàn bộ hệ thống. <em>Khắc phục:</em> giữ mọi Lua script có độ phức tạp <code>O(1)</code> hoặc kích thước lô giới hạn cứng (ví dụ tối đa 50 phần tử), tuyệt đối không đọc ghi vòng lặp không chặn trần.</li>
+<li><strong>Lỗi <code>CROSSSLOT Keys in request don't hash to the same slot</code> trên Redis Cluster:</strong> Lua script chạy mượt trên Redis standalone ở staging, nhưng khi lên production chạy Redis Cluster thì văng lỗi vì truyền hai khóa <code>KEYS[1]="user:42"</code> và <code>KEYS[2]="quota:42"</code> nằm trên hai shard khác nhau. <em>Khắc phục:</em> luôn truyền toàn bộ khóa động qua mảng <code>KEYS[]</code> (không tự nối chuỗi khóa bên trong Lua) và dùng chung hash tag <code>{42}</code> (ví dụ <code>user:{42}</code>, <code>quota:{42}</code>) để ép cùng một slot.</li>
+<li><strong>Hiểu nhầm <code>MULTI/EXEC</code> có Rollback làm hỏng tính nhất quán dữ liệu:</strong> Một batch <code>MULTI/EXEC</code> gồm 3 lệnh ghi mà lệnh số 2 lỗi kiểu dữ liệu (WRONGTYPE); lệnh số 1 và số 3 vẫn được thực thi bình thường khiến trạng thái bị cập nhật nửa vời. <em>Khắc phục:</em> kiểm soát chặt kiểu dữ liệu theo namespace khóa và không dùng <code>MULTI/EXEC</code> khi đòi hỏi rollback toàn phần kiểu RDBMS.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>SLOWLOG GET</code> kiểm tra thời gian chạy của lệnh <code>EVALSHA</code>, <code>INFO commandstats</code> theo dõi <code>cmdstat_evalsha:usec_per_call</code>, tỷ lệ lỗi <code>NOSCRIPT</code>/<code>CROSSSLOT</code>/<code>BUSY</code> từ phía Go client và số lần retry của <code>WATCH</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Kỷ luật viết Lua trên Redis:</strong> Mọi khóa chạm tới trong Lua phải được khai báo tường minh trong <code>KEYS[]</code> (để tương thích Redis Cluster &amp; ACL), dùng cùng hash tag nếu nhiều khóa, và thời gian chạy bắt buộc ở mức micro-giây.</div>
+<ul class="checklist">
+<li>Ưu tiên lệnh nguyên tử tích hợp sẵn (<code>INCR</code>, <code>SET NX PX</code>, <code>GETDEL</code>) trước khi nghĩ tới transaction hay Lua.</li>
+<li>Không bao giờ tách <code>INCR</code> và <code>EXPIRE</code> thành hai lệnh rời rạc trên các khóa rate-limit hoặc lock; gộp vào 1 Lua script <code>EVALSHA</code>.</li>
+<li>Khi giải phóng distributed lock, luôn kiểm tra token sở hữu nguyên tử bằng Lua để không xóa nhầm lock của worker khác sau khi lock cũ hết hạn.</li>
+<li>Giám sát <code>cmdstat_evalsha</code> và <code>SLOWLOG</code> để đảm bảo không có script nào chặn event loop Redis.</li>
+</ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://redis.io/docs/latest/develop/interact/transactions/" target="_blank" rel="noopener">Redis transactions</a></li><li><a href="https://redis.io/docs/latest/develop/programmability/eval-intro/" target="_blank" rel="noopener">Redis scripting</a></li></ul></div>

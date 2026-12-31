@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-10-redis-concurrency-atomicity
+article_slug: articles/redis/redis-concurrency-atomicity
+title: "Atomicity, Transactions và Lua trong Redis Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-multi-command-race
+    prompt: "A developer claims running v := GET key, checking if v < limit in Go, then calling SET key v+1 is race-free because 'Redis is single-threaded.' Why is that wrong?"
+    prompt_vi: "Một lập trình viên cho rằng chạy v := GET key, kiểm tra if v < limit ở Go rồi gọi SET key v+1 là không có race vì 'Redis chạy đơn luồng'. Vì sao lập luận này sai?"
+    options:
+      - "Redis actually dispatches GET and SET across unsynchronized worker threads that race directly inside server memory."
+      - "Single-threading makes one command atomic—not multi-command flows; other clients interleave between GET and SET network hops."
+      - "Redis queues SET mutations asynchronously on disk so updates only become visible after the next RDB snapshot."
+      - "go-redis automatically wraps consecutive GET and SET calls inside a MULTI/EXEC block unless explicitly disabled."
+    options_vi:
+      - "Redis thực chất chạy GET và SET trên nhiều luồng worker không đồng bộ gây race trực tiếp ngay trong RAM server."
+      - "Đơn luồng chỉ làm từng lệnh đơn lẻ atomic—không làm chuỗi nhiều lệnh thành atomic; client khác vẫn chen vào giữa hai vòng GET và SET."
+      - "Redis xếp hàng các lệnh SET bất đồng bộ trên đĩa nên cập nhật chỉ hiển thị sau lần chụp snapshot RDB kế tiếp."
+      - "go-redis tự động bọc các lệnh GET và SET liên tiếp vào trong khối MULTI/EXEC trừ khi cấu hình tắt tường minh."
+    correct_index: 1
+    explanation: "Atomicity of a single command (like INCR) does not make a multi-step read-modify-write cycle across network hops atomic. Two clients can both GET the same value before either writes back."
+    explanation_vi: "Tính atomic của một lệnh đơn (như INCR) không biến quy trình đọc-kiểm-ghi nhiều vòng mạng thành atomic. Hai client dễ dàng cùng đọc một giá trị cũ trước khi một trong hai kịp ghi lại."
+  - id: q2
+    section_anchor: 4-lua-server-side-logic
+    prompt: "To make a quota check atomic, an engineer deploys a Redis Lua script looping over thousands of keys with heavy string work on every API call. Suddenly all unrelated Redis commands stall and time out. Why?"
+    prompt_vi: "Để kiểm tra quota nguyên tử, một kỹ sư viết Redis Lua script duyệt hàng nghìn khóa và xử lý chuỗi nặng ở mỗi API call. Ngay sau đó mọi lệnh Redis không liên quan đều treo và timeout. Vì sao?"
+    options:
+      - "Lua scripts automatically disable connection pooling in Go clients until the server's script cache is flushed."
+      - "Redis calls fork() to spawn a new child process for every Lua EVALSHA invocation, exhausting container memory."
+      - "Lua runs atomically on Redis's single main event loop without interleaving; slow/unbounded scripts block all clients and must stay O(1)."
+      - "Lua scripts cannot touch more than one key unless MULTI/EXEC is invoked explicitly inside the script body."
+    options_vi:
+      - "Lua script tự động tắt connection pooling trong Go client cho tới khi bộ đệm script trên server bị xóa."
+      - "Redis gọi fork() tạo tiến trình con mới cho từng lần gọi Lua EVALSHA làm cạn kiệt RAM container."
+      - "Lua chạy nguyên tử trên event loop đơn luồng không xen kẽ lệnh khác; script chậm/không chặn trần sẽ treo toàn bộ Redis nên phải giữ O(1)."
+      - "Lua script không thể chạm quá một khóa trừ khi gọi tường minh MULTI/EXEC bên trong thân script."
+    correct_index: 2
+    explanation: "Server-side Lua achieves strong atomicity precisely because nothing else executes on Redis's main loop until the script finishes—making unbounded loops or heavy computation inside Lua a cluster-wide latency outage."
+    explanation_vi: "Lua chạy trên server có tính nguyên tử mạnh chính nhờ không lệnh nào chen vào event loop cho tới khi script xong—vì thế vòng lặp lớn hay tính toán nặng trong Lua sẽ chặn đứng toàn bộ hệ thống."
+  - id: q3
+    section_anchor: 3-multi-exec-v-watch
+    prompt: "When building a fixed-window rate limiter in Redis (INCR + setting EXPIRE on first creation without leaving an immortal key if the app crashes mid-way), how should you choose among built-in atomic commands, WATCH + MULTI/EXEC, and Lua?"
+    prompt_vi: "Khi xây fixed-window rate limiter trên Redis (INCR + gắn EXPIRE ngay lần đầu tạo mà không để kẹt khóa vĩnh viễn nếu app crash giữa chừng), nên chọn giữa lệnh atomic có sẵn, WATCH + MULTI/EXEC và Lua thế nào?"
+    options:
+      - "Always call INCR first and send EXPIRE asynchronously in a background goroutine, since Redis attaches a 60s default TTL to INCR keys."
+      - "Use plain MULTI/EXEC without WATCH to branch conditionally on the return value of GET inside the same queued batch."
+      - "Forbid even 5-line Lua scripts completely and move every API rate-limit counter onto a single PostgreSQL table lock."
+      - "Prefer built-in atomic commands when enough; use a short bounded Lua script for conditional INCR+EXPIRE in 1 RTT (or WATCH+MULTI/EXEC for CAS)."
+    options_vi:
+      - "Luôn gọi INCR trước rồi gửi EXPIRE bất đồng bộ ở goroutine nền vì Redis tự gắn sẵn TTL mặc định 60 giây cho khóa INCR."
+      - "Dùng MULTI/EXEC thuần không cần WATCH để rẽ nhánh điều kiện theo kết quả lệnh GET ngay trong cùng khối xếp hàng."
+      - "Cấm tuyệt đối cả các Lua script 5 dòng và đẩy toàn bộ bộ đếm rate-limit về khóa toàn bảng trên PostgreSQL."
+      - "Ưu tiên lệnh atomic có sẵn khi đủ; dùng Lua script ngắn bị chặn chặt cho INCR+EXPIRE có điều kiện trong 1 RTT (hoặc WATCH+MULTI/EXEC cho CAS)."
+    correct_index: 3
+    explanation: "Plain MULTI/EXEC queues commands blindly without conditional branching, while separate INCR then EXPIRE leaves a crash window that creates TTL = -1 keys. A tiny O(1) Lua script runs INCR + conditional EXPIRE atomically in one RTT."
+    explanation_vi: "MULTI/EXEC thuần xếp hàng lệnh mù không rẽ nhánh theo giá trị trung gian, còn tách rời INCR và EXPIRE dễ để lại khóa bất tử nếu app crash giữa chừng. Một Lua script ngắn O(1) chạy INCR + EXPIRE có điều kiện nguyên tử trong đúng 1 RTT."

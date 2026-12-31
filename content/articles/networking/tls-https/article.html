@@ -1,23 +1,54 @@
-<p class="lead">HTTPS không phải protocol hoàn toàn khác HTTP; có thể hình dung HTTP chạy trên một connection đã được TLS bảo vệ. TLS giải quyết confidentiality, integrity và peer authentication theo cấu hình/certificate.</p>
-<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="HTTPS stack"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">HTTPS stack</text><path d="M230 137.5 C260 137.5,260 137.5,290 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M460 137.5 C490 137.5,490 137.5,520 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M690 137.5 C720 137.5,720 137.5,750 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="60" y="105" width="170" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="145.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">HTTP</text><rect x="290" y="105" width="170" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="375.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TLS</text><rect x="520" y="105" width="170" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="605.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TCP</text><rect x="750" y="105" width="100" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="800.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">IP</text></svg><figcaption>TLS nằm giữa application protocol và TCP trong HTTPS truyền thống.</figcaption></figure>
-<h2 id="handshake">1. TLS handshake có cost</h2>
-<p>Khi connection TLS mới được tạo, hai phía phải negotiate protocol parameters và xác thực. Connection reuse giúp tránh lặp lại toàn bộ cost này cho mỗi request.</p>
-<h2 id="server">2. Server TLS</h2>
-<pre><span class="code-label">go</span><code>srv := &amp;http.Server{
-    Addr:    ":8443",
-    Handler: mux,
+<p class="lead">HTTPS không phải một giao thức ứng dụng tách biệt với HTTP; đó là HTTP chạy bên trong một đường ống TCP đã được lớp <strong>TLS (Transport Layer Security)</strong> bọc kín. TLS bảo đảm ba tính chất cốt lõi: bí mật (confidentiality), toàn vẹn dữ liệu (integrity) và xác thực danh tính đối tác (authentication) thông qua hạ tầng khóa công khai X.509.</p>
+<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="HTTPS stack"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">HTTPS stack</text><path d="M230 137.5 C260 137.5,260 137.5,290 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M460 137.5 C490 137.5,490 137.5,520 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M690 137.5 C720 137.5,720 137.5,750 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="60" y="105" width="170" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="145.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">HTTP</text><rect x="290" y="105" width="170" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="375.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TLS</text><rect x="520" y="105" width="170" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="605.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TCP</text><rect x="750" y="105" width="100" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="800.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">IP</text></svg><figcaption>TLS nằm giữa giao thức ứng dụng (HTTP, gRPC, PostgreSQL, Redis) và lớp vận chuyển TCP.</figcaption></figure>
+<h2 id="handshake">1. TLS handshake và chi phí hiệu năng</h2>
+<p>Khi thiết lập một kết nối TLS mới, client gửi <code>ClientHello</code> kèm <strong>SNI (Server Name Indication)</strong> để server biết cần trả chứng chỉ của domain nào, danh sách cipher suite và ALPN. Trong <strong>TLS 1.3</strong>, quá trình thương lượng khóa đối xứng (ECDHE) và xác minh chứng chỉ chỉ mất <strong>1 RTT</strong> (so với 2 RTT ở TLS 1.2) và bắt buộc đạt tính chất <em>Forward Secrecy</em>. Tuy nhiên chi phí CPU mật mã bất đối xứng (ECDSA/RSA) và RTT mạng vẫn rất đáng kể — đó là lý do kết nối giữ lâu (keep-alive / HTTP/2) và TLS session resumption cực kỳ quan trọng.</p>
+<h2 id="server">2. Cấu hình Server TLS và zero-downtime certificate rotation</h2>
+<p>Thư viện <code>crypto/tls</code> của Go được đội ngũ bảo mật Go bảo trì cực kỳ chặt chẽ: mặc định loại bỏ cipher yếu và bật sẵn TLS 1.3. Ở production, thay vì truyền cứng đường dẫn file cert một lần lúc boot (khiến bạn phải restart server mỗi 90 ngày lúc Let's Encrypt/cert-manager xoay chứng chỉ), hãy dùng callback <code>GetCertificate</code> để nạp chứng chỉ mới tự động không rớt kết nối:</p>
+<pre><span class="code-label">go</span><code class="language-go">srv := &amp;http.Server{
+    Addr:              ":8443",
+    Handler:           mux,
+    ReadHeaderTimeout: 5 * time.Second,
     TLSConfig: &amp;tls.Config{
-        MinVersion: tls.VersionTLS12,
+        MinVersion: tls.VersionTLS12, // Cho phép TLS 1.2 và ưu tiên TLS 1.3
+        GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+            return certReloader.Current(), nil // atomic.Pointer[*tls.Certificate]
+        },
+        // Bật mTLS cho dịch vụ nội bộ khi cần xác thực cả hai chiều:
+        // ClientAuth: tls.RequireAndVerifyClientCert,
+        // ClientCAs:  internalCAPool,
     },
 }
 
-log.Fatal(srv.ListenAndServeTLS("cert.pem", "key.pem"))</code></pre>
-<p>Version policy phụ thuộc môi trường và yêu cầu bảo mật. Tránh copy cấu hình cipher/version cũ từ blog nhiều năm trước mà không hiểu default hiện tại của Go.</p>
-<h2 id="client">3. Đừng tắt verify để “fix” certificate error</h2>
-<pre><span class="code-label">go</span><code>// Anti-pattern production:
-TLSClientConfig: &amp;tls.Config{InsecureSkipVerify: true}</code></pre>
-<p>Certificate error có thể nói hostname không khớp, chain không trusted hoặc certificate hết hạn. Tắt verification làm mất một phần quan trọng của TLS security model.</p>
-<div class="callout good"><strong>Local/dev</strong>Nếu dùng private CA, cấu hình trust store/RootCAs đúng cách thay vì disable verification toàn cục.</div>
-<h2 id="alpn">4. TLS còn tham gia protocol negotiation</h2>
-<p>Với HTTPS, ALPN có thể giúp client/server chọn HTTP/2 hoặc HTTP/1.1. Vì vậy TLS config và HTTP protocol config có thể liên quan tới nhau.</p>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/crypto/tls" target="_blank" rel="noreferrer">crypto/tls</a></li><li><a href="https://pkg.go.dev/net/http#Server" target="_blank" rel="noreferrer">net/http TLS server</a></li></ul></section>
+// Truyền "" vì chứng chỉ được cung cấp động qua TLSConfig.GetCertificate
+log.Fatal(srv.ListenAndServeTLS("", ""))</code></pre>
+<p>Tránh sao chép danh sách <code>CipherSuites</code> thủ công từ các bài blog cũ: với TLS 1.3, Go tự chọn bộ cipher an toàn cố định và bỏ qua trường <code>CipherSuites</code>; còn ép cứng danh sách cũ cho TLS 1.2 có thể vô tình loại bỏ thuật toán nhanh dùng tăng tốc phần cứng AES-NI.</p>
+<h2 id="client">3. Tuyệt đối không tắt verify để “fix” lỗi chứng chỉ</h2>
+<pre><span class="code-label">go</span><code class="language-go">// KHÔNG BAO GIỜ dùng trên production:
+// TLSClientConfig: &amp;tls.Config{InsecureSkipVerify: true}
+
+// Cách đúng khi gọi dịch vụ nội bộ dùng Private CA:
+caPEM, err := os.ReadFile("/etc/ssl/certs/internal-ca.pem")
+if err != nil {
+    return err
+}
+rootPool, err := x509.SystemCertPool()
+if err != nil {
+    rootPool = x509.NewCertPool()
+}
+if !rootPool.AppendCertsFromPEM(caPEM) {
+    return errors.New("failed to parse internal CA certificate")
+}
+
+tr := http.DefaultTransport.(*http.Transport).Clone()
+tr.TLSClientConfig = &amp;tls.Config{
+    MinVersion: tls.VersionTLS12,
+    RootCAs:    rootPool,
+}</code></pre>
+<p>Lỗi <code>x509</code> là tín hiệu bảo vệ thực sự: hostname không khớp SAN (Subject Alternative Name), thiếu chứng chỉ trung gian (intermediate CA), chứng chỉ hết hạn hoặc có cuộc tấn công Man-in-the-Middle. Tắt <code>InsecureSkipVerify</code> biến HTTPS thành mã hóa mù — bạn vẫn mã hóa gói tin nhưng gửi thẳng khóa cho kẻ đứng giữa.</p>
+<div class="callout good"><strong>Local/dev và Private CA</strong>Trong Kubernetes hoặc môi trường dev có CA riêng, hãy mount bundle CA vào container và nạp qua <code>RootCAs</code> (hoặc <code>SSL_CERT_FILE</code>) thay vì tắt xác minh chứng chỉ.</div>
+<h2 id="tradeoffs">So sánh các mô hình triển khai TLS cho Backend Go</h2>
+<table><thead><tr><th>Mô hình TLS</th><th>Vị trí giải mã TLS</th><th>Ưu điểm</th><th>Nhược điểm / Lưu ý vận hành</th></tr></thead><tbody><tr><td>TLS Termination tại Edge (ALB / Nginx / Ingress)</td><td>Load Balancer biên; nội bộ dùng HTTP hoặc mTLS riêng</td><td>Quản lý chứng chỉ công khai tập trung, giảm tải CPU cho Go pod</td><td>Bắt buộc bảo vệ đường truyền nội bộ (VPC/mTLS) và tin cậy header <code>X-Forwarded-Proto</code></td></tr><tr><td>End-to-End TLS / mTLS (Go hoặc Service Mesh)</td><td>Tại chính Go server hoặc sidecar Envoy/Cilium</td><td>Zero-trust xuyên suốt tới từng Pod, xác thực danh tính hai chiều</td><td>Cần tự động xoay chứng chỉ (cert-manager/SPIFFE) và giám sát hạn cert</td></tr><tr><td>TLS 1.3 vs TLS 1.2</td><td>Cấu hình trên <code>tls.Config.MinVersion</code></td><td>TLS 1.3 giảm 1 RTT bắt tay và bỏ hết cipher yếu cũ</td><td>Một số hệ thống doanh nghiệp/legacy client cũ vẫn yêu cầu hỗ trợ <code>TLS 1.2</code></td></tr></tbody></table>
+<h2 id="alpn">4. TLS còn điều phối phiên bản giao thức qua ALPN</h2>
+<p>Trong gói <code>ClientHello</code>, phần mở rộng <strong>ALPN (Application-Layer Protocol Negotiation)</strong> cho phép client và server thống nhất dùng <code>h2</code> (HTTP/2) hay <code>http/1.1</code> ngay trong quá trình bắt tay TLS mà không tốn thêm RTT nào. Nếu bạn tự tạo <code>TLSConfig</code> tùy biến và điền sai <code>NextProtos</code>, server có thể âm thầm rơi xuống HTTP/1.1 làm mất toàn bộ lợi thế multiplexing của HTTP/2.</p>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Container tối giản (<code>scratch</code> / <code>distroless</code>) lỗi <code>x509: certificate signed by unknown authority</code>:</strong> Khi đóng gói binary Go vào ảnh <code>FROM scratch</code> mà quên copy <code>/etc/ssl/certs/ca-certificates.crt</code> từ stage builder, mọi outbound HTTPS call tới API bên thứ ba đều thất bại. <em>Chẩn đoán:</em> lỗi xuất hiện ngay cả với tên miền hợp lệ như <code>https://api.github.com</code>. <em>Khắc phục:</em> dùng <code>gcr.io/distroless/static-debian12</code> (đã cài sẵn CA bundle) hoặc copy rõ ràng <code>ca-certificates.crt</code> trong Dockerfile.</li><li><strong>Thiếu Intermediate Certificate Chain làm trình duyệt vẫn chạy nhưng Go client lỗi:</strong> Trình duyệt thường tự tải chứng chỉ trung gian qua AIA hoặc cache sẵn, trong khi Go <code>crypto/tls</code> đòi server gửi đủ chuỗi <code>fullchain.pem</code> (leaf + intermediates). <em>Chẩn đoán:</em> kiểm tra bằng <code>openssl s_client -connect host:443 -servername host -showcerts</code> thấy độ sâu chuỗi chỉ bằng 1. <em>Khắc phục:</em> cấu hình server phục vụ <code>fullchain.pem</code> thay vì chỉ <code>cert.pem</code>.</li><li><strong>Outage đột ngột do chứng chỉ hết hạn sau khi tự động gia hạn file trên đĩa:</strong> cert-manager đã cập nhật Kubernetes Secret mới nhưng tiến trình Go chỉ đọc file một lần khi gọi <code>ListenAndServeTLS("cert.pem", "key.pem")</code> lúc khởi động. <em>Khắc phục:</em> dùng callback <code>GetCertificate</code> kết hợp file watcher hoặc reload định kỳ kèm cảnh báo Prometheus khi <code>cert_expiry_seconds &lt; 14 days</code>.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/crypto/tls" target="_blank" rel="noreferrer">crypto/tls</a></li><li><a href="https://pkg.go.dev/net/http#Server" target="_blank" rel="noreferrer">net/http TLS server</a></li></ul></section>

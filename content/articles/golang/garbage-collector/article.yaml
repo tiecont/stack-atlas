@@ -7,16 +7,25 @@ category: runtime
 tags:
 - golang
 - runtime
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: go-runtime
-prerequisites: []
-related: []
+prerequisites:
+- season-02-runtime-08-interface-internals
+related:
+- season-16-performance-engineering-09-gc-tuning
+- season-02-runtime-10-memory-resource-leaks
+- season-02-runtime-11-pprof
+exercises:
+- go-ring-buffer
+checkpoint_id: articles/golang/garbage-collector
 status: published
 url: /articles/golang/garbage-collector/
 authors:
 - tiecont
 legacy_urls:
 - /season-02-runtime/09-garbage-collector.html
+created_at: '2025-10-29'
+updated_at: '2026-12-24'
 schema_version: 1

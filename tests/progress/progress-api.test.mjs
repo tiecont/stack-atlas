@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, createApiClient } from '../../lib/api/client.ts';
-import { normalizeProgress, readProgress } from '../../features/progress/progress-store.ts';
+import {
+  clearLocalProgress,
+  highestEvidenceTier,
+  normalizeProgress,
+  readEvidenceMap,
+  readProgress,
+} from '../../features/progress/progress-store.ts';
 import fixture from '../fixtures/problem-details.v1.json' with { type: 'json' };
 
 test('migrates v1 local progress and keeps path-specific resume state', () => {
@@ -85,4 +91,42 @@ test('rejects API URL escape attempts and handles empty and 204 responses', asyn
   await assert.rejects(client.get('https://other.example/path'), TypeError);
   await assert.rejects(client.get('//other.example/path'), TypeError);
   assert.equal(fetchCalled, false);
+});
+
+test('bodyless POST mutations send JSON empty object and W3C trace headers', async () => {
+  const seen = [];
+  const client = createApiClient('https://api.example.test/api/v1/', async (url, options) => {
+    seen.push({ url: String(url), options });
+    return new Response(null, { status: 204 });
+  });
+
+  await client.post('auth/logout');
+  assert.equal(seen[0].options.method, 'POST');
+  assert.equal(seen[0].options.body, '{}');
+  assert.equal(seen[0].options.headers.get('Content-Type'), 'application/json');
+  assert.ok(seen[0].options.headers.get('X-Request-Id'));
+  assert.match(seen[0].options.headers.get('traceparent'), /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+});
+
+test('clearLocalProgress wipes learning progress and evidence storage on logout', () => {
+  const store = new Map([
+    [
+      'stack-atlas-progress-v2',
+      JSON.stringify({ version: 2, completed: ['a1'], activePath: 'p1', lastVisited: {} }),
+    ],
+    ['stack-atlas-progress-v1', JSON.stringify({ completed: ['a1'] })],
+    ['stack-atlas-evidence-v1', JSON.stringify({ a1: ['READ', 'PRACTICED'] })],
+  ]);
+  const storage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+    removeItem: (key) => store.delete(key),
+  };
+
+  const evidence = readEvidenceMap(storage);
+  assert.deepEqual(evidence.a1, ['READ', 'PRACTICED']);
+  assert.equal(highestEvidenceTier(evidence.a1), 'PRACTICED');
+
+  clearLocalProgress(storage);
+  assert.equal(store.size, 0);
 });

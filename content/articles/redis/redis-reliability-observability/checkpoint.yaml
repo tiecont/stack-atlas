@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-11-redis-reliability-observability
+article_slug: articles/redis/redis-reliability-observability
+title: "Redis Reliability & Observability Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-timeout-ng-n-v-r
+    prompt: "Why must a Redis cache client's dial/read/write timeout be configured significantly shorter than the enclosing HTTP request deadline?"
+    prompt_vi: "Vì sao timeout dial/read/write của Redis client phải được cấu hình ngắn hơn nhiều so với deadline của HTTP request bao ngoài?"
+    options:
+      - "Redis forcibly drops any client TCP connection whose configured client-side read timeout exceeds 100 ms."
+      - "Cache sits ahead of DB on the critical path; a tight cache timeout preserves budget for DB fallback instead of eating the whole HTTP deadline."
+      - "Shorter Redis client timeouts boost keyspace hit ratio by keeping hot entries resident in memory longer."
+      - "Go contexts cannot propagate deadlines to PostgreSQL drivers after a Redis command has already executed."
+    options_vi:
+      - "Redis tự động cắt mọi kết nối TCP phía client nếu tham số read timeout được cấu hình vượt quá 100 ms."
+      - "Cache nằm trước DB trên đường xử lý chính; timeout ngắn giữ lại ngân sách cho fallback xuống DB thay vì ăn sạch toàn bộ HTTP deadline."
+      - "Timeout Redis client ngắn hơn làm tăng keyspace hit ratio nhờ giữ các khóa nóng nằm lâu hơn trong bộ nhớ."
+      - "Go context không thể truyền deadline sang driver PostgreSQL nếu trước đó đã thực thi một lệnh Redis."
+    correct_index: 1
+    explanation: "Because Redis is fast when healthy, inheriting a 5-second HTTP deadline turns a brief network stall into a full request timeout with zero fallback budget left. Tight cache timeouts bound failure impact."
+    explanation_vi: "Redis rất nhanh khi khỏe nên kế thừa nguyên HTTP deadline 5 giây sẽ biến sự cố mạng ngắn thành treo toàn bộ request mà không còn thời gian fallback. Timeout ngắn giữ ảnh hưởng lỗi nằm gọn trong request budget."
+  - id: q2
+    section_anchor: 2-memory-v-eviction
+    prompt: "Redis shows low command latency and zero errors, yet PostgreSQL read QPS climbs steadily while Redis's evicted_keys rate rises sharply and hit ratio drops. What condition does this diagnose?"
+    prompt_vi: "Redis báo độ trễ lệnh thấp và không có lỗi, nhưng tải đọc PostgreSQL tăng đều trong khi evicted_keys trên Redis vọt cao và hit ratio giảm. Điều này chẩn đoán tình trạng gì?"
+    options:
+      - "A silent network partition between Go pods and Redis dropping TCP packets without surfacing client errors."
+      - "Redis RDB persistence disabled eviction completely and started serving stale records directly from local disk."
+      - "evicted_keys counts normal TTL expirations, so rising eviction rates prove healthy cache turnover."
+      - "Working-set memory overflow: active data exceeded maxmemory, forcing Redis to evict hot entries before TTL expiry and push reads back to PostgreSQL."
+    options_vi:
+      - "Phân mảnh mạng âm thầm giữa các pod Go và Redis làm rớt gói TCP mà không sinh lỗi ở tầng client."
+      - "Cơ chế persistence RDB đã tắt hoàn toàn eviction và bắt đầu phục vụ dữ liệu cũ trực tiếp từ đĩa cục bộ."
+      - "evicted_keys đếm các khóa hết hạn TTL bình thường nên tỷ lệ eviction tăng chứng tỏ cache đang luân chuyển khỏe mạnh."
+      - "Tràn bộ nhớ working set: dữ liệu hoạt động vượt maxmemory buộc Redis đuổi sớm khóa nóng trước khi hết TTL và đẩy tải đọc dội ngược về PostgreSQL."
+    correct_index: 3
+    explanation: "Natural TTL expirations increment expired_keys; rising evicted_keys means Redis hit maxmemory and forcibly dropped entries. Observing latency, hit ratio, memory, evictions, and errors together spots capacity exhaustion early."
+    explanation_vi: "Hết hạn TTL tự nhiên tăng ở expired_keys, còn evicted_keys tăng mạnh cho thấy Redis đã chạm maxmemory và phải đuổi sớm dữ liệu nóng. Quan sát đủ latency, hit ratio, memory, evictions và errors giúp phát hiện sớm cạn RAM."
+  - id: q3
+    section_anchor: 4-persistence-cache-correctness
+    prompt: "When designing explicit failure policies for Redis downtime across profile cache, auth sessions, and rate limiters, which principle governs fail-open vs fail-closed choices and persistence expectations?"
+    prompt_vi: "Khi định nghĩa chính sách khi Redis down cho profile cache, auth session và rate limiter, nguyên tắc nào chi phối chọn fail-open hay fail-closed cũng như kỳ vọng về persistence?"
+    options:
+      - "Choose fail-open vs fail-closed explicitly per use case (rebuildable cache vs strict auth) and never equate RDB/AOF with cache correctness."
+      - "Apply fail-closed (HTTP 503) uniformly across every feature—including read-only profile caches—whenever Redis drops a packet."
+      - "Apply fail-open uniformly across every feature—including session revocation checks—to keep API uptime at 100%."
+      - "Enable Redis AOF persistence on cache clusters so application code never needs to handle cache loss or rebuild misses."
+    options_vi:
+      - "Chọn fail-open hay fail-closed tường minh theo từng use case (cache dựng lại được vs auth chặt) và không đánh đồng RDB/AOF với tính đúng của cache."
+      - "Áp dụng đồng loạt fail-closed (HTTP 503) cho mọi tính năng—kể cả profile cache chỉ đọc—mỗi khi Redis rớt gói tin."
+      - "Áp dụng đồng loạt fail-open cho mọi tính năng—kể cả kiểm tra thu hồi phiên đăng nhập—để giữ uptime API ở 100%."
+      - "Bật AOF persistence trên cụm cache để mã nguồn ứng dụng không bao giờ cần chịu đựng mất cache hay dựng lại khi miss."
+    correct_index: 0
+    explanation: "Each feature carries a distinct risk profile when Redis fails: rebuildable read caches degrade with bounded fallback, whereas security/auth controls generally fail closed. Persistence aids warm restarts but does not replace source-of-truth rebuildability."
+    explanation_vi: "Mỗi tính năng có rủi ro khác nhau khi Redis gặp sự cố: cache đọc tái tạo được nên degrade có giới hạn, trong khi lớp bảo mật/auth thường phải fail-closed. Persistence giúp khởi động lại ấm hơn nhưng không thay thế source of truth."

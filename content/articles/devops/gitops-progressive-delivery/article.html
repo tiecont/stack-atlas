@@ -1,0 +1,225 @@
+<p class="lead">Đẩy lệnh <code>kubectl apply</code> trực tiếp từ CI runner lên cụm Kubernetes production buộc bạn phải cấp quyền quản trị cụm ra ngoài hệ thống CI và khiến trạng thái cụm dễ lệch khỏi mã nguồn sau mỗi lần can thiệp khẩn cấp. <strong>GitOps</strong> đảo ngược mô hình đó bằng vòng lặp hội tụ pull-based từ bên trong cụm, còn <strong>Progressive Delivery</strong> bổ sung khả năng phân chia lưu lượng có kiểm soát (Canary, Blue-Green) và tự động hủy bỏ (auto-rollback) ngay khi chỉ số SLO có dấu hiệu suy giảm.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ GitOps pull-based qua Argo CD kết hợp Argo Rollouts phân luồng lưu lượng Canary và tự động rollback dựa trên Prometheus">
+    <defs>
+      <marker id="arr-gitops-progressive-delivery" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">GitOps Pull Reconciliation và Progressive Canary Delivery</text>
+
+    <rect x="16" y="42" width="128" height="66" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="80" y="65" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Git Config Repo</text>
+    <text x="80" y="82" text-anchor="middle" fill="#0369a1" font-size="9">Desired State</text>
+    <text x="80" y="96" text-anchor="middle" fill="#334155" font-size="8">image@sha256:v2</text>
+
+    <rect x="172" y="42" width="136" height="66" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="240" y="65" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">GitOps Controller</text>
+    <text x="240" y="82" text-anchor="middle" fill="#5b21b6" font-size="9">Argo CD / Flux</text>
+    <text x="240" y="96" text-anchor="middle" fill="#334155" font-size="8">Pull · Diff · Self-Heal</text>
+
+    <rect x="336" y="42" width="146" height="66" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="409" y="65" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Rollout Controller</text>
+    <text x="409" y="82" text-anchor="middle" fill="#92400e" font-size="9">Gateway / Mesh Split</text>
+    <text x="409" y="96" text-anchor="middle" fill="#334155" font-size="8">5% -&gt; 25% -&gt; 100%</text>
+
+    <rect x="514" y="36" width="190" height="40" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="609" y="53" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Stable v1 (95% Traffic)</text>
+    <text x="609" y="68" text-anchor="middle" fill="#166534" font-size="8">Baseline SLO · Active</text>
+
+    <rect x="514" y="86" width="190" height="40" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="609" y="103" text-anchor="middle" fill="#1e3a8a" font-size="10" font-weight="700">Canary v2 (5% Traffic)</text>
+    <text x="609" y="118" text-anchor="middle" fill="#1d4ed8" font-size="8">Digest mới đang kiểm chứng</text>
+
+    <rect x="172" y="142" width="532" height="62" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="438" y="163" text-anchor="middle" fill="#15803d" font-size="11" font-weight="700">Automated Analysis Gate (Prometheus / OpenTelemetry SLOs)</text>
+    <text x="438" y="180" text-anchor="middle" fill="#0f172a" font-size="9">Đo 5xx Error Rate &lt; 0.5%, P99 Latency &lt; 250ms trên tập lưu lượng Canary</text>
+    <text x="438" y="195" text-anchor="middle" fill="#334155" font-size="8">Đạt ngưỡng: Tăng trọng số tiếp theo | Vượt ngưỡng: Auto-Abort và đưa 100% traffic về Stable v1</text>
+
+    <line x1="170" y1="75" x2="146" y2="75" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-gitops-progressive-delivery)"/>
+    <text x="158" y="66" text-anchor="middle" fill="#5b21b6" font-size="8" font-weight="700">Pull</text>
+    <line x1="308" y1="75" x2="334" y2="75" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-gitops-progressive-delivery)"/>
+    <line x1="482" y1="64" x2="512" y2="56" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-gitops-progressive-delivery)"/>
+    <line x1="482" y1="86" x2="512" y2="106" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-gitops-progressive-delivery)"/>
+    <line x1="609" y1="126" x2="609" y2="140" stroke="#16a34a" stroke-width="1.6" marker-end="url(#arr-gitops-progressive-delivery)"/>
+    <line x1="409" y1="142" x2="409" y2="110" stroke="#d97706" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-gitops-progressive-delivery)"/>
+  </svg>
+  <figcaption>Controller GitOps kéo cấu hình khai báo từ Git mà không mở cổng API cụm ra bên ngoài; Rollout Controller điều phối lưu lượng từng nấc dựa trên tín hiệu telemetry thực tế.</figcaption>
+</figure>
+
+<section id="gitops-principles">
+  <h2>1. Bốn nguyên lý OpenGitOps và lợi thế của Pull-based Reconciliation</h2>
+  <p>Theo đặc tả OpenGitOps của CNCF, một hệ thống đạt chuẩn GitOps phải thỏa mãn đồng thời bốn tính chất: <strong>Khai báo (Declarative)</strong>, <strong>Lưu phiên bản và Bất biến (Versioned &amp; Immutable)</strong>, <strong>Tự động kéo về (Pulled Automatically)</strong> và <strong>Liên tục hội tụ (Continuously Reconciled)</strong>. Điểm khác biệt bản chất giữa mô hình Push-based truyền thống (CI chạy <code>helm upgrade</code> hoặc <code>kubectl apply</code>) với mô hình Pull-based (Argo CD hoặc Flux chạy bên trong cluster) nằm ở biên bảo mật và khả năng tự chữa lành.</p>
+  <p>Trong mô hình Push-based, hệ thống CI bên ngoài bắt buộc phải giữ thông tin xác thực có quyền ghi vào Kubernetes API Server của production — mở rộng đáng kể bán kính thiệt hại nếu runner CI bị xâm nhập. Hơn nữa, CI chỉ chạy khi có sự kiện git push; nếu ai đó sửa tay ConfigMap trên cụm 3 giờ sau, CI hoàn toàn không hay biết. Ngược lại, controller GitOps chạy trong cụm chỉ cần quyền <strong>chỉ đọc (read-only)</strong> vào Git config repo (hoặc OCI artifact repo), liên tục so sánh trạng thái thực tế với commit đã ký trong Git (thường mỗi 3 phút hoặc tức thời qua webhook) và tự động báo <code>OutOfSync</code> hoặc self-heal khi phát hiện sai lệch.</p>
+  <p>Để tránh vòng lặp vô hạn (CI commit vào cùng nhánh kích hoạt lại chính CI), thực hành chuẩn là <strong>tách repository ứng dụng (App Repo) với repository trạng thái triển khai (Config/GitOps Repo)</strong>, hoặc ít nhất tách rõ luồng build không trigger trên thư mục <code>deploy/</code>. Khi CI build xong image mới, nó chỉ mở một PR tự động (hoặc cập nhật digest) trong Config Repo cho đúng môi trường mục tiêu.</p>
+</section>
+
+<section id="delivery-strategies-comparison">
+  <h2>2. So sánh các chiến lược Progressive Delivery</h2>
+  <p>RollingUpdate mặc định của Kubernetes Deployment chỉ kiểm tra Readiness Probe cơ bản (container đã mở cổng và trả HTTP 200 chưa), hoàn toàn mù trước suy giảm nghiệp vụ như tăng tỷ lệ HTTP 500 trên một endpoint thanh toán hay tăng độ trễ P99 gấp ba lần. Progressive Delivery giải quyết khoảng trống này bằng các chiến lược điều phối lưu lượng chuyên sâu.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược</th>
+        <th>Cơ chế phân tải</th>
+        <th>Chi phí tài nguyên thêm</th>
+        <th>Tốc độ Rollback &amp; Trường hợp phù hợp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>RollingUpdate (Mặc định)</strong></td>
+        <td>Thay thế dần từng Pod theo <code>maxSurge</code>/<code>maxUnavailable</code></td>
+        <td>Thấp (+10–25% tạm thời)</td>
+        <td>Trung bình (vài phút tạo lại Pod). Chỉ hợp cho dịch vụ nội bộ ít nhạy cảm.</td>
+      </tr>
+      <tr>
+        <td><strong>Blue-Green</strong></td>
+        <td>Dựng song song 100% bản Green mới, kiểm tra nội bộ rồi đảo toàn bộ traffic một lần</td>
+        <td>Cao (+100% compute trong lúc chuyển đổi)</td>
+        <td>Tức thì (&lt; 5 giây đảo lại service selector về Blue). Hợp cho API không chịu được 2 phiên bản chạy song song.</td>
+      </tr>
+      <tr>
+        <td><strong>Canary (Traffic-Weighted)</strong></td>
+        <td>Chuyển dần 5% -&gt; 25% -&gt; 50% -&gt; 100% qua Ingress/Gateway API/Service Mesh</td>
+        <td>Rất thấp (+1–2 Pod canary ban đầu)</td>
+        <td>Tức thì (chuyển trọng số canary về 0%). Tiêu chuẩn vàng cho dịch vụ hướng người dùng lưu lượng cao.</td>
+      </tr>
+      <tr>
+        <td><strong>Traffic Shadowing (Dark Launch)</strong></td>
+        <td>Nhân bản bất đồng bộ bản sao request thật sang bản mới và bỏ qua response</td>
+        <td>Trung bình đến Cao</td>
+        <td>Không ảnh hưởng người dùng thật (0% blast radius). Tuyệt vời cho kiểm thử hiệu năng đọc (read-only), cần chặn side-effect ghi!</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="argo-rollouts-spec">
+  <h2>3. Cấu hình Canary tự động kiểm chứng SLO với Argo Rollouts</h2>
+  <p>Thay vì giao cho kỹ sư trực ca nhìn biểu đồ Grafana rồi bấm nút promote bằng tay trong suốt 45 phút, <strong>Argo Rollouts</strong> (hoặc Flagger) tích hợp trực tiếp <code>AnalysisTemplate</code> truy vấn Prometheus/Datadog tại mỗi nấc lưu lượng. Nếu tỷ lệ thành công giảm dưới 99.5% hoặc độ trễ P99 vượt 250ms liên tiếp trong hai cửa sổ đo, controller tự động hủy rollout, đưa trọng số về 0% cho bản mới và giữ nguyên lưu lượng trên phiên bản ổn định.</p>
+  <pre><code class="language-yaml">apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: payment-api
+  namespace: commerce-prod
+spec:
+  replicas: 6
+  revisionHistoryLimit: 4
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payment-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payment-api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/org/payment-api@sha256:6b12f90e84c7...
+          ports:
+            - containerPort: 8080
+  strategy:
+    canary:
+      canaryService: payment-api-canary
+      stableService: payment-api-stable
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: payment-api-route
+            namespace: commerce-prod
+      steps:
+        - setWeight: 5
+        - pause: { duration: 3m }
+        - analysis:
+            templates:
+              - templateName: payment-slo-gate
+            args:
+              - name: service-name
+                value: payment-api-canary
+        - setWeight: 25
+        - pause: { duration: 5m }
+        - analysis:
+            templates:
+              - templateName: payment-slo-gate
+            args:
+              - name: service-name
+                value: payment-api-canary
+        - setWeight: 50
+        - pause: { duration: 5m }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: payment-slo-gate
+  namespace: commerce-prod
+spec:
+  args:
+    - name: service-name
+  metrics:
+    - name: http-success-rate
+      interval: 1m
+      count: 3
+      successCondition: result[0] &gt;= 0.995
+      failureLimit: 1
+      provider:
+        prometheus:
+          address: http://prometheus-operated.monitoring.svc:9090
+          query: |
+            sum(rate(http_requests_total{service="{{args.service-name}}",status!~"5.."}[3m]))
+            /
+            clamp_min(sum(rate(http_requests_total{service="{{args.service-name}}"}[3m])), 1)
+    - name: http-p99-latency-ms
+      interval: 1m
+      count: 3
+      successCondition: result[0] &lt;= 250
+      failureLimit: 1
+      provider:
+        prometheus:
+          address: http://prometheus-operated.monitoring.svc:9090
+          query: |
+            histogram_quantile(0.99,
+              sum(rate(http_request_duration_seconds_bucket{service="{{args.service-name}}"}[3m])) by (le)
+            ) * 1000</code></pre>
+  <p>Để các client nội bộ (gọi qua HTTP/gRPC) chịu được những dao động ngắn trong lúc chuyển đổi endpoint hoặc abort canary, tầng ứng dụng phải triển khai <strong>retry có giới hạn kèm exponential backoff + full jitter</strong> chỉ cho các lỗi tạm thời (503, kết nối bị reset trên request idempotent), tránh tạo ra cơn bão retry (retry storm) làm đổ sập cả cụm stable.</p>
+</section>
+
+<section id="gitops-rollback-discipline">
+  <h2>4. Kỷ luật Rollback trong GitOps: Git Revert thay vì Click Rollback</h2>
+  <p>Một điểm tinh tế rất dễ gây nhầm lẫn khi kết hợp Argo CD với Progressive Delivery là sự xung đột giữa trạng thái runtime và trạng thái Git khi xảy ra rollback. Nếu Argo Rollouts tự động abort bản <code>v2</code> do metric xấu, lưu lượng quay về 100% <code>v1</code> và Rollout chuyển sang trạng thái <code>Degraded</code> — an toàn tức thì cho người dùng, <strong>nhưng commit trên Git Config Repo vẫn đang trỏ tới digest <code>v2</code></strong>.</p>
+  <p>Tuyệt đối không dùng nút bấm rollback cục bộ của Kubernetes (<code>kubectl rollout undo</code>) khi đang bật GitOps <code>selfHeal: true</code>, vì chỉ 3 phút sau Argo CD sẽ phát hiện cluster khác với Git và tự động đẩy ngược bản lỗi <code>v2</code> trở lại production! Quy trình rollback chuẩn GitOps gồm hai pha: pha 1 là <strong>mitigation tức thì</strong> (Argo Rollouts auto-abort hoặc feature flag kill-switch chuyển 100% traffic về stable trong vài giây); pha 2 là <strong>đồng bộ nguồn chân lý</strong> bằng lệnh <code>git revert &lt;commit&gt;</code> trên Git Config Repo để khôi phục trạng thái <code>Synced</code> và lưu vết kiểm toán vĩnh viễn.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi vận hành nguy hiểm với GitOps và Canary</h2>
+  <ul>
+    <li><strong>Bẫy lưu lượng thấp (Insufficient Sample Size) ở bước Canary 5%:</strong> Với dịch vụ chỉ nhận 20 request/phút, nấc 5% chỉ tương đương 1 request/phút; chỉ một lỗi mạng ngẫu nhiên đủ kéo success rate xuống 0% gây abort giả, hoặc tệ hơn là truy vấn PromQL chia cho 0 trả về <code>NaN</code> làm cổng phân tích bỏ qua lỗi thật. <em>Khắc phục:</em> Đảm bảo lưu lượng tối thiểu hoặc tổng hợp request kiểm thử tổng hợp (synthetic canary probes) và luôn xử lý trường hợp <code>NaN</code> rõ ràng trong <code>successCondition</code>.</li>
+    <li><strong>Chia sẻ chung Consumer Group Kafka hoặc Worker Queue giữa Stable và Canary:</strong> Chia trọng số HTTP ở Ingress không chia được tỷ lệ message từ hàng đợi; một Pod Canary bị bug deserialization có thể hút hàng nghìn message từ queue production và ném toàn bộ vào Dead-Letter Queue. <em>Khắc phục:</em> Tách cơ chế kiểm soát tỷ lệ bằng số lượng replica (ví dụ 1 Pod canary / 19 Pod stable) hoặc định tuyến header/partition riêng cho canary consumer.</li>
+    <li><strong>Xung đột giữa <code>prune: true</code> / <code>selfHeal: true</code> với tài nguyên được tạo động:</strong> Bật tự động xóa (auto-prune) một cách thiếu chọn lọc hoặc sửa sai đường dẫn thư mục trong Argo CD <code>ApplicationSet</code> có thể khiến controller hiểu nhầm rằng toàn bộ namespace đã bị xóa khỏi Git và phát lệnh xóa sạch Deployment trên production. <em>Khắc phục:</em> Bật bảo vệ <code>SyncOptions: [PruneLast=true]</code>, giới hạn RBAC của Argo CD Project theo từng namespace cụ thể và dùng annotation <code>argocd.argoproj.io/sync-options: Prune=false</code> cho tài nguyên stateful (PVC, Secret, CRD).</li>
+    <li><strong>Bỏ quên tương thích phiên bản chéo (N và N-1 Skew):</strong> Trong suốt quá trình Canary hoặc RollingUpdate, người dùng có thể gửi request đầu tiên vào bản <code>v2</code> và request kế tiếp vào bản <code>v1</code>. Nếu <code>v2</code> ghi cấu trúc JSON/Redis cache hoặc định dạng cookie phiên mà <code>v1</code> không đọc nổi, lỗi sẽ bùng phát diện rộng. <em>Khắc phục:</em> Đảm bảo tính tương thích hai chiều (forward &amp; backward compatible) cho schema cache, message và database trong tối thiểu một chu kỳ phát hành.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng để GitOps biến thành công cụ phá hủy hàng loạt</strong>Một lỗi cú pháp trong generator của <code>ApplicationSet</code> hoặc thay đổi sai đường dẫn trong nhánh <code>main</code> của Config Repo sẽ được đồng bộ xuống hàng loạt cụm production chỉ trong vài giây. Hãy áp dụng Progressive Syncs (triển khai từng cụm theo sóng: canary-cluster -&gt; region-1 -&gt; region-2) và yêu cầu PR duyệt bắt buộc kèm kiểm tra <code>argocd app diff</code> trước khi merge.</div>
+
+<section id="checklist">
+  <h2>6. Checklist GitOps và Progressive Delivery</h2>
+  <ul class="checklist">
+    <li>Tách bạch App Repo và GitOps Config Repo; controller trong cụm chỉ giữ quyền read-only tới Git và không mở kube-apiserver ra CI công khai.</li>
+    <li>Rollout Canary/Blue-Green kiểm chứng tự động qua SLO metrics (error rate, P99 latency) với <code>AnalysisTemplate</code> thay vì chỉ dựa vào Readiness Probe.</li>
+    <li>Đảm bảo dữ liệu cache, schema DB và định dạng message tương thích đồng thời giữa phiên bản <code>N</code> và <code>N-1</code>.</li>
+    <li>Quy trình rollback luôn kết hợp cắt traffic tức thì và <code>git revert</code> trên Config Repo để giữ nhất quán nguồn chân lý.</li>
+    <li>Bảo vệ tài nguyên stateful khỏi auto-prune nhầm bằng RBAC giới hạn namespace và <code>Prune=false</code> cho PVC/Database CRDs.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://opengitops.dev/">CNCF OpenGitOps — Principles of GitOps</a></li>
+    <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">Argo CD Docs — Automated Sync Policy &amp; Self-Healing</a></li>
+    <li><a href="https://argo-rollouts.readthedocs.io/en/stable/features/canary/">Argo Rollouts Docs — Canary Deployment &amp; AnalysisTemplate</a></li>
+    <li><a href="https://gateway-api.sigs.k8s.io/guides/traffic-splitting/">Kubernetes Gateway API — Weighted Traffic Splitting</a></li>
+  </ul>
+</section>

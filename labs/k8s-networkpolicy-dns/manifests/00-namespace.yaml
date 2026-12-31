@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: atlas-netpol-lab
+  labels:
+    kubernetes.io/metadata.name: atlas-netpol-lab
+    app.kubernetes.io/name: atlas-netpol-lab
+    app.kubernetes.io/component: lab-namespace
+    app.kubernetes.io/part-of: stack-atlas

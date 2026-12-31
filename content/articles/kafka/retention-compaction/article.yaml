@@ -7,16 +7,24 @@ category: stream-processing
 tags:
 - kafka
 - stream-processing
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: kafka-deep-dive
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: kafka-production-eos
+prerequisites:
+- season-09-kafka-deep-dive-01-kafka-mental-model
+related:
+- season-09-kafka-deep-dive-15-schema-evolution
+- season-09-kafka-deep-dive-16-kraft
+exercises:
+- go-worker-pool
+checkpoint_id: articles/kafka/retention-compaction
 status: published
 url: /articles/kafka/retention-compaction/
 authors:
 - tiecont
 legacy_urls:
 - /season-09-kafka-deep-dive/14-retention-compaction.html
+created_at: '2025-10-08'
+updated_at: '2026-11-19'
 schema_version: 1

@@ -7,16 +7,24 @@ category: concurrency
 tags:
 - golang
 - concurrency
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: go-concurrency
-prerequisites: []
-related: []
+prerequisites:
+- season-03-concurrency-15-timeout
+related:
+- season-03-concurrency-17-goroutine-leak
+- season-03-concurrency-18-deadlock
+exercises:
+- go-context-timeout
+checkpoint_id: articles/golang/cancellation
 status: published
 url: /articles/golang/cancellation/
 authors:
 - tiecont
 legacy_urls:
 - /season-03-concurrency/16-cancellation.html
+created_at: '2025-12-25'
+updated_at: '2026-09-12'
 schema_version: 1

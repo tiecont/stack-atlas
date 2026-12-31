@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-12-microservices-capstone
+article_slug: articles/architecture/microservices-capstone
+title: "Capstone: Tách Marketplace thành Services Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trien-khai-submit-application"
+    prompt: "In the Job Marketplace Capstone's applications.Submit flow, how does Applications verify whether a job is open and notify the candidate without letting email outages break submissions or losing events on crashes?"
+    prompt_vi: "Trong luồng applications.Submit của Job Marketplace Capstone, service Applications kiểm tra trạng thái tin tuyển dụng và gửi thông báo cho ứng viên như thế nào để sự cố email không chặn việc nộp hồ sơ và không mất sự kiện khi crash?"
+    options:
+      - "It queries Jobs DB directly via a cross-schema SQL JOIN and invokes the SMTP server synchronously inside the same database transaction"
+      - "It skips job-status verification completely and relies on Notifications to cancel invalid applications asynchronously"
+      - "It checks jobs.IsOpen synchronously under a tight 120ms deadline (or a local JobClosed event cache), then atomically commits the applications row (enforcing unique job_id, candidate_id) together with an outbox_events row (ApplicationSubmitted) for async Kafka delivery"
+      - "It publishes a synchronous request/reply message over Kafka to both Jobs and Notifications before returning HTTP 201 to the candidate"
+    options_vi:
+      - "Truy vấn thẳng vào Jobs DB bằng câu SQL JOIN chéo schema rồi gọi đồng bộ máy chủ SMTP ngay bên trong cùng transaction database"
+      - "Bỏ qua hoàn toàn bước kiểm tra trạng thái tin tuyển dụng và để Notifications tự hủy các hồ sơ không hợp lệ theo đường bất đồng bộ"
+      - "Kiểm tra jobs.IsOpen đồng bộ trong deadline chặt 120ms (hoặc cache cục bộ sự kiện JobClosed), sau đó commit nguyên tử dòng applications (ràng buộc duy nhất job_id, candidate_id) kèm dòng outbox_events (ApplicationSubmitted) để Kafka đẩy bất đồng bộ sang Notifications"
+      - "Gửi bản tin request/reply đồng bộ qua Kafka tới cả Jobs lẫn Notifications rồi mới trả mã HTTP 201 cho ứng viên"
+    correct_index: 2
+    explanation: "Bounding the synchronous `jobs.IsOpen` check to 120ms protects tail latency, while writing the application record and `ApplicationSubmitted` outbox event in one local DB transaction decouples email/search side effects completely from submission availability."
+    explanation_vi: "Giới hạn deadline 120ms cho lời gọi đồng bộ `jobs.IsOpen` giúp kiểm soát độ trễ đuôi, còn ghi hồ sơ kèm sự kiện `ApplicationSubmitted` vào bảng outbox trong cùng transaction cục bộ tách hẳn side-effect email/search khỏi độ khả dụng luồng nộp hồ sơ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An external email provider slowdown triggers HTTP 504 for 100% of job applicants, paid job-posting packages succeed in Payments without activating the listing in Jobs on timeout, and engineers cannot trace lost confirmation emails across the 5 services. Which three safeguards were missing?"
+    prompt_vi: "Nhà cung cấp email chậm khiến 100% ứng viên nộp hồ sơ gặp lỗi 504, thanh toán gói đăng tin thành công bên Payments nhưng tin không được kích hoạt bên Jobs khi bị timeout, và kỹ sư không truy vết được email thất lạc xuyên 5 service. Ba cơ chế phòng thủ nào đã bị thiếu?"
+    options:
+      - "Async Kafka Outbox decoupling for Notifications (removing sync SMTP from the submit API), webhook/reconciliation compensation between Payments and Jobs, and end-to-end W3C traceparent propagation from Gateway through Kafka headers into Notifications"
+      - "Merging all 5 databases into one shared PostgreSQL schema, removing timeouts on gRPC hops, and performing a big-bang rewrite"
+      - "Raising the SMTP client timeout to 30 seconds, disabling DLQs in Notifications, and logging plain fmt.Printf text lines"
+      - "Deploying Payments and Notifications in the same binary while moving Identity JWT verification to an asynchronous Kafka consumer"
+    options_vi:
+      - "Tách Notifications bất đồng bộ qua Kafka Outbox (bỏ gọi SMTP đồng bộ khỏi API nộp hồ sơ), cơ chế webhook/reconciliation bù trừ giữa Payments và Jobs, và lan truyền W3C traceparent xuyên suốt từ Gateway qua Kafka header vào Notifications"
+      - "Gộp cả 5 database về chung một schema PostgreSQL, gỡ bỏ timeout trên các lời gọi gRPC và thực hiện big-bang rewrite"
+      - "Tăng timeout SMTP client lên 30 giây, tắt DLQ ở Notifications và ghi log dạng văn bản tự do bằng fmt.Printf"
+      - "Triển khai chung Payments và Notifications trong cùng một binary còn bước xác thực JWT của Identity chuyển sang consumer Kafka bất đồng bộ"
+    correct_index: 0
+    explanation: "Notifications must stay strictly async behind Kafka + DLQ to prevent cascading 504s, Payments-to-Jobs state drift requires idempotent webhook/reconciliation jobs, and W3C `traceparent` must span both sync RPCs and Kafka headers."
+    explanation_vi: "Notifications phải tách hoàn toàn bất đồng bộ sau Kafka + DLQ để chặn 504 dây chuyền, sai lệch trạng thái giữa Payments và Jobs cần webhook/reconciliation bù trừ, còn W3C `traceparent` phải xuyên qua cả gọi đồng bộ lẫn Kafka header."
+  - id: q3
+    section_anchor: "ma-tran-service-marketplace"
+    prompt: "Why does the Marketplace Capstone assign distinct SLO targets across its services—99.99% for Payments, 99.95% for Identity, 99.9% for Jobs/Applications, and 99.5% for Notifications?"
+    prompt_vi: "Vì sao bản thiết kế Marketplace Capstone đặt các mục tiêu SLO khác nhau cho từng service—99.99% cho Payments, 99.95% cho Identity, 99.9% cho Jobs/Applications và 99.5% cho Notifications?"
+    options:
+      - "Because Kubernetes enforces a lower availability SLA automatically on every service that consumes from Kafka"
+      - "Because each boundary isolates a distinct source of truth, compliance scope, and scaling/failure profile—financial PCI isolation for Payments, high-read security for Identity, and burst-tolerant async retries for Notifications—justifying its operational cost"
+      - "Because Notifications handles the highest financial risk so its error budget is intentionally made larger for debugging"
+      - "Because every microservice boundary must artificially declare a different SLO number to satisfy Definition of Done"
+    options_vi:
+      - "Vì Kubernetes tự động áp mức SLA độ khả dụng thấp hơn cho mọi service có tiêu thụ dữ liệu từ Kafka"
+      - "Vì mỗi boundary cô lập một source of truth, phạm vi tuân thủ và hồ sơ tải/lỗi khác nhau—cô lập PCI tài chính cho Payments, bảo mật đọc lớn cho Identity và chịu tải đột biến/retry độc lập cho Notifications—biện minh cho chi phí vận hành riêng"
+      - "Vì Notifications mang rủi ro tài chính cao nhất nên ngân sách lỗi được cố tình nới rộng để dễ debug"
+      - "Vì mỗi ranh giới microservice bắt buộc phải khai báo một con số SLO khác nhau cho đủ thủ tục Definition of Done"
+    correct_index: 1
+    explanation: "A justified microservice boundary maps directly to different reliability, security/PCI, and traffic-burst constraints rather than arbitrary slicing, allowing independent scaling and error budgets."
+    explanation_vi: "Một ranh giới microservice đáng tồn tại phải gắn trực tiếp với các ràng buộc khác biệt về độ tin cậy, tuân thủ PCI và khả năng chịu tải đột biến, cho phép scale và quản lý ngân sách lỗi độc lập."

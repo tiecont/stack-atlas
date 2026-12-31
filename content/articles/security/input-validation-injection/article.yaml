@@ -6,16 +6,26 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: security-observability-engineer
+  module_id: security-foundations-auth
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-api-security
+prerequisites:
+- season-17-security-for-go-backend-06-authz-rbac-abac
+related:
+- season-17-security-for-go-backend-08-ssrf-file-path
+- season-17-security-for-go-backend-09-cors-csrf-cookies
+exercises:
+- go-json-schema-validator
+checkpoint_id: articles/security/input-validation-injection
 status: published
 url: /articles/security/input-validation-injection/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/07-input-validation-injection.html
+created_at: '2025-08-09'
+updated_at: '2026-11-11'
 schema_version: 1

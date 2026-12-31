@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-15-distributed-transactions-preview
+article_slug: articles/distributed-systems/distributed-transactions-preview
+title: "Atomicity xuyên service: preview cho Season 12 Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "outbox-intuition"
+    prompt: "How does the Outbox pattern eliminate the failure window between updating a database and publishing a message to a broker?"
+    prompt_vi: "Outbox pattern loại bỏ cửa sổ lỗi giữa bước cập nhật database và bước phát sự kiện sang message broker bằng cơ chế cốt lõi nào?"
+    options:
+      - "It wraps PostgreSQL and Kafka inside one synchronous network transaction managed by the application process"
+      - "It publishes the event to Kafka inside an in-memory retry loop before opening any database transaction"
+      - "It instructs downstream consumers to poll the main domain table directly every second without a broker"
+      - "It commits domain state and an outbox row in one local DB transaction, then relays to the broker with idempotent retries"
+    options_vi:
+      - "Bọc cả PostgreSQL và Kafka vào một giao dịch mạng đồng bộ duy nhất do tiến trình ứng dụng quản lý"
+      - "Publish sự kiện sang Kafka bằng vòng lặp retry trên RAM trước khi mở bất kỳ transaction database nào"
+      - "Yêu cầu các consumer hạ nguồn trực tiếp polling bảng nghiệp vụ chính mỗi giây mà không cần broker"
+      - "Commit trạng thái nghiệp vụ cùng dòng outbox trong một local DB transaction, rồi relay ra broker với retry idempotent"
+    correct_index: 3
+    explanation: "Local ACID stops at the database boundary. Outbox turns a two-resource dual-write into an atomic local commit first (domain state + outbox row) followed by reliable asynchronous publishing via a relay."
+    explanation_vi: "Local ACID dừng lại ở ranh giới database. Outbox chuyển bài toán ghi hai tài nguyên thành một local commit nguyên tử (trạng thái nghiệp vụ + dòng outbox) trước, rồi publish bất đồng bộ đáng tin cậy qua relay sau."
+  - id: q2
+    section_anchor: "hai-resources"
+    prompt: "A developer notices that writing to PostgreSQL and then publishing to Kafka leaves a crash window where the DB commits but Kafka never receives the event. They propose reversing the order: publish to Kafka first, then write PostgreSQL. Why does this still fail?"
+    prompt_vi: "Một lập trình viên thấy ghi PostgreSQL rồi mới publish Kafka có cửa sổ crash khiến DB commit xong nhưng Kafka không nhận được event. Họ đề xuất đảo ngược thứ tự: publish Kafka trước rồi mới ghi PostgreSQL. Vì sao cách này vẫn không giải quyết được vấn đề?"
+    options:
+      - "Because Kafka forbids publishing messages before a PostgreSQL primary key has been committed"
+      - "Because it merely creates the mirror failure window: Kafka publishes an event even if the DB write crashes or fails"
+      - "Because PostgreSQL automatically converts reverse-ordered writes into a blocking Two-Phase Commit"
+      - "Because Kafka cannot preserve partition ordering unless an outbox table is truncated beforehand"
+    options_vi:
+      - "Vì Kafka cấm publish message trước khi khóa chính trong PostgreSQL được commit xong"
+      - "Vì đảo thứ tự chỉ tạo cửa sổ lỗi ngược lại: Kafka phát sự kiện ra ngoài ngay cả khi lệnh ghi DB crash hoặc thất bại"
+      - "Vì PostgreSQL tự động biến các lệnh ghi đảo thứ tự thành giao dịch Two-Phase Commit dạng blocking"
+      - "Vì Kafka không thể giữ thứ tự partition nếu bảng outbox chưa được dọn trống trước đó"
+    correct_index: 1
+    explanation: "Two separate networked resources cannot achieve atomicity merely by reordering sequential calls: DB-first risks committed data with no event, while broker-first risks published events with no committed data."
+    explanation_vi: "Hai tài nguyên mạng độc lập không thể đạt tính nguyên tử chỉ bằng cách đổi thứ tự gọi: ghi DB trước có nguy cơ mất event, còn publish broker trước có nguy cơ phát event cho dữ liệu chưa hề được lưu trong DB."
+  - id: q3
+    section_anchor: "dung-nhay-vao-2pc-mac-dinh"
+    prompt: "Why should teams avoid jumping straight to Two-Phase Commit (2PC) by default for long-running multi-service business transactions, and what alternative does the preview introduce?"
+    prompt_vi: "Vì sao không nên nhảy ngay vào Two-Phase Commit (2PC) theo mặc định cho các giao dịch nghiệp vụ dài hơi xuyên nhiều service, và bài viết giới thiệu phương án thay thế nào?"
+    options:
+      - "2PC cannot commit across more than one database table, so teams must merge every service into a single Redis cluster"
+      - "2PC provides only asynchronous eventual consistency, whereas Saga enforces strict cross-service isolation locks"
+      - "2PC incurs high coordination, failure, and recovery costs with long locks; Saga uses local transactions plus compensations"
+      - "2PC requires every participating service to run an outbox relay before Phase 1 prepare can start"
+    options_vi:
+      - "2PC không thể commit trên nhiều hơn một bảng database nên mọi service phải gộp vào một cụm Redis duy nhất"
+      - "2PC chỉ cung cấp eventual consistency bất đồng bộ, còn Saga thực thi khóa cô lập chặt xuyên mọi service"
+      - "2PC tốn chi phí phối hợp, xử lý lỗi và phục hồi rất cao cùng khóa kéo dài; Saga dùng chuỗi local transaction kèm bù trừ"
+      - "2PC đòi hỏi mọi service tham gia phải chạy sẵn outbox relay trước khi pha 1 prepare bắt đầu"
+    correct_index: 2
+    explanation: "2PC has valid niche use cases, but its coordination, lock-holding, and recovery costs make it a poor default across independent microservices. Sagas break long-running business workflows into local ACID transactions plus explicit compensating actions."
+    explanation_vi: "2PC có những trường hợp ứng dụng riêng nhưng chi phí phối hợp, giữ lock và phục hồi rất đắt khi áp dụng xuyên microservice. Saga chia giao dịch nghiệp vụ dài thành chuỗi local transaction cộng với compensating actions."

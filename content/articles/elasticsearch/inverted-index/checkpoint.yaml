@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-02-inverted-index
+article_slug: articles/elasticsearch/inverted-index
+title: "Inverted Index Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: internals
+    prompt: "How do the Term Index (FST), Term Dictionary (.tim), and Postings List (.doc) work together inside a Lucene segment to resolve a term lookup in milliseconds?"
+    prompt_vi: "Term Index (FST), Term Dictionary (.tim) và Postings List (.doc) phối hợp với nhau như thế nào trong một Lucene segment để tra cứu term trong vài mili-giây?"
+    options:
+      - "The in-memory FST maps term prefixes to byte offsets in the sorted on-disk Term Dictionary (.tim), which points to the FOR-compressed sorted DocID Postings List (.doc)"
+      - "The FST stores every full document payload in JVM Heap while .tim holds unsorted raw JSON strings"
+      - "Lucene scans the Postings List linearly first and builds the FST lazily on the first sort query"
+      - "The Term Dictionary is a BKD Tree exclusively used for full-text phrase proximity matching"
+    options_vi:
+      - "FST nằm trên RAM ánh xạ tiền tố term sang vị trí offset trong Term Dictionary (.tim) đã sắp xếp trên đĩa, từ đó trỏ tới Postings List (.doc) chứa danh sách DocID nén bằng FOR"
+      - "FST lưu toàn bộ nội dung document trên JVM Heap còn tệp .tim lưu chuỗi JSON thô chưa sắp xếp"
+      - "Lucene quét tuyến tính Postings List trước rồi mới dựng FST lười biếng khi có truy vấn sort đầu tiên"
+      - "Term Dictionary là một BKD Tree chỉ dùng riêng cho truy vấn match_phrase theo vị trí từ"
+    correct_index: 0
+    explanation: "Lucene keeps only a tiny Finite State Transducer (FST) prefix index in memory to seek directly to the right block of the sorted .tim Term Dictionary on disk, then reads the delta/FOR-compressed DocID list (and optional .pos positions) from postings."
+    explanation_vi: "Lucene chỉ giữ cấu trúc tiền tố FST siêu gọn trong RAM để nhảy thẳng tới đúng vùng của Term Dictionary (.tim) trên đĩa, rồi đọc danh sách DocID nén delta/FOR (và vị trí .pos nếu cần) từ Postings List."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An engineer enables fielddata: true on a analyzed text field so users can sort and run terms aggregations on it, and shortly afterward data nodes throw CircuitBreakingException and OOM. Why?"
+    prompt_vi: "Một kỹ sư bật fielddata: true trên trường kiểu text để chạy sort và terms aggregation, ngay sau đó các data node liên tục báo CircuitBreakingException và OOM. Nguyên nhân là gì?"
+    options:
+      - "Enabling fielddata disables FST prefix compression and forces every query to rebuild all Lucene segments"
+      - "Text fields do not build on-disk Doc Values, so fielddata un-inverts the entire Inverted Index into JVM Heap at query time"
+      - "fielddata converts numeric fields into keyword strings, bypassing BKD trees during range queries"
+      - "fielddata pins the entire OS filesystem page cache into the JVM young generation simultaneously"
+    options_vi:
+      - "Bật fielddata sẽ tắt nén tiền tố FST và ép mọi câu truy vấn phải dựng lại toàn bộ Lucene segment"
+      - "Trường text không có Doc Values trên đĩa nên fielddata buộc phải nạp ngược toàn bộ Inverted Index vào JVM Heap lúc truy vấn"
+      - "fielddata chuyển các trường số sang chuỗi keyword làm mất tác dụng của BKD tree khi chạy range query"
+      - "fielddata ghim toàn bộ OS filesystem page cache vào vùng JVM young generation cùng một lúc"
+    correct_index: 1
+    explanation: "Inverted indexes map term -> docs, which is slow for sorting/aggregating doc -> value. Columnar Doc Values solve this off-heap via OS page cache for keyword/numeric fields, whereas text fields lack Doc Values and rely on heap-heavy fielddata un-inversion; use a .keyword sub-field instead."
+    explanation_vi: "Inverted Index ánh xạ term -> docs nên rất chậm cho sort/agg theo chiều doc -> value. Doc Values dạng cột giải quyết việc này ngoài heap qua OS page cache cho trường keyword/số, còn trường text không có Doc Values nên fielddata phải nạp ngược vào JVM Heap; giải pháp đúng là dùng sub-field .keyword."
+  - id: q3
+    section_anchor: index-structures
+    prompt: "Why does executing a leading wildcard query like *timeout* trigger severe CPU spikes compared to a prefix query like timeout*, and why should numeric timestamps use date/long instead of keyword?"
+    prompt_vi: "Vì sao truy vấn leading wildcard như *timeout* gây CPU spike nghiêm trọng so với prefix query timeout*, và vì sao timestamp số nên dùng kiểu date/long thay vì keyword?"
+    options:
+      - "Leading wildcards bypass Doc Values entirely, whereas keyword fields automatically allocate BKD Trees for numbers"
+      - "FST only indexes suffixes of terms, and BKD Trees can only evaluate exact string equality"
+      - "Leading wildcards disable segment merging, and date fields store values solely in _source JSON"
+      - "Leading wildcards defeat the FST prefix structure and scan the entire Term Dictionary, while numeric/date fields use BKD Trees optimized for multi-dimensional range queries instead of string term scans"
+    options_vi:
+      - "Leading wildcard bỏ qua Doc Values, trong khi trường keyword tự động tạo BKD Tree cho giá trị số"
+      - "FST chỉ lập chỉ mục hậu tố của term, còn BKD Tree chỉ hỗ trợ so khớp chuỗi chính xác"
+      - "Leading wildcard vô hiệu hóa quá trình merge segment, còn trường date chỉ lưu giá trị trong _source JSON"
+      - "Leading wildcard phá vỡ cấu trúc tiền tố của FST khiến Lucene phải quét toàn bộ Term Dictionary, còn kiểu số/date dùng BKD Tree tối ưu cho truy vấn range thay vì duyệt hàng loạt chuỗi term"
+    correct_index: 3
+    explanation: "The FST is indexed by term prefixes, so *timeout* forces an exhaustive scan across the Term Dictionary. Likewise, storing numbers/dates as keyword sacrifices Lucene's BKD Tree structure, degrading range queries into expensive lexicographic term enumerations."
+    explanation_vi: "FST tổ chức theo tiền tố nên *timeout* buộc phải quét trọn Term Dictionary. Tương tự, lưu số hoặc timestamp dưới dạng keyword đánh mất lợi thế BKD Tree của Lucene, biến range query thành duyệt hàng loạt term chuỗi đắt đỏ."

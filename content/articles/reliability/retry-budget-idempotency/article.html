@@ -1,4 +1,113 @@
-<section id="retry-budget"><h2>Retry budget</h2><p>Ngoài max-attempt trên từng request, hệ thống lớn nên giới hạn tổng lượng retry so với traffic gốc.</p></section><section id="idempotency-key"><h2>Idempotency key</h2><pre><code>POST /payments
-Idempotency-Key: 9f4b...
+<p class="lead">Giới hạn <code>maxAttempts=3</code> trên từng request vẫn có thể nhân gấp 3 lần tải lên một downstream đang yếu. Để an toàn toàn diện, hệ thống phân tán cần kết hợp <strong>Retry Budget</strong> (giới hạn tổng tỷ lệ retry toàn dịch vụ) và <strong>Idempotency Key</strong> (bảo đảm retry thao tác ghi không tạo side-effect trùng lặp).</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ phối hợp Retry Budget toàn cục 10% và bảng Idempotency Key trong PostgreSQL ngăn thanh toán trùng">
+    <defs>
+      <marker id="rel-arr-8" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Safe Write Retries: Global Retry Budget (&lt;=10%) + Server Idempotency Store</text>
+    <rect x="18" y="54" width="142" height="70" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="89" y="77" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client + Retry</text>
+    <text x="89" y="95" text-anchor="middle" fill="#0369a1" font-size="9">Idempotency-Key:</text>
+    <text x="89" y="110" text-anchor="middle" fill="#334155" font-size="9">uuid-9f4b + Hash</text>
+    <rect x="190" y="54" width="148" height="70" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="264" y="77" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Retry Budget</text>
+    <text x="264" y="95" text-anchor="middle" fill="#92400e" font-size="9">Ratio &lt;= 10% + Min 10/s</text>
+    <text x="264" y="110" text-anchor="middle" fill="#334155" font-size="9">Hết budget -&gt; Ngừng retry</text>
+    <rect x="372" y="42" width="248" height="106" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="496" y="64" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Payment API + Postgres TX</text>
+    <text x="496" y="84" text-anchor="middle" fill="#166534" font-size="9">1. INSERT idempotency_keys (UNIQUE)</text>
+    <text x="496" y="101" text-anchor="middle" fill="#334155" font-size="9">2. Trùng key + cùng payload -&gt; Trả cached</text>
+    <text x="496" y="118" text-anchor="middle" fill="#991b1b" font-size="9">3. Trùng key + khác payload -&gt; 422 Error!</text>
+    <text x="496" y="135" text-anchor="middle" fill="#334155" font-size="9">4. Đang chạy song song -&gt; 409 Conflict</text>
+    <text x="320" y="176" text-anchor="middle" fill="#475569" font-size="10">LỖI MẠNG KHÔNG NÓI CHO CLIENT BIẾT SERVER ĐÃ COMMIT HAY CHƯA -&gt; BẮT BUỘC CÓ IDEMPOTENCY</text>
+    <line x1="160" y1="89" x2="188" y2="89" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-8)"/>
+    <line x1="338" y1="89" x2="370" y2="89" stroke="#16a34a" stroke-width="2" marker-end="url(#rel-arr-8)"/>
+  </svg>
+  <figcaption>Retry Budget ngăn retry làm tăng quá 10% tổng tải toàn cục, còn Idempotency Key bảo vệ tính đúng đắn nghiệp vụ khi request ghi bị gửi lặp.</figcaption>
+</figure>
 
-// server persists key -&gt; result</code></pre></section><section id="nguy-n-t-c"><h2>Nguyên tắc</h2><div class="callout ">Không retry write mù quáng. Nếu không biết request trước đã commit chưa, duplicate side effect là rủi ro thật.</div></section>
+<section id="budget-and-idempotency">
+  <h2>1. Retry Budget: Từ giới hạn cục bộ sang giới hạn toàn cục</h2>
+  <p>Khi một downstream gặp sự cố diện rộng (80% request lỗi), chính sách <code>maxAttempts=3</code> trên từng request riêng lẻ sẽ lập tức tạo ra lưu lượng gấp <code>2.6x</code> đánh vào downstream. <strong>Retry Budget</strong> (phổ biến trong Envoy, Linkerd và Google SRE) vận hành như một token bucket chung cho cả client process: mỗi request gốc hợp lệ nạp thêm 0.1 token (tương đương tỷ lệ tối đa <strong>10% retry</strong>), kèm một mức sàn nhỏ (vd 10 retries/giây) cho lúc traffic thấp. Nếu lỗi xảy ra trên diện rộng, budget cạn kiệt trong vài giây và mọi request mới sẽ ngừng retry ngay lập tức — cắt đứt hoàn toàn Retry Storm.</p>
+  <p>Song hành với đó, khi một lời gọi <code>POST /payments</code> hay <code>POST /orders</code> bị timeout, client <strong>không thể phân biệt</strong> được gói tin mất trên đường đi hay server đã commit xong nhưng mất gói tin trả về. <strong>Idempotency Key</strong> do client sinh (UUIDv4) và lưu chung trong cùng PostgreSQL transaction với dữ liệu nghiệp vụ giúp server nhận diện lần thử lại, xác minh <code>request_hash</code> trùng khớp và trả lại chính xác kết quả ban đầu.</p>
+</section>
+
+<section id="idempotency-states">
+  <h2>2. Bảng chuyển trạng thái của Idempotency Key trên Server</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Trạng thái bản ghi Key trong DB</th>
+        <th>Điều kiện nhận request mới</th>
+        <th>Phản hồi HTTP chuẩn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Chưa tồn tại</strong></td>
+        <td>Insert dòng <code>IN_PROGRESS</code> (khóa duy nhất <code>(tenant_id, key)</code>)</td>
+        <td>Thực thi nghiệp vụ, lưu response &amp; đổi sang <code>COMPLETED</code></td>
+      </tr>
+      <tr>
+        <td><strong><code>IN_PROGRESS</code> (đang chạy)</strong></td>
+        <td>Request lặp đến khi request đầu chưa xong</td>
+        <td>Trả <code>409 Conflict</code> (kèm <code>Retry-After</code> ngắn) thay vì chạy song song</td>
+      </tr>
+      <tr>
+        <td><strong><code>COMPLETED</code> + trùng payload hash</strong></td>
+        <td>Retry hợp lệ sau lỗi mạng/timeout</td>
+        <td>Trả nguyên vẹn <code>status_code</code> và JSON body đã lưu (không chạy lại side-effect)</td>
+      </tr>
+      <tr>
+        <td><strong><code>COMPLETED</code> + khác payload hash</strong></td>
+        <td>Client tái sử dụng nhầm key cho số tiền/đơn hàng khác</td>
+        <td>Trả <code>422 Unprocessable Entity</code> báo xung đột tham số</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sql-idempotency-example">
+  <h2>3. Thiết kế Schema PostgreSQL cho Atomic Idempotency Key</h2>
+  <p>Luôn gắn <code>tenant_id</code> vào ràng buộc <code>PRIMARY KEY</code> để tránh rò rỉ dữ liệu chéo giữa các tenant và tạo index theo <code>expires_at</code> để dọn sạch các key hết hạn (thường 24–72 giờ).</p>
+  <pre><code class="language-sql">CREATE TABLE idempotency_keys (
+    tenant_id       UUID        NOT NULL,
+    idempotency_key TEXT        NOT NULL,
+    request_hash    BYTEA       NOT NULL,
+    state           TEXT        NOT NULL CHECK (state IN ('in_progress', 'completed', 'failed')),
+    response_status INT,
+    response_body   JSONB,
+    locked_until    TIMESTAMPTZ NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at      TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (tenant_id, idempotency_key)
+);
+
+-- Bước claim nguyên tử: nếu conflict, đọc trạng thái hiện tại để quyết định replay hay trả 409/422
+INSERT INTO idempotency_keys (tenant_id, idempotency_key, request_hash, state, locked_until, expires_at)
+VALUES ($1, $2, $3, 'in_progress', now() + interval '30 seconds', now() + interval '24 hours')
+ON CONFLICT (tenant_id, idempotency_key) DO NOTHING;</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes nguy hiểm với Idempotency &amp; Retry Budget</h2>
+  <ul>
+    <li><strong>Lưu Idempotency Key trong Redis tách rời khỏi PostgreSQL transaction:</strong> Nếu trừ tiền trong PostgreSQL thành công nhưng ghi vào Redis lỗi (hoặc Redis mất key vì eviction), lần retry tiếp theo vẫn trừ tiền lần hai! Dữ liệu tài chính bắt buộc phải dùng chung local ACID transaction hoặc Outbox.</li>
+    <li><strong>Bị kẹt khóa <code>IN_PROGRESS</code> vĩnh viễn khi Pod crash giữa chừng:</strong> Luôn gắn <code>locked_until</code> (lease expiry) để cho phép tiếp nhận lại nếu process trước đã chết hẳn mà chưa commit (kết hợp reconciliation với payment provider).</li>
+    <li><strong>Client sinh lại <code>Idempotency-Key</code> mới ở mỗi lần retry:</strong> Vô hiệu hóa hoàn toàn cơ chế chống trùng của server. Key phải được sinh MỘT lần cho mỗi ý định hành động của người dùng (ví dụ gắn với <code>checkout_attempt_id</code>).</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc bất di bất dịch</strong>Không bao giờ bật retry tự động cho thao tác ghi (<code>POST</code>, thanh toán, trừ kho, gửi email) trừ khi đầu bên kia đã triển khai và được kiểm thử Idempotency Key đầy đủ.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Retry Budget &amp; Idempotency</h2>
+  <ul class="checklist">
+    <li>Cấu hình Retry Budget toàn cục (tối đa 10–20% tổng lượng request) ở tầng gRPC/HTTP client hoặc Service Mesh.</li>
+    <li>Mọi API tạo giao dịch/side-effect đều bắt buộc nhận <code>Idempotency-Key</code>, kiểm tra <code>request_hash</code> và ràng buộc <code>UNIQUE(tenant_id, key)</code>.</li>
+    <li>Lưu trạng thái <code>COMPLETED</code> và kết quả trong cùng database transaction với nghiệp vụ cốt lõi.</li>
+    <li>Có TTL dọn dẹp key cũ định kỳ và kiểm thử tự động gửi song song 10 request trùng key xác nhận chỉ 1 giao dịch được tạo.</li>
+  </ul>
+</section>

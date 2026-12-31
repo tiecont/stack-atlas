@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-03-request-parsing-validation
+article_slug: articles/golang/request-parsing-validation
+title: "Parsing Request và Validation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-decode-c-gi-i-h-n
+    prompt: "Why does strict Go JSON decoding combine http.MaxBytesReader, dec.DisallowUnknownFields(), and a second dec.Decode(&struct{}{}) checking io.EOF?"
+    prompt_vi: "Vì sao kỹ thuật decode JSON chặt chẽ trong Go kết hợp cả http.MaxBytesReader, dec.DisallowUnknownFields() và lần dec.Decode(&struct{}{}) thứ hai kiểm tra io.EOF?"
+    options:
+      - "MaxBytesReader enables gzip inflation, DisallowUnknownFields sorts keys, and the second Decode flushes headers"
+      - "All three calls are required solely to enforce Content-Type: application/json inside net/http"
+      - "MaxBytesReader pre-loads bodies into RAM, DisallowUnknownFields strips nulls, and Decode checks DB keys"
+      - "They cap body bytes (413), reject mistyped fields instead of zero-valuing them, and reject trailing JSON"
+    options_vi:
+      - "MaxBytesReader giải nén gzip, DisallowUnknownFields sắp xếp khóa và Decode thứ hai đẩy bộ đệm header"
+      - "Cả ba bước đều chỉ để thực thi kiểm tra header Content-Type: application/json trong net/http"
+      - "MaxBytesReader nạp trước body vào RAM, DisallowUnknownFields lọc giá trị null và Decode kiểm tra khóa DB"
+      - "Chúng chặn dung lượng body (413), từ chối field gõ sai thay vì để zero value, và chặn JSON dư phía sau"
+    correct_index: 3
+    explanation: "MaxBytesReader prevents 500 MB payload OOMKills (returning *http.MaxBytesError -> 413), DisallowUnknownFields catches typos like \"amout\": 50000 before silently leaving Amount == 0, and checking io.EOF rejects concatenated JSON like {\"a\":1}{\"a\":2}."
+    explanation_vi: "MaxBytesReader chặn payload 500 MB gây OOMKill (*http.MaxBytesError -> 413), DisallowUnknownFields bắt lỗi gõ nhầm như \"amout\": 50000 thay vì gán Amount = 0, và kiểm tra io.EOF chặn JSON nối đuôi {\"a\":1}{\"a\":2}."
+  - id: q2
+    section_anchor: 4-ng-expose-l-i-n-i-b
+    prompt: "An HTTP endpoint returns raw err.Error() from json.Decoder and PostgreSQL drivers in error JSON. After a struct rename, mobile apps break and security flags schema leakage. What went wrong?"
+    prompt_vi: "Một endpoint HTTP trả thẳng chuỗi err.Error() từ json.Decoder và driver PostgreSQL ra JSON lỗi. Sau khi đổi tên struct, app mobile lỗi còn đội bảo mật cảnh báo rò rỉ schema. Chuyện gì đã xảy ra?"
+    options:
+      - "errors.As loses the ability to unwrap *http.MaxBytesError whenever err.Error() is marshaled to JSON"
+      - "Raw Go/SQL errors expose internal struct fields and DB columns and couple clients to unstable strings"
+      - "Returning err.Error() causes net/http.ResponseWriter to rewrite HTTP 422 status codes into 500"
+      - "PostgreSQL drivers redact table and column names only when DisallowUnknownFields() is enabled"
+    options_vi:
+      - "errors.As mất khả năng unwrap *http.MaxBytesError mỗi khi err.Error() được marshal ra JSON"
+      - "Lỗi thô của Go/SQL làm lộ tên struct nội bộ, cột DB và buộc client phụ thuộc vào chuỗi không ổn định"
+      - "Trả về err.Error() khiến net/http.ResponseWriter tự đổi mã trạng thái HTTP 422 thành 500"
+      - "Driver PostgreSQL chỉ che tên bảng và cột khi bật DisallowUnknownFields() trên JSON decoder"
+    correct_index: 1
+    explanation: "Raw encoding/json errors expose Go struct names (e.g., CreateOrderCmd.AmountCents) and SQL errors expose table/column names; log full details server-side with request_id and return stable machine-readable codes referencing public JSON field names."
+    explanation_vi: "Lỗi gốc từ encoding/json lộ tên struct nội bộ (như CreateOrderCmd.AmountCents) còn lỗi SQL lộ tên bảng/cột; hãy ghi log chi tiết kèm request_id phía server và chỉ trả mã lỗi ổn định cùng tên trường JSON công khai."
+  - id: q3
+    section_anchor: 2-transport-validation-kh-c-domain-validation
+    prompt: "How should a Go API split boundary validation from domain validation, and why does DTO validation collect a full fields map using utf8.RuneCountInString?"
+    prompt_vi: "Một Go API nên tách boundary validation khỏi domain validation thế nào, và vì sao kiểm tra DTO nên gom đầy đủ map fields bằng utf8.RuneCountInString?"
+    options:
+      - "Run syntax, regex, and DB uniqueness checks inside HTTP middleware and halt at the first invalid field (400)"
+      - "Move Content-Type and MaxBytesReader checks inside SQL transactions so all failures return HTTP 409"
+      - "Keep stateless guards (413/415/400/422, Unicode rune length, all fields) at boundary; stateful rules (403/409) in domain"
+      - "Use len(s) for UTF-8 names because Go string length equals character count, skipping DTO validation on NOT NULL columns"
+    options_vi:
+      - "Chạy cả cú pháp, regex và kiểm tra trùng lặp DB trong HTTP middleware rồi dừng ngay ở trường lỗi đầu tiên (400)"
+      - "Đưa bước kiểm tra Content-Type và MaxBytesReader vào trong SQL transaction để mọi lỗi đều trả mã 409"
+      - "Giữ kiểm tra không trạng thái (413/415/400/422, độ dài rune Unicode, đủ field) ở biên; luật trạng thái (403/409) ở domain"
+      - "Dùng len(s) cho tên UTF-8 vì độ dài chuỗi Go luôn bằng số ký tự và bỏ qua kiểm tra DTO khi cột DB là NOT NULL"
+    correct_index: 2
+    explanation: "Separating boundary validation (413/415 transport, 400 syntax, 422 field-level shape) from transactional domain invariants (403/409) gives accurate HTTP status codes, lets UIs show all field errors at once, and counts Vietnamese names like \"Nguyễn\" as 6 runes instead of 8 UTF-8 bytes."
+    explanation_vi: "Tách boundary validation (413/415 transport, 400 cú pháp, 422 hình dạng theo field) khỏi domain invariant trong transaction (403/409) giúp trả đúng mã HTTP, hiển thị đủ mọi lỗi nhập liệu một lần và đếm đúng tên tiếng Việt như \"Nguyễn\" là 6 ký tự rune thay vì 8 byte UTF-8."

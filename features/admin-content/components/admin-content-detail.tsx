@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import styles from '../admin-content.module.css';
 import {
   createAdminContentService,
@@ -22,6 +22,10 @@ export function AdminContentDetail({ contentId }: { contentId: string }) {
     error: unknown | null;
   }>();
   const [refreshKey, setRefreshKey] = useState(0);
+  const [nextSlug, setNextSlug] = useState('');
+  const [routeBusy, setRouteBusy] = useState(false);
+  const [routeMessage, setRouteMessage] = useState('');
+  const [routeError, setRouteError] = useState<unknown | null>(null);
   const requestKey = `${contentId}:${refreshKey}`;
   const currentResult = result?.key.startsWith(`${contentId}:`) ? result : undefined;
   const refreshing = currentResult !== undefined && currentResult.key !== requestKey;
@@ -69,6 +73,26 @@ export function AdminContentDetail({ contentId }: { contentId: string }) {
   if (!item) return null;
 
   const publications = revisions.filter((revision) => revision.publishedAt !== null);
+
+  async function handleChangeRoute(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!item || !nextSlug.trim() || nextSlug.trim() === item.slug) return;
+    setRouteBusy(true);
+    setRouteError(null);
+    setRouteMessage('');
+    try {
+      const updated = await service.changeRoute(item.contentId, item.slug, nextSlug.trim());
+      setRouteMessage(
+        `Canonical route updated to ${updated.slug}. Previous slug preserved as HTTP 308 redirect.`,
+      );
+      setNextSlug('');
+      setRefreshKey((value) => value + 1);
+    } catch (cause) {
+      setRouteError(cause);
+    } finally {
+      setRouteBusy(false);
+    }
+  }
 
   return (
     <>
@@ -138,6 +162,42 @@ export function AdminContentDetail({ contentId }: { contentId: string }) {
         refreshing={refreshing || currentResult?.error !== null}
         revisions={revisions}
       />
+
+      <section aria-labelledby="change-route-heading" className={styles.workflowSection}>
+        <div className={styles.sectionHeader}>
+          <h2 id="change-route-heading">Canonical Route &amp; 308 Redirects</h2>
+        </div>
+        <form className={styles.workflowToolbar} onSubmit={handleChangeRoute}>
+          <label className={styles.fieldLabel} htmlFor="change-route-slug">
+            New canonical slug (current: <code>{item.slug}</code>)
+            <input
+              id="change-route-slug"
+              className={styles.select}
+              placeholder="articles/golang/new-canonical-slug"
+              value={nextSlug}
+              onChange={(event) => setNextSlug(event.target.value)}
+              disabled={routeBusy}
+            />
+          </label>
+          <div className={styles.workflowActions}>
+            <button
+              type="submit"
+              className={styles.secondaryButton}
+              disabled={routeBusy || !nextSlug.trim() || nextSlug.trim() === item.slug}
+            >
+              {routeBusy ? 'Updating route…' : 'Change canonical route'}
+            </button>
+          </div>
+        </form>
+        {routeMessage && (
+          <p className={styles.workflowSuccess} role="status">
+            {routeMessage}
+          </p>
+        )}
+        {routeError ? (
+          <AdminContentError action="change canonical route" error={routeError} />
+        ) : null}
+      </section>
 
       <section aria-labelledby="recent-revisions-heading">
         <div className={styles.sectionHeader}>

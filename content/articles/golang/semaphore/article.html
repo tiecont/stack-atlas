@@ -1,13 +1,75 @@
-<h2 id="s1">1. Semaphore dùng để làm gì?</h2><p class="lead">Semaphore giới hạn bao nhiêu công việc được phép ở trong một vùng concurrent cùng lúc.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Concurrency limit">
+<h2 id="s1">1. Semaphore dùng để làm gì?</h2>
+<p class="lead">Semaphore là cơ chế cấp phát đúng N "giấy phép" (permits) để giới hạn tối đa bao nhiêu tác vụ được phép chạy song song trong một vùng tài nguyên tại cùng một thời điểm.</p>
+<p>Khác với <code>sync.Mutex</code> chỉ cho 1 goroutine đi qua, counting semaphore cho phép tối đa <code>K</code> tác vụ chạy song song. Khác với worker pool phải quản lý queue và worker cố định, semaphore gắn trực tiếp vào các luồng đã có sẵn vòng đời như HTTP handler.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Concurrency limit">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Concurrency limit</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">1000 tasks</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Semaphore = 20</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Downstream</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Chỉ tối đa 20 task cùng đi qua.</text></svg><figcaption>Chỉ tối đa 20 task cùng đi qua.</figcaption></figure><h2 id="s2">2. Dùng buffered channel làm semaphore</h2><pre><span class="code-label">Go</span><code>sem := make(chan struct{}, 20)
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Chỉ tối đa 20 task cùng đi qua.</text></svg><figcaption>Chỉ tối đa 20 task cùng đi qua.</figcaption></figure>
 
-sem &lt;- struct{}{}
-go func() {
-    defer func() { &lt;-sem }()
-    process()
-}()</code></pre><h2 id="s3">3. Weighted semaphore</h2><p>Package <code>golang.org/x/sync/semaphore</code> hỗ trợ weighted semaphore, hữu ích khi mỗi task có “trọng lượng” tài nguyên khác nhau.</p><h2 id="s4">4. Khi semaphore phù hợp</h2><p>Khi task đã có lifecycle riêng nhưng bạn chỉ cần giới hạn concurrency: outbound HTTP requests, parallel file processing, database-heavy jobs.</p><h2 id="s5">5. Worker Pool hay Semaphore?</h2><div class="callout note"><strong>Khác nhau</strong>Worker pool có worker sống lâu và nhận job từ queue. Semaphore không cần worker cố định; nó chỉ kiểm soát số task đang chạy cùng lúc.</div>
+<h2 id="s2">2. Buffered channel làm semaphore có hỗ trợ Context</h2>
+<p><code>make(chan struct{}, limit)</code> là cách dựng semaphore 0 byte gọn nhẹ nhất. Trong production cần hai kỷ luật: dùng <code>select</code> với <code>ctx.Done()</code> khi xin slot và gọi acquire <strong>trước</strong> lệnh <code>go</code> để tránh sinh hàng trăm nghìn goroutine nằm chờ chiếm RAM.</p>
+<pre><span class="code-label">go</span><code class="language-go">func fetchAll(ctx context.Context, urls []string, limit int) error {
+    sem := make(chan struct{}, limit)
+    var wg sync.WaitGroup
+
+    for _, u := range urls {
+        // Acquire TRƯỚC khi spawn goroutine và tôn trọng ctx.Done()
+        select {
+        case sem &lt;- struct{}{}:
+        case &lt;-ctx.Done():
+            wg.Wait()
+            return ctx.Err()
+        }
+
+        wg.Add(1)
+        go func(target string) {
+            defer wg.Done()
+            defer func() { &lt;-sem }()
+            _ = fetchOne(ctx, target)
+        }(u)
+    }
+
+    wg.Wait()
+    return nil
+}</code></pre>
+
+<h2 id="s3">3. Weighted Semaphore khi mỗi task tốn tài nguyên khác nhau</h2>
+<p>Khi một tác vụ xử lý file 2MB và tác vụ khác xử lý file 200MB, giới hạn theo số lượng thuần túy vẫn có thể gây OOM nếu 20 file lớn chạy cùng lúc. Package chuẩn mở rộng <code>golang.org/x/sync/semaphore</code> cung cấp <code>NewWeighted(maxBytes)</code> cho phép xin trọng số theo kích thước thực tế, duy trì thứ tự chờ FIFO công bằng và hỗ trợ <code>TryAcquire(w)</code> cho chiến lược fail-fast.</p>
+<pre><span class="code-label">go</span><code class="language-go">memSem := semaphore.NewWeighted(512 * 1024 * 1024) // giới hạn 512 MiB RAM
+
+func processBlob(ctx context.Context, sizeBytes int64, r io.Reader) error {
+    if err := memSem.Acquire(ctx, sizeBytes); err != nil {
+        return err // trả về ngay nếu context hết hạn hoặc bị hủy
+    }
+    defer memSem.Release(sizeBytes)
+    return transformInMemory(ctx, r)
+}</code></pre>
+
+<h2 id="s4">4. So sánh Semaphore, Worker Pool và Rate Limiter</h2>
+<p>Rất nhiều kỹ sư nhầm lẫn giữa giới hạn <em>concurrency</em> (bao nhiêu việc chạy đồng thời — semaphore) với giới hạn <em>rate</em> (bao nhiêu yêu cầu mỗi giây — token bucket). Một API có thể cho phép tối đa 100 req/s nhưng chỉ chịu được 10 kết nối đồng thời; khi đó bạn cần phối hợp cả hai lớp bảo vệ.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Cơ chế</th><th>Giới hạn theo chiều nào</th><th>Hỗ trợ trọng số</th><th>Phù hợp nhất cho</th></tr></thead>
+<tbody>
+<tr><td><code>chan struct{}</code> Semaphore</td><td>Số tác vụ đồng thời (concurrency)</td><td>Không (mỗi task = 1)</td><td>Chặn bão goroutine cho HTTP/DB call</td></tr>
+<tr><td><code>x/sync/semaphore.Weighted</code></td><td>Ngân sách tài nguyên đồng thời</td><td>Có (RAM, shard, batch size)</td><td>Xử lý file/media, truy vấn kích thước lệch nhau</td></tr>
+<tr><td>Fixed Worker Pool</td><td>Số worker + kích thước queue</td><td>Không</td><td>Dòng job nền liên tục, tái sử dụng buffer/client</td></tr>
+<tr><td><code>x/time/rate.Limiter</code></td><td>Tốc độ theo thời gian (req/sec)</td><td>Có (<code>WaitN</code>)</td><td>Tuân thủ API quota bên thứ ba theo giây</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Worker Pool hay Semaphore?</h2>
+<div class="callout note"><strong>Khác nhau cốt lõi</strong>Worker pool sở hữu vòng đời các worker sống lâu kéo job từ một hàng đợi tập trung. Semaphore không áp đặt kiến trúc queue hay worker cố định; nó chỉ đóng vai trò cánh cổng kiểm soát mức độ đồng thời ngay tại đoạn code cần bảo vệ.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Acquire bên trong goroutine làm phình RAM stack:</strong> Vòng lặp 1 triệu phần tử gọi <code>go func() { sem &lt;- struct{}{}; ... }()</code> vẫn tạo 1 triệu goroutine nằm chờ ngốn hàng GB RAM. Luôn acquire trước lệnh <code>go</code>.</li>
+<li><strong>Permit leak làm nghẽn toàn hệ thống:</strong> Quên <code>defer func() { &lt;-sem }()</code> hoặc <code>Release</code> lệch trọng số khiến dung lượng semaphore về 0. Với <code>Weighted</code>, tuyệt đối không xin <code>weight &gt; limit</code>.</li>
+<li><strong>Bỏ qua <code>ctx.Done()</code> khi chờ slot:</strong> Request bị client hủy vẫn xếp hàng chờ rồi mới chạy trễ, gây thác đổ tải thừa. Chẩn đoán qua <code>pprof/goroutine</code> (stack kẹt ở <code>chansend</code>/<code>Acquire</code>) và metric <code>semaphore_wait_seconds</code>.</li>
+</ul>
+</section>

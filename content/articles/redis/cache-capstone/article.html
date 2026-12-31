@@ -1,1 +1,137 @@
-<p class="lead">Bài cuối Season 07 biến cache từ một lệnh GET/SET thành một subsystem có lifecycle và metrics. Mục tiêu là tăng performance mà vẫn giữ failure blast radius có kiểm soát.</p><h2 id="1-architecture">1. Architecture</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Production cache path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Production cache path</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">HTTP</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Local optional</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Redis</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Postgres</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Metrics</text></svg><figcaption>Mỗi layer có timeout và fallback semantics rõ.</figcaption></figure><h2 id="2-checklist">2. Checklist</h2><ul class="checklist"><li>Key namespace/version rõ.</li><li>TTL + jitter.</li><li>Negative cache nơi phù hợp.</li><li>Singleflight cho hot miss.</li><li>DB remains source of truth.</li><li>Redis timeout nhỏ hơn request budget.</li><li>Metrics hit/miss/latency/error.</li></ul><h2 id="3-load-test">3. Load test</h2><p>Test cả warm cache, cold cache, hot key và Redis unavailable. Chỉ benchmark happy-path hit sẽ bỏ qua failure mode quan trọng nhất.</p><h2 id="4-khi-n-o-b-cache">4. Khi nào bỏ cache?</h2><p>Nếu DB query đã rất nhanh, load thấp và data freshness khó đảm bảo, bỏ cache có thể là kiến trúc tốt hơn.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Cache là performance subsystem với consistency cost.</li><li>Test cold path và outage path.</li><li>Đừng cache nếu chưa có bottleneck hoặc requirement rõ.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Xây CachedUserRepository hoặc CachedJobService hoàn chỉnh và benchmark warm/cold/outage scenarios.</div>
+<p class="lead">Bài cuối Season 07 kết hợp toàn bộ kiến thức về Redis và Caching thành một hệ thống con (subsystem) hoàn chỉnh, có vòng đời khóa rõ ràng, kiểm soát đồng thời, bảo vệ database khi sự cố và khả năng quan sát toàn diện. Mục tiêu của một cache layer production không chỉ là kéo p99 từ 40 ms xuống 2 ms ở ngày bình thường, mà là giữ blast radius trong tầm kiểm soát khi cold start, hot key bùng nổ hay Redis đột ngột mất kết nối.</p>
+
+<h2 id="1-architecture">1. Kiến trúc tổng thể của Production Cache Layer</h2>
+<p>Một lớp cache hoàn chỉnh trong Go nên được đóng gói phía sau một interface repository sạch sẽ (Decorator pattern bọc quanh <code>PostgresUserRepository</code>), trong đó mỗi tầng có ngân sách thời gian (timeout budget) và vai trò riêng biệt: L1 Local Cache tùy chọn (TTL cực ngắn 3–5 giây) chặn hot key cực đoan → Circuit Breaker kiểm tra sức khỏe Redis → Redis L2 (timeout 25 ms) phục vụ phần lớn working set chia sẻ → <code>singleflight.DoChan</code> gom miss đồng thời → Semaphore Bulkhead giới hạn số truy vấn fallback đồng thời xuống PostgreSQL.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Production cache path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Production cache path</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">HTTP</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Local optional</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Redis</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Postgres</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Metrics</text></svg><figcaption>Mỗi layer có timeout và fallback semantics rõ.</figcaption></figure>
+
+<p>Dưới đây là khung cài đặt Go ghép trọn các cơ chế cốt lõi (Cache-Aside, Circuit Breaker, Singleflight với <code>DoChan</code>, Bounded DB Bulkhead, Negative Caching, Jitter TTL và Metrics) thành một <code>CachedJobRepo</code> sẵn sàng cho production:</p>
+<pre><code class="language-go">type CachedJobRepo struct {
+	origin  JobRepository
+	rdb     *redis.Client
+	sf      singleflight.Group
+	cb      CircuitBreaker       // Ngắt nhanh khi Redis lỗi liên tiếp
+	dbSem   chan struct{}        // Bulkhead: giới hạn tối đa N DB fallback đồng thời
+	metrics *CacheMetrics
+}
+
+func (r *CachedJobRepo) GetJob(ctx context.Context, id string) (Job, error) {
+	key := "job:detail:v2:" + id
+
+	// 1. Thử đọc Redis nếu circuit breaker đang đóng
+	if r.cb.Allow() {
+		rCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		raw, err := r.rdb.Get(rCtx, key).Result()
+		cancel()
+		switch {
+		case err == nil:
+			r.cb.OnSuccess()
+			if raw == "__NF__" {
+				r.metrics.Inc("neg_hit")
+				return Job{}, ErrJobNotFound
+			}
+			var job Job
+			if json.Unmarshal([]byte(raw), &amp;job) == nil {
+				r.metrics.Inc("hit")
+				return job, nil
+			}
+			r.metrics.Inc("corrupt")
+		case errors.Is(err, redis.Nil):
+			r.cb.OnSuccess()
+			r.metrics.Inc("miss")
+		default:
+			r.cb.OnFailure()
+			r.metrics.Inc("redis_err")
+		}
+	} else {
+		r.metrics.Inc("cb_open_bypass")
+	}
+
+	// 2. Coalesce miss bằng singleflight + bulkhead bảo vệ PostgreSQL
+	ch := r.sf.DoChan(key, func() (any, error) {
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 300*time.Millisecond)
+		defer cancel()
+
+		select {
+		case r.dbSem &lt;- struct{}{}:
+			defer func() { &lt;-r.dbSem }()
+		case &lt;-loadCtx.Done():
+			r.metrics.Inc("db_bulkhead_reject")
+			return Job{}, ErrOverloaded
+		}
+
+		job, err := r.origin.GetJob(loadCtx, id)
+		if errors.Is(err, ErrJobNotFound) {
+			r.writeCacheAsync(key, "__NF__", 20*time.Second)
+			return Job{}, ErrJobNotFound
+		}
+		if err != nil {
+			return Job{}, err
+		}
+		if b, mErr := json.Marshal(job); mErr == nil {
+			ttl := 5*time.Minute + time.Duration(rand.IntN(60))*time.Second
+			r.writeCacheAsync(key, string(b), ttl)
+		}
+		return job, nil
+	})
+
+	select {
+	case &lt;-ctx.Done():
+		return Job{}, ctx.Err()
+	case res := &lt;-ch:
+		if res.Err != nil {
+			return Job{}, res.Err
+		}
+		return res.Val.(Job), nil
+	}
+}</code></pre>
+
+<h2 id="2-checklist">2. Tiêu chuẩn kiến trúc bắt buộc trước khi Go-Live</h2>
+<ul class="checklist">
+<li>Key namespace mang đầy đủ domain, entity, schema version (<code>v2</code>) và ID dự đoán được.</li>
+<li>Mọi lệnh ghi đều đặt TTL dương kèm 10–20% jitter; tuyệt đối không tồn tại khóa cache không có TTL.</li>
+<li>Có Negative Caching TTL ngắn (15–30 giây) và validation đầu vào để chặn Cache Penetration.</li>
+<li>Bọc đường miss bằng <code>singleflight.DoChan</code> (tách <code>context.WithoutCancel</code> có timeout cứng) và bulkhead giới hạn concurrency xuống DB.</li>
+<li>PostgreSQL luôn giữ vai trò source of truth; đường ghi thực hiện Commit DB rồi mới Delete Cache (hoặc CDC Outbox).</li>
+<li>Tách timeout Redis (20–50 ms) nhỏ hơn nhiều so với request deadline; gắn circuit breaker để fail nhanh khi Redis treo.</li>
+<li>Tách cụm Redis Cache (<code>allkeys-lfu</code>) khỏi cụm Session/Lock (<code>noeviction</code>) và xuất đủ metric hit/miss/error/pool/eviction.</li>
+</ul>
+
+<h2 id="3-load-test">3. Ma trận kiểm thử tải (4 kịch bản bắt buộc)</h2>
+<p>Chỉ chạy benchmark khi cache đã ấm (warm hit 99%) sẽ tạo cảm giác an toàn giả tạo vì hoàn toàn bỏ qua những khoảnh khắc hệ thống thực sự sụp đổ. Trước khi phát hành, dịch vụ phải vượt qua đủ bốn kịch bản kiểm thử chịu tải với ngưỡng chấp nhận định lượng:</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Kịch bản Load Test</th><th>Điều kiện mô phỏng</th><th>Tín hiệu cần xác minh</th><th>Tiêu chí đạt (Pass Criteria)</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>1. Warm Steady-State</strong></td><td>Hit ratio &gt; 90%, tải 2× giờ cao điểm</td><td>p99 API, Go GC pause, Redis CPU</td><td>p99 &lt; 15 ms; DB CPU &lt; 20%</td></tr>
+<tr><td><strong>2. Cold Start / Flush</strong></td><td>Chạy <code>FLUSHDB</code> giữa lúc tải 1× cao điểm</td><td>Tỷ lệ gom <code>singleflight</code>, DB active conns</td><td>Không cạn DB pool; tỷ lệ 5xx &lt; 1% và hồi phục &lt; 30s</td></tr>
+<tr><td><strong>3. Hot Key + Penetration</strong></td><td>50% tải đánh vào 1 key + 20% ID giả không tồn tại</td><td>Max shard CPU, <code>neg_hit</code>, <code>db_not_found</code></td><td>Không 1 shard nào vượt 75% CPU; DB không tăng đột biến</td></tr>
+<tr><td><strong>4. Redis Chaos Outage</strong></td><td>Chặn TCP tới Redis (blackhole packet, không chỉ đóng port)</td><td>Circuit breaker mở nhanh, bulkhead DB</td><td>Breaker mở &lt; 3s; API không treo quá timeout; DB vẫn sống</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="4-khi-n-o-b-cache">4. Khi nào quyết định dũng cảm nhất là... bỏ cache?</h2>
+<p>Cache không phải tiêu chuẩn bắt buộc cho mọi endpoint. Nếu truy vấn PostgreSQL đã tối ưu bằng composite/covering index chạy ổn định ở 1–3 ms, mức sử dụng CPU của database dưới 30% ngay ở giờ cao điểm, hoặc dữ liệu yêu cầu tính nhất quán mạnh tức thì (như số dư thanh toán, quyền truy cập vừa thu hồi), thì việc <strong>không dùng Redis</strong> giúp loại bỏ hoàn toàn một lớp lỗi phân tán, cắt giảm chi phí vận hành và giữ code sạch hơn nhiều lần.</p>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Rò rỉ Goroutine từ hàm <code>writeCacheAsync</code> không giới hạn:</strong> Sinh <code>go func() { rdb.Set(...) }()</code> cho mỗi lần cache miss mà không dùng worker pool hay bounded semaphore. Khi Redis bắt đầu chậm và mỗi <code>Set</code> mất 50 ms dưới 20.000 miss/giây, hàng chục nghìn goroutine bị dồn ứ, kéo tăng RAM và đánh sập pod Go. <em>Khắc phục:</em> dùng bounded async channel (drop khi đầy vì ghi cache là best-effort) hoặc thực hiện <code>Set</code> đồng bộ với timeout cực ngắn 15–20 ms ngay trong nhánh leader của <code>singleflight</code>.</li>
+<li><strong>Chỉ kiểm thử lỗi <code>ECONNREFUSED</code> mà quên kịch bản TCP Blackhole:</strong> Khi tắt container Redis bằng <code>docker stop</code>, OS trả <code>RST</code> tức thì trong 0.2 ms nên ứng dụng có vẻ fallback rất mượt. Nhưng sự cố mạng thật (security group/partition/node hang) làm gói tin bị drop hoàn toàn khiến mọi lệnh chờ hết timeout. <em>Khắc phục:</em> luôn dùng <code>iptables DROP</code> hoặc Toxiproxy mô phỏng TCP blackhole trong bài test Chaos số 4 để kiểm chứng timeout và circuit breaker.</li>
+<li><strong>Graceful Shutdown quên xả hoặc đóng kết nối sạch:</strong> Khi Kubernetes gửi <code>SIGTERM</code> trong lúc rolling deploy, ứng dụng đóng <code>rdb.Close()</code> quá sớm trước khi các HTTP request in-flight kịp chạy xong, tạo ra đợt lỗi <code>redis: client is closed</code> giả mạo kích hoạt sai cảnh báo pager. <em>Khắc phục:</em> chờ <code>http.Server.Shutdown</code> hoàn tất xử lý in-flight requests rồi mới đóng Redis client và DB pool theo thứ tự ngược.</li>
+</ul>
+<p><strong>Tín hiệu observability tổng thể:</strong> bộ dashboard hợp nhất gồm SLO API (latency &amp; error rate), đường cong <code>hit / miss / neg_hit / redis_err / cb_open</code>, <code>singleflight_coalesced_ratio</code>, <code>db_bulkhead_rejected_total</code>, độ trễ truy vấn PostgreSQL và tình trạng tài nguyên của từng Redis shard.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chuẩn tốt nghiệp Season 07:</strong> Một cache layer chỉ được xem là sẵn sàng cho production khi nó đã vượt qua bài test cắt mạng TCP blackhole tới Redis mà không làm sập PostgreSQL hay treo toàn bộ pod Go.</div>
+<ul class="checklist">
+<li>Đóng gói cache bằng Decorator quanh Repository để nghiệp vụ không bị dính chi tiết Redis rải rác khắp codebase.</li>
+<li>Luôn ghép bộ tứ bảo vệ: <code>Timeout ngắn</code> + <code>Circuit Breaker</code> + <code>Singleflight</code> + <code>DB Bulkhead</code>.</li>
+<li>Thực thi đủ 4 bài load test (Warm, Cold Flush, Hot/Penetration, TCP Blackhole Chaos) trước khi mở traffic thật.</li>
+<li>Chủ động gỡ bỏ cache ở những endpoint mà PostgreSQL vốn đã đủ nhanh và yêu cầu consistency quá chặt.</li>
+</ul>

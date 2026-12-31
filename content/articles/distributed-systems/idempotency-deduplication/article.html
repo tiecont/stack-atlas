@@ -1,3 +1,62 @@
-<p class="lead">Retry là inevitability; side effect phải chịu được retry. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="idempotent-operation">Idempotent operation</h2><p>Gọi operation nhiều lần cho cùng logical request cho kết quả tương đương một lần. PUT state thường dễ idempotent hơn “increment”.</p><h2 id="idempotency-key">Idempotency key</h2><p>Client gửi stable request ID; server lưu kết quả/claim của ID đó để retry không tạo payment/order thứ hai.</p><pre><span class="code-label">sql</span><code>INSERT INTO idempotency_keys(key, status)
-VALUES ($1, &#x27;processing&#x27;)
-ON CONFLICT (key) DO NOTHING;</code></pre><h2 id="dedup-window">Dedup window</h2><p>Lưu key mãi có cost; TTL/dedup window phải lớn hơn retry/replay horizon nếu muốn guarantee có ý nghĩa.</p><h2 id="exactly-once-illusion">Exactly-once illusion</h2><p>Thay vì cố “delivery đúng một lần”, thường dễ hơn khi chấp nhận at-least-once delivery và làm effect idempotent.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Retry-safe effect quan trọng hơn delivery slogan.</li><li>Idempotency key cần scope và retention.</li><li>Unique constraint là công cụ correctness mạnh.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Retry là inevitability; side effect phải chịu được retry. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="idempotent-operation">Idempotent operation</h2>
+<p>Một thao tác có tính <strong>idempotent</strong> khi gọi lặp lại nhiều lần với cùng một yêu cầu logic tạo ra trạng thái hệ thống tương đương hệt như gọi đúng một lần. Một số thao tác có <em>idempotency tự nhiên</em> như gán trạng thái tuyệt đối (<code>SET status = 'CANCELLED'</code>) hoặc cập nhật có điều kiện phiên bản (<code>WHERE version = 4</code>). Ngược lại, các lệnh có tính cộng dồn hay khởi tạo mới như <code>POST /payments</code> (trừ tiền) hoặc <code>balance = balance - 100</code> không hề tự idempotent — chỉ một lần client timeout rồi retry sẽ tạo ra hai giao dịch trùng lặp nếu không được bảo vệ tường minh.</p>
+
+<h2 id="idempotency-key">Idempotency key</h2>
+<p>Giải pháp chuẩn công nghiệp (được Stripe, Adyen và các cổng thanh toán áp dụng) là yêu cầu client sinh một <strong>Idempotency Key</strong> ổn định (ví dụ UUIDv4 gắn với một lần người dùng bấm nút thanh toán) và giữ nguyên key đó qua mọi lần retry. Phía server khóa duy nhất bộ <code>(tenant_id, endpoint, idempotency_key)</code> trong cùng một <strong>ACID transaction</strong> với side effect nghiệp vụ, đồng thời lưu kèm <code>request_hash</code> (SHA-256 của payload) và <code>response_body</code> đã trả về để phát lại chính xác kết quả cũ khi client gọi lại.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Luồng xử lý Idempotency Key khi client retry"><text x="360" y="22" text-anchor="middle" fill="#334155" font-size="16" font-weight="800">Idempotency Key Flow: Lần gọi 1 (Timeout) &amp; Lần gọi 2 (Retry)</text><rect x="18" y="60" width="124" height="104" rx="12" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/><text x="80" y="88" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Client</text><text x="80" y="110" text-anchor="middle" fill="#334155" font-size="11">Key: pay_9f2a</text><text x="80" y="128" text-anchor="middle" fill="#475569" font-size="10">Lần 1: Timeout</text><text x="80" y="146" text-anchor="middle" fill="#475569" font-size="10">Lần 2: Retry key cũ</text><line x1="142" y1="112" x2="184" y2="112" stroke="#0284c7" stroke-width="2"/><path d="M180,107 L188,112 L180,117 Z" fill="#0284c7"/><rect x="190" y="42" width="234" height="136" rx="12" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.5"/><text x="307" y="64" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">API + PostgreSQL Single Tx</text><rect x="206" y="76" width="202" height="40" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/><text x="307" y="94" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">INSERT idempotency_keys</text><text x="307" y="109" text-anchor="middle" fill="#475569" font-size="10">UNIQUE (scope, key) + req_hash</text><rect x="206" y="126" width="202" height="38" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.2"/><text x="307" y="143" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">INSERT payment + outbox</text><text x="307" y="157" text-anchor="middle" fill="#475569" font-size="10">Commit nguyên tử cùng key</text><path d="M424,90 L452,90 L452,72 L474,72" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M470,67 L478,72 L470,77 Z" fill="#16a34a"/><path d="M424,132 L452,132 L452,148 L474,148" fill="none" stroke="#d97706" stroke-width="2"/><path d="M470,143 L478,148 L470,153 Z" fill="#d97706"/><rect x="480" y="42" width="222" height="60" rx="12" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/><text x="591" y="62" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Lần 1: Key mới</text><text x="591" y="79" text-anchor="middle" fill="#334155" font-size="10">Commit Tx + lưu response_body</text><text x="591" y="94" text-anchor="middle" fill="#475569" font-size="10">(Response rớt mạng → Client retry)</text><rect x="480" y="118" width="222" height="60" rx="12" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/><text x="591" y="138" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Lần 2: ON CONFLICT</text><text x="591" y="155" text-anchor="middle" fill="#334155" font-size="10">Bỏ qua side effect, không ghi trùng</text><text x="591" y="170" text-anchor="middle" fill="#475569" font-size="10">Phát lại cached response (HTTP 200)</text><text x="360" y="204" text-anchor="middle" fill="#475569" font-size="11" font-weight="700">Lưu ý: Payload khác req_hash → 422 Unprocessable; Đang xử lý (processing) → 409 Retry-After</text></svg><figcaption>Gộp bảng idempotency_keys và bản ghi nghiệp vụ vào chung một transaction loại bỏ hoàn toàn cửa sổ trùng lặp.</figcaption></figure>
+
+<pre><span class="code-label">sql</span><code class="language-sql">CREATE TABLE idempotency_keys (
+    scope         TEXT NOT NULL,
+    key           TEXT NOT NULL,
+    request_hash  TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('processing', 'completed', 'failed')),
+    response_code INT,
+    response_body JSONB,
+    expires_at    TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (scope, key)
+);
+
+-- Claim nguyên tử: chỉ 1 request đầu tiên chèn thành công; mọi retry song song nhận 0 dòng
+INSERT INTO idempotency_keys(scope, key, request_hash, status, expires_at)
+VALUES ($1, $2, $3, 'processing', now() + INTERVAL '24 hours')
+ON CONFLICT (scope, key) DO NOTHING
+RETURNING status;</code></pre>
+
+<h2 id="dedup-window">Dedup window</h2>
+<p>Giữ khóa mãi mãi sẽ khiến bảng phình không giới hạn, nhưng xóa quá sớm lại mở cửa cho duplicate khi batch job hoặc message queue replay trễ. Do đó, <strong>dedup window (TTL)</strong> phải lớn hơn rõ rệt đường chân trời retry tối đa của client và retention của broker (ví dụ 24 giờ cho synchronous checkout API, 7–14 ngày cho Kafka consumer inbox). Dọn dẹp bảng theo partition thời gian (<code>DROP TABLE idempotency_2026_05</code>) rẻ và an toàn hơn rất nhiều so với chạy <code>DELETE</code> lớn gây table bloat.</p>
+
+<h2 id="exactly-once-illusion">Exactly-once illusion</h2>
+<p>Trên mạng không tin cậy, "exactly-once delivery" thực chất không tồn tại ở tầng truyền tải; thứ bạn xây dựng trong production là <strong>at-least-once delivery + idempotent receiver</strong> để đạt hiệu ứng <em>effectively-once</em>.</p>
+
+<table>
+<thead>
+<tr><th>Cơ chế chống trùng</th><th>Độ bền &amp; Atomicity</th><th>Xử lý Race đồng thời</th><th>Nhược điểm chính</th><th>Trường hợp nên dùng</th></tr>
+</thead>
+<tbody>
+<tr><td>Natural Idempotency (CAS / PUT)</td><td>Rất cao (tại dòng dữ liệu)</td><td>Tốt (<code>WHERE version = $v</code>)</td><td>Không áp được cho tạo mới / trừ tiền</td><td>Cập nhật trạng thái, đồng bộ profile</td></tr>
+<tr><td>DB Idempotency Table (Unique PK)</td><td>Tuyệt đối (chung Tx với domain)</td><td>Chặn sạch bằng <code>ON CONFLICT</code></td><td>Tốn I/O ghi thêm 1 dòng + quản lý TTL</td><td>Payment, Order API, tài chính lõi</td></tr>
+<tr><td>Redis <code>SET NX EX</code> cache</td><td>Thấp (mất khi Redis failover/evict)</td><td>Nhanh nhưng không atomic với DB</td><td>Dual-write window giữa Redis và DB</td><td>Chống double-click nhẹ, không nhạy tiền</td></tr>
+<tr><td>Consumer Inbox Table</td><td>Tuyệt đối (cùng Tx xử lý event)</td><td>Tốt (<code>event_id</code> làm PK)</td><td>Phải có event ID ổn định từ producer</td><td>Kafka/SQS consumer có side effect DB</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Cửa sổ dual-write giữa Redis dedup và PostgreSQL:</strong> Kiểm tra <code>SETNX</code> trên Redis xong, gọi trừ tiền thành công nhưng pod chết trước khi ghi kết quả, hoặc Redis failover làm mất key vừa lưu dẫn đến trừ tiền hai lần. <em>Chẩn đoán:</em> phát hiện hai dòng thanh toán giống <code>order_id</code> cách nhau vài giây. <em>Khắc phục:</em> chuyển bảng <code>idempotency_keys</code> vào cùng PostgreSQL database và commit trong chung một transaction với bản ghi nghiệp vụ.</li>
+<li><strong>Client tái sử dụng nhầm key với payload khác:</strong> Bug frontend không sinh key mới sau khi user đổi số tiền từ 100k sang 500k; server trả về kết quả 100k cũ gây sai lệch im lặng. <em>Khắc phục:</em> luôn so sánh <code>request_hash</code> khi <code>ON CONFLICT</code>; nếu hash lệch nhau, trả ngay <code>422 Unprocessable Entity</code> để báo lỗi rõ ràng.</li>
+<li><strong>Key bị kẹt mãi ở trạng thái <code>processing</code>:</strong> Worker crash giữa lúc gọi cổng thanh toán ngoài sau khi đã insert <code>status = 'processing'</code>; mọi lần retry của khách đều nhận <code>409 Conflict</code> vô hạn. <em>Khắc phục:</em> gắn <code>locked_until</code> ngắn cho trạng thái <code>processing</code> và dùng recovery/reconciliation job truy vấn trạng thái từ cổng ngoài hoặc cho phép tiếp quản sau thời gian hết khóa.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Hiệu ứng effectively-once đến từ at-least-once delivery kết hợp thao tác idempotent ở đích đến.</li>
+<li>Bảng idempotency key nên nằm cùng transaction với domain state, kiểm tra <code>request_hash</code> và có TTL vượt quá retry horizon.</li>
+<li>Unique constraint ở database là tuyến phòng thủ correctness đáng tin cậy nhất chống duplicate side effect.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

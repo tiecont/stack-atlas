@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-02-configuration
+article_slug: articles/golang/configuration
+title: "Configuration Design Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: validate-early-go
+    prompt: "How do a custom SecretString type (implementing fmt.Stringer, slog.LogValuer, and json.Marshaler) and Config.Validate() using errors.Join improve production configuration safety in Go?"
+    prompt_vi: "Kiểu dữ liệu tùy chỉnh SecretString (cài đặt fmt.Stringer, slog.LogValuer, json.Marshaler) kết hợp Config.Validate() dùng errors.Join nâng cao độ an toàn cấu hình production trong Go như thế nào?"
+    options:
+      - "SecretString encrypts passwords in RAM with AES-256 so Linux kernel OOM core dumps cannot read process memory"
+      - "SecretString redacts credentials as [REDACTED] in logs/dumps, and errors.Join reports every bad field at once to fail fast before boot"
+      - "errors.Join retries reading missing environment variables for 60 seconds so pods wait for Kubernetes Secrets to sync"
+      - "Implementing slog.LogValuer allows Config fields to be mutated safely by concurrent HTTP handlers without synchronization"
+    options_vi:
+      - "SecretString mã hóa mật khẩu trong RAM bằng AES-256 để kernel OOM core dump của Linux không thể đọc được vùng nhớ tiến trình"
+      - "SecretString tự che giấu secret thành [REDACTED] khi ghi log, còn errors.Join báo đủ mọi trường sai một lần để fail-fast trước khi mở cổng"
+      - "errors.Join tự động thử đọc lại các biến môi trường bị thiếu trong 60 giây để pod chờ Kubernetes Secret đồng bộ"
+      - "Cài đặt slog.LogValuer cho phép các HTTP handler đồng thời sửa đổi trực tiếp trường của Config mà không cần đồng bộ hóa"
+    correct_index: 1
+    explanation: "Printing a config struct with %+v or slog.Any easily leaks DB passwords into Elastic/Datadog unless credentials are wrapped in a redacting type. Validating all constraints together with errors.Join lets Kubernetes block broken rollouts on the very first boot attempt."
+    explanation_vi: "In nguyên struct cấu hình bằng %+v hay slog.Any rất dễ làm lộ mật khẩu DB sang Elastic/Datadog nếu không bọc bằng kiểu tự redact. Gom toàn bộ lỗi kiểm định bằng errors.Join giúp Kubernetes chặn rollout hỏng ngay từ lần boot đầu tiên."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go service supports dynamic config reload by overwriting fields directly on a shared *Config struct while HTTP handlers read from it; meanwhile, a webhook handler reads os.Getenv(\"HMAC_SECRET\") lazily only when called. What two production failure modes does this invite?"
+    prompt_vi: "Một Go service hỗ trợ reload cấu hình động bằng cách ghi đè trực tiếp các trường trên con trỏ *Config dùng chung trong khi HTTP handler đang đọc; đồng thời handler webhook đọc trễ os.Getenv(\"HMAC_SECRET\") lúc được gọi. Thiết kế này gây ra hai lỗi production nào?"
+    options:
+      - "os.Getenv caches values per goroutine, so the webhook handler always reads stale secrets from the parent shell session"
+      - "Overwriting struct fields triggers Kubernetes to remount the ConfigMap volume read-only and kill the pod with exit code 137"
+      - "Reading os.Getenv lazily only fails if the environment variable name contains underscores rather than hyphen characters"
+      - "In-place mutation causes data races (needs atomic.Pointer snapshot swap), and lazy os.Getenv lets broken pods crash days later"
+    options_vi:
+      - "os.Getenv lưu bộ nhớ đệm riêng cho từng goroutine nên handler webhook luôn đọc phải secret cũ từ phiên shell cha"
+      - "Ghi đè trường struct khiến Kubernetes tự mount lại volume ConfigMap sang chế độ chỉ đọc và kill pod với mã lỗi 137"
+      - "Đọc trễ os.Getenv chỉ gây lỗi khi tên biến môi trường chứa dấu gạch dưới thay vì ký tự dấu gạch ngang"
+      - "Ghi đè trực tiếp gây data race (phải đổi snapshot qua atomic.Pointer), còn đọc trễ os.Getenv khiến pod sai cấu hình sập sau nhiều ngày"
+    correct_index: 3
+    explanation: "Scattered lazy os.Getenv calls turn missing secrets into delayed time bombs on rare code paths. And if dynamic reload is genuinely needed, readers must load immutable config snapshots atomically (e.g., atomic.Pointer[Config]) rather than mutating shared fields in place."
+    explanation_vi: "Gọi os.Getenv rải rác ở nhánh hiếm biến lỗi thiếu cấu hình thành quả mìn nổ chậm. Còn khi cần dynamic reload, phải hoán đổi nguyên snapshot bất biến qua atomic.Pointer thay vì ghi đè trực tiếp vào struct đang có nhiều goroutine đọc."
+  - id: q3
+    section_anchor: so-sanh-nguon-config
+    prompt: "How should configuration precedence and secret delivery be structured so the exact same Go binary runs safely across local, staging, and production?"
+    prompt_vi: "Thứ tự ưu tiên cấu hình và cách cung cấp secrets nên được thiết kế ra sao để cùng một binary Go chạy an toàn qua cả môi trường local, staging và production?"
+    options:
+      - "Give code defaults higher precedence than environment variables so accidental staging env edits cannot alter production behavior"
+      - "Embed database DSNs and JWT signing secrets inside Kubernetes ConfigMaps so they can be diffed cleanly in Git commits"
+      - "Apply clear precedence (safe defaults < file < env < flags), avoid unsafe prod defaults, and mount secrets via rotatable tmpfs files"
+      - "Default DB_HOST=localhost and AUTH_DISABLED=true in production builds so pods can boot when the Secret volume is missing"
+    options_vi:
+      - "Cho giá trị mặc định trong code ưu tiên cao hơn biến môi trường để thay đổi nhầm env ở staging không ảnh hưởng hành vi"
+      - "Đặt database DSN và khóa ký JWT thẳng vào Kubernetes ConfigMap để dễ theo dõi lịch sử thay đổi bằng Git commit"
+      - "Đặt thứ tự ưu tiên rõ (default an toàn < file < env < flags), cấm default nhạy cảm, và mount secrets qua file tmpfs dễ xoay vòng"
+      - "Đặt mặc định DB_HOST=localhost và AUTH_DISABLED=true trong bản production để pod vẫn boot được khi thiếu Secret volume"
+    correct_index: 2
+    explanation: "Clear precedence prevents ambiguous overrides, avoiding unsafe defaults (like AUTH_DISABLED=true) stops silent misconfiguration on staging/prod, and mounted secret files (K8s Secret / Vault Agent tmpfs) decouple credential rotation from container image rebuilds and ConfigMaps."
+    explanation_vi: "Thứ tự ưu tiên nhất quán tránh ghi đè mập mờ, cấm giá trị mặc định nhạy cảm (như AUTH_DISABLED=true) ngăn chạy sai âm thầm trên prod, và mount secret file tách biệt việc xoay vòng mật khẩu khỏi ConfigMap lẫn rebuild image."

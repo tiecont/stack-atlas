@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-05-memory-profiling
+article_slug: articles/performance/memory-profiling
+title: "Heap, Allocation và Memory Profile Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "A Go JSON API keeps a flat 40 MB inuse_space, yet burns 35% CPU in GC with high p99 latency; meanwhile a second service's RSS climbs steadily until OOMKill. How do the four counters inside /debug/pprof/heap distinguish these two completely different problems?"
+    prompt_vi: "Một Go JSON API giữ mức inuse_space phẳng đẹp chỉ 40 MB nhưng lại đốt tới 35% CPU cho GC kèm p99 cao; trong khi dịch vụ thứ hai có RSS tăng đều cho tới lúc OOMKill. Bốn chỉ số bên trong /debug/pprof/heap phân biệt hai bài toán hoàn toàn khác nhau này như thế nào?"
+    options:
+      - "inuse_space and inuse_objects track cumulative allocations since boot, whereas alloc_space and alloc_objects show only objects surviving the last GC"
+      - "inuse_space/inuse_objects measure live heap retained after the last GC (use -inuse_space -base=t1 t2 to pinpoint leaks, and -inuse_objects for GC mark scan load), whereas alloc_space/alloc_objects track cumulative allocation churn (use them with -base to catch high garbage rates like 1 GB/s causing GC CPU spikes despite low live heap)"
+      - "alloc_space is only populated if you pass ?gc=1 to /debug/pprof/heap on every production request"
+      - "All four counters report identical values unless runtime.MemProfileRate is changed from 512 KB to 1"
+    options_vi:
+      - "inuse_space và inuse_objects ghi tổng cấp phát tích lũy từ lúc khởi động, còn alloc_space và alloc_objects chỉ hiển thị các object còn sống sau lần GC gần nhất"
+      - "inuse_space/inuse_objects đo bộ nhớ còn sống sau vòng GC gần nhất (dùng -inuse_space -base=t1 t2 để bắt leak và -inuse_objects để soi gánh nặng quét mark của GC), còn alloc_space/alloc_objects ghi tổng tốc độ cấp phát tích lũy (dùng kèm -base để bắt rác sinh nhanh như 1 GB/s gây bão CPU GC dù live heap rất nhỏ)"
+      - "alloc_space chỉ có dữ liệu nếu bạn truyền ?gc=1 vào /debug/pprof/heap trên mọi request production"
+      - "Cả bốn bộ đếm đều trả ra con số giống hệt nhau trừ khi đổi runtime.MemProfileRate từ 512 KB về 1"
+    correct_index: 1
+    explanation: "A single heap profile holds live counters (inuse_space, inuse_objects) and cumulative churn counters (alloc_space, alloc_objects) sampled geometrically at 1 per 512 KB by default. Using the wrong counter treats allocation churn like a leak or vice versa."
+    explanation_vi: "Một file heap profile chứa sẵn cả hai trục chỉ số còn sống (inuse_space, inuse_objects) và tổng cấp phát tích lũy (alloc_space, alloc_objects) lấy mẫu mặc định trung bình 1 mẫu/512 KB. Đọc nhầm chỉ số sẽ chẩn đoán sai bệnh giữa memory leak và allocation churn."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "After a flash sale ends, a Go service deletes all 1,000,000 entries from a long-lived map[string]*Session and retains only a 64-byte slice header := bigBuf[:64] from each 10 MB uploaded file. Why does live heap memory fail to drop back down after GC runs?"
+    prompt_vi: "Sau khi đợt flash sale kết thúc, một dịch vụ Go xóa sạch toàn bộ 1.000.000 khóa khỏi một map[string]*Session dùng lâu dài và chỉ giữ lại một lát cắt 64 byte header := bigBuf[:64] từ mỗi file upload 10 MB. Vì sao bộ nhớ live heap không chịu giảm xuống sau khi GC chạy?"
+    options:
+      - "Because Go's GC refuses to collect any deleted map keys until /debug/pprof/heap?gc=1 is called manually"
+      - "Because slices.Clone() copies the entire 10 MB backing array instead of only the 64-byte prefix"
+      - "Because Go maps never shrink their allocated bucket memory after delete (requiring map replacement or rotating sharded caches), and a sub-slice like bigBuf[:64] pins the entire 10 MB backing array in memory unless copied via slices.Clone(bigBuf[:64])"
+      - "Because madvise(MADV_DONTNEED) prevents Go's garbage collector from sweeping unused map entries"
+    options_vi:
+      - "Vì GC của Go từ chối thu hồi các khóa map đã xóa cho tới khi có người gọi thủ công /debug/pprof/heap?gc=1"
+      - "Vì hàm slices.Clone() sao chép toàn bộ mảng nền 10 MB thay vì chỉ sao chép 64 byte đầu tiên"
+      - "Vì map trong Go không bao giờ tự thu nhỏ bộ nhớ bucket sau khi delete (phải thay map mới hoặc xoay vòng sharded cache), và sub-slice bigBuf[:64] vẫn giữ tham chiếu tới cả mảng gốc 10 MB khiến GC không thể thu hồi nếu không tách bản sao bằng slices.Clone(bigBuf[:64])"
+      - "Vì lời gọi madvise(MADV_DONTNEED) ngăn garbage collector của Go quét các phần tử map không còn dùng"
+    correct_index: 2
+    explanation: "Two notorious Go heap retention traps: delete() clears entries without releasing Go map bucket arrays, and slicing a large backing array keeps the entire underlying array reachable until the small slice is cloned or dropped."
+    explanation_vi: "Đây là hai bẫy giữ bộ nhớ kinh điển trong Go: lệnh delete() không bao giờ thu nhỏ lại các bucket của map, còn việc giữ lâu dài một sub-slice sẽ ghim toàn bộ mảng nền 10 MB không cho GC thu hồi nếu không tách bằng slices.Clone."
+  - id: q3
+    section_anchor: "code-example"
+    prompt: "When investigating a suspected production memory leak where container RSS looks higher than Go HeapAlloc, which investigative discipline is safest and most accurate?"
+    prompt_vi: "Khi điều tra nghi ngờ memory leak trên production trong trường hợp RSS của container cao hơn Go HeapAlloc, quy trình điều tra nào an toàn và chính xác nhất?"
+    options:
+      - "Set runtime.MemProfileRate = 1 in production and invoke /debug/pprof/heap?gc=1 every 5 seconds to capture exact single-byte snapshots"
+      - "Take one snapshot of /debug/pprof/heap at startup and assume every function with >5 MB inuse_space is leaking"
+      - "Ignore /debug/pprof/goroutine because leaked goroutines never retain heap object references"
+      - "Keep MemProfileRate at its default 512 KB, compare two snapshots 15–30 minutes apart via pprof -inuse_space -base=t1 t2 (avoiding frequent ?gc=1 on latency-sensitive prod), inspect /debug/pprof/goroutine in parallel, and cross-check HeapInuse/HeapIdle vs working_set_bytes for cgo/mmap/page-cache off-heap memory"
+    options_vi:
+      - "Đặt runtime.MemProfileRate = 1 trên production và gọi /debug/pprof/heap?gc=1 mỗi 5 giây để chụp chính xác từng byte cấp phát"
+      - "Chụp duy nhất một ảnh /debug/pprof/heap lúc khởi động và kết luận mọi hàm giữ trên 5 MB inuse_space đều bị rò rỉ"
+      - "Bỏ qua /debug/pprof/goroutine vì các goroutine bị rò rỉ không bao giờ giữ tham chiếu tới object trên heap"
+      - "Giữ MemProfileRate mặc định 512 KB, đối chiếu hai bản chụp cách nhau 15–30 phút bằng pprof -inuse_space -base=t1 t2 (tránh ép ?gc=1 thường xuyên trên production nhạy độ trễ), kiểm tra song song /debug/pprof/goroutine và đối chiếu HeapInuse/HeapIdle với working_set_bytes để phân biệt cgo/mmap/page-cache ngoài Go heap"
+    correct_index: 3
+    explanation: "Setting MemProfileRate = 1 destroys production performance and RAM, and a single heap snapshot mixes valid caches with leaks. Diffing two timed snapshots with -base, checking goroutine leaks (e.g., unclosed HTTP bodies or tickers), and comparing Go HeapInuse vs container working_set_bytes isolates true leaks from off-heap RSS."
+    explanation_vi: "Đặt MemProfileRate = 1 làm chậm gấp nhiều lần và ngốn RAM cho profiler, còn một ảnh chụp đơn lẻ không phân biệt được cache hợp lệ với leak. So sánh hai mốc thời gian bằng -base, soi thêm goroutine leak và đối chiếu HeapInuse với container working_set_bytes mới chẩn đoán chuẩn xác."

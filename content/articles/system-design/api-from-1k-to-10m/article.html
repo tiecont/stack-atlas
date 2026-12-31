@@ -1,8 +1,138 @@
-<section id="progression"><h2>Progression</h2><div class="diagram"><pre>1k rps
- -&gt; stateless scale
- -&gt; CDN/cache
- -&gt; sharding
- -&gt; async work
- -&gt; multi-region
- -&gt; load shedding
- -&gt; capacity planning</pre></div></section><section id="key-insight"><h2>Key insight</h2><p>Mục tiêu không phải làm DB chịu 10M queries/s; mục tiêu là phần lớn request không đi tới DB.</p></section><section id="failure-domains"><h2>Failure domains</h2><ul><li>regional routing</li><li>retry storm</li><li>hot shard</li><li>cache stampede</li><li>dependency saturation</li></ul></section>
+<p class="lead">Mở rộng một API từ 1,000 lên 10,000,000 RPS không phải là cuộc đua tìm cơ sở dữ liệu chịu được 10 triệu query/giây. Bản chất của bài toán là xây dựng một chiếc phễu kiến trúc nhiều lớp—từ Anycast Edge, CDN, cache đa tầng, request coalescing đến sharding và load shedding—sao cho trên 99% lưu lượng được hấp thụ trước khi chạm tới database.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Traffic absorption funnel scaling an API from 10M RPS at edge CDN down to cache, sharded DB, and async workers">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">10M RPS Traffic Absorption Funnel</text>
+    <rect x="14" y="44" width="124" height="106" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="76" y="68" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">10M RPS</text>
+    <text x="76" y="86" text-anchor="middle" fill="#0284c7" font-size="9" font-weight="700">Anycast Edge</text>
+    <text x="76" y="103" text-anchor="middle" fill="#334155" font-size="8">CDN + WAF</text>
+    <text x="76" y="118" text-anchor="middle" fill="#334155" font-size="8">SWR + Coalesce</text>
+    <text x="76" y="136" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">Absorbs ~90%</text>
+    <line x1="138" y1="97" x2="164" y2="97" stroke="#087f70" stroke-width="2" marker-end="url(#svg-arrow)"/>
+    <rect x="166" y="54" width="126" height="86" rx="10" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="229" y="76" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1M RPS</text>
+    <text x="229" y="93" text-anchor="middle" fill="#087f70" font-size="9" font-weight="700">Regional Cells</text>
+    <text x="229" y="109" text-anchor="middle" fill="#334155" font-size="8">Stateless Go APIs</text>
+    <text x="229" y="124" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Load Shedding</text>
+    <line x1="292" y1="97" x2="318" y2="97" stroke="#087f70" stroke-width="2" marker-end="url(#svg-arrow)"/>
+    <rect x="320" y="62" width="132" height="70" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="386" y="83" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">L1 + Redis Cluster</text>
+    <text x="386" y="99" text-anchor="middle" fill="#334155" font-size="8">Singleflight miss</text>
+    <text x="386" y="114" text-anchor="middle" fill="#6d28d9" font-size="8" font-weight="700">Absorbs ~90% -&gt; 100k</text>
+    <line x1="452" y1="84" x2="480" y2="66" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <line x1="452" y1="110" x2="480" y2="128" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="482" y="42" width="142" height="48" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="553" y="62" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Sharded DB (&lt;100k)</text>
+    <text x="553" y="77" text-anchor="middle" fill="#334155" font-size="8">Partitioned + Replicas</text>
+    <rect x="482" y="106" width="142" height="48" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="553" y="126" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Async Kafka Path</text>
+    <text x="553" y="141" text-anchor="middle" fill="#334155" font-size="8">Batch writes &amp; events</text>
+    <text x="320" y="182" text-anchor="middle" fill="#475569" font-size="9">Goal at 10M RPS: shed, cache &amp; localize 99%+ of traffic so origin DB handles only essential state</text>
+  </svg>
+  <figcaption>Phễu giảm tải nhiều lớp: Anycast Edge hấp thụ 90%, cụm cache nội vùng hấp thụ tiếp 90%, để tầng DB phân mảnh và hàng đợi bất đồng bộ chỉ xử lý phần lõi dưới 1%.</figcaption>
+</figure>
+
+<section id="sec-progression">
+  <h2 id="lo-trinh-tien-hoa-kien-truc-tu-1k-den-10m-rps">Lộ trình tiến hóa kiến trúc từ 1k đến 10M RPS</h2>
+  <p>Mỗi bậc tăng 10 lần lưu lượng sẽ bộc lộ một nút thắt mới và đòi hỏi nâng cấp đúng điểm thay vì đập đi xây lại toàn bộ:</p>
+  <p>Ở ngưỡng <strong>1k → 10k RPS</strong>, chỉ cần tách ứng dụng stateless chạy sau L7 load balancer, tối ưu index SQL và đặt PgBouncer quản lý connection pool. Lên <strong>10k → 100k RPS</strong>, DB đọc trở thành điểm nghẽn: bổ sung CDN cho endpoint đọc công khai, Redis cluster kèm TTL + jitter, read replicas, và đẩy các tác vụ ghi không cấp thiết (audit, email, thống kê) sang Kafka để rút ngắn độ trễ đường chính.</p>
+  <p>Vượt <strong>100k → 1M RPS</strong>, một primary DB không chịu nổi IOPS ghi và lock contention: tiến hành <strong>horizontal sharding</strong> theo khóa nghiệp vụ (<code>tenant_id</code> hoặc <code>user_id</code>), bổ sung L1 in-memory cache + <code>singleflight</code> gom request trùng khóa, và áp dụng <em>cell-based architecture</em> chia cụm độc lập để giới hạn phạm vi sự cố (blast radius). Tới <strong>1M → 10M RPS</strong>, rào cản là tốc độ ánh sáng, băng thông vùng và bão quá tải: triển khai <strong>multi-region Anycast edge</strong>, phân tán dữ liệu gần người dùng, cùng <strong>adaptive load shedding</strong> chủ động từ chối traffic ưu tiên thấp trước khi hàng đợi sụp đổ.</p>
+</section>
+
+<section id="sec-scale-table">
+  <h2 id="bang-chuyen-cap-theo-tung-bac-quy-mo">Bảng chuyển cấp theo từng bậc quy mô</h2>
+  <p>Checklist logic giúp định vị đúng giải pháp ở từng mức RPS trong cả phỏng vấn lẫn quy hoạch năng lực thực tế.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Bậc lưu lượng</th>
+        <th>Điểm nghẽn chính</th>
+        <th>Đòn bẩy kiến trúc cốt lõi</th>
+        <th>Tỉ lệ traffic vào DB</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1k – 10k RPS</strong></td>
+        <td>Query chậm, mở quá nhiều kết nối DB</td>
+        <td>Stateless replicas, PgBouncer, composite index</td>
+        <td>80% – 100%</td>
+      </tr>
+      <tr>
+        <td><strong>10k – 100k RPS</strong></td>
+        <td>Read IOPS DB &amp; tác vụ đồng bộ nặng</td>
+        <td>CDN, Redis cache, read replicas, Kafka async</td>
+        <td>10% – 25%</td>
+      </tr>
+      <tr>
+        <td><strong>100k – 1M RPS</strong></td>
+        <td>Write lock single primary &amp; hot keys</td>
+        <td>DB sharding, L1 cache + singleflight, cell isolation</td>
+        <td>2% – 8%</td>
+      </tr>
+      <tr>
+        <td><strong>1M – 10M RPS</strong></td>
+        <td>Cross-region RTT, network egress, overload</td>
+        <td>Anycast Edge, multi-region cells, priority load shedding</td>
+        <td>&lt; 1%</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-shedding">
+  <h2 id="co-che-priority-load-shedding-trong-go">Cơ chế Priority Load Shedding trong Go</h2>
+  <p>Khi lượng request đang xử lý vượt ngưỡng an toàn, server chủ động xả sớm traffic không thiết yếu (<code>low</code>) để bảo toàn SLO 100% cho luồng đăng nhập và thanh toán (<code>critical</code>).</p>
+  <pre><code class="language-go">type LoadShedder struct {
+	inflight      atomic.Int64
+	softLimit     int64 // shed low-priority traffic (e.g. 70% cap)
+	hardLimit     int64 // shed all non-critical traffic (e.g. 95% cap)
+}
+
+func (l *LoadShedder) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := l.inflight.Add(1)
+		defer l.inflight.Add(-1)
+		prio := r.Header.Get("X-Request-Priority")
+		if (cur &gt; l.softLimit &amp;&amp; prio == "low") || (cur &gt; l.hardLimit &amp;&amp; prio != "critical") {
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "service busy", http.StatusServiceUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="cac-mien-loi-nguy-hiem-o-quy-mo-hang-trieu-rps">Các miền lỗi nguy hiểm ở quy mô hàng triệu RPS</h2>
+  <ul>
+    <li><strong>Cache stampede (Thundering herd):</strong> Một key phổ biến hết hạn TTL làm 50,000 request đồng loạt xuyên xuống DB; chống bằng <code>singleflight</code> (chỉ 1 goroutine đi đọc DB, phần còn lại chờ kết quả chung), <em>stale-while-revalidate</em> ở CDN và cộng jitter ngẫu nhiên ±15% vào TTL.</li>
+    <li><strong>Retry storm (Bão thử lại):</strong> Khi API chậm lên 20% lỗi, client và microservice đồng loạt retry 3 lần khiến tải thực tế vọt gấp 4x, biến chập chờn nhỏ thành sập toàn diện; áp <strong>retry budget</strong> (&lt;= 10% tổng lưu lượng), exponential backoff + jitter và tuyệt đối không retry ở nhiều tầng chồng nhau.</li>
+    <li><strong>Hot shard lệch tải:</strong> Dù đã chia 64 shard DB nhưng một khách hàng lớn chiếm 35% traffic vẫn làm nghẽn đúng 1 shard; cần tách shard chuyên biệt (dedicated shard) cho whale tenant hoặc thêm lớp cache cục bộ hấp thụ đọc.</li>
+    <li><strong>Bão hòa phụ thuộc (Dependency saturation):</strong> Một service phụ (gợi ý sản phẩm) treo làm kẹt toàn bộ goroutine/connection của trang chủ; áp bulkhead tách pool, deadline propagation chặt và degraded response trả dữ liệu rỗng khi service phụ quá hạn.</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Tư duy cốt lõi ở quy mô 10M RPS</strong>
+  Mục tiêu không phải là xây một cơ sở dữ liệu chịu nổi 10 triệu truy vấn mỗi giây; mục tiêu là thiết kế edge caching, request coalescing và đường xử lý bất đồng bộ sao cho đại đa số request không bao giờ phải đi tới database.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Đã đo và đặt mục tiêu tỉ lệ hấp thụ traffic theo từng lớp (CDN/Edge, L1/Redis, Origin DB) bằng số cụ thể.</li>
+    <li>Mọi cache miss đều có <code>singleflight</code>/request coalescing và TTL jitter để triệt tiêu cache stampede.</li>
+    <li>Các microservice áp đặt deadline propagation, bulkhead cô lập pool và retry budget (&lt;= 10%) chống retry storm.</li>
+    <li>Đã phân loại độ ưu tiên request và bật priority load shedding trả <code>503 Retry-After</code> trước khi hệ thống rơi vào sụp đổ dây chuyền.</li>
+    <li>Có kế hoạch capacity planning và load test định kỳ ở mức 2x đỉnh thực tế để phát hiện điểm nghẽn trước mùa cao điểm.</li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-05-signals-graceful-shutdown
+article_slug: articles/golang/signals-graceful-shutdown
+title: "Signals và Graceful Shutdown Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: co-che-drain-va-signal
+    prompt: "When a Kubernetes Pod enters Terminating state, why does calling http.Server.Shutdown() at t=0 immediately upon receiving SIGTERM still cause 502 Bad Gateway and ECONNREFUSED spikes?"
+    prompt_vi: "Khi một Kubernetes Pod chuyển sang trạng thái Terminating, vì sao việc gọi http.Server.Shutdown() ngay tại t=0 lúc nhận SIGTERM vẫn gây ra chuỗi lỗi 502 Bad Gateway và ECONNREFUSED?"
+    options:
+      - "http.Server.Shutdown() closes active HTTP keep-alive requests before completing response bodies unless IdleTimeout is set to 0"
+      - "Kubelet sends SIGKILL 1 second after SIGTERM whenever /readyz continues returning 200 OK during pod termination"
+      - "EndpointSlice/kube-proxy updates run asynchronously with SIGTERM, so /readyz must return 503 and wait 3-5s before closing the listener"
+      - "Go's signal.NotifyContext buffers SIGTERM for 5 seconds by default, causing kube-proxy to time out health probes before Shutdown"
+    options_vi:
+      - "http.Server.Shutdown() cắt ngang các request keep-alive đang xử lý dở trước khi trả xong body nếu IdleTimeout khác 0"
+      - "Kubelet gửi SIGKILL sau 1 giây kể từ SIGTERM nếu /readyz vẫn tiếp tục trả về 200 OK trong pha tắt tiến trình"
+      - "Cập nhật EndpointSlice/kube-proxy chạy bất đồng bộ song song với SIGTERM, nên cần đổi /readyz sang 503 và chờ 3-5s trước khi đóng listener"
+      - "signal.NotifyContext của Go tự giữ chậm SIGTERM 5 giây theo mặc định khiến kube-proxy bị timeout health probe trước khi Shutdown"
+    correct_index: 2
+    explanation: "Pod termination triggers two parallel asynchronous paths: network deregistration (EndpointSlice -> kube-proxy/Ingress) and PID 1 SIGTERM delivery. Marking /readyz as 503 and keeping the server accepting routed packets for 3-5 seconds before calling srv.Shutdown lets load balancers drain routing tables cleanly."
+    explanation_vi: "Khi Pod terminate, hai luồng chạy song song bất đồng bộ: gỡ IP khỏi EndpointSlice/kube-proxy/Ingress và gửi SIGTERM tới PID 1. Chuyển /readyz sang 503 và giữ server mở thêm 3-5 giây giúp load balancer rút sạch tuyến trước khi ngừng nhận kết nối mới."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "During a rolling restart, in-flight SQL queries immediately abort with context.Canceled the instant SIGTERM arrives, while long-lived WebSocket connections hang until kubelet kills the pod with SIGKILL. What two bugs explain this behavior?"
+    prompt_vi: "Trong lúc rolling restart, mọi truy vấn SQL của request đang chạy lập tức bị hủy với lỗi context.Canceled ngay khi SIGTERM tới, đồng thời các kết nối WebSocket dài hạn vẫn treo tới tận khi kubelet gửi SIGKILL. Hai lỗi cài đặt nào gây ra hiện tượng này?"
+    options:
+      - "Using atomic.Bool for shuttingDown causes a mutex deadlock inside net/http whenever WebSocket upgrades are active on the server"
+      - "Passing sigCtx into http.Server.BaseContext cancels active requests at t=0, and srv.Shutdown ignores hijacked sockets without RegisterOnShutdown"
+      - "http.Server.Shutdown automatically closes the PostgreSQL driver before draining HTTP listeners if ReadHeaderTimeout is configured"
+      - "WebSocket connections bypass terminationGracePeriodSeconds and prevent kubelet from ever delivering SIGTERM to Go processes"
+    options_vi:
+      - "Dùng atomic.Bool cho cờ shuttingDown gây deadlock mutex trong net/http mỗi khi có kết nối nâng cấp WebSocket đang mở trên server"
+      - "Truyền sigCtx vào http.Server.BaseContext hủy ngay request đang chạy ở t=0, còn srv.Shutdown bỏ qua socket hijack nếu thiếu RegisterOnShutdown"
+      - "http.Server.Shutdown tự động đóng driver PostgreSQL trước khi drain HTTP listener nếu có cấu hình ReadHeaderTimeout"
+      - "Kết nối WebSocket bỏ qua terminationGracePeriodSeconds và ngăn kubelet gửi tín hiệu SIGTERM tới tiến trình Go"
+    correct_index: 1
+    explanation: "BaseContext controls the parent context of every inbound request—tying it directly to sigCtx kills in-flight DB queries instead of letting them finish during drain. Furthermore, Go's docs explicitly note that srv.Shutdown does not wait for or close hijacked connections (WebSocket/SSE), requiring RegisterOnShutdown callbacks."
+    explanation_vi: "BaseContext là context cha của mọi request nên gắn thẳng vào sigCtx sẽ hủy ngay truy vấn SQL đang chạy thay vì cho phép hoàn tất trong pha drain. Ngoài ra, srv.Shutdown không quản lý các kết nối đã hijack như WebSocket nên cần đăng ký callback đóng stream qua RegisterOnShutdown."
+  - id: q3
+    section_anchor: so-sanh-pha-shutdown
+    prompt: "With Kubernetes default terminationGracePeriodSeconds: 30, how should a Go service budget its shutdown phases to avoid uncatchable SIGKILL truncation?"
+    prompt_vi: "Với giá trị mặc định terminationGracePeriodSeconds: 30 trên Kubernetes, một Go service nên phân bổ ngân sách thời gian cho các pha shutdown như thế nào để không bị cắt ngang bởi SIGKILL?"
+    options:
+      - "Budget propagation (4-5s) + http_drain (15s) + deps cleanup (5s) <= 25s, leaving a 5s buffer and closing DB/OTel strictly last"
+      - "Allocate the full 30 seconds to srv.Shutdown so in-flight requests get maximum time, then run db.Close() and OTel flush after 30s"
+      - "Close the database pool during the 5-second propagation wait so new requests routed by stale kube-proxy rules fail fast with 500"
+      - "Catch SIGKILL inside signal.NotifyContext to request an extra 15-second extension from kubelet whenever cleanup is still running"
+    options_vi:
+      - "Đặt ngân sách propagation (4-5s) + http_drain (15s) + cleanup (5s) <= 25s để chừa 5s đệm và chỉ đóng DB/OTel sau cùng"
+      - "Dành trọn 30 giây cho srv.Shutdown để request in-flight có tối đa thời gian, sau đó mới chạy db.Close() và flush OTel từ giây thứ 30"
+      - "Đóng database pool ngay trong 5 giây propagation wait để các request mới từ kube-proxy cũ nhanh chóng trả lỗi 500"
+      - "Bắt tín hiệu SIGKILL trong signal.NotifyContext để xin kubelet gia hạn thêm 15 giây mỗi khi bước cleanup chưa xong"
+    correct_index: 0
+    explanation: "SIGKILL cannot be caught or ignored. Partitioning the 30s pod grace period into explicit budgets (~5s propagation + ~15s HTTP drain + ~5s dependency cleanup + ~5s buffer) ensures the process closes outbound dependencies only after ingress finishes draining and exits cleanly with code 0."
+    explanation_vi: "SIGKILL không thể chặn hay bắt được. Chia ngân sách 30s thành các pha rõ ràng (~5s rút tuyến + ~15s drain HTTP + ~5s dọn dependency + ~5s khoảng đệm) đảm bảo chỉ đóng outbound dependency sau khi nhận tải đã drain xong và tự thoát sạch mã 0."

@@ -6,16 +6,25 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: beginner
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-15-observability-02-structured-logging
+related:
+- season-15-observability-04-metrics-basics
+- season-15-observability-05-red-use-method
+exercises:
+- go-http-middleware
+- py-log-aggregator
+checkpoint_id: articles/observability/request-correlation
 status: published
 url: /articles/observability/request-correlation/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/03-request-correlation.html
+created_at: '2026-05-06'
+updated_at: '2026-12-07'
 schema_version: 1

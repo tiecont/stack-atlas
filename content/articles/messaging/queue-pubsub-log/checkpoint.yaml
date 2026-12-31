@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-02-queue-pubsub-log
+article_slug: articles/messaging/queue-pubsub-log
+title: "Queue, Pub/Sub và Log khác nhau thế nào? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-durable-log
+    prompt: "A newly launched Fraud Analytics service needs to backfill its scoring model using the past 7 days of OrderCreated events without asking the Order API to republish anything. Which paradigm supports this natively?"
+    prompt_vi: "Một dịch vụ Fraud Analytics mới ra mắt cần đọc ngược 7 ngày dữ liệu OrderCreated gần nhất để dựng mô hình chấm điểm mà không yêu cầu Order API phát lại. Mô hình messaging nào hỗ trợ nguyên bản?"
+    options:
+      - "A classic Work Queue, because acknowledged jobs remain permanently queryable by timestamp for newly attached consumers"
+      - "A Durable Log (Kafka or NATS JetStream Stream), which retains append-only history on disk with independent replayable offsets"
+      - "Ephemeral Pub/Sub (Redis Pub/Sub or Core NATS), which automatically archives historical broadcasts for late subscribers"
+      - "Joining the existing Email worker's competing-consumer queue so both services read historical orders together"
+    options_vi:
+      - "Work Queue cổ điển, vì các job đã ACK vẫn tồn tại vĩnh viễn theo mốc thời gian cho consumer mới kết nối sau"
+      - "Durable Log (Kafka hoặc NATS JetStream Stream), lưu lịch sử nối tiếp trên đĩa theo retention với con trỏ offset replay độc lập"
+      - "Ephemeral Pub/Sub (Redis Pub/Sub hoặc Core NATS), tự động lưu trữ lịch sử phát tán cho các subscriber vào sau"
+      - "Tham gia chung work queue competing-consumers của Email worker để cả hai cùng đọc lại các đơn hàng cũ"
+    correct_index: 1
+    explanation: "Work queues delete messages after ACK, and ephemeral Pub/Sub delivers only to currently online subscribers. Only a Durable Log retains append-only history according to retention policy with independent consumer-group offsets for first-class replay."
+    explanation_vi: "Work queue xóa message sau khi ACK, còn Ephemeral Pub/Sub chỉ chuyển tiếp tới subscriber đang online. Chỉ Durable Log mới lưu sự kiện bền vững trên đĩa theo retention và cho phép consumer group mới tự đặt offset để replay lại từ đầu."
+  - id: q2
+    section_anchor: 4-m-t-event-nhi-u-use-cases
+    prompt: "Right after Analytics attaches its new consumer directly to the orders.created work queue already used by Email workers, both teams report losing roughly 50% of events. What caused this incident?"
+    prompt_vi: "Ngay sau khi Analytics nối trực tiếp consumer mới vào work queue orders.created vốn dành cho Email worker, cả hai team đều báo mất khoảng 50% sự kiện. Nguyên nhân sự cố là gì?"
+    options:
+      - "Two distinct services shared one competing-consumer work queue, stealing and ACKing/deleting half the events from each other"
+      - "The broker switched the queue to log compaction automatically once two separate application names subscribed"
+      - "Email workers emitted negative acknowledgements that dropped every second message destined for Analytics"
+      - "Work queues drop 50% of messages whenever consumer count grows past one without a fan-out exchange"
+    options_vi:
+      - "Hai dịch vụ khác nhau dùng chung một work queue competing-consumers, tranh nhau ăn rồi ACK xóa mất nửa dữ liệu của nhau"
+      - "Broker tự động chuyển hàng đợi sang chế độ log compaction khi thấy hai tên ứng dụng khác nhau cùng kết nối"
+      - "Email worker phát negative acknowledgement làm loại bỏ một nửa số bản ghi dành cho dịch vụ Analytics"
+      - "Work queue tự động hủy 50% lưu lượng mỗi khi số consumer lớn hơn một mà không có fan-out exchange"
+    correct_index: 0
+    explanation: "A work queue delivers each message to exactly one competing worker and deletes it on ACK. Independent downstream services must each bind their own queue (via a fan-out exchange) or use distinct consumer groups on a topic/stream."
+    explanation_vi: "Trong work queue, mỗi message chỉ được giao cho đúng một worker và bị xóa sau khi ACK. Mọi dịch vụ downstream độc lập bắt buộc phải có queue riêng (gắn vào fan-out exchange) hoặc consumer group riêng biệt."
+  - id: q3
+    section_anchor: 2-pub-sub
+    prompt: "An engineer resets consumer offsets 24 hours back on a durable log to rebuild a reporting projection, accidentally triggering duplicate confirmation SMS messages to tens of thousands of past customers. Which rule prevents this?"
+    prompt_vi: "Kỹ sư đặt lại offset lùi 24 giờ trên durable log để dựng lại bảng thống kê, vô tình gửi trùng hàng chục nghìn SMS xác nhận đơn cho khách cũ. Quy tắc kiến trúc nào ngăn sự cố này?"
+    options:
+      - "Move order events onto Ephemeral Pub/Sub (Redis Pub/Sub) so operators can never perform an offset reset"
+      - "Forbid every consumer group on a durable log from replaying any event older than five minutes"
+      - "Bundle SMS sending and reporting projections into one shared consumer process with a single DB transaction"
+      - "Isolate irreversible side-effect workers (SMS, email, billing) with dedup/age guards from replayable projections"
+    options_vi:
+      - "Chuyển toàn bộ sự kiện đơn hàng sang Ephemeral Pub/Sub (Redis Pub/Sub) để không ai có thể reset offset"
+      - "Cấm mọi consumer group trên durable log chạy replay bất kỳ sự kiện nào cũ hơn năm phút"
+      - "Gộp luồng gửi SMS và luồng dựng bảng thống kê vào chung một tiến trình consumer dùng một DB transaction"
+      - "Tách biệt hoàn toàn worker có side effect không thể hoàn tác (SMS, email, thu tiền) kèm dedup/age guard khỏi luồng projection replay"
+    correct_index: 3
+    explanation: "Never couple replayable projections with irreversible outbound side effects in the same consumer pipeline. Dedicated consumer groups with idempotency guards let projections backfill safely without re-triggering customer notifications."
+    explanation_vi: "Không bao giờ gộp chung luồng dựng projection có thể chạy replay lại từ đầu với luồng side effect không thể hoàn tác như gửi SMS/email/charge thẻ. Tách consumer group kèm cờ guard theo tuổi sự kiện và bảng dedup giúp replay an toàn."

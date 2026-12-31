@@ -1,1 +1,99 @@
-<p class="lead">Bài cuối Season 08 xây mental model chung có thể áp dụng cho RabbitMQ, NATS JetStream hoặc sau này Kafka. Công nghệ thay đổi; failure modes cốt lõi vẫn giống nhau.</p><h2 id="1-pipeline">1. Pipeline</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Reliable pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Reliable pipeline</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Database</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">ACK/DLQ</text></svg><figcaption>Business side effect và acknowledgement phải có failure semantics rõ.</figcaption></figure><h2 id="2-producer-checklist">2. Producer checklist</h2><ul class="checklist"><li>Message ID ổn định.</li><li>Schema/version rõ.</li><li>Publish failure được xử lý.</li><li>Không giả định broker publish + DB commit atomic.</li></ul><h2 id="3-consumer-checklist">3. Consumer checklist</h2><ul class="checklist"><li>Idempotent.</li><li>Bounded concurrency.</li><li>Retry classified.</li><li>DLQ + replay runbook.</li><li>Timeout tới dependencies.</li></ul><h2 id="4-failure-drills">4. Failure drills</h2><p>Kill consumer giữa transaction và ACK, làm DB chậm, publish duplicate, gửi poison message và tăng producer rate vượt consumer capacity. Quan sát hệ thống thay vì chỉ test happy path.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Messaging production là failure handling + contracts.</li><li>At-least-once đòi hỏi idempotency.</li><li>Backlog và DLQ phải vận hành được.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Xây email/notification worker bằng broker bạn chọn; thêm idempotency, retry, DLQ và metrics.</div>
+<p class="lead">Bài tổng kết Season 08 hợp nhất toàn bộ mental model vào một kiến trúc worker Go production. Broker có thể đổi giữa RabbitMQ, NATS JetStream hay Kafka, nhưng hợp đồng giao nhận, idempotency và failure drills luôn giữ nguyên.</p>
+
+<h2 id="1-pipeline">1. Pipeline</h2>
+<p>Pipeline tin cậy không tin vào mạng hoàn hảo: producer ghi nghiệp vụ cùng outbox trong một DB transaction, relay đẩy sang broker có confirm, còn worker kéo theo lô giới hạn, chạy dedup nguyên tử trong PostgreSQL rồi mới <code>ACK</code>, định tuyến lỗi vĩnh viễn sang DLQ và dừng êm khi nhận <code>SIGTERM</code>.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Reliable pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Reliable pipeline</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Database</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">ACK/DLQ</text></svg><figcaption>Outbox ở producer, dedup nguyên tử ở consumer và ACK/DLQ tạo thành pipeline chịu lỗi end-to-end.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">// Khung worker Go production: OTel trace + bounded concurrency + atomic dedup + graceful drain
+func (w *Worker) Handle(ctx context.Context, msg BrokerMsg) {
+	w.inflight.Add(1)
+	defer w.inflight.Done()
+
+	pCtx := otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(msg.Headers))
+	workCtx, cancel := context.WithTimeout(pCtx, 20*time.Second)
+	defer cancel()
+
+	err := w.applyWithDedupTx(workCtx, msg.EventID, msg.Payload)
+	switch {
+	case err == nil:
+		_ = msg.Ack()
+	case errors.Is(err, ErrPermanent) || msg.DeliveryCount &gt;= 5:
+		_ = w.publishDLQ(workCtx, msg, err)
+		_ = msg.Ack()
+	default:
+		_ = msg.NakWithDelay(jitteredBackoff(msg.DeliveryCount))
+	}
+}</code></pre>
+
+<h2 id="2-producer-checklist">2. Producer checklist</h2>
+<ul class="checklist">
+  <li>Sinh <code>event_id</code> (UUIDv7) bất biến gắn giao dịch gốc, bọc CloudEvents kèm header W3C <code>traceparent</code>.</li>
+  <li>Dùng Transactional Outbox/CDC thay vì gọi <code>db.Commit()</code> rồi <code>broker.Publish()</code> trần.</li>
+  <li>Bật publisher confirms và kiểm tra tương thích schema ngược tự động trong CI.</li>
+</ul>
+
+<h2 id="3-consumer-checklist">3. Consumer checklist</h2>
+<ul class="checklist">
+  <li>Tắt auto-ack; gộp <code>processed_messages</code> cùng ghi nghiệp vụ trong một transaction PostgreSQL.</li>
+  <li>Giới hạn concurrency (semaphore + prefetch/pull) và đặt timeout xử lý nhỏ hơn <code>AckWait</code>.</li>
+  <li>Phân loại lỗi tạm thời (backoff + full jitter) với lỗi vĩnh viễn (đẩy DLQ kèm runbook redrive).</li>
+</ul>
+
+<table>
+  <thead>
+    <tr>
+      <th>Broker</th>
+      <th>Định tuyến</th>
+      <th>Replay</th>
+      <th>Vận hành</th>
+      <th>Phù hợp nhất</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>RabbitMQ Quorum</td>
+      <td>Linh hoạt (exchange/DLX)</td>
+      <td>Hạn chế</td>
+      <td>Trung bình</td>
+      <td>Work queue, delay retry</td>
+    </tr>
+    <tr>
+      <td>NATS JetStream</td>
+      <td>Subject wildcard gọn</td>
+      <td>Tốt (Raft file)</td>
+      <td>Thấp</td>
+      <td>Microservices Go, RPC + stream</td>
+    </tr>
+    <tr>
+      <td>Apache Kafka</td>
+      <td>Topic + Partition key</td>
+      <td>Xuất sắc (TB)</td>
+      <td>Cao hơn</td>
+      <td>Throughput lớn, CDC/analytics</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-failure-drills">4. Failure drills</h2>
+<p>Đừng dừng ở kiểm thử happy path trên máy cá nhân. Trước khi đưa worker lên production, hãy chạy đủ năm bài diễn tập sự cố và đối chiếu trực tiếp trên dashboard metric: (1) gửi <code>SIGKILL</code> giữa lúc vừa commit DB và trước lệnh <code>ACK</code> để chứng minh không chạy trùng; (2) tiêm độ trễ 3 giây vào PostgreSQL kiểm tra backpressure có giữ ổn định connection pool; (3) bơm 50 bản sao cùng <code>event_id</code> song song; (4) thả JSON hỏng xác nhận định tuyến thẳng sang DLQ; (5) đẩy burst gấp 3 lần công suất consumer và đo thời gian catch-up thực tế.</p>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Thiếu graceful shutdown cắt ngang job in-flight</h3>
+  <p><strong>Nguyên nhân:</strong> Pod nhận <code>SIGTERM</code> thoát ngay khi rolling deploy, làm đứt 20 transaction đang chạy và tạo bão redelivery. <strong>Khắc phục:</strong> Ngừng kéo message mới và chờ <code>sync.WaitGroup</code> hoàn tất trước khi đóng DB. <strong>Tín hiệu giám sát:</strong> <code>worker_shutdown_inflight_aborted_total</code>.</p>
+
+  <h3>5.2. Lỗi downstream kéo dài làm tắc kín worker pool</h3>
+  <p><strong>Nguyên nhân:</strong> API đối tác bảo trì 15 phút nhưng worker retry mỗi giây, chiếm hết slot goroutine. <strong>Khắc phục:</strong> Delay retry có jitter, trần <code>MaxDeliver</code> và circuit breaker tạm dừng fetch. <strong>Tín hiệu giám sát:</strong> <code>worker_circuit_breaker_open</code> và <code>retry_queue_depth</code>.</p>
+
+  <h3>5.3. Bảng outbox và dedup không dọn dẹp làm cạn đĩa DB</h3>
+  <p><strong>Nguyên nhân:</strong> Hai bảng phụ phình hàng trăm GB sau nhiều tháng làm đầy ổ đĩa PostgreSQL giờ cao điểm. <strong>Khắc phục:</strong> Partition bảng theo ngày và <code>DROP</code> partition hết hạn. <strong>Tín hiệu giám sát:</strong> <code>pg_table_size_bytes</code> và <code>node_filesystem_avail_bytes</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Cổng nghiệm thu production cho hệ thống messaging hoàn chỉnh</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Pass đủ 5 bài failure drills (kill trước ACK, DB chậm, duplicate burst, poison pill, overload) với zero sai lệch dữ liệu.</li>
+    <li>Đầy đủ dashboard: <code>oldest_unacked_age_seconds</code>, <code>handler_duration_p99</code>, <code>retry_rate</code>, <code>dlq_depth</code> và <code>outbox_lag</code>.</li>
+    <li>Đặt <code>terminationGracePeriodSeconds</code> trên Kubernetes lớn hơn timeout tối đa của worker để shutdown sạch.</li>
+    <li>Thiết lập lịch dọn tự động outbox/dedup và diễn tập quy trình redrive DLQ trước ngày vận hành chính thức.</li>
+  </ul>

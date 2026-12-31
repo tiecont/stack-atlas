@@ -6,16 +6,28 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-security-hardening
+- path_id: security-observability-engineer
+  module_id: security-hardening-ops
+prerequisites:
+- season-17-security-for-go-backend-01-security-mental-model
+related:
+- season-19-kubernetes-for-go-backend-05-configmaps-secrets
+- season-17-security-for-go-backend-11-api-abuse-rate-limit
+- season-17-security-for-go-backend-12-supply-chain
+exercises:
+- go-audit-redactor
+- go-config-env-parser
+checkpoint_id: articles/security/secrets-key-management
 status: published
 url: /articles/security/secrets-key-management/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/10-secrets-key-management.html
+created_at: '2025-08-18'
+updated_at: '2026-12-02'
 schema_version: 1

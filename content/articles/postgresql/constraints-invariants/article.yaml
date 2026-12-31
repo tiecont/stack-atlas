@@ -7,16 +7,27 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-tuning-production
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-postgres-rls-sql
+prerequisites:
+- season-06-postgresql-with-go-12-pagination-keyset
+related:
+- season-06-postgresql-with-go-14-upsert-conflict-handling
+- season-06-postgresql-with-go-15-jsonb-arrays-and-types
+exercises:
+- sql-cohort-retention
+- sql-top-k-per-group
+checkpoint_id: articles/postgresql/constraints-invariants
 status: published
 url: /articles/postgresql/constraints-invariants/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/13-constraints-invariants.html
+created_at: '2026-05-21'
+updated_at: '2026-09-01'
 schema_version: 1

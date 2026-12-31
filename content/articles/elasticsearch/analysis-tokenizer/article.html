@@ -1,5 +1,134 @@
-<section id="pipeline"><h2>Pipeline</h2><div class="diagram"><pre>Text
- -&gt; character filters
- -&gt; tokenizer
- -&gt; token filters
- -&gt; terms</pre></div></section><section id="index-vs-query"><h2>Index vs query</h2><p>Analyzer lúc index và query phải tương thích với semantics mong muốn.</p></section><section id="examples"><h2>Examples</h2><ul><li>lowercase</li><li>stemming</li><li>stop words</li><li>ngram</li><li>edge_ngram</li></ul></section>
+<p class="lead">Chất lượng tìm kiếm (precision &amp; recall) trong Elasticsearch được quyết định trước cả khi câu query chạy: nó phụ thuộc vào <strong>Analysis Pipeline</strong> biến chuỗi văn bản thô thành các searchable terms trong Inverted Index.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Quy trình Analysis gồm Character Filters, Tokenizer và Token Filters">
+    <defs>
+      <marker id="es-arr-3" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Text Analysis Pipeline (Index Time &amp; Query Time)</text>
+    <rect x="16" y="64" width="112" height="68" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="72" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Raw Input</text>
+    <text x="72" y="106" text-anchor="middle" fill="#334155" font-size="9">&lt;b&gt;Điện-Thoại&lt;/b&gt;</text>
+    <text x="72" y="120" text-anchor="middle" fill="#334155" font-size="9">Pro Max</text>
+    <rect x="150" y="64" width="118" height="68" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="209" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Char Filters</text>
+    <text x="209" y="106" text-anchor="middle" fill="#334155" font-size="9">html_strip</text>
+    <text x="209" y="120" text-anchor="middle" fill="#334155" font-size="9">mapping (- -&gt; sp)</text>
+    <rect x="290" y="64" width="106" height="68" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="343" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Tokenizer</text>
+    <text x="343" y="106" text-anchor="middle" fill="#334155" font-size="9">standard /</text>
+    <text x="343" y="120" text-anchor="middle" fill="#334155" font-size="9">icu_tokenizer</text>
+    <rect x="418" y="64" width="106" height="68" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="471" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Token Filters</text>
+    <text x="471" y="106" text-anchor="middle" fill="#334155" font-size="9">lowercase</text>
+    <text x="471" y="120" text-anchor="middle" fill="#334155" font-size="9">asciifolding</text>
+    <rect x="544" y="64" width="84" height="68" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="586" y="86" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Terms</text>
+    <text x="586" y="104" text-anchor="middle" fill="#334155" font-size="9">["dien",</text>
+    <text x="586" y="118" text-anchor="middle" fill="#334155" font-size="9">"thoai",...]</text>
+    <line x1="128" y1="98" x2="148" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-3)"/>
+    <line x1="268" y1="98" x2="288" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-3)"/>
+    <line x1="396" y1="98" x2="416" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-3)"/>
+    <line x1="524" y1="98" x2="542" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-3)"/>
+    <text x="320" y="172" text-anchor="middle" fill="#475569" font-size="11">Mọi sai lệch giữa Index Analyzer và Search Analyzer đều gây mất kết quả (Zero Recall)</text>
+  </svg>
+  <figcaption>Ba giai đoạn tuần tự của một Analyzer: làm sạch ký tự, tách token và chuẩn hóa/mở rộng token.</figcaption>
+</figure>
+
+<section id="pipeline-details">
+  <h2>1. Ba tầng xử lý và chiến lược Index vs Search Analyzer</h2>
+  <p>Một Custom Analyzer luôn gồm chính xác 1 <strong>Tokenizer</strong>, 0 hoặc nhiều <strong>Character Filters</strong> chạy trước tokenizer, và 0 hoặc nhiều <strong>Token Filters</strong> chạy sau tokenizer. Với tiếng Việt và ứng dụng thương mại điện tử đa ngôn ngữ, việc dùng <code>icu_folding</code> hoặc <code>asciifolding</code> với <code>preserve_original: true</code> giúp người dùng gõ không dấu (<code>dien thoai</code>) vẫn khớp văn bản có dấu (<code>điện thoại</code>), đồng thời vẫn ưu tiên điểm cao hơn cho kết quả khớp đúng dấu.</p>
+  <p>Thông thường, <code>index analyzer</code> và <code>search_analyzer</code> nên giống nhau. Tuy nhiên, có hai ngoại lệ kinh điển cần tách riêng: <strong>edge_ngram autocomplete</strong> (chỉ sinh tiền tố ở index time, còn query time dùng <code>standard</code> + <code>lowercase</code> để tránh khớp nhiễu các ký tự đơn lẻ) và <strong>synonym_graph</strong> (áp dụng ở search time để cập nhật từ đồng nghĩa mà không cần reindex toàn bộ dữ liệu).</p>
+</section>
+
+<section id="trade-offs">
+  <h2>2. Đánh đổi giữa các Token Filter phổ biến</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kỹ thuật / Filter</th>
+        <th>Lợi ích tìm kiếm</th>
+        <th>Chi phí &amp; Rủi ro</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>asciifolding</code></td>
+        <td>Hỗ trợ tìm kiếm tiếng Việt không dấu</td>
+        <td>Gây đồng âm khác nghĩa (<code>ma</code> vs <code>má</code>/<code>mạ</code>) nếu không giữ bản gốc</td>
+      </tr>
+      <tr>
+        <td><code>edge_ngram</code></td>
+        <td>Autocomplete tức thời từ tiền tố từ</td>
+        <td>Phình kích thước index 3–5x; bắt buộc dùng <code>search_analyzer</code> riêng</td>
+      </tr>
+      <tr>
+        <td><code>ngram</code> (infix)</td>
+        <td>Tìm chuỗi con giữa mã SKU hoặc số điện thoại</td>
+        <td>Index tăng rất lớn, precision thấp trên văn bản dài</td>
+      </tr>
+      <tr>
+        <td><code>synonym_graph</code> (search time)</td>
+        <td>Cập nhật từ đồng nghĩa linh hoạt qua reload</td>
+        <td>Tăng độ phức tạp query; cần cẩn thận multi-word synonyms</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="custom-analyzer-config">
+  <h2>3. Cấu hình Custom Analyzer cho Search Tiếng Việt + Autocomplete</h2>
+  <p>Luôn kiểm thử analyzer bằng API <code>_analyze</code> trước khi tạo index mới để xác nhận danh sách token thực sự được sinh ra.</p>
+  <pre><code class="language-json">{
+  "settings": {
+    "analysis": {
+      "filter": {
+        "vn_folding": {
+          "type": "asciifolding",
+          "preserve_original": true
+        },
+        "autocomplete_edge": {
+          "type": "edge_ngram",
+          "min_gram": 2,
+          "max_gram": 15
+        }
+      },
+      "analyzer": {
+        "vn_search": {
+          "type": "custom",
+          "char_filter": ["html_strip"],
+          "tokenizer": "standard",
+          "filter": ["lowercase", "vn_folding"]
+        },
+        "vn_autocomplete_index": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": ["lowercase", "asciifolding", "autocomplete_edge"]
+        }
+      }
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các lỗi thực tế thường gặp với Analysis</h2>
+  <ul>
+    <li><strong>Áp dụng <code>edge_ngram</code> cho cả query time:</strong> Khi người dùng gõ <code>laptop</code>, query bị tách thành <code>la</code>, <code>lap</code>, <code>lapt</code>... làm khớp tràn lan hàng vạn document chứa chữ <code>la</code>.</li>
+    <li><strong>Loại bỏ Stop Words quá sớm:</strong> Xóa từ ngắn như <code>to</code>, <code>be</code>, <code>it</code> khiến truy vấn tìm tên sản phẩm/phim như <code>IT support</code> hay <code>To be or not to be</code> mất ngữ nghĩa. BM25 hiện đại đã tự hạ trọng số các từ xuất hiện quá nhiều qua IDF.</li>
+    <li><strong>Dùng <code>term</code> query lên trường <code>text</code>:</strong> <code>term</code> query không chạy qua analyzer; nếu bạn tìm <code>"HaNoi"</code> trên trường đã bị <code>lowercase</code> thành <code>"hanoi"</code>, kết quả sẽ luôn rỗng.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Mẹo debug số 1</strong>Mỗi khi gặp trường hợp "có dữ liệu trong index nhưng search không ra", lệnh đầu tiên cần chạy là <code>POST /my_index/_analyze</code> với cùng văn bản và analyzer của field đó thay vì đoán mò.</div>
+
+<section id="checklist">
+  <h2>5. Checklist thiết kế Analysis Pipeline</h2>
+  <ul class="checklist">
+    <li>Đã tách riêng <code>analyzer</code> (index) và <code>search_analyzer</code> cho các field dùng <code>edge_ngram</code>.</li>
+    <li>Đã dùng <code>preserve_original: true</code> cho <code>asciifolding</code> hoặc multi-field để giữ điểm cao cho kết quả đúng dấu tiếng Việt.</li>
+    <li>Có bộ unit test gọi <code>_analyze</code> trong CI để đảm bảo thay đổi filter không làm vỡ token hóa của các mã sản phẩm và tên riêng.</li>
+    <li>Tránh dùng <code>ngram</code> trên văn bản mô tả dài; chỉ giới hạn cho trường ngắn như tên hoặc mã SKU.</li>
+  </ul>
+</section>

@@ -1,20 +1,64 @@
 .workspace {
   display: grid;
-  gap: 20px;
+  gap: 16px;
 }
 
-.ideSplitGrid {
-  display: grid;
-  grid-template-columns: minmax(320px, 0.88fr) minmax(0, 1.22fr);
-  gap: 20px;
-  align-items: start;
+.workspaceZen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer, 60);
+  background: var(--bg);
+  padding: 16px;
+  overflow: auto;
+}
+
+.workbenchBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.workbenchBarGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.conceptGuideLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid color-mix(in srgb, var(--brand) 40%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.conceptGuideLink:hover {
+  border-color: var(--brand);
+}
+
+.ideSplitContainer {
+  min-height: calc(100vh - 220px);
 }
 
 .ideLeftPane,
 .ideRightPane {
   display: grid;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
+  align-content: start;
 }
 
 .panel {
@@ -229,33 +273,21 @@
 }
 
 .difficultyBeginner {
-  border-color: #82c39a;
-  background: color-mix(in srgb, #2e9b5a 12%, var(--surface));
-  color: #196b3a;
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
 }
 
 .difficultyIntermediate {
-  border-color: #d9b56b;
-  background: color-mix(in srgb, #e6a23c 13%, var(--surface));
-  color: #8a5607;
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
 }
 
 .difficultyAdvanced {
-  border-color: #df8e8e;
-  background: color-mix(in srgb, #d94848 12%, var(--surface));
-  color: #962828;
-}
-
-[data-theme='dark'] .difficultyBeginner {
-  color: #8ee5ae;
-}
-
-[data-theme='dark'] .difficultyIntermediate {
-  color: #f4cf7a;
-}
-
-[data-theme='dark'] .difficultyAdvanced {
-  color: #f4a4a4;
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
 .problemTitle {
@@ -428,6 +460,11 @@
   display: block;
 }
 
+.lineNumberActive {
+  color: #7ee7d2;
+  font-weight: 750;
+}
+
 .codeStage {
   position: relative;
   min-width: 0;
@@ -555,7 +592,7 @@
 .primaryButton {
   border: 1px solid var(--brand-strong);
   background: var(--brand);
-  color: #fff;
+  color: var(--ink-on-brand);
 }
 
 .primaryButton:hover:not(:disabled) {
@@ -624,18 +661,21 @@
 }
 
 .terminalCardPassed {
-  border-color: #6ab586;
-  background: color-mix(in srgb, #2e9b5a 10%, var(--surface));
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
 }
 
 .terminalCardFailed {
-  border-color: #df8e8e;
-  background: color-mix(in srgb, #d94848 10%, var(--surface));
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
 .terminalCardActive {
-  border-color: #77b4d4;
-  background: color-mix(in srgb, #1c85bd 10%, var(--surface));
+  border-color: var(--info-border);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .terminalStatusMeta {
@@ -679,26 +719,18 @@
 }
 
 .testCasePass {
-  background: color-mix(in srgb, #2e9b5a 18%, var(--surface));
-  color: #196b3a;
+  background: var(--success-bg);
+  color: var(--success-fg);
 }
 
 .testCaseFail {
-  background: color-mix(in srgb, #d94848 18%, var(--surface));
-  color: #962828;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
 .testCaseSkip {
   background: var(--surface);
   color: var(--muted);
-}
-
-[data-theme='dark'] .testCasePass {
-  color: #8ee5ae;
-}
-
-[data-theme='dark'] .testCaseFail {
-  color: #f4a4a4;
 }
 
 .testCaseName {
@@ -714,17 +746,18 @@
 
 .alertBox {
   padding: 14px 16px;
-  border: 1px solid #e0a7a7;
+  border: 1px solid var(--danger-border);
   border-radius: 12px;
-  background: color-mix(in srgb, #d94848 8%, var(--surface));
-  color: var(--ink);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
   display: grid;
   gap: 6px;
 }
 
 .alertBoxWarning {
-  border-color: #d9b56b;
-  background: color-mix(in srgb, #e6a23c 10%, var(--surface));
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
 }
 
 .alertTitle {
@@ -747,7 +780,7 @@
   padding: 8px 14px;
   border-radius: 9px;
   background: var(--brand);
-  color: #fff;
+  color: var(--ink-on-brand);
   font-size: 13px;
   font-weight: 700;
 }
@@ -766,33 +799,21 @@
 }
 
 .statusPassed {
-  border-color: #6ab586;
-  background: color-mix(in srgb, #2e9b5a 14%, var(--surface));
-  color: #1a6c3b;
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
 }
 
 .statusFailed {
-  border-color: #df8e8e;
-  background: color-mix(in srgb, #d94848 12%, var(--surface));
-  color: #962828;
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
 .statusActive {
-  border-color: #77b4d4;
-  background: color-mix(in srgb, #1c85bd 12%, var(--surface));
-  color: #0e5880;
-}
-
-[data-theme='dark'] .statusPassed {
-  color: #8ee5ae;
-}
-
-[data-theme='dark'] .statusFailed {
-  color: #f4a4a4;
-}
-
-[data-theme='dark'] .statusActive {
-  color: #8dd3f6;
+  border-color: var(--info-border);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .metricsGrid {
@@ -900,12 +921,6 @@
   font-weight: 750;
 }
 
-@media (max-width: 1024px) {
-  .ideSplitGrid {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 650px) {
   .metricsGrid {
     grid-template-columns: 1fr;
@@ -914,4 +929,181 @@
   .editorBody {
     height: 300px;
   }
+}
+
+.exerciseStatusIcon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 850;
+  flex-shrink: 0;
+}
+
+.exerciseStatusSolved {
+  background: var(--success-bg);
+  color: var(--success-fg);
+  border: 1px solid var(--success-border);
+}
+
+.exerciseStatusAttempted {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  border: 1px solid var(--warning-border);
+}
+
+.exerciseStatusUnsolved {
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.exerciseTitleWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.actionButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.scratchpadDrawer {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.scratchpadHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.scratchpadBytes {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.scratchpadBytesError {
+  color: var(--danger-fg);
+}
+
+.stdinTextarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.terminalHeaderMeta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.diagnosticRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.diagnosticChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--danger-border);
+  border-radius: 999px;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.historyItemRow {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.historyReplayButton {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.historyReplayButton:hover {
+  border-color: var(--brand);
+}
+
+.diffContainer {
+  display: grid;
+  gap: 12px;
+}
+
+.diffPre {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #24383f;
+  border-radius: 10px;
+  background: #0d181c;
+  color: #e4f1ed;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-height: 46vh;
+}
+
+.diffLine {
+  display: block;
+  padding: 0 6px;
+  white-space: pre;
+}
+
+.diffLineAdd {
+  background: rgba(46, 155, 90, 0.24);
+  color: #a6f4c5;
+}
+
+.diffLineRemove {
+  background: rgba(217, 72, 72, 0.24);
+  color: #fecaca;
+}
+
+.diffLineSame {
+  color: #cbd5e1;
 }

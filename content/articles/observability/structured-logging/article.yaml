@@ -6,16 +6,28 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: beginner
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-observability-telemetry
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-15-observability-01-observability-mental-model
+related:
+- season-05-production-http-server-13-structured-logging-request-id
+- season-15-observability-03-request-correlation
+- season-15-observability-04-metrics-basics
+exercises:
+- py-log-aggregator
+- go-audit-redactor
+checkpoint_id: articles/observability/structured-logging
 status: published
 url: /articles/observability/structured-logging/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/02-structured-logging.html
+created_at: '2026-05-03'
+updated_at: '2026-11-30'
 schema_version: 1

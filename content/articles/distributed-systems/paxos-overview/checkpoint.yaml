@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-12-paxos-overview
+article_slug: articles/distributed-systems/paxos-overview
+title: "Paxos Overview Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "hai-pha-paxos-va-multi-paxos"
+    prompt: "In Single-Decree Paxos, Proposer P2 sends `Prepare(n=10)` and receives Promises from a majority of Acceptors: A1 reports `(none)`, A2 reports `(acceptedN=4, val='X')`, and A3 reports `(acceptedN=7, val='Y')`. What value MUST P2 send in Phase 2 (`Accept(10, v)`), and why?"
+    prompt_vi: "Trong Single-Decree Paxos, Proposer P2 gửi `Prepare(n=10)` và nhận Promise từ đa số Acceptor: A1 báo `(chưa nhận)`, A2 báo `(acceptedN=4, val='X')`, còn A3 báo `(acceptedN=7, val='Y')`. P2 BẮT BUỘC phải gửi giá trị nào ở Phase 2 (`Accept(10, v)`), và vì sao?"
+    options:
+      - "P2 can propose its own client value 'Z' because n=10 is strictly higher than both 4 and 7"
+      - "P2 MUST propose 'Y' (the value associated with the highest `acceptedN=7` in the Promise quorum), because quorum intersection guarantees that if any value was already chosen earlier, it appears with the highest accepted proposal number"
+      - "P2 MUST propose 'X' because A2 was the first acceptor in the quorum with a non-empty accepted value"
+      - "P2 must abort round 10 and instruct A2 and A3 to roll back their accepted values to empty"
+    options_vi:
+      - "P2 được đề xuất giá trị riêng 'Z' của mình vì số đề xuất n=10 lớn hơn hẳn cả 4 lẫn 7"
+      - "P2 BẮT BUỘC đề xuất 'Y' (giá trị gắn với `acceptedN=7` cao nhất trong tập Promise), vì giao nhau quorum đảm bảo nếu trước đó đã có giá trị được chọn (chosen), nó chắc chắn mang số đề xuất đã chấp nhận cao nhất"
+      - "P2 BẮT BUỘC đề xuất 'X' vì A2 là acceptor đầu tiên trong quorum có giá trị đã chấp nhận"
+      - "P2 phải hủy vòng 10 và yêu cầu A2, A3 xóa bỏ các giá trị đã chấp nhận trước đó về rỗng"
+    correct_index: 1
+    explanation: "Paxos Safety rests on quorum intersection plus the Phase 2 value-selection invariant: whenever any Acceptor in the Promise quorum returns a prior `(acceptedN, acceptedVal)`, the Proposer must adopt the value tied to the highest `acceptedN`, preserving any value that could already have reached a majority."
+    explanation_vi: "Tính Safety của Paxos dựa vào giao nhau quorum kết hợp quy tắc chọn giá trị ở Phase 2: hễ có bất kỳ Acceptor nào trong tập Promise báo đã chấp nhận giá trị cũ, Proposer bắt buộc phải chọn giá trị gắn với `acceptedN` cao nhất, bảo toàn tuyệt đối mọi giá trị đã có thể đạt đa số trước đó."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Two Basic Paxos proposers contend over the same slot: Proposer A sends `Prepare(3)`, Proposer B immediately sends `Prepare(4)` blocking A's `Accept(3)`, then A bumps to `Prepare(5)` blocking B's `Accept(4)` indefinitely. Meanwhile, a bug lets both proposers reuse `n = 5` with different values. What are these two failures and their fixes?"
+    prompt_vi: "Hai proposer trong Basic Paxos tranh chấp cùng một slot: Proposer A gửi `Prepare(3)`, Proposer B lập tức gửi `Prepare(4)` chặn `Accept(3)` của A, rồi A tăng lên `Prepare(5)` chặn `Accept(4)` của B lặp vô hạn. Đồng thời một lỗi cho phép cả hai cùng dùng `n = 5` cho hai giá trị khác nhau. Hai lỗi này là gì và cách khắc phục ra sao?"
+    options:
+      - "Split-brain election and log truncation; fix by increasing Acceptor disk fsync batching"
+      - "Acceptor amnesia and quorum inversion; fix by removing Phase 1 Prepare checks completely"
+      - "Dueling Proposers livelock (fixed via randomized backoff or a stable Multi-Paxos leader) and Proposal Number collision breaking Phase 2 uniqueness (fixed by embedding unique `nodeID` in low bits via `(round << bits) | nodeID`)"
+      - "Network reorder anomaly and snapshot stall; fix by routing all Prepare requests through a Learner node"
+    options_vi:
+      - "Bầu cử split-brain và cắt cụt log; khắc phục bằng cách gom nhóm fsync đĩa trên Acceptor"
+      - "Mất trí nhớ Acceptor và đảo ngược quorum; khắc phục bằng cách bỏ hoàn toàn bước kiểm tra Phase 1 Prepare"
+      - "Livelock do Dueling Proposers (khắc phục bằng randomized backoff hoặc bầu leader ổn định kiểu Multi-Paxos) và trùng Proposal Number phá vỡ tính duy nhất ở Phase 2 (khắc phục bằng cách nhúng `nodeID` duy nhất vào bit thấp theo công thức `(round << bits) | nodeID`)"
+      - "Dị thường đảo gói tin mạng và treo snapshot; khắc phục bằng cách định tuyến mọi yêu cầu Prepare qua node Learner"
+    correct_index: 2
+    explanation: "Alternating higher `Prepare` messages cause Dueling Proposers livelock, resolved with randomized backoff or a steady Multi-Paxos leader. Globally unique proposal numbers `(round << bits) | nodeID` are mandatory so two proposers can never attach different values to the same proposal number `n`."
+    explanation_vi: "Các lệnh `Prepare` đè nhau luân phiên gây livelock Dueling Proposers, được giải quyết bằng randomized backoff hoặc leader ổn định trong Multi-Paxos. Proposal Number phải duy nhất toàn cục qua `(round << bits) | nodeID` để hai proposer không bao giờ gán hai giá trị khác nhau cho cùng một số `n`."
+  - id: q3
+    section_anchor: "so-sanh-paxos-multi-paxos-raft"
+    prompt: "How does Multi-Paxos (used in Google Spanner and Chubby) cut Basic Paxos's steady-state commit latency in half, and what engineering gap in classic Multi-Paxos motivated Raft's design?"
+    prompt_vi: "Multi-Paxos (dùng trong Google Spanner và Chubby) cắt giảm một nửa độ trễ commit trạng thái bình thường so với Basic Paxos bằng cách nào, và khoảng trống kỹ thuật nào của Multi-Paxos cổ điển đã thúc đẩy sự ra đời của Raft?"
+    options:
+      - "Multi-Paxos skips persisting `acceptedVal` to disk on Acceptors, and Raft added WAL fsync durability"
+      - "Multi-Paxos eliminates quorums during normal reads and writes, and Raft re-introduced majority voting"
+      - "Multi-Paxos replaces Acceptors with asynchronous read replicas, and Raft added conflict-free CRDT merges"
+      - "Multi-Paxos elects a stable leader Proposer that runs Phase 1 once across a whole stream of log slots so normal commits take only 1 RTT (Phase 2), whereas classic Multi-Paxos left log gaps, compaction, and membership changes underspecified—which Raft explicitly standardized around a continuous log"
+    options_vi:
+      - "Multi-Paxos bỏ qua bước lưu `acceptedVal` xuống đĩa trên Acceptor, còn Raft bổ sung cơ chế bền vững fsync WAL"
+      - "Multi-Paxos loại bỏ yêu cầu quorum trong lúc đọc ghi bình thường, còn Raft khôi phục cơ chế bỏ phiếu đa số"
+      - "Multi-Paxos thay thế các Acceptor bằng read replica bất đồng bộ, còn Raft bổ sung gộp xung đột bằng CRDT"
+      - "Multi-Paxos bầu một Proposer làm leader ổn định chạy Phase 1 đúng một lần cho cả chuỗi log slot nên commit thường chỉ tốn 1 RTT (Phase 2), trong khi đặc tả Multi-Paxos gốc để ngỏ cách xử lý lỗ hổng log (log gaps), compaction và thay đổi membership — những phần Raft chuẩn hóa chặt chẽ quanh log liên tục"
+    correct_index: 3
+    explanation: "Basic Paxos requires 2 RTT (Phase 1 + Phase 2) per single decision (like Cassandra LWT). Multi-Paxos amortizes Phase 1 once per leader epoch for 1 RTT commits, but its original specification left out-of-order log gaps, log compaction, and cluster reconfiguration open—areas Raft explicitly closed."
+    explanation_vi: "Basic Paxos tốn 2 RTT (Phase 1 + Phase 2) cho từng quyết định đơn lẻ (như Cassandra LWT). Multi-Paxos chỉ chạy Phase 1 một lần khi bầu leader để rút về 1 RTT, nhưng đặc tả gốc để ngỏ xử lý log gap, compaction và membership change — những lỗ hổng triển khai mà Raft chuẩn hóa rõ ràng từ đầu."

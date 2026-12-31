@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-01-why-distributed-is-hard
+article_slug: articles/distributed-systems/why-distributed-is-hard
+title: "Tại sao Distributed Systems khó? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "mot-process-vs-nhieu-process"
+    prompt: "Why does crossing a network boundary (RPC/HTTP) fundamentally break the binary success/failure mental model of an in-process function call when a 2-second timeout occurs?"
+    prompt_vi: "Vì sao vượt qua ranh giới mạng (RPC/HTTP) phá vỡ hoàn toàn tư duy nhị phân thành công/thất bại của lời gọi hàm trong cùng process khi xảy ra timeout sau 2 giây?"
+    options:
+      - "Because TCP automatically rolls back any database commit on the remote server whenever a client times out"
+      - "Because in-process calls cannot return errors, whereas HTTP calls only fail when the remote process crashes completely"
+      - "Because a network timeout proves the request packet was dropped before reaching the server, making immediate blind retries always safe"
+      - "Because a timeout introduces an indeterminate third state—four distinct realities look identical to the caller (request lost in transit, queued on overloaded server, still executing, or already committed to DB with the response dropped on return), so a timeout never proves no remote side effect happened"
+    options_vi:
+      - "Vì giao thức TCP tự động rollback mọi giao dịch database trên máy chủ từ xa mỗi khi client bị timeout"
+      - "Vì lời gọi trong cùng process không thể trả về lỗi, còn lời gọi HTTP chỉ lỗi khi tiến trình từ xa crash hoàn toàn"
+      - "Vì timeout mạng chứng minh gói tin yêu cầu đã bị rơi trước khi tới server, nên việc retry mù quáng ngay lập tức luôn an toàn"
+      - "Vì timeout sinh ra trạng thái thứ ba không xác định — bốn kịch bản khác hẳn nhau lại biểu hiện giống hệt ở phía caller (gói tin rơi trên đường đi, server đang xếp hàng quá tải, server đang chạy dở, hoặc server đã commit xuống DB nhưng response bị rớt trên đường về), nên timeout không bao giờ chứng minh chưa có side effect xảy ra"
+    correct_index: 3
+    explanation: "Unlike a local function call whose outcome is deterministic, an asynchronous network makes timeout outcomes ambiguous: the server may already have committed state before the response vanished. Backend designs must therefore assume a timeout may have mutated remote state and rely on idempotency plus reconciliation."
+    explanation_vi: "Khác với lời gọi hàm cục bộ có kết quả xác định, mạng bất đồng bộ biến timeout thành kết quả mơ hồ: server có thể đã commit thành công trước khi gói response bị rớt. Vì vậy kỹ sư backend phải luôn giả định timeout có thể đã gây side effect và thiết kế idempotency kèm đối soát (reconcile)."
+  - id: q2
+    section_anchor: "partial-failure"
+    prompt: "One backend node suffers a full disk buffer and 5% packet loss: its HTTP liveness health check stays green, yet cluster P99 latency jumps 50x. Meanwhile, a payment call times out after the gateway already charged the card, and the UI displays 'Payment Failed' prompting the user to pay twice. What two failure modes are these and how are they mitigated?"
+    prompt_vi: "Một node backend bị đầy disk buffer và mất 5% gói tin: liveness health check HTTP vẫn báo xanh, nhưng độ trễ P99 toàn cụm nhảy vọt gấp 50 lần. Đồng thời, một lệnh gọi cổng thanh toán bị timeout sau khi thẻ đã bị trừ tiền và UI báo 'Thất bại' khiến khách bấm trả tiền lần hai. Hai failure mode này là gì và cách khắc phục ra sao?"
+    options:
+      - "Grey failure (detected via per-instance P99 and upstream timeout rates rather than averages, mitigated via load-balancer outlier ejection + strict deadlines) and Phantom commit after timeout (mitigated by recording `OutcomeUnknown` and running a reconciliation worker querying gateway status by stable `idempotency_key` before marking failure)"
+      - "Full crash failure (detected solely via average cluster CPU) and Asymmetric partition (mitigated by retrying the card charge with a brand-new `idempotency_key`)"
+      - "Split-brain writer (mitigated by disabling health checks) and Clock skew regression (mitigated by turning off retries)"
+      - "Total global state loss (mitigated by synchronous local mutexes) and Replication lag (mitigated by increasing client timeouts to 10 minutes)"
+    options_vi:
+      - "Grey failure / chết nửa vời (chẩn đoán qua P99 và tỷ lệ timeout theo từng instance thay vì trung bình, khắc phục bằng outlier ejection tại load balancer kết hợp deadline nghiêm ngặt) và Phantom commit sau timeout (khắc phục bằng cách ghi nhận `OutcomeUnknown` và chạy reconciliation worker truy vấn lại trạng thái bằng `idempotency_key` ổn định trước khi chốt thất bại)"
+      - "Lỗi crash toàn phần (chỉ cần theo dõi CPU trung bình cả cụm) và Asymmetric partition (khắc phục bằng cách thử trừ tiền lại với một `idempotency_key` hoàn toàn mới)"
+      - "Split-brain writer (khắc phục bằng cách tắt health check) và suy thoái do lệch đồng hồ (khắc phục bằng cách tắt toàn bộ retry)"
+      - "Mất trạng thái toàn cục (khắc phục bằng mutex cục bộ) và độ trễ replication (khắc phục bằng cách nâng timeout của client lên 10 phút)"
+    correct_index: 0
+    explanation: "Grey failures evade simple green/red health probes and poison tail latency across the fleet, requiring per-host P99 telemetry and outlier ejection. Phantom commits happen when timeouts are mistakenly collapsed into definite failures instead of marking `OutcomeUnknown` and reconciling via a stable `idempotency_key`."
+    explanation_vi: "Grey failure qua mặt các probe sức khỏe đơn giản nhưng kéo tụt tail latency toàn cụm, đòi hỏi theo dõi P99 từng instance và dùng outlier ejection. Phantom commit xảy ra khi gộp timeout vào thất bại xác định thay vì gắn `OutcomeUnknown` rồi đối soát qua `idempotency_key` ổn định."
+  - id: q3
+    section_anchor: "no-global-state"
+    prompt: "Because there is no free instantaneous global snapshot across nodes (Node A may legitimately see `PENDING` while Node B sees `PAID`), how should production Go code like `ChargePayment` classify remote errors—and why can't Service A unilaterally declare Service B dead during a network glitch?"
+    prompt_vi: "Vì không tồn tại bức ảnh chụp toàn hệ thống tức thời miễn phí (Node A có thể thấy `PENDING` trong khi Node B đã thấy `PAID`), code Go production như `ChargePayment` nên phân loại lỗi gọi từ xa thế nào — và vì sao Service A không được đơn phương kết luận Service B đã chết khi gặp sự cố mạng?"
+    options:
+      - "Collapse `context.DeadlineExceeded`, `io.EOF`, and `ErrInvalidCard` into a single `FAILED` status, and let Service A unilaterally revoke Service B's write lock after 1 timeout"
+      - "Explicitly separate `OutcomeConfirmed`, `OutcomeDefiniteFail` (business rejections like `ErrInsufficientFunds`/`ErrInvalidCard`), and `OutcomeUnknown` (transport ambiguity like `context.DeadlineExceeded`/`io.EOF`); and never decide ownership unilaterally because an asymmetric partition can leave B alive and connected to the DB even though A lost its path to B (requiring quorum + storage-layer fencing)"
+      - "Treat `io.EOF` as `OutcomeConfirmed` to avoid duplicate charges, and ping Service B from two threads on Service A to eliminate asymmetric partitions"
+      - "Query every node in the fleet synchronously before returning any HTTP response to construct a zero-latency global state snapshot"
+    options_vi:
+      - "Gộp chung `context.DeadlineExceeded`, `io.EOF` và `ErrInvalidCard` vào một trạng thái `FAILED` duy nhất, và cho Service A đơn phương thu hồi quyền ghi của Service B sau 1 lần timeout"
+      - "Tách rạch ròi ba kết quả `OutcomeConfirmed`, `OutcomeDefiniteFail` (từ chối nghiệp vụ rõ ràng như `ErrInsufficientFunds`/`ErrInvalidCard`) và `OutcomeUnknown` (lỗi mạng mơ hồ như `context.DeadlineExceeded`/`io.EOF`); đồng thời không bao giờ quyết định quyền ghi đơn phương vì asymmetric partition có thể khiến B vẫn sống và nối tới DB dù mất đường về A (phải dùng quorum + fencing token ở lớp lưu trữ)"
+      - "Coi `io.EOF` là `OutcomeConfirmed` để tránh trừ tiền hai lần, và ping Service B từ hai luồng trên Service A để triệt tiêu asymmetric partition"
+      - "Truy vấn đồng bộ mọi node trong toàn cụm trước khi trả về bất kỳ phản hồi HTTP nào để dựng ảnh trạng thái toàn cục với độ trễ bằng 0"
+    correct_index: 1
+    explanation: "Modeling three outcomes (`OutcomeConfirmed`, `OutcomeDefiniteFail`, `OutcomeUnknown`) prevents treating transport errors (`DeadlineExceeded`, `io.EOF`) as proven non-execution. Similarly, under an asymmetric partition where A can't reach B (or B's replies to A drop) while B still reaches the DB, unilateral failure detection causes split-brain unless backed by quorum and storage fencing."
+    explanation_vi: "Mô hình hóa ba trạng thái (`OutcomeConfirmed`, `OutcomeDefiniteFail`, `OutcomeUnknown`) ngăn việc coi nhầm lỗi đường truyền (`DeadlineExceeded`, `io.EOF`) là chưa thực thi. Tương tự, khi xảy ra asymmetric partition (B vẫn sống và chạm được DB nhưng mất đường về A), kiểm tra đơn phương sẽ gây split-brain nếu không có quorum và fencing tại lớp lưu trữ."

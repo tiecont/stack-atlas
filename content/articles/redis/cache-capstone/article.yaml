@@ -8,16 +8,24 @@ category: caching
 tags:
 - redis
 - caching
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: redis-caching
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: redis-caching-patterns
+prerequisites:
+- season-07-redis-caching-09-penetration-avalanche-hotkeys
+- season-07-redis-caching-11-redis-reliability-observability
+related:
+- season-07-redis-caching-10-redis-concurrency-atomicity
+labs:
+- redis-stampede-eviction
+checkpoint_id: articles/redis/cache-capstone
 status: published
 url: /articles/redis/cache-capstone/
 authors:
 - tiecont
 legacy_urls:
 - /season-07-redis-caching/12-cache-capstone.html
+created_at: '2025-07-22'
+updated_at: '2026-09-16'
 schema_version: 1

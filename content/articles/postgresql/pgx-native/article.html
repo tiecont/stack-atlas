@@ -1,6 +1,94 @@
-<p class="lead"><code>pgx</code> là lựa chọn phổ biến cho Go + PostgreSQL vì cung cấp native PostgreSQL interface và pool riêng, đồng thời hỗ trợ database/sql adapter.</p><h2 id="1-pgxpool">1. pgxpool</h2><pre><span class="code-label">go</span><code>pool, err := pgxpool.New(ctx, dsn)
-if err != nil { return err }
+<p class="lead"><code>pgx/v5</code> là driver native tối ưu riêng cho Go và PostgreSQL: giao tiếp trực tiếp qua binary wire protocol, đi kèm <code>pgxpool</code> giàu tính năng và vẫn có adapter <code>stdlib</code> khi cần tương thích <code>database/sql</code>.</p>
+
+<h2 id="1-pgxpool">1. Cấu hình pgxpool chuẩn production</h2>
+<p>Dùng <code>pgxpool.ParseConfig</code> thay vì tham số mặc định để kiểm soát <code>MaxConns</code>, <code>MinConns</code>, độ lệch jitter tránh đóng kết nối đồng loạt và chế độ thực thi <code>DefaultQueryExecMode</code> an toàn với PgBouncer:</p>
+<pre><span class="code-label">go</span><code class="language-go">cfg, err := pgxpool.ParseConfig(dsn)
+if err != nil { return nil, err }
+cfg.MaxConns, cfg.MinConns = 30, 5
+cfg.MaxConnLifetime = 30 * time.Minute
+cfg.MaxConnLifetimeJitter = 5 * time.Minute
+cfg.HealthCheckPeriod = 30 * time.Second
+cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+cfg.ConnConfig.RuntimeParams["statement_timeout"] = "5000"
+
+pool, err := pgxpool.NewWithConfig(ctx, cfg)
+if err != nil { return nil, err }
 defer pool.Close()
 
-var n int
-err = pool.QueryRow(ctx, "select 42").Scan(&amp;n)</code></pre><h2 id="2-context-m-i-query">2. Context ở mọi query</h2><p>Query cần nhận request context để deadline/cancellation propagate đến database operation.</p><h2 id="3-postgresql-specific-features">3. PostgreSQL-specific features</h2><p>pgx hỗ trợ tốt COPY, notifications, custom types và native protocol capabilities. Chọn abstraction dựa trên nhu cầu, không theo trend.</p><h2 id="4-pool-v-n-c-n-sizing">4. Pool vẫn cần sizing</h2><p>pgxpool không loại bỏ bài toán capacity. Nó chỉ cung cấp pool implementation phù hợp pgx.</p><div class="callout "><strong>Abstraction</strong>Driver choice ít quan trọng hơn query design, transaction correctness và pool discipline.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>pgx là driver/toolkit, không thay SQL knowledge.</li><li>Context phải đi vào query.</li><li>Pool sizing vẫn là capacity planning.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết cùng một query bằng database/sql và pgxpool, so sánh API surface bạn cần.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://github.com/jackc/pgx" target="_blank" rel="noopener">pgx repository docs</a></li></ul></div>
+batch := &amp;pgx.Batch{}
+batch.Queue("UPDATE accounts SET balance = balance - $1 WHERE id = $2", 100, 1)
+batch.Queue("INSERT INTO ledger(account_id, delta) VALUES ($1, $2)", 1, -100)
+if err := pool.SendBatch(ctx, batch).Close(); err != nil { return nil, err }</code></pre>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Kiến trúc đường đi native của pgxpool so với database/sql stdlib adapter"><defs><marker id="pgx-arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#0284c7"/></marker><marker id="pgx-arr-muted" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#64748b"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">pgx/v5 Native Path vs database/sql Adapter</text><rect x="24" y="76" width="110" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/><text x="79" y="108" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Go Service</text><text x="79" y="126" text-anchor="middle" fill="#334155" font-size="11">ctx + handlers</text><path d="M134 96 L186 72" stroke="#0284c7" stroke-width="2" marker-end="url(#pgx-arr)"/><path d="M134 128 L186 156" stroke="#64748b" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#pgx-arr-muted)"/><rect x="194" y="46" width="176" height="60" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/><text x="282" y="70" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">pgxpool.Pool (Native)</text><text x="282" y="88" text-anchor="middle" fill="#166534" font-size="10">Binary wire · Jitter · HealthCheck</text><rect x="194" y="130" width="176" height="60" rx="10" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/><text x="282" y="154" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">database/sql + stdlib</text><text x="282" y="172" text-anchor="middle" fill="#475569" font-size="10">driver.Value boxing · Portable API</text><path d="M370 76 L418 76" stroke="#0284c7" stroke-width="2" marker-end="url(#pgx-arr)"/><path d="M370 160 L548 134" stroke="#64748b" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#pgx-arr-muted)"/><rect x="426" y="46" width="116" height="60" rx="10" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/><text x="484" y="68" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">PG Features</text><text x="484" y="84" text-anchor="middle" fill="#5b21b6" font-size="10">COPY · Batch</text><text x="484" y="98" text-anchor="middle" fill="#5b21b6" font-size="10">LISTEN · pgtype</text><path d="M542 76 L558 92" stroke="#0284c7" stroke-width="2" marker-end="url(#pgx-arr)"/><rect x="564" y="76" width="132" height="72" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/><text x="630" y="108" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">PostgreSQL</text><text x="630" y="126" text-anchor="middle" fill="#92400e" font-size="10">Extended Protocol</text></svg><figcaption>Đường native qua pgxpool tránh overhead boxing driver.Value và mở khóa trực tiếp COPY, Batch, LISTEN/NOTIFY.</figcaption></figure>
+
+<h2 id="2-context-m-i-query">2. Context ở mọi query</h2>
+<p>Mọi phương thức của <code>pgxpool</code> đều nhận <code>context.Context</code>: khi deadline hết hạn hoặc client ngắt kết nối, <code>pgx</code> gửi gói <code>CancelRequest</code> tới PostgreSQL. Luôn kết hợp request timeout với <code>RuntimeParams["statement_timeout"]</code> phòng trường hợp tín hiệu hủy bị trễ do nghẽn mạng.</p>
+
+<h2 id="3-postgresql-specific-features">3. PostgreSQL-specific features</h2>
+<p><code>pgx</code> mở khóa những khả năng <code>database/sql</code> không có: <code>CopyFrom</code> nạp hàng trăm nghìn dòng qua giao thức <code>COPY</code> nhị phân; <code>pgx.Batch</code> gộp nhiều câu lệnh trong một RTT mạng; <code>LISTEN/NOTIFY</code> xử lý sự kiện nhẹ; và <code>pgtype</code> giải mã trực tiếp <code>uuid</code>, <code>numeric</code>, <code>tstzrange</code>, <code>text[]</code>.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Tiêu chí</th>
+      <th><code>pgxpool</code> (Native)</th>
+      <th><code>database/sql</code> + <code>pgx/v5/stdlib</code></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Wire &amp; Allocation</td>
+      <td>Binary trực tiếp, ít cấp phát bộ nhớ</td>
+      <td>Tốn lớp bọc <code>driver.Value</code></td>
+    </tr>
+    <tr>
+      <td>Tính năng PG</td>
+      <td>Sẵn <code>CopyFrom</code>, <code>Batch</code>, <code>LISTEN</code>, <code>pgtype</code></td>
+      <td>Hạn chế ở SQL chung (phải qua <code>Conn.Raw</code>)</td>
+    </tr>
+    <tr>
+      <td>Hệ sinh thái</td>
+      <td>Mạnh nhất với <code>sqlc</code>, <code>pgx.CollectRows</code></td>
+      <td>Khớp sẵn <code>sqlx</code>, <code>goose</code>, code legacy</td>
+    </tr>
+    <tr>
+      <td>Observability</td>
+      <td><code>pool.Stat()</code> (<code>EmptyAcquireCount</code>, <code>AcquireDuration</code>)</td>
+      <td><code>db.Stats()</code> (<code>WaitCount</code>, <code>WaitDuration</code>)</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-pool-v-n-c-n-sizing">4. Pool vẫn cần sizing</h2>
+<p><code>pgxpool</code> mặc định <code>MaxConns = max(4, runtime.NumCPU())</code>; trên container Kubernetes có thể đọc nhầm số CPU của node host, nên luôn đặt <code>MaxConns</code> rõ ràng theo ngân sách kết nối của cụm.</p>
+<div class="callout note"><strong>Abstraction</strong>Lựa chọn driver ít quan trọng hơn thiết kế query, transaction correctness và kỷ luật pool sizing.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Lỗi <code>prepared statement already exists</code> sau PgBouncer</h3>
+  <p><strong>Nguyên nhân:</strong> Mặc định <code>QueryExecModeCacheStatement</code> gắn prepared statement vào kết nối, nhưng PgBouncer transaction pooling tráo backend giữa các TX. <strong>Tín hiệu:</strong> SQLSTATE <code>42P05</code> hoặc <code>26000</code>. <strong>Khắc phục:</strong> Dùng <code>QueryExecModeCacheDescribe</code> / <code>SimpleProtocol</code> hoặc bật <code>max_prepared_statements</code> trên PgBouncer &ge; 1.21.</p>
+
+  <h3>5.2. Cạn pool âm thầm do quên <code>conn.Release()</code> sau <code>pool.Acquire</code></h3>
+  <p><strong>Nguyên nhân:</strong> Mượn riêng <code>*pgxpool.Conn</code> nhưng thiếu <code>defer conn.Release()</code> ở nhánh lỗi làm mất slot vĩnh viễn. <strong>Tín hiệu:</strong> <code>pool.Stat().AcquiredConns()</code> chạm <code>MaxConns()</code>, <code>EmptyAcquireCount()</code> tăng mạnh. <strong>Khắc phục:</strong> Luôn <code>defer conn.Release()</code> ngay dòng sau; tách kết nối riêng cho <code>LISTEN</code> dài hạn.</p>
+
+  <h3>5.3. Kết nối hết hạn đồng loạt tạo spike xác thực</h3>
+  <p><strong>Nguyên nhân:</strong> <code>MinConns</code> khởi tạo cùng lúc khi boot pod và đóng mở hàng loạt mỗi 30 phút. <strong>Tín hiệu:</strong> <code>pool.Stat().NewConnsCount()</code> và CPU PG vọt lên theo chu kỳ đều. <strong>Khắc phục:</strong> Đặt <code>MaxConnLifetimeJitter</code> bằng 10–20% <code>MaxConnLifetime</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Dùng <code>pgxpool</code> native khi cần <code>CopyFrom</code>, <code>Batch</code>, <code>pgtype</code> và hiệu năng binary protocol.</li>
+  <li>Truyền <code>ctx</code> ở mọi lệnh kết hợp <code>statement_timeout</code> trong <code>RuntimeParams</code>.</li>
+  <li>Kiểm tra <code>DefaultQueryExecMode</code> khi chạy qua PgBouncer.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>Checklist trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Đặt rõ <code>MaxConns</code>, <code>MinConns</code>, <code>MaxConnLifetimeJitter</code> và <code>HealthCheckPeriod</code>.</li>
+    <li>Export metric <code>pool.Stat()</code> (<code>AcquiredConns</code>, <code>EmptyAcquireCount</code>, <code>AcquireDuration</code>).</li>
+    <li>Xác nhận mọi <code>pool.Acquire</code> và <code>SendBatch</code> đều có <code>defer Release()/Close()</code> ở mọi nhánh.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://github.com/jackc/pgx" target="_blank" rel="noopener">pgx repository docs</a></li><li><a href="https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool" target="_blank" rel="noopener">pgxpool reference</a></li></ul></div>

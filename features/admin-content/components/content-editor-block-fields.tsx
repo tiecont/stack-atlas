@@ -5,6 +5,7 @@ import type {
   InlineContentNode,
   RichTextNode,
 } from '@/features/content-renderer/types';
+import { DiagramBlock } from '@/features/content-renderer/components/blocks/diagram-block';
 import { makeInlineNode } from '../content-editor-model';
 import styles from '../admin-content.module.css';
 
@@ -239,6 +240,60 @@ export function ContentEditorBlockFields({
           issueId={issueId}
           onChange={onChange}
         />
+      );
+    case 'diagram':
+      return (
+        <div className={styles.blockFieldGrid}>
+          <label className={styles.fieldLabel}>
+            Alt text
+            <input
+              aria-describedby={issueId}
+              className={styles.input}
+              disabled={disabled}
+              maxLength={300}
+              onChange={(event) =>
+                onChange({ ...block, props: { ...block.props, alt: event.target.value } })
+              }
+              required
+              value={block.props.alt}
+            />
+          </label>
+          <label className={styles.fieldLabel}>
+            Caption
+            <input
+              aria-describedby={issueId}
+              className={styles.input}
+              disabled={disabled}
+              maxLength={300}
+              onChange={(event) => {
+                const caption = event.target.value;
+                const props = { ...block.props };
+                if (caption) props.caption = caption;
+                else delete props.caption;
+                onChange({ ...block, props });
+              }}
+              value={block.props.caption ?? ''}
+            />
+          </label>
+          <label className={`${styles.fieldLabel} ${styles.fieldSpan}`}>
+            Inline SVG markup (allowlisted SVG elements only)
+            <textarea
+              aria-describedby={issueId}
+              className={`${styles.textarea} ${styles.codeInput}`}
+              disabled={disabled}
+              onChange={(event) =>
+                onChange({ ...block, props: { ...block.props, svg: event.target.value } })
+              }
+              required
+              rows={6}
+              value={block.props.svg}
+            />
+          </label>
+          <div className={styles.fieldSpan}>
+            <span className={styles.fieldHint}>Live sanitized SVG preview</span>
+            <DiagramBlock block={block.props} />
+          </div>
+        </div>
       );
   }
 }

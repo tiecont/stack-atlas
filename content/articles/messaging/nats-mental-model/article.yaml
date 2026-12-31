@@ -6,16 +6,24 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-01-messaging-mental-model
+related:
+- season-08-messaging-11-message-schema-observability
+- season-08-messaging-12-messaging-capstone
+exercises:
+- go-worker-pool
+checkpoint_id: articles/messaging/nats-mental-model
 status: published
 url: /articles/messaging/nats-mental-model/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/10-nats-mental-model.html
+created_at: '2025-08-21'
+updated_at: '2026-11-25'
 schema_version: 1

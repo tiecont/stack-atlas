@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-01-architecture-mental-model
+article_slug: articles/architecture/architecture-mental-model
+title: "Architecture Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "explicit-boundary-go"
+    prompt: "In CheckoutService.Complete, why does a failure in s.ledger.RecordCharge (250ms timeout) abort the checkout, whereas a failure in s.audit.PublishAsync (80ms timeout) is isolated and recovered via an outbox sweeper?"
+    prompt_vi: "Trong hàm CheckoutService.Complete, vì sao lỗi từ s.ledger.RecordCharge (timeout 250ms) làm hủy hoàn tất đơn hàng, trong khi lỗi từ s.audit.PublishAsync (timeout 80ms) được cô lập và bù lại qua outbox sweeper?"
+    options:
+      - "Because Go contexts cannot propagate timeouts across more than one interface call inside the same method"
+      - "To keep the strong-consistency critical path (financial ledger write) strict while isolating non-critical side effects (audit publishing) so secondary slowness never degrades checkout availability"
+      - "Because LedgerWriter uses asynchronous Kafka messaging while AuditPublisher requires a blocking distributed lock"
+      - "To intentionally drop audit events whenever traffic rises above normal baseline load"
+    options_vi:
+      - "Vì context trong Go không thể truyền timeout qua quá một lời gọi interface trong cùng một phương thức"
+      - "Để giữ critical path cần strong consistency (ghi sổ cái thanh toán) thật chặt chẽ đồng thời cô lập các tác vụ phụ (phát sự kiện audit) sao cho lỗi phụ không làm sập trải nghiệm thanh toán"
+      - "Vì LedgerWriter dùng hàng đợi Kafka bất đồng bộ còn AuditPublisher cần khóa phân tán đồng bộ"
+      - "Để chủ động loại bỏ hoàn toàn các sự kiện audit mỗi khi lưu lượng vượt ngưỡng tải trung bình"
+    correct_index: 1
+    explanation: "Good architectural mental models make boundaries, consistency requirements, and failure isolation explicit directly in code: critical financial writes fail fast, while auxiliary audit work is bounded and recovered asynchronously."
+    explanation_vi: "Tư duy kiến trúc tốt thể hiện ranh giới, yêu cầu nhất quán và cô lập lỗi tường minh ngay trong mã nguồn: ghi sổ cái cốt lõi fail fast, còn phát sự kiện audit phụ được giới hạn thời gian và bù đắp bất đồng bộ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A 4-engineer team serving 30 requests/second adopts Event Sourcing, Kafka, multi-cluster Kubernetes, and 6-layer Hexagonal wrappers for a simple 3-table admin panel; new hires need two weeks just to trace one request. Which architectural failure modes occurred?"
+    prompt_vi: "Một nhóm 4 kỹ sư phục vụ 30 request/giây áp dụng Event Sourcing, Kafka, Kubernetes multi-cluster và 6 tầng wrapper Hexagonal cho một trang quản trị 3 bảng đơn giản; người mới cần hai tuần mới lần ra một request. Những failure mode nào đã xảy ra?"
+    options:
+      - "Resume-Driven Development, ignoring cognitive load, applying one heavy architecture uniformly to low-complexity modules, and prematurely optimizing for 100x hypothetical scale"
+      - "Failing to split the 3-table admin panel into 12 separate repositories to maximize team autonomy"
+      - "Under-investing in abstraction layers, which prevented the team from swapping out their database on day one"
+      - "Choosing a Modular Monolith without verifying the five constraint questions first"
+    options_vi:
+      - "Resume-Driven Development, bỏ qua chi phí nhận thức (cognitive load), áp đồng nhất một kiến trúc nặng cho mọi module không phức tạp và tối ưu sớm cho giả định tải gấp 100 lần"
+      - "Không tách trang quản trị 3 bảng thành 12 repository riêng biệt để tối đa hóa quyền tự chủ của team"
+      - "Đầu tư thiếu các tầng trừu tượng khiến đội ngũ không thể thay thế database ngay từ ngày đầu tiên"
+      - "Chọn Modular Monolith mà chưa trả lời đủ năm câu hỏi về ràng buộc kiến trúc"
+    correct_index: 0
+    explanation: "Patterns are outputs of real constraints—not goals in themselves. Adopting heavy distributed patterns at tiny scale inflates cognitive load and operational burden while crippling early product iteration."
+    explanation_vi: "Pattern là đầu ra sau khi phân tích ràng buộc thực tế chứ không phải đích đến. Áp các pattern phân tán nặng ở quy mô nhỏ đẩy vọt cognitive load và chi phí vận hành, làm tê liệt khả năng xoay trục sản phẩm."
+  - id: q3
+    section_anchor: "so-sanh-chi-phi-giam-coupling"
+    prompt: "After answering the five constraint questions, a team confirms their only actual bottleneck is slow reporting queries saturating the primary database, with a single small team and simple writes. Which approach best fits the trade-off lens?"
+    prompt_vi: "Sau khi trả lời năm câu hỏi về ràng buộc, một nhóm xác định nút thắt thực tế duy nhất là truy vấn báo cáo chậm làm căng tải DB chính, trong khi team nhỏ và luồng ghi đơn giản. Giải pháp nào khớp nhất với góc nhìn trade-off?"
+    options:
+      - "Rewrite the entire backend with Event Sourcing and separate microservices per report table"
+      - "Introduce Hexagonal Architecture with six DTO wrapper layers around every CRUD endpoint"
+      - "Use a read replica, materialized view, or selective read view targeting the reporting bottleneck without importing Event Sourcing or microservice overhead"
+      - "Move all synchronous user login and checkout flows onto an asynchronous queue to eliminate database reads"
+    options_vi:
+      - "Viết lại toàn bộ backend theo Event Sourcing và tách mỗi bảng báo cáo thành một microservice riêng"
+      - "Áp dụng Hexagonal Architecture với sáu tầng DTO wrapper bọc quanh mọi endpoint CRUD"
+      - "Dùng read replica, materialized view hoặc read view chọn lọc để giải quyết đúng nút thắt báo cáo mà không kéo theo chi phí của Event Sourcing hay microservices"
+      - "Chuyển toàn bộ luồng đăng nhập và thanh toán đồng bộ sang hàng đợi bất đồng bộ để triệt tiêu thao tác đọc DB"
+    correct_index: 2
+    explanation: "Architecture shifts complexity rather than erasing it; matching the specific read bottleneck with a read replica or materialized view solves the problem cleanly without paying unnecessary distributed-system tax."
+    explanation_vi: "Kiến trúc dịch chuyển độ phức tạp chứ không xóa bỏ nó; xử lý đúng nút thắt đọc báo cáo bằng read replica hoặc materialized view giải quyết gọn bài toán mà không phải gánh chi phí hệ phân tán dư thừa."

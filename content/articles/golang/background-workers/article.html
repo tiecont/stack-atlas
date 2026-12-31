@@ -1,3 +1,174 @@
-<section id="worker"><h2>Worker</h2><div class="diagram"><pre>Broker -&gt; Consumer -&gt; Handler -&gt; DB/API
-           |
-         retry / DLQ</pre></div></section><section id="shutdown"><h2>Shutdown</h2><p>Stop polling, finish hoặc safely abandon in-flight work theo delivery semantics, commit offset đúng thời điểm.</p></section><section id="metrics"><h2>Metrics</h2><ul><li>lag</li><li>processing latency</li><li>success/error rate</li><li>retry count</li><li>DLQ depth</li></ul></section>
+<p class="lead">Background worker xử lý hàng đợi Kafka, RabbitMQ hay SQS thường bị xem nhẹ hơn HTTP API vì không đối mặt trực tiếp với trình duyệt người dùng. Thực tế, một worker không có <strong>graceful drain</strong>, <strong>bounded concurrency</strong>, <strong>idempotency</strong> và <strong>Dead Letter Queue (DLQ)</strong> sẽ âm thầm làm mất đơn hàng, kẹt toàn bộ partition do một poison pill hoặc làm sập database khi consumer lag tăng đột biến.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc vòng đời Production Go Worker với bounded concurrency, manual offset commit, retry backoff và DLQ">
+<defs>
+<marker id="bw-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="bw-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="bw-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="bw-arr-rose" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#e11d48"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Production Go Worker Lifecycle (At-Least-Once + Bounded Drain)</text>
+<rect x="16" y="48" width="94" height="72" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="63" y="76" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Broker</text>
+<text x="63" y="92" text-anchor="middle" fill="#475569" font-size="9">Kafka / SQS</text>
+<text x="63" y="107" text-anchor="middle" fill="#475569" font-size="8">Partitions</text>
+<line x1="110" y1="84" x2="132" y2="84" stroke="#0284c7" stroke-width="1.8" marker-end="url(#bw-arr-sky)"/>
+<rect x="136" y="44" width="128" height="80" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>
+<text x="200" y="64" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Consumer Loop</text>
+<text x="200" y="81" text-anchor="middle" fill="#0f172a" font-size="9">SIGTERM =&gt; Stop Poll</text>
+<text x="200" y="97" text-anchor="middle" fill="#475569" font-size="8">Bounded Sem (N slots)</text>
+<text x="200" y="112" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Update Heartbeat</text>
+<line x1="264" y1="84" x2="288" y2="84" stroke="#0284c7" stroke-width="1.8" marker-end="url(#bw-arr-sky)"/>
+<rect x="292" y="44" width="144" height="80" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.8"/>
+<text x="364" y="64" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Idempotent Handler</text>
+<text x="364" y="81" text-anchor="middle" fill="#0f172a" font-size="9">Dedupe by event_id</text>
+<text x="364" y="97" text-anchor="middle" fill="#475569" font-size="8">DB Tx / Outbound API</text>
+<text x="364" y="112" text-anchor="middle" fill="#475569" font-size="8">Per-msg Deadline</text>
+<line x1="436" y1="62" x2="482" y2="54" stroke="#0d9488" stroke-width="1.6" marker-end="url(#bw-arr-teal)"/>
+<line x1="436" y1="84" x2="482" y2="84" stroke="#d97706" stroke-width="1.6" marker-end="url(#bw-arr-amber)"/>
+<line x1="436" y1="106" x2="482" y2="116" stroke="#e11d48" stroke-width="1.6" marker-end="url(#bw-arr-rose)"/>
+<rect x="488" y="38" width="134" height="28" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.4"/>
+<text x="555" y="56" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">OK =&gt; Commit Offset</text>
+<rect x="488" y="70" width="134" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+<text x="555" y="88" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Transient =&gt; Retry</text>
+<rect x="488" y="102" width="134" height="28" rx="6" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+<text x="555" y="120" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Permanent =&gt; DLQ</text>
+<rect x="16" y="142" width="606" height="42" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.3"/>
+<text x="319" y="159" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Essential Worker Telemetry &amp; Health</text>
+<text x="319" y="175" text-anchor="middle" fill="#334155" font-size="9">Consumer Lag  |  Processing Latency (p95/p99)  |  Success/Error Rate  |  Retry Count  |  DLQ Depth  |  /livez Heartbeat</text>
+</svg>
+<figcaption>Worker tách rõ việc dừng poll khi nhận SIGTERM khỏi việc hoàn tất các message in-flight, chỉ commit offset sau khi handler thành công hoặc chuyển poison pill sang DLQ.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="vong-doi-worker-va-semantics">Delivery Semantics, Graceful Drain và Health của Worker</h2>
+<p>Một production worker phải định nghĩa rõ <strong>delivery semantics</strong> — thông thường là <strong>at-least-once</strong> kết hợp handler <strong>idempotent</strong>. Để không làm mất message khi pod restart, tuyệt đối không bật auto-commit offset ngay lúc poll; offset chỉ được commit (hoặc ack message) sau khi công việc ghi DB/API đã hoàn tất, hoặc sau khi thông điệp lỗi vĩnh viễn đã được ghi an toàn vào <strong>Dead Letter Queue (DLQ)</strong>. Đổi lại, nếu pod bị kill ngay trước bước commit, broker sẽ giao lại message đó — nên handler phải chống xử lý trùng bằng <code>event_id</code> duy nhất hoặc trạng thái chuyển đổi idempotent.</p>
+<p>Khi nhận <code>SIGTERM</code>, worker thực hiện quy trình hai bước: ngừng poll message mới ngay lập tức (hủy <code>pollCtx</code>), nhưng giữ <code>workCtx</code> sống trong giới hạn shutdown budget (ví dụ 20s) để các goroutine đang xử lý dở hoàn thành và commit offset cuối cùng. Vì worker không phục vụ HTTP public, ta vẫn mở một internal health server nhỏ để <code>/livez</code> kiểm tra dấu thời gian <code>lastHeartbeat</code> của vòng lặp consumer nhằm phát hiện trạng thái consumer bị treo ngầm.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-mo-hinh-worker">So sánh các mô hình thực thi và Commit của Worker</h2>
+<table>
+<thead>
+<tr><th>Mô hình thiết kế</th><th>Delivery Semantics</th><th>Rủi ro vận hành</th><th>Độ phù hợp Production</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Auto-commit khi poll</strong></td><td>At-most-once (dễ mất tin)</td><td>Mất toàn bộ message in-flight mỗi lần deploy/crash</td><td>Chỉ dùng cho log/telemetry không quan trọng</td></tr>
+<tr><td><strong>Manual commit + Idempotent</strong></td><td>At-least-once hiệu quả như exactly-once</td><td>Cần bảng/key dedupe và định tuyến DLQ rõ ràng</td><td>Chuẩn bắt buộc cho nghiệp vụ đơn hàng, thanh toán</td></tr>
+<tr><td><strong>Unbounded goroutine per msg</strong></td><td>Khó kiểm soát thứ tự offset</td><td>Cạn RAM, bão hòa DB pool khi consumer lag tăng</td><td>Chống chỉ định; luôn dùng bounded semaphore/worker pool</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-worker-go">Vòng lặp Worker có Bounded Concurrency và Drain</h2>
+<p>Tách riêng <code>pollCtx</code> và <code>workCtx</code>, giới hạn độ song song bằng buffered channel semaphore, phân loại lỗi vĩnh viễn sang DLQ và cập nhật heartbeat cho liveness probe:</p>
+<pre><code class="language-go">package worker
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var ErrPermanent = errors.New("permanent poison message")
+
+type Message struct {
+	ID      string
+	Payload []byte
+}
+
+type Broker interface {
+	Fetch(ctx context.Context) (Message, error)
+	Commit(ctx context.Context, msg Message) error
+	PublishDLQ(ctx context.Context, msg Message, reason error) error
+}
+
+type Runner struct {
+	broker        Broker
+	handle        func(context.Context, Message) error
+	concurrency   int
+	lastHeartbeat atomic.Int64
+}
+
+func (r *Runner) Run(pollCtx context.Context, drainBudget time.Duration) error {
+	sem := make(chan struct{}, r.concurrency)
+	var wg sync.WaitGroup
+
+	// workCtx vẫn sống khi pollCtx hủy để hoàn tất in-flight trong drainBudget.
+	workCtx, cancelWork := context.WithCancel(context.Background())
+	defer cancelWork()
+
+	go func() {
+		&lt;-pollCtx.Done()
+		timer := time.NewTimer(drainBudget)
+		defer timer.Stop()
+		&lt;-timer.C
+		cancelWork()
+	}()
+
+	for {
+		r.lastHeartbeat.Store(time.Now().Unix())
+		msg, err := r.broker.Fetch(pollCtx)
+		if err != nil {
+			if pollCtx.Err() != nil {
+				break // SIGTERM: ngừng nhận message mới, chuyển sang chờ in-flight
+			}
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+
+		sem &lt;- struct{}{}
+		wg.Add(1)
+		go func(m Message) {
+			defer wg.Done()
+			defer func() { &lt;-sem }()
+
+			msgCtx, cancel := context.WithTimeout(workCtx, 10*time.Second)
+			defer cancel()
+
+			err := r.handle(msgCtx, m)
+			switch {
+			case err == nil:
+				_ = r.broker.Commit(workCtx, m)
+			case errors.Is(err, ErrPermanent):
+				if dlqErr := r.broker.PublishDLQ(workCtx, m, err); dlqErr == nil {
+					_ = r.broker.Commit(workCtx, m)
+				}
+			default:
+				// Lỗi tạm thời: không commit để broker redeliver với backoff / retry topic.
+			}
+		}(msg)
+	}
+
+	wg.Wait()
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes điển hình của Background Workers</h2>
+<ul>
+<li><strong>Poison Pill gây Head-of-Line Blocking:</strong> Một message sai định dạng JSON không được phân loại là <code>ErrPermanent</code> khiến worker retry vô hạn ở cùng một offset, đóng băng toàn bộ partition trong nhiều giờ.</li>
+<li><strong>Commit offset sai thứ tự trong concurrent partition worker:</strong> Trong Kafka, nếu message offset 105 hoàn thành và commit trước offset 104 đang lỗi, offset 104 sẽ bị bỏ qua vĩnh viễn; khi xử lý song song trên cùng partition cần bộ theo dõi contiguous offset (watermark).</li>
+<li><strong>Bão retry không có backoff và jitter:</strong> Khi downstream API gặp sự cố, hàng loạt worker retry ngay lập tức tạo tải gấp 10 lần bình thường, ngăn downstream hồi phục.</li>
+<li><strong>Thiếu giám sát Consumer Lag và DLQ Depth:</strong> Worker không crash nhưng xử lý chậm hơn tốc độ producer, khiến lag phình to nhiều giờ và DLQ đầy tin lỗi mà đội vận hành không hay biết.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc cốt lõi:</strong> Một worker tốt phải đo được đủ 5 chỉ số sống còn: <code>consumer_lag</code>, <code>processing_latency</code>, <code>success_error_rate</code>, <code>retry_count</code> và <code>dlq_depth</code> — đồng thời có sẵn công cụ replay có kiểm soát từ DLQ sau khi sửa bug.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-worker">Checklist cho Production Worker Lifecycle</h2>
+<ul class="checklist">
+<li>Tắt auto-commit; chỉ commit/ack sau khi xử lý xong hoặc chuyển poison message sang DLQ an toàn.</li>
+<li>Đảm bảo handler có tính idempotent bằng unique event key để chịu được at-least-once redelivery.</li>
+<li>Giới hạn concurrency cứng theo sức chịu tải của DB/downstream và đặt timeout riêng cho từng message.</li>
+<li>Tách vòng đời ngừng poll khỏi việc chờ hoàn tất in-flight jobs trong giới hạn <code>terminationGracePeriodSeconds</code>.</li>
+<li>Cung cấp internal <code>/livez</code> dựa trên consumer heartbeat và đặt cảnh báo cho consumer lag lẫn DLQ depth.</li>
+</ul>
+</section>

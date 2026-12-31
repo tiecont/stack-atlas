@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-18-pool-sizing-under-load
+article_slug: articles/postgresql/pool-sizing-under-load
+title: "Pool Sizing dưới Load Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-concurrency-c-n-thi-t-g-n-b-ng-throughput-latency
+    prompt: "Using Little's Law intuition (concurrency ≈ throughput × service time), roughly how many concurrent active DB queries does 1,000 QPS at 20 ms average service time need, and what does this imply for pool sizing?"
+    prompt_vi: "Theo trực giác định luật Little (concurrency ≈ throughput × service time), tải 1.000 QPS với thời gian phục vụ trung bình 20 ms cần khoảng bao nhiêu truy vấn đồng thời, và điều này hàm ý gì về pool sizing?"
+    options:
+      - "About 2,000 active connections (1,000 × 2), so every Go pod should configure MaxOpenConns to at least 2,000."
+      - "Exactly 1,000 connections because each query per second reserves a PostgreSQL backend process for one full second."
+      - "Little's Law yields the exact final MaxOpenConns value, eliminating any need for load testing or p99 tuning."
+      - "About 20 active queries (1,000 × 0.02 s); opening hundreds of extra connections shifts queuing from cheap Go memory into costly DB contention."
+    options_vi:
+      - "Khoảng 2.000 kết nối đồng thời (1.000 × 2), vì vậy mỗi pod Go nên cấu hình MaxOpenConns tối thiểu 2.000."
+      - "Đúng 1.000 kết nối vì mỗi truy vấn trên giây sẽ chiếm giữ cố định một tiến trình backend PostgreSQL trọn một giây."
+      - "Định luật Little cho ra thẳng con số MaxOpenConns cuối cùng tuyệt đối nên không cần chạy load test hay tinh chỉnh p99 nữa."
+      - "Khoảng 20 truy vấn đồng thời (1.000 × 0,02 s); mở hàng trăm kết nối thừa chỉ đẩy hàng đợi từ phía Go sang tranh chấp đắt đỏ trên DB."
+    correct_index: 3
+    explanation: "L = λ × W = 1,000 req/s × 0.02 s = 20 active queries on average. This starting intuition shows why compact pools protect PostgreSQL rather than starving it—always verified under realistic load tests."
+    explanation_vi: "L = λ × W = 1.000 req/s × 0,02 s = 20 truy vấn đồng thời trung bình. Trực giác này cho thấy pool gọn hoạt động như van bảo vệ PostgreSQL, sau đó cần kiểm chứng tiếp bằng load test thực tế."
+  - id: q2
+    section_anchor: 2-pool-wait-vs-db-saturation
+    prompt: "A service runs 20 pods with MaxOpenConns = 50 each (1,000 potential connections) on a shared PostgreSQL cluster. Seeing high latency and rising WaitDuration, an engineer doubles MaxOpenConns to 100 per pod—and p99 collapses across every service on the cluster. Why?"
+    prompt_vi: "Một service chạy 20 pod với MaxOpenConns = 50 mỗi pod (tối đa 1.000 kết nối) trên cụm PostgreSQL dùng chung. Thấy API chậm và WaitDuration tăng, một kỹ sư nâng MaxOpenConns lên 100 mỗi pod — nhưng p99 sập nặng trên mọi service dùng chung cụm. Vì sao?"
+    options:
+      - "Rising WaitDuration always proves PostgreSQL has ample spare CPU and requires a wider connection pool in Go."
+      - "PostgreSQL was already saturated (CPU/I/O/locks); doubling the pool destroyed backpressure and flooded the shared DB with up to 2,000 competing backends."
+      - "Go's database/sql cannot reuse connections once MaxOpenConns exceeds 50 per process, forcing fresh TCP handshakes."
+      - "Only the busiest single pod's MaxOpenConns consumes PostgreSQL backends because idle replicas share its open sockets."
+    options_vi:
+      - "WaitDuration tăng luôn chứng tỏ PostgreSQL đang dư nhiều CPU và chỉ cần nới rộng connection pool phía Go."
+      - "PostgreSQL đã bão hòa (CPU/I/O/lock); nhân đôi pool đã tháo van backpressure và đổ tối đa 2.000 backend tranh chấp vào cụm DB dùng chung."
+      - "database/sql của Go không thể tái sử dụng kết nối khi MaxOpenConns vượt quá 50 mỗi process nên phải bắt tay TCP lại liên tục."
+      - "Chỉ MaxOpenConns của pod bận nhất mới chiếm backend trên PostgreSQL vì các replica khác dùng chung socket mở của nó."
+    correct_index: 1
+    explanation: "Pool wait frequently reflects a saturated DB holding slots longer rather than an undersized pool. Expanding MaxOpenConns past DB capacity destroys backpressure and amplifies contention across all co-tenant services."
+    explanation_vi: "Chờ pool thường là triệu chứng của DB đã nghẽn và giữ slot lâu chứ không phải do pool quá nhỏ. Tăng MaxOpenConns vượt ngưỡng bão hòa làm mất backpressure và kéo p99 của mọi service dùng chung cụm tụt dốc."
+  - id: q3
+    section_anchor: 3-measure-p95-p99
+    prompt: "When sizing connection pools for a shared PostgreSQL cluster under load, which observability signals must be evaluated together?"
+    prompt_vi: "Khi tính kích thước connection pool cho cụm PostgreSQL dùng chung dưới tải lớn, những tín hiệu observability nào bắt buộc phải đánh giá cùng nhau?"
+    options:
+      - "Only mean query latency measured during a short 5-second local benchmark against a single Go pod."
+      - "Only the per-pod Idle connection count, assuming higher Idle values always guarantee lower p99 API latency."
+      - "Go pool wait & p95/p99 tail latency alongside DB saturation (CPU/locks/I/O) and total MaxOpenConns summed across all replicas."
+      - "Only HTTP 5xx error counts, deferring pool tuning until PostgreSQL starts rejecting logins at max_connections."
+    options_vi:
+      - "Chỉ cần theo dõi độ trễ truy vấn trung bình trong bài benchmark cục bộ ngắn 5 giây trên một pod Go duy nhất."
+      - "Chỉ cần theo dõi số kết nối Idle mỗi pod vì chỉ số Idle càng cao luôn bảo đảm p99 latency của API càng thấp."
+      - "Pool wait & p95/p99 phía Go song song với độ bão hòa DB (CPU/lock/I/O) và tổng MaxOpenConns cộng gộp toàn bộ replica/service."
+      - "Chỉ cần theo dõi bộ đếm HTTP 5xx và hoãn tinh chỉnh pool tới khi PostgreSQL từ chối kết nối do chạm max_connections."
+    correct_index: 2
+    explanation: "Average latency can stay deceptively flat while lock/CPU/I/O contention drives p95/p99 sky-high. Inspecting Go pool waits alongside DB saturation and cluster-wide total connections shows whether to shrink pools, tune queries, or scale DB."
+    explanation_vi: "Độ trễ trung bình có thể vẫn ổn giả tạo khi tranh chấp lock/CPU/I/O đẩy p95/p99 tăng vọt. Theo dõi song song pool wait phía Go, chỉ số bão hòa DB và tổng kết nối toàn cụm giúp quyết định đúng."

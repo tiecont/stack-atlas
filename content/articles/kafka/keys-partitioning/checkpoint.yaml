@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-04-keys-partitioning
+article_slug: articles/kafka/keys-partitioning
+title: "Message key và partitioning strategy Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: khong-phai-luc-nao-cung-can-key
+    prompt: "For independent clickstream events where Key is nil, how does Kafka's Sticky Partitioner (KIP-480) improve on legacy round-robin partitioning?"
+    prompt_vi: "Với các sự kiện clickstream độc lập có Key = nil, Sticky Partitioner (KIP-480) trong Kafka cải thiện điều gì so với cơ chế round-robin cũ?"
+    options:
+      - "It hashes the message value with Murmur2 so identical JSON click payloads always land on the same partition"
+      - "It permanently pins each producer instance to one single partition until the next broker leadership election"
+      - "It sticks to one partition until the batch fills or linger.ms expires before switching, preserving dense batches"
+      - "It broadcasts every keyless batch to all partitions in parallel so consumers drain clickstream lag faster"
+    options_vi:
+      - "Nó băm phần value của bản ghi bằng Murmur2 để các JSON click giống nhau luôn rơi vào cùng một partition"
+      - "Nó ghim cố định từng producer instance vào duy nhất một partition cho tới kỳ bầu chọn leader tiếp theo"
+      - "Nó bám một partition tới khi đầy batch hoặc hết linger.ms rồi mới chuyển, giúp giữ batch dày và phân tải đều"
+      - "Nó phát tán song song mọi batch không key sang toàn bộ partition để consumer xả lag clickstream nhanh hơn"
+    correct_index: 2
+    explanation: "Legacy round-robin scattered keyless records one-by-one across partitions, creating tiny underfilled batches and higher latency. KIP-480 sticks to one partition per batch cycle, maximizing batching and compression while still spreading batches across partitions."
+    explanation_vi: "Round-robin cũ rải từng record lẻ sang nhiều partition khác nhau làm vỡ batch và tăng độ trễ. Sticky Partitioner (KIP-480) bám một partition đến khi đầy batch hoặc hết linger.ms rồi mới đổi, giúp tối ưu nén/thông lượng mà vẫn cân bằng tải theo thời gian."
+  - id: q2
+    section_anchor: thay-doi-so-partition
+    prompt: "A Java service emits ORDER_CREATED and a Go service emits PAYMENT_AUTHORIZED into the same 12-partition topic with the same order_id key, yet consumers see them landing on different partitions. What is the most likely cause?"
+    prompt_vi: "Service Java phát ORDER_CREATED còn service Go phát PAYMENT_AUTHORIZED vào cùng topic 12 partition với cùng key order_id, nhưng consumer thấy chúng rơi vào hai partition khác nhau. Nguyên nhân khả dĩ nhất là gì?"
+    options:
+      - "Kafka brokers re-hash string keys differently based on each client connection's negotiated TLS version"
+      - "The Go producer uses a non-Murmur2 hash (FNV-1a/CRC32) instead of Murmur2 (kgo.StickyKeyPartitioner(nil)) used by Java"
+      - "Background log compaction relocated PAYMENT_AUTHORIZED into a cleaner overflow partition automatically"
+      - "Sticky Partitioner ignores non-nil message keys whenever a single record batch grows larger than 64 KiB"
+    options_vi:
+      - "Broker Kafka băm lại chuỗi key khác nhau tùy theo phiên bản TLS mà kết nối client thương lượng"
+      - "Producer Go dùng hàm băm khác chuẩn (FNV-1a/CRC32) thay vì Murmur2 (kgo.StickyKeyPartitioner(nil)) của Java"
+      - "Log compaction chạy nền đã tự động di chuyển PAYMENT_AUTHORIZED sang một partition dự phòng"
+      - "Sticky Partitioner tự bỏ qua các key khác nil mỗi khi kích thước một record batch vượt quá 64 KiB"
+    correct_index: 1
+    explanation: "Partition assignment happens client-side. If a Java service uses Kafka's default toPositive(murmur2(key)) % N while a Go service uses FNV-1a or CRC32, the same key maps to different partitions. Standardize on Murmur2 (StickyKeyPartitioner(nil) in franz-go) and verify with cross-language test vectors."
+    explanation_vi: "Việc tính partition diễn ra ở phía client. Nếu Java dùng Murmur2 chuẩn còn Go dùng FNV-1a hoặc CRC32, cùng một order_id sẽ rẽ sang hai partition khác nhau và phá thứ tự. Cần thống nhất Murmur2 (kgo.StickyKeyPartitioner(nil)) và viết bộ vector test đối chiếu đa ngôn ngữ."
+  - id: q3
+    section_anchor: hot-partition
+    prompt: "During a flash sale, one major merchant generates 55% of all order events. Because records are keyed by merchant_id, 1 of 12 partitions builds huge lag while 11 sit idle. Which change fixes the root cause?"
+    prompt_vi: "Trong đợt flash sale, một merchant lớn chiếm 55% tổng sự kiện đơn hàng. Vì bản ghi lấy key theo merchant_id, 1 trên 12 partition tăng lag dữ dội trong khi 11 partition kia rỗi. Thay đổi nào xử lý đúng gốc rễ?"
+    options:
+      - "Double the consumer group replicas from 12 to 24 pods while keeping merchant_id as the partition key"
+      - "Expand the topic in-place from 12 to 48 partitions while keeping merchant_id unchanged on all producers"
+      - "Switch cleanup.policy to compact so the broker rebalances hot merchant keys across idle partitions"
+      - "Narrow the key to the minimal ordering scope (merchant_id:order_id), salt keys if aggregatable, or isolate VIP tenants"
+    options_vi:
+      - "Tăng gấp đôi số consumer replica trong cùng group từ 12 lên 24 pod nhưng vẫn giữ nguyên key merchant_id"
+      - "Mở rộng trực tiếp topic từ 12 lên 48 partition trong khi vẫn giữ nguyên merchant_id trên mọi producer"
+      - "Chuyển cleanup.policy sang compact để broker tự trải lại các hot merchant key sang những partition đang rỗi"
+      - "Thu hẹp key về ranh giới ordering nhỏ nhất (merchant_id:order_id), dùng key salting nếu gộp lại được, hoặc tách topic VIP"
+    correct_index: 3
+    explanation: "With merchant_id as the key, all traffic for that merchant hashes to a single partition regardless of partition count or extra consumer pods. Matching the key to the minimal ordering scope (merchant_id:order_id), salting, or isolating VIP tenants breaks the single-partition bottleneck."
+    explanation_vi: "Khi lấy merchant_id làm key, mọi sự kiện của merchant đó vẫn dồn vào đúng 1 partition bất kể bạn tăng số partition hay thêm consumer pod. Thu hẹp key về ranh giới ordering thực sự (merchant_id:order_id), key salting hoặc tách topic cho VIP tenant mới giải phóng được điểm nghẽn."

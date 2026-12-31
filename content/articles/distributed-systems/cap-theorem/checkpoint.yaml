@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-05-cap-theorem
+article_slug: articles/distributed-systems/cap-theorem
+title: "CAP Theorem: dùng đúng, đừng dùng như slogan Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "ba-chu"
+    prompt: "Under Gilbert and Lynch's formal definition of the CAP theorem, why is designing a distributed database as \"CA\" an illusion in production networks?"
+    prompt_vi: "Theo định nghĩa hình thức của Gilbert và Lynch về định lý CAP, vì sao thiết kế một hệ cơ sở dữ liệu phân tán theo kiểu \"CA\" chỉ là ảo tưởng trong mạng production?"
+    options:
+      - "Real networks inevitably partition (switch hangs, fiber cuts, GC pauses), so you cannot opt out of P and must choose CP or AP during P"
+      - "Linearizability (C) and 99.99% uptime SLA (A) are mathematically contradictory even when the network has zero packet loss"
+      - "Partition tolerance (P) only applies to wide-area multi-region links and never occurs inside a single data center"
+      - "Modern distributed databases automatically disable Availability whenever asynchronous replication lag exceeds 10 milliseconds"
+    options_vi:
+      - "Mạng thật chắc chắn gặp partition (switch treo, đứt cáp, GC pause), nên không thể tắt P mà chỉ chọn CP hay AP khi P xảy ra"
+      - "Linearizability (C) và SLA uptime 99.99% (A) mâu thuẫn toán học với nhau ngay cả khi mạng hoàn toàn không mất gói"
+      - "Partition tolerance (P) chỉ áp dụng cho liên kết đa vùng WAN và không bao giờ xảy ra bên trong cùng một data center"
+      - "Các cơ sở dữ liệu phân tán hiện đại tự động tắt Availability mỗi khi độ trễ nhân bản bất đồng bộ vượt quá 10 mili-giây"
+    correct_index: 0
+    explanation: "In Gilbert & Lynch's formalization, C specifically means linearizability and A means every request to any non-failing node gets a valid non-error response (different from uptime SLA). Since partitions cannot be eliminated in real networks, systems must define CP (rejecting minority ops) or AP (allowing divergence) behavior when P occurs."
+    explanation_vi: "Theo Gilbert & Lynch, C nghĩa chặt là linearizability còn A là mọi request tới node không chết đều nhận phản hồi hợp lệ (khác với SLA uptime). Vì không thể cấm network partition trên mạng thật, hệ thống bắt buộc chọn hành vi CP (từ chối nhánh thiểu số) hay AP (chấp nhận phân kỳ) khi P xảy ra."
+  - id: q2
+    section_anchor: "ap-intuition"
+    prompt: "An AP-configured cluster continues accepting independent reads and writes on both sides of a 30-minute network partition. When the network heals, CPU and disk I/O spike dramatically and some recent updates disappear. What caused both symptoms?"
+    prompt_vi: "Một cụm cấu hình theo hướng AP tiếp tục nhận đọc và ghi độc lập ở cả hai phía trong một sự cố network partition kéo dài 30 phút. Khi mạng nối lại, CPU và disk I/O tăng vọt đồng thời một số cập nhật gần đây biến mất. Nguyên nhân của cả hai hiện tượng là gì?"
+    options:
+      - "The minority partition rejected all writes during the 30 minutes and replayed queued client timeouts simultaneously on reconnect"
+      - "Linearizable ReadIndex heartbeats flooded the network while both partitions negotiated an arbiter witness node"
+      - "Diverged records accumulated on both sides; post-heal anti-entropy/merge saturated CPU/disk while LWW discarded concurrent writes"
+      - "Enabling `WithSerializable()` forced every node to rebuild its entire Write-Ahead Log from scratch after healing"
+    options_vi:
+      - "Phía thiểu số từ chối toàn bộ lệnh ghi suốt 30 phút và đồng loạt chạy lại hàng đợi timeout khi nối lại mạng"
+      - "Các gói heartbeat của linearizable ReadIndex làm ngập mạng trong lúc hai phân vùng thương lượng chọn witness node"
+      - "Hai phía tích tụ hàng trăm nghìn bản ghi phân kỳ; lúc nối mạng anti-entropy/merge làm nghẽn CPU/đĩa còn LWW xóa các ghi đồng thời"
+      - "Bật cờ `WithSerializable()` buộc mọi node phải dựng lại toàn bộ Write-Ahead Log từ đầu sau khi mạng hồi phục"
+    correct_index: 2
+    explanation: "AP availability during a partition defers the cost to recovery: hundreds of thousands of diverged records accumulate across both sides, so healing triggers heavy anti-entropy/merge load (requiring repair bandwidth throttling) and silent write loss if LWW is used instead of CRDTs or domain merge."
+    explanation_vi: "Tính sẵn sàng AP khi partition đẩy chi phí sang giai đoạn phục hồi: hai bên sinh ra hàng trăm nghìn bản ghi phân kỳ, nên khi nối mạng quá trình anti-entropy/merge gây bão CPU/đĩa (cần giới hạn băng thông repair), và dùng LWW sẽ làm mất ghi đồng thời nếu không dùng CRDT hay app merge."
+  - id: q3
+    section_anchor: "cap-khong-chon-database-thay-ban"
+    prompt: "Why does the article warn against labeling etcd rigidly as a \"CP database\" and stopping analysis there?"
+    prompt_vi: "Vì sao bài viết cảnh báo không nên dán nhãn cứng \"etcd là database CP\" rồi dừng phân tích kiến trúc?"
+    options:
+      - "Because etcd switches automatically to AP multi-leader writes whenever a minority partition lasts longer than 5 seconds"
+      - "Because etcd defaults to Cassandra-style `ONE` write quorums and only becomes CP when `WithSerializable()` is enabled"
+      - "Because CAP applies strictly to relational SQL engines and does not describe key-value metadata stores"
+      - "Because CP vs AP is per-operation: etcd defaults to linearizable (CP) reads yet permits AP-style local reads via `WithSerializable()`"
+    options_vi:
+      - "Vì etcd tự động chuyển sang ghi multi-leader kiểu AP mỗi khi phân vùng thiểu số kéo dài quá 5 giây"
+      - "Vì etcd mặc định dùng write quorum `ONE` giống Cassandra và chỉ chuyển sang CP khi bật cờ `WithSerializable()`"
+      - "Vì định lý CAP chỉ áp dụng cho cơ sở dữ liệu SQL quan hệ chứ không mô tả kho key-value metadata"
+      - "Vì CP hay AP là thuộc tính từng thao tác: etcd mặc định đọc linearizable (CP) nhưng vẫn cho đọc cục bộ kiểu AP bằng `WithSerializable()`"
+    correct_index: 3
+    explanation: "Real databases expose tunable per-operation semantics rather than a single global CAP label. On the same etcd cluster, standard `Get` enforces CP linearizability (failing without quorum), while `clientv3.WithSerializable()` lets callers read locally from a partitioned member when stale feature flags are acceptable."
+    explanation_vi: "Hệ cơ sở dữ liệu thực tế cho phép tinh chỉnh ngữ nghĩa theo từng thao tác thay vì một nhãn CAP cố định. Trên cùng cụm etcd, `Get` mặc định đảm bảo linearizable (CP, báo lỗi khi mất quorum) còn `clientv3.WithSerializable()` cho phép đọc cục bộ kiểu AP khi nghiệp vụ như feature flag chấp nhận dữ liệu cũ."

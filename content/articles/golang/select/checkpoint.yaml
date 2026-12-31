@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-08-select
+article_slug: articles/golang/select
+title: "Select Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s2
+    prompt: "When both case job := <-jobs: and case <-done: in a Go select block are ready simultaneously, how does the Go runtime choose which case executes?"
+    prompt_vi: "Khi cả hai nhánh case job := <-jobs: và case <-done: trong một khối select đều sẵn sàng tại cùng thời điểm, Go runtime quyết định chạy nhánh nào?"
+    options:
+      - "It selects one ready case pseudo-randomly to avoid consistently favoring or starving one channel"
+      - "It always executes the top-most case in lexical source order like a standard switch statement"
+      - "It strictly prioritizes closed channels such as done over buffered channels with pending items"
+      - "It runs both ready cases back-to-back within the same select iteration before looping again"
+    options_vi:
+      - "Runtime chọn ngẫu nhiên giả (pseudo-random) một case sẵn sàng để tránh luôn thiên vị một phía"
+      - "Runtime luôn chạy case viết trên cùng theo thứ tự mã nguồn giống câu lệnh switch thông thường"
+      - "Runtime luôn ưu tiên tuyệt đối channel đã đóng như done hơn channel có dữ liệu trong buffer"
+      - "Runtime thực thi liên tiếp cả hai case sẵn sàng trong cùng một lượt select trước khi lặp lại"
+    correct_index: 0
+    explanation: "Go randomizes choice among simultaneously ready cases to prevent accidental priority bias; if cancellation must take precedence over queued jobs, check ctx.Done() explicitly before processing."
+    explanation_vi: "Go cố ý chọn pseudo-random giữa các case cùng sẵn sàng để không ưu tiên cố định một kênh; nếu cần ưu tiên tín hiệu shutdown, cần kiểm tra riêng trước khi xử lý job."
+  - id: q2
+    section_anchor: s4
+    prompt: "A worker puts a select with a default: branch inside an infinite for {} loop for 'non-blocking' reads. In staging, the pod immediately pegs 100% CPU even with zero traffic. Why?"
+    prompt_vi: "Một worker đặt select có nhánh default: bên trong vòng lặp for {} để đọc không chặn. Trên staging, pod lập tức ăn 100% CPU ngay cả khi không có traffic. Vì sao?"
+    options:
+      - "The default branch spawns an extra polling goroutine every iteration until the scheduler saturates"
+      - "Using default inside select disables Go's network poller for every goroutine in the process"
+      - "Channel buffers cannot shrink while default executes, forcing continuous garbage collection cycles"
+      - "When no channel is ready, default runs immediately without parking, turning the loop into busy-spin"
+    options_vi:
+      - "Nhánh default sinh thêm một goroutine thăm dò mới mỗi vòng lặp cho tới khi scheduler bão hòa"
+      - "Dùng default trong select vô hiệu hóa network poller của Go cho toàn bộ goroutine trong tiến trình"
+      - "Buffer của channel không thể co lại khi default chạy, ép bộ thu gom rác quét liên tục"
+      - "Khi chưa có channel sẵn sàng, default chạy ngay mà không park goroutine, biến vòng lặp thành busy-spin"
+    correct_index: 3
+    explanation: "A default branch makes select non-blocking, which is ideal for one-shot try-send/try-receive checks; wrapping it in an unthrottled loop spins continuously instead of parking the goroutine."
+    explanation_vi: "Nhánh default tạo non-blocking select cho thao tác thử gửi/nhận một lần; đặt nó trong vòng lặp vô hạn sẽ khiến goroutine quay liên tục không ngủ và đốt sạch CPU."
+  - id: q3
+    section_anchor: s5
+    prompt: "A goroutine reads from chA and chB in a for + select loop. When chA closes (v, ok := <-chA returns ok == false), why is assigning chA = nil an idiomatic Go pattern?"
+    prompt_vi: "Một goroutine đọc từ chA và chB trong vòng lặp for + select. Khi chA đóng (v, ok := <-chA trả ok == false), vì sao gán chA = nil là kỹ thuật chuẩn trong Go?"
+    options:
+      - "Assigning nil triggers an immediate garbage collection pass that wakes up reads on chB faster"
+      - "Nil channels block forever, cleanly disabling that select case while continuing to read chB"
+      - "Assigning nil reopens chA with a fresh buffer so producers can reconnect and resume sending"
+      - "A nil channel forces select to break out of the enclosing for loop once chB becomes idle"
+    options_vi:
+      - "Gán nil kích hoạt ngay một chu kỳ dọn rác giúp các thao tác đọc trên chB thức dậy nhanh hơn"
+      - "Nil channel block mãi nên vô hiệu hóa gọn nhánh select đó trong lúc vòng lặp vẫn tiếp tục đọc chB"
+      - "Gán nil mở lại chA với một bộ đệm rỗng mới để producer có thể kết nối gửi tiếp sau đó"
+      - "Nil channel buộc lệnh select thoát hẳn khỏi vòng lặp for bao ngoài ngay khi chB nhàn rỗi"
+    correct_index: 1
+    explanation: "A closed channel is always immediately ready and yields zero values forever; setting the local variable to nil disables that select case so the loop stops spinning on chA and continues reading chB until all inputs close."
+    explanation_vi: "Channel đã đóng luôn sẵn sàng trả giá trị zero liên tục; gán biến thành nil sẽ tạm tắt case đó trong select để không quay vòng vô ích trên chA mà vẫn đọc nốt dữ liệu từ chB."

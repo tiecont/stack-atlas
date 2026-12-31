@@ -1,1 +1,121 @@
-<section id="tls-b-o-v-g"><h2>TLS bảo vệ gì</h2><ul><li>confidentiality</li><li>integrity</li><li>server authentication</li></ul></section><section id="kh-ng-b-o-v-g"><h2>Không bảo vệ gì</h2><p>TLS không xác thực business user, không ngăn SQL injection và không thay authorization.</p></section><section id="production"><h2>Production</h2><div class="callout ">Backend nội bộ cũng cần cân nhắc TLS/mTLS dựa trên trust boundary, không chỉ traffic public.</div></section>
+<p class="lead">Trước khi nói đến JWT, OAuth hay RBAC, mọi credential đều di chuyển qua mạng. <strong>TLS</strong> bảo vệ kênh truyền khỏi nghe lén, giả mạo và sửa đổi gói tin, nhưng hiểu sai ranh giới của TLS ở cả edge lẫn mạng nội bộ là nguyên nhân hàng đầu dẫn đến rò rỉ token và tấn công man-in-the-middle.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Luồng TLS 1.3 ở tầng edge và mTLS giữa các dịch vụ nội bộ">
+    <defs>
+      <marker id="arr-tls" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="18" y="34" width="122" height="58" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="79" y="58" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Client / Browser</text>
+    <text x="79" y="75" text-anchor="middle" fill="#0369a1" font-size="10">Verify Public CA</text>
+    <rect x="242" y="34" width="150" height="58" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="317" y="58" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Edge / Go Ingress</text>
+    <text x="317" y="75" text-anchor="middle" fill="#115e59" font-size="10">TLS 1.3 + HSTS</text>
+    <rect x="492" y="34" width="130" height="58" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="557" y="58" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Payment Service</text>
+    <text x="557" y="75" text-anchor="middle" fill="#5b21b6" font-size="10">mTLS (Internal CA)</text>
+    <line x1="140" y1="52" x2="240" y2="52" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-tls)"/>
+    <text x="190" y="45" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">ClientHello + KeyShare</text>
+    <line x1="242" y1="74" x2="142" y2="74" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arr-tls)"/>
+    <text x="190" y="88" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Cert + Verify (1-RTT)</text>
+    <line x1="392" y1="63" x2="490" y2="63" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arr-tls)"/>
+    <text x="441" y="54" text-anchor="middle" fill="#5b21b6" font-size="9" font-weight="700">Client + Server Cert</text>
+    <rect x="18" y="122" width="292" height="58" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="164" y="142" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">TLS Đảm Bảo</text>
+    <text x="164" y="160" text-anchor="middle" fill="#15803d" font-size="10">Confidentiality • Integrity • Host Identity</text>
+    <rect x="330" y="122" width="292" height="58" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+    <text x="476" y="142" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">TLS KHÔNG Thay Thế</text>
+    <text x="476" y="160" text-anchor="middle" fill="#b91c1c" font-size="10">User AuthZ • SQLi Defense • Payload Safety</text>
+  </svg>
+  <figcaption>TLS 1.3 bảo vệ kết nối từ client vào edge trong 1-RTT, còn mTLS xác thực hai chiều danh tính workload ở hop nội bộ thay vì tin cậy vào mạng phẳng.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Cơ chế bảo vệ của TLS 1.3 và ranh giới ứng dụng</h2>
+  <p>TLS kết hợp mật mã bất đối xứng trong pha handshake (để xác thực danh tính server qua chuỗi chứng chỉ X.509 và trao đổi khóa tạm thời bằng ECDHE) với mật mã đối xứng AEAD (như <code>AES-256-GCM</code> hoặc <code>ChaCha20-Poly1305</code>) cho toàn bộ dữ liệu ứng dụng. Nhờ Forward Secrecy (ECDHE), ngay cả khi private key của server bị đánh cắp trong tương lai, kẻ tấn công vẫn không thể giải mã lưu lượng TLS đã ghi lại trước đó.</p>
+  <p>TLS 1.3 rút gọn handshake xuống còn 1-RTT và loại bỏ hoàn toàn các cipher yếu như RSA key exchange, CBC hay SHA-1. Tuy nhiên, bất biến quan trọng cần nhớ là TLS chỉ bảo vệ <strong>kênh vận chuyển</strong> giữa hai điểm cuối kết nối. Một payload SQL injection, một JWT bị đánh cắp hay một request IDOR vẫn đi qua kết nối HTTPS hợp lệ hoàn hảo nếu ứng dụng không kiểm soát lớp logic phía sau.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="tls-comparison">So sánh TLS 1.2, TLS 1.3 và mTLS nội bộ</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cấu hình</th>
+        <th>Độ trễ Handshake</th>
+        <th>Xác thực danh tính</th>
+        <th>Khuyến nghị sử dụng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>TLS 1.2 (Hardened)</strong></td>
+        <td>2-RTT</td>
+        <td>Một chiều (Server cert)</td>
+        <td>Chỉ bật khi cần tương thích legacy client; ép cipher AEAD + ECDHE</td>
+      </tr>
+      <tr>
+        <td><strong>TLS 1.3</strong></td>
+        <td>1-RTT</td>
+        <td>Một chiều (Server cert)</td>
+        <td>Mặc định cho toàn bộ public API, HTTPS ingress và webhook</td>
+      </tr>
+      <tr>
+        <td><strong>mTLS (Mutual TLS)</strong></td>
+        <td>1-RTT (TLS 1.3)</td>
+        <td>Hai chiều (Client + Server cert)</td>
+        <td>Service-to-service nội bộ, kết nối DB nhạy cảm, Kubernetes mesh</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-tls">
+  <h2 id="go-tls-config">Cấu hình TLS 1.3 và mTLS chuẩn trong Go</h2>
+  <p>Go standard library <code>crypto/tls</code> hỗ trợ TLS 1.3 rất tốt, nhưng lập trình viên cần chủ động khóa <code>MinVersion</code>, cấu hình <code>ClientAuth</code> cho dịch vụ mTLS và không bao giờ bật <code>InsecureSkipVerify: true</code> ở production:</p>
+  <pre><code class="language-go">func NewMTLSConfig(caPEM []byte, cert tls.Certificate) (*tls.Config, error) {
+    pool := x509.NewCertPool()
+    if !pool.AppendCertsFromPEM(caPEM) {
+        return nil, errors.New("invalid internal CA bundle")
+    }
+    return &amp;tls.Config{
+        MinVersion:   tls.VersionTLS13,
+        Certificates: []tls.Certificate{cert},
+        ClientCAs:    pool,
+        ClientAuth:   tls.RequireAndVerifyClientCert,
+        VerifyPeerCertificate: func(_ [][]byte, chains [][]*x509.Certificate) error {
+            if len(chains) == 0 || len(chains[0]) == 0 {
+                return errors.New("missing verified peer cert")
+            }
+            // Kiểm tra SAN URI/DNS để xác thực đúng caller workload
+            return verifyAllowedServiceSAN(chains[0][0])
+        },
+    }, nil
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Lỗi vận hành và lỗ hổng TLS hay gặp</h2>
+  <ul>
+    <li><strong>Bật <code>InsecureSkipVerify: true</code> trên HTTP client:</strong> tắt hoàn toàn kiểm tra chứng chỉ và hostname, khiến dịch vụ dễ dàng bị chặn bắt gói tin (MITM) khi gọi đối tác hoặc nội bộ.</li>
+    <li><strong>TLS termination ở edge rồi gửi plaintext không kiểm soát:</strong> nếu attacker chiếm được một node trong cùng cluster hoặc sniff traffic giữa pod, toàn bộ cookie và bearer token bị lộ sạch.</li>
+    <li><strong>Chứng chỉ hết hạn gây downtime dây chuyền:</strong> xoay vòng cert thủ công làm sập đồng loạt ingress hoặc mTLS giữa các microservice lúc nửa đêm.</li>
+    <li><strong>Thiếu HSTS và redirect HTTP chưa chặt:</strong> người dùng gõ domain lần đầu qua HTTP có thể bị SSL stripping nếu không bật <code>Strict-Transport-Security</code> và redirect 308/301 ở edge.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Chứng chỉ hợp lệ chưa đủ để phân quyền</strong>Trong mTLS, xác thực chứng chỉ do Internal CA ký chỉ chứng minh caller thuộc cùng tổ chức. Hãy luôn kiểm tra thêm <code>SAN</code> (DNS name hoặc SPIFFE URI) trong <code>VerifyPeerCertificate</code> để đảm bảo chỉ đúng service được phép mới gọi được endpoint nội bộ.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai TLS cho production</h2>
+  <ul class="checklist">
+    <li>Ép <code>MinVersion: tls.VersionTLS13</code> (hoặc tối thiểu TLS 1.2 với cipher AEAD nếu buộc phải hỗ trợ client cũ).</li>
+    <li>Tự động hóa cấp phát và gia hạn chứng chỉ (ACME/cert-manager hoặc SPIRE) kèm cảnh báo trước khi hết hạn ít nhất 14 ngày.</li>
+    <li>Trả header <code>Strict-Transport-Security: max-age=31536000; includeSubDomains</code> trên mọi HTTPS response công khai.</li>
+    <li>Cấm tuyệt đối <code>InsecureSkipVerify: true</code> trong code production bằng linter/CI rule.</li>
+    <li>Áp dụng TLS cho kết nối tới PostgreSQL, Redis, Kafka và mTLS cho các hop service-to-service qua ranh giới tin cậy.</li>
+  </ul>
+</section>

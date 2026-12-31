@@ -1,1 +1,91 @@
-<p class="lead">“Có transaction” chưa đủ để nói code concurrent đúng. Isolation level quyết định những hiện tượng nào có thể quan sát giữa transactions.</p><h2 id="1-read-committed">1. Read Committed</h2><p>Default PostgreSQL phổ biến: mỗi statement thấy snapshot phù hợp tại thời điểm statement bắt đầu. Hai SELECT trong cùng transaction có thể thấy dữ liệu khác nhau.</p><h2 id="2-repeatable-read">2. Repeatable Read</h2><p>Transaction làm việc trên snapshot ổn định hơn, nhưng concurrent write conflict vẫn cần hiểu.</p><h2 id="3-serializable">3. Serializable</h2><p>PostgreSQL có thể abort transaction nếu execution không thể tương đương serial order. App phải sẵn sàng retry serialization failure.</p><h2 id="4-ch-n-theo-invariant">4. Chọn theo invariant</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Isolation là trade-off"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Isolation là trade-off</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Concurrency</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Isolation</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Conflicts</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry</text></svg><figcaption>Isolation mạnh hơn có thể chuyển một số race thành transaction abort cần retry.</figcaption></figure><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Transaction ≠ serial execution.</li><li>Isolation level thay đổi anomalies.</li><li>Serializable cần retry strategy.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Mô tả lost update trong Read Committed và hai cách ngăn nó.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">PostgreSQL Transaction Isolation</a></li></ul></div>
+<p class="lead">“Có transaction” chưa đủ để khẳng định mã concurrent đúng. Isolation level quyết định các transaction song song nhìn thấy dữ liệu của nhau ra sao và những anomaly nào có thể xảy ra trên PostgreSQL.</p>
+
+<h2 id="1-read-committed">1. Read Committed</h2>
+<p>Mặc định của PostgreSQL: mỗi câu lệnh nhận một snapshot MVCC mới lúc bắt đầu. Không có dirty read, nhưng hai lệnh <code>SELECT</code> trong cùng TX có thể thấy dữ liệu khác nhau, và rất dễ dính <strong>lost update</strong> nếu đọc-sửa-ghi ở Go không khóa dòng. Khi hai <code>UPDATE</code> đụng cùng dòng, cơ chế <code>EvalPlanQual</code> chờ bên kia commit rồi đánh giá lại <code>WHERE</code> trên bản mới nhất.</p>
+
+<h2 id="2-repeatable-read">2. Repeatable Read</h2>
+<p>PostgreSQL cài đặt bằng <strong>Snapshot Isolation</strong>: cả TX giữ một snapshot cố định từ lệnh đầu tiên. Non-repeatable read, phantom read và lost update bị chặn (lỗi <code>40001</code> khi sửa trùng dòng), nhưng vẫn xảy ra <strong>write skew</strong> khi hai TX đọc cùng điều kiện rồi sửa hai dòng khác nhau.</p>
+
+<h2 id="3-serializable">3. Serializable (SSI)</h2>
+<p>PostgreSQL dùng <strong>Serializable Snapshot Isolation (SSI)</strong>: theo dõi <code>SIReadLock</code> để phát hiện chu trình đọc-ghi mà không chặn người đọc. Khi có nguy cơ write skew, một bên bị hủy bằng SQLSTATE <code>40001</code> nên tầng Go bắt buộc phải retry cho thao tác idempotent:</p>
+<pre><span class="code-label">go</span><code class="language-go">func WithSerializableRetry(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
+    for i := 0; i &lt; 4; i++ {
+        tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+        if err != nil { return err }
+        if err = fn(tx); err == nil { err = tx.Commit(ctx) } else { _ = tx.Rollback(ctx) }
+        if err == nil { return nil }
+        var pgErr *pgconn.PgError
+        if errors.As(err, &amp;pgErr) &amp;&amp; pgErr.Code == "40001" {
+            time.Sleep(time.Duration(20*(i+1)) * time.Millisecond)
+            continue
+        }
+        return err
+    }
+    return ErrSerializationExhausted
+}</code></pre>
+
+<h2 id="4-ch-n-theo-invariant">4. Chọn theo invariant</h2>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Isolation là trade-off"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Isolation là trade-off</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Concurrency</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Isolation</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Conflicts</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry</text></svg><figcaption>Isolation mạnh hơn có thể chuyển một số race thành transaction abort cần retry.</figcaption></figure>
+
+<table>
+  <thead>
+    <tr>
+      <th>Isolation Level</th>
+      <th>Snapshot</th>
+      <th>Lost Update</th>
+      <th>Write Skew</th>
+      <th>Retry <code>40001</code>?</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Read Committed</code></td>
+      <td>Từng câu lệnh</td>
+      <td>Có thể xảy ra</td>
+      <td>Có thể xảy ra</td>
+      <td>Không</td>
+    </tr>
+    <tr>
+      <td><code>Repeatable Read</code></td>
+      <td>Cả TX</td>
+      <td>Chặn (<code>40001</code>)</td>
+      <td>Vẫn xảy ra</td>
+      <td>Khi sửa trùng dòng</td>
+    </tr>
+    <tr>
+      <td><code>Serializable</code></td>
+      <td>Cả TX + SSI</td>
+      <td>Chặn hoàn toàn</td>
+      <td>Chặn hoàn toàn</td>
+      <td>Bắt buộc</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Lost update và bán âm tồn kho dưới Read Committed</h3>
+  <p><strong>Nguyên nhân:</strong> Hai request đọc <code>stock = 1</code>, trừ trong Go rồi ghi đè thành 0. <strong>Tín hiệu:</strong> Lệch tồn kho dù đã dùng TX. <strong>Khắc phục:</strong> Dùng atomic <code>UPDATE ... WHERE stock &gt;= $1</code> hoặc <code>FOR NO KEY UPDATE</code>.</p>
+
+  <h3>5.2. Write skew lọt qua Repeatable Read</h3>
+  <p><strong>Nguyên nhân:</strong> Hai bác sĩ cùng đọc <code>COUNT(*) = 2</code> trên snapshot chung rồi sửa hai dòng khác nhau thành nghỉ ca, vi phạm quy tắc còn ít nhất 1 người trực. <strong>Tín hiệu:</strong> Dữ liệu vi phạm bất biến xuyên dòng mà không báo lỗi SQL. <strong>Khắc phục:</strong> Dùng <code>Serializable</code> hoặc khóa dòng cha đại diện ca trực bằng <code>FOR UPDATE</code>.</p>
+
+  <h3>5.3. Bùng phát <code>40001</code> do thiếu retry hoặc thiếu index cho SSI</h3>
+  <p><strong>Nguyên nhân:</strong> Quét toàn bảng làm <code>SIReadLock</code> mở rộng cấp relation (false positive), kèm code thiếu vòng retry. <strong>Tín hiệu:</strong> Log dày đặc SQLSTATE <code>40001</code>, <code>pg_locks</code> có nhiều <code>SIReadLock</code> cấp <code>relation</code>/<code>page</code>. <strong>Khắc phục:</strong> Bọc retry có jitter, thêm index đúng predicate và đặt <code>READ ONLY DEFERRABLE</code> cho báo cáo dài.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Transaction không đồng nghĩa thực thi tuần tự; chọn isolation theo invariant.</li>
+  <li>Repeatable Read chặn lost update nhưng không chặn write skew.</li>
+  <li><code>Serializable</code> bắt buộc đi kèm retry SQLSTATE <code>40001</code> và thân TX idempotent.</li>
+</ul>
+
+<div class="callout warn"><strong>Checklist trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Phân loại bất biến đơn dòng (atomic <code>UPDATE</code> / row lock) vs xuyên nhiều dòng (<code>Serializable</code> / parent lock).</li>
+    <li>Vòng lặp retry <code>40001</code> có giới hạn số lần thử, jitter backoff và không gọi side effect ngoài DB.</li>
+    <li>Theo dõi tỷ lệ serialization failure và mật độ <code>SIReadLock</code> trong <code>pg_locks</code>.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">PostgreSQL Transaction Isolation</a></li></ul></div>

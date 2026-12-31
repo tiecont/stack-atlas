@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: supply-chain-sbom-signing
+article_slug: articles/devops/supply-chain-sbom-signing
+title: "Bảo mật Chuỗi Cung ứng Phần mềm: SBOM, SLSA và Image Signing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: sbom-and-slsa
+    prompt: "How does pairing an SBOM with a VEX (Vulnerability Exploitability eXchange) document improve vulnerability response in production?"
+    prompt_vi: "Việc kết hợp SBOM với tài liệu VEX (Vulnerability Exploitability eXchange) cải thiện quy trình ứng phó lỗ hổng trên production như thế nào?"
+    options:
+      - "VEX automatically recompiles vulnerable Go binaries inside running Kubernetes pods"
+      - "SBOM inventories every component and version while VEX states whether a reported CVE is actually exploitable in the product context, cutting false-positive alert fatigue"
+      - "VEX replaces cryptographic image signing so Admission Controllers no longer need to verify Cosign bundles"
+      - "SBOM hides transitive dependencies so scanners only report direct package vulnerabilities"
+    options_vi:
+      - "VEX tự động biên dịch lại các binary Go có lỗ hổng ngay bên trong các Pod Kubernetes đang chạy"
+      - "SBOM liệt kê toàn bộ thành phần và phiên bản còn VEX tuyên bố rõ CVE đó có thực sự khai thác được trong ngữ cảnh sản phẩm hay không, giúp giảm nhiễu cảnh báo giả"
+      - "VEX thay thế hoàn toàn chữ ký mật mã học để Admission Controller không cần xác minh Cosign bundle nữa"
+      - "SBOM ẩn đi các thư viện bắc cầu để máy quét chỉ báo cáo lỗ hổng từ thư viện trực tiếp"
+    correct_index: 1
+    explanation: "An SBOM provides complete component visibility for rapid blast-radius lookup, while VEX adds exploitability context (`not_affected`, `affected`, `fixed`) so engineering focuses on real risk."
+    explanation_vi: "SBOM cung cấp danh mục thành phần đầy đủ để tra cứu nhanh phạm vi ảnh hưởng, còn VEX bổ sung ngữ cảnh khai thác thực tế giúp đội kỹ thuật tập trung vào rủi ro thật."
+  - id: q2
+    section_anchor: cosign-and-kyverno
+    prompt: "When enforcing keyless Cosign verification with Kyverno in production, why is restricting the OIDC `subject` claim to a specific release workflow and protected tag ref critical?"
+    prompt_vi: "Khi bật xác minh Cosign keyless bằng Kyverno trên production, tại sao việc giới hạn chặt trường OIDC `subject` vào đúng workflow phát hành và ref tag được bảo vệ lại mang tính sống còn?"
+    options:
+      - "Because Fulcio refuses to issue X.509 certificates unless the workflow name contains the word production"
+      - "Because Kyverno cannot verify SHA-256 digests unless a wildcard subject pattern is disabled"
+      - "Because Rekor deletes transparency log entries for unsigned pull-request branches after ten minutes"
+      - "Because an overly broad `subject` pattern would allow unreviewed dev branches or arbitrary workflows in the org to sign images accepted by production"
+    options_vi:
+      - "Vì Fulcio từ chối cấp chứng chỉ X.509 trừ khi tên workflow có chứa từ production"
+      - "Vì Kyverno không thể xác minh SHA-256 digest nếu không tắt mẫu wildcard của subject"
+      - "Vì Rekor tự xóa các bản ghi log minh bạch của nhánh pull request không ký sau mười phút"
+      - "Vì mẫu `subject` quá rộng sẽ cho phép nhánh dev chưa duyệt hoặc workflow bất kỳ trong tổ chức ký được image hợp lệ đẩy lên production"
+    correct_index: 3
+    explanation: "Keyless signing binds a signature to the CI identity embedded in the OIDC token; tightening `issuer` and `subject` ensures only the hardened, protected release pipeline can authorize production images."
+    explanation_vi: "Keyless signing gắn chữ ký với danh tính CI trong OIDC token; khóa chặt `issuer` và `subject` đảm bảo chỉ duy nhất pipeline phát hành được bảo vệ mới đủ tư cách cấp phép image cho production."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "What catastrophic cluster failure can occur if an enforcing image-verification webhook sets `failurePolicy: Fail` without excluding `kube-system` and the policy engine's own namespace?"
+    prompt_vi: "Sự cố nghiêm trọng nào có thể xảy ra với cụm Kubernetes nếu webhook xác minh image ở chế độ enforce đặt `failurePolicy: Fail` nhưng quên loại trừ `kube-system` và chính namespace của policy engine?"
+    options:
+      - "All containers automatically fall back to running as UID 0 root"
+      - "OCI registries throttle pull requests because the webhook signs every image twice"
+      - "During a node restart or transient registry/Rekor outage, the webhook can block core system pods and its own replacement pods, deadlocking cluster recovery"
+      - "Prometheus stops collecting HTTP latency histograms from verified application namespaces"
+    options_vi:
+      - "Tất cả container tự động chuyển về chạy dưới quyền root UID 0"
+      - "OCI registry bóp băng thông kéo image vì webhook ký lại mỗi image hai lần"
+      - "Khi khởi động lại node hoặc gián đoạn mạng tới registry/Rekor, webhook có thể tự chặn Pod hệ thống lõi và chính Pod thay thế của nó, gây deadlock không thể phục hồi cụm"
+      - "Prometheus ngừng thu thập biểu đồ độ trễ HTTP từ các namespace ứng dụng đã xác minh"
+    correct_index: 2
+    explanation: "A fail-closed admission webhook that intercepts its own namespace or core Kubernetes system components creates a bootstrap deadlock during outages or upgrades."
+    explanation_vi: "Một admission webhook chế độ fail-closed chặn cả namespace của chính nó hoặc thành phần lõi Kubernetes sẽ gây kẹt khởi động (deadlock) khi cụm nâng cấp hoặc gặp sự cố mạng."

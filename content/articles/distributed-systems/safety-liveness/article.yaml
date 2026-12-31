@@ -7,16 +7,22 @@ category: consensus
 tags:
 - distributed-systems
 - consensus
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: consensus
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-consensus-coordination
+prerequisites:
+- season-21-consensus-coordination-01-consensus-problem
+related:
+- season-21-consensus-coordination-03-quorum-majority
+- season-21-consensus-coordination-04-leader-election
+checkpoint_id: articles/distributed-systems/safety-liveness
 status: published
 url: /articles/distributed-systems/safety-liveness/
 authors:
 - tiecont
 legacy_urls:
 - /season-21-consensus-coordination/02-safety-liveness.html
+created_at: '2026-01-03'
+updated_at: '2026-10-31'
 schema_version: 1

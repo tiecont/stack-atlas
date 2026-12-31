@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-07-choreography
+article_slug: articles/distributed-systems/choreography
+title: "Saga Choreography Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "event-envelope-code"
+    prompt: "In a Choreographed Saga with no central orchestrator, what distinct roles do `correlation_id` and `causation_id` play inside the standardized `EventEnvelope`?"
+    prompt_vi: "Trong Saga Choreography không có bộ điều phối trung tâm, `correlation_id` và `causation_id` đóng vai trò khác biệt như thế nào trong chuẩn `EventEnvelope`?"
+    options:
+      - "`correlation_id` tracks the entire Saga (`saga_id`), while `causation_id` points to the exact parent `event_id` that triggered this event"
+      - "`correlation_id` serves as the Kafka partition key for ordering, while `causation_id` replaces W3C `traceparent` for span tracing"
+      - "`correlation_id` uniquely identifies each event for Inbox deduplication, while `causation_id` stores the JSON schema version"
+      - "`correlation_id` names the producing microservice, while `causation_id` specifies which target consumer must execute next"
+    options_vi:
+      - "`correlation_id` định danh xuyên suốt cả Saga (`saga_id`), còn `causation_id` trỏ tới chính xác `event_id` cha đã trực tiếp sinh ra nó"
+      - "`correlation_id` làm Kafka partition key để giữ thứ tự, còn `causation_id` thay thế trường `traceparent` chuẩn W3C để truyền trace"
+      - "`correlation_id` định danh duy nhất từng event cho Inbox deduplication, còn `causation_id` lưu phiên bản schema JSON"
+      - "`correlation_id` ghi tên microservice phát sự kiện, còn `causation_id` chỉ định đích danh consumer nào phải chạy bước tiếp theo"
+    correct_index: 0
+    explanation: "Without a central state table, debugging and cyclic-loop detection depend on tracing both the overall workflow (`correlation_id`) and the immediate parent edge (`causation_id`), alongside `event_id` for deduplication and `aggregate_id` as the partition key."
+    explanation_vi: "Khi không có bảng trạng thái tập trung, việc truy vết và phát hiện vòng lặp sự kiện phụ thuộc vào cặp `correlation_id` (xuyên suốt cả Saga) và `causation_id` (ID của sự kiện cha trực tiếp gây ra nó), bên cạnh `event_id` chống trùng và `aggregate_id` làm partition key."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Inventory emits `StockReserved`, but a schema-filter bug in Payment Service sends the message straight to the Dead Letter Queue (DLQ). Because Order Service is waiting passively for either `PaymentCharged` or `PaymentFailed`, affected orders remain stuck in `PENDING` indefinitely. What choreography failure mode is this and how must it be mitigated?"
+    prompt_vi: "Inventory phát sự kiện `StockReserved`, nhưng bug lọc schema ở Payment Service đẩy thẳng message vào Dead Letter Queue (DLQ). Vì Order Service chỉ chờ thụ động `PaymentCharged` hoặc `PaymentFailed`, các đơn hàng bị kẹt vĩnh viễn ở trạng thái `PENDING`. Đây là failure mode nào của Choreography và cần cơ chế xử lý gì?"
+    options:
+      - "Command Disguised as Event — rename `StockReserved` to `ChargePaymentPlease` so Payment Service cannot filter it out"
+      - "Cyclic Event Loop — enforce a strict DAG and decrement hop count in Order Service until `PaymentFailed` is synthesized"
+      - "Event Pinball — disable Inbox deduplication in Inventory so `StockReserved` is continuously re-broadcast every minute"
+      - "Silent Drop — pair DLQ alerts on every topic with an SLA Timeout / Reconciliation Sweeper scanning overdue `PENDING` orders"
+    options_vi:
+      - "Gửi Command ngụy trang dưới vỏ Event — đổi tên `StockReserved` thành `ChargePaymentPlease` để Payment Service không lọc bỏ"
+      - "Vòng lặp sự kiện vô hạn (Cyclic Event Loop) — ép DAG nghiêm ngặt và giảm hop count ở Order Service để tự sinh `PaymentFailed`"
+      - "Event Pinball — tắt Inbox deduplication ở Inventory để `StockReserved` tự động phát lại mỗi phút một lần"
+      - "Đánh rơi giao dịch im lặng (Silent Drop) — kết hợp cảnh báo DLQ mọi topic với SLA Timeout / Reconciliation Sweeper quét đơn `PENDING` quá hạn"
+    correct_index: 3
+    explanation: "In choreography, no central coordinator tracks step deadlines; a message routed to DLQ silently halts the workflow forever unless paired with DLQ alerts and an SLA timeout sweeper that catches stuck `PENDING` orders (e.g., > 15 minutes)."
+    explanation_vi: "Trong Choreography không có bộ điều phối trung tâm giữ deadline từng bước; một message rơi vào DLQ sẽ làm quy trình kẹt im lặng vĩnh viễn trừ khi có cảnh báo DLQ kết hợp SLA timeout sweeper quét các đơn `PENDING` quá hạn (vd > 15 phút)."
+  - id: q3
+    section_anchor: "orch-vs-choreo"
+    prompt: "A checkout workflow has 8 conditional steps and 5 cross-cutting compensation paths, plus downstream notifications for Email, Search Index, Analytics, and Loyalty. Which architecture avoids \"Distributed Spaghetti\" while keeping loose coupling where it pays off?"
+    prompt_vi: "Một luồng checkout có 8 bước phân nhánh điều kiện cùng 5 nhánh bù trừ chéo, cộng thêm các tác vụ hạ nguồn như Email, Search Index, Analytics và Loyalty. Kiến trúc nào tránh được \"Distributed Spaghetti\" mà vẫn giữ được loose coupling ở nơi mang lại giá trị?"
+    options:
+      - "Pure Choreography across all 12 services so no single repository holds the global workflow state machine"
+      - "Hybrid: use Orchestration for the core transactional backbone and compensations, and Choreography to fan out `OrderConfirmed`"
+      - "Pure Orchestration where the central coordinator synchronously invokes Email, Analytics, and Loyalty inside the payment TX"
+      - "Pure Choreography using imperative command-like event names such as `ReserveStockPlease` to emulate an orchestrator"
+    options_vi:
+      - "Choreography thuần cho cả 12 dịch vụ để không một repository nào phải nắm giữ state machine toàn cục của luồng"
+      - "Hybrid: dùng Orchestration cho xương sống giao dịch lõi và các nhánh bù trừ, dùng Choreography quạt sự kiện `OrderConfirmed`"
+      - "Orchestration thuần trong đó bộ điều phối trung tâm gọi đồng bộ Email, Analytics và Loyalty ngay trong transaction thanh toán"
+      - "Choreography thuần nhưng đặt tên sự kiện dạng mệnh lệnh như `ReserveStockPlease` để mô phỏng bộ điều phối trung tâm"
+    correct_index: 1
+    explanation: "Choreography excels at short 2–3 step chains and passive fan-out (adding Email, Search, Analytics, Loyalty needs zero edits to Order/Payment), but turns into Event Pinball beyond ~4 conditional steps. Combining Orchestration for the core transaction (Checkout -> Stock -> Pay) with Choreography for post-Pivot fan-out gives the cleanest production architecture."
+    explanation_vi: "Choreography tỏa sáng ở chuỗi ngắn 2–3 bước và fan-out thụ động (thêm Email, Search, Analytics, Loyalty không cần sửa Order/Payment), nhưng thành Event Pinball khi vượt ~4 bước phân nhánh. Mô hình Hybrid dùng Orchestration cho lõi giao dịch (Checkout -> Stock -> Pay) và Choreography cho fan-out sau Pivot là lựa chọn bền vững nhất."

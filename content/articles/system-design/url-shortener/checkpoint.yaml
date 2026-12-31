@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-03-url-shortener
+article_slug: articles/system-design/url-shortener
+title: "Design URL Shortener Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-khong-gian-khoa-va-dung-luong"
+    prompt: "For a 100:1 read-heavy URL Shortener (100M links/mo, 40k peak redirect RPS), why does a Range Allocator + bit obfuscation (7-char Base62) beat plain auto-increment and SHA-256 prefix hashing?"
+    prompt_vi: "Với URL Shortener thiên đọc 100:1 (100 triệu link/tháng, đỉnh 40k redirect RPS), vì sao Range Allocator + xáo trộn bit (Base62 7 ký tự) vượt trội hơn auto-increment thuần và băm tiền tố SHA-256?"
+    options:
+      - "Base62 7-char codes yield only 10 million keys, so SHA-256 prefix hashing avoids DB collision checks while plain auto-increment conceals link volume"
+      - "62^7 ≈ 3.52T keys (> 2,900 years); leasing 10,000-ID blocks from id_ranges + Feistel/XOR bit mask in memory avoids DB collision round-trips, scales writes horizontally, and hides sequential volume"
+      - "Range Allocator needs 2 read-before-write DB checks per URL for uniqueness, but keeps all 6 billion historical URLs permanently pinned in Redis RAM"
+      - "Plain auto-increment + Base62 eliminates single-sequence contention and prevents scrapers from enumerating sequential short codes (abc1, abc2)"
+    options_vi:
+      - "Mã Base62 7 ký tự chỉ tạo được 10 triệu khóa nên SHA-256 tránh phải check trùng trên DB, còn auto-increment thuần giấu được tổng lượng link"
+      - "62^7 ≈ 3.52 nghìn tỉ tổ hợp (> 2,900 năm); thuê block nguyên tử 10,000 ID từ id_ranges + hoán vị bit Feistel/XOR trong RAM giúp không cần round-trip check trùng DB, scale ghi ngang tốt và chống đoán tuần tự"
+      - "Range Allocator cần 2 lần đọc DB trước khi ghi để kiểm tra trùng, nhưng giữ toàn bộ 6 tỉ URL lịch sử nằm vĩnh viễn trên RAM Redis"
+      - "Auto-increment + Base62 thuần triệt tiêu điểm nghẽn single sequence và ngăn đối thủ quét tuần tự các mã rút gọn (abc1, abc2)"
+    correct_index: 1
+    explanation: "Base62 7-char keyspace gives 62^7 ≈ 3.52 trillion codes. Atomic 10,000-ID range leases eliminate single-sequence contention and SHA-256 collision retries, while Feistel/XOR bit obfuscation hides sequential link IDs (abc1, abc2)."
+    explanation_vi: "Base62 7 ký tự có 62^7 ≈ 3.52 nghìn tỉ tổ hợp. Thuê nguyên tử block 10,000 ID từ id_ranges bỏ được nghẽn single sequence lẫn bước check trùng của SHA-256, còn hoán vị bit Feistel/XOR chống đoán trước mã tuần tự."
+  - id: q2
+    section_anchor: "failure-mode-va-giam-thieu-diem-nong"
+    prompt: "Bots scanning nonexistent codes (GET /zzzzzz) hammer Postgres, a viral link drives 20k RPS to one Redis shard, and synchronous click counting locks the primary DB. What mitigates all three?"
+    prompt_vi: "Bot quét mã rác (GET /zzzzzz) xuyên thẳng xuống Postgres, một link viral dồn 20k RPS vào một shard Redis và đếm click đồng bộ gây khóa DB chính. Cách xử lý cả ba là gì?"
+    options:
+      - "Use an in-memory Bloom Filter + 60s negative 404 cache against penetration, pod-local L1 LRU cache (10–30s) + singleflight for viral hot keys, and async Kafka → ClickHouse batching for clicks"
+      - "Set Redis TTL to 365 days for valid links only, increment click counts via SELECT ... FOR UPDATE on redirects, and route misses directly to primary Postgres"
+      - "Cap every short link at 100 RPS so viral campaigns never heat up Redis, and insert one synchronous analytics row into short_urls per redirect"
+      - "Disable Bloom Filters to eliminate false positives, turn off L1 pod caching for exact click totals, and hard-delete phishing links without keeping audit logs"
+    options_vi:
+      - "Dùng Bloom Filter trên RAM + negative cache 404 (TTL 60s) chặn penetration, L1 local cache (10–30s) + singleflight hấp thụ hot key viral, và đẩy sự kiện click không chặn sang Kafka → ClickHouse"
+      - "Đặt TTL Redis 365 ngày cho mã tồn tại, tăng bộ đếm click bằng SELECT ... FOR UPDATE ngay trên luồng redirect và đẩy cache miss thẳng xuống primary Postgres"
+      - "Giới hạn mọi link rút gọn tối đa 100 RPS để tránh nóng shard Redis, và chèn đồng bộ một dòng thống kê vào bảng short_urls ở mỗi lượt redirect"
+      - "Tắt Bloom Filter để loại bỏ dương tính giả, tắt L1 cache trên pod để đếm click chính xác tuyệt đối và xóa vật lý link phishing không giữ audit log"
+    correct_index: 0
+    explanation: "Bloom Filters + 60s 404 negative caching stop nonexistent-code penetration. Pod-local L1 caches (10–30s) + singleflight relieve 20k RPS hot keys from a single Redis shard, and async Kafka → ClickHouse analytics keeps redirects purely read-heavy and fault-isolated."
+    explanation_vi: "Bloom Filter và negative cache 404 (60s) chặn cache penetration từ bot quét mã rác. L1 local cache (10–30s) + singleflight giải tải hot key viral khỏi 1 shard Redis, còn tách luồng click bất đồng bộ qua Kafka → ClickHouse giúp redirect không bị ảnh hưởng khi analytics lỗi."
+  - id: q3
+    section_anchor: "checklist-design-review"
+    prompt: "What trade-off determines choosing HTTP 301 Moved Permanently versus HTTP 302 Found (or 307) for URL Shortener redirects?"
+    prompt_vi: "Sự đánh đổi nào quyết định việc chọn mã HTTP 301 Moved Permanently hay HTTP 302 Found (hoặc 307) cho luồng redirect của URL Shortener?"
+    options:
+      - "HTTP 301 forces every repeat click back to origin for exact analytics, whereas HTTP 302 caches permanently in browsers without hitting your servers again"
+      - "HTTP 301 and 302 share identical browser caching rules, differing only in whether custom aliases permit mixed-case Base62 characters"
+      - "HTTP 301 maximizes browser/CDN caching to minimize origin load but loses click analytics and makes link revocation hard; 302/307 with short cache keeps accurate analytics and instant expiry/disabling at higher origin traffic"
+      - "HTTP 302 disables CDN caching globally and breaks HTTPS redirection, so production URL shorteners must always return 301 even when real-time click analytics and revocation are required"
+    options_vi:
+      - "HTTP 301 buộc mọi lượt bấm lặp lại quay về origin để đếm chính xác, còn HTTP 302 yêu cầu trình duyệt cache vĩnh viễn không bao giờ gọi lại server"
+      - "HTTP 301 và 302 có hành vi cache trên trình duyệt giống hệt nhau, chỉ khác ở chỗ custom alias có được dùng chữ hoa Base62 hay không"
+      - "HTTP 301 giúp trình duyệt và CDN cache lâu giảm tối đa tải origin nhưng mất thống kê click và khó thu hồi/đổi đích; 302/307 kèm cache ngắn giữ được analytics chính xác và vô hiệu hóa/hết hạn tức thời đổi lại tải origin cao hơn"
+      - "HTTP 302 vô hiệu hóa CDN toàn cục và làm lỗi chuyển hướng HTTPS, nên mọi URL shortener production bắt buộc trả 301 kể cả khi cần thống kê click và thu hồi tức thì"
+    correct_index: 2
+    explanation: "Browsers and CDNs cache 301 Moved Permanently aggressively—slashing origin RPS—but bypass your servers on repeat visits (losing click stats and delaying revocation). 302 Found (or 307) with short TTL preserves accurate click analytics and immediate link expiration/disabling."
+    explanation_vi: "Trình duyệt và CDN cache rất mạnh mã 301 Moved Permanently giúp giảm tải tối đa cho origin nhưng mất thống kê click lặp và khó thu hồi link; 302 Found (hoặc 307) kèm cache ngắn bảo toàn analytics chính xác và khả năng hết hạn/chặn phishing tức thời."

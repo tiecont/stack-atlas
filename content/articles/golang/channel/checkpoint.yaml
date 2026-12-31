@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-02-channel
+article_slug: articles/golang/channel
+title: "Channel trong Go là gì? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: blocking
+    prompt: "In a single goroutine running ch := make(chan int); ch <- 10 with no receiver, why does execution never reach the statement after ch <- 10?"
+    prompt_vi: "Trong một goroutine đơn lẻ chạy ch := make(chan int); ch <- 10 mà không có receiver, vì sao chương trình không bao giờ chạy tới dòng sau ch <- 10?"
+    options:
+      - "Unbuffered channels silently discard values until the sender explicitly invokes close(ch)"
+      - "Go channels require a minimum capacity of 1 before send statements are allowed to complete"
+      - "The send stalls waiting for garbage collection to allocate a backing ring buffer for the int"
+      - "An unbuffered send blocks until a receiver takes the value, deadlocking when no receiver exists"
+    options_vi:
+      - "Unbuffered channel âm thầm bỏ qua dữ liệu cho tới khi bên gửi gọi tường minh close(ch)"
+      - "Channel trong Go bắt buộc có capacity tối thiểu bằng 1 thì lệnh gửi mới hoàn tất được"
+      - "Lệnh gửi phải đợi chu kỳ GC cấp phát ring buffer nền trước khi lưu số nguyên vào channel"
+      - "Lệnh gửi trên unbuffered channel block chờ receiver nhận trực tiếp, gây deadlock khi không ai nhận"
+    correct_index: 3
+    explanation: "A channel is both a data pipe and a synchronization mechanism: an unbuffered send requires direct handoff with a ready receiver, blocking forever (and deadlocking a single-goroutine program) if none exists."
+    explanation_vi: "Channel vừa truyền dữ liệu vừa đồng bộ hóa: lệnh gửi trên unbuffered channel đòi hỏi gặp trực tiếp receiver, nên sẽ block vĩnh viễn và gây deadlock nếu không có bên nhận."
+  - id: q2
+    section_anchor: close
+    prompt: "In a pipeline where workers read with for value := range jobs, a consumer goroutine closes jobs early while producers are still sending. What happens and which rule prevents it?"
+    prompt_vi: "Trong pipeline mà các worker đọc bằng for value := range jobs, một consumer tự đóng jobs sớm trong lúc producer vẫn gửi. Điều gì xảy ra và nguyên tắc nào phòng tránh?"
+    options:
+      - "Extra sends silently return ok == false; consumers should simply drain buffered items first"
+      - "Producers block until the channel reopens; consumers should always put close(jobs) in defer"
+      - "Sending on a closed channel panics; the sender side owns closing when no more data will be sent"
+      - "Closing a channel kills all producer goroutines cleanly; only main() is allowed to call close()"
+    options_vi:
+      - "Các lệnh gửi sau âm thầm trả ok == false; consumer chỉ cần đọc cạn phần tử trong buffer trước"
+      - "Producer block chờ channel mở lại; bên nhận luôn nên đặt close(jobs) trong lệnh defer"
+      - "Gửi vào channel đã đóng sẽ gây panic; phía gửi chịu trách nhiệm đóng khi hết dữ liệu"
+      - "Đóng channel dừng sạch mọi goroutine producer; chỉ hàm main() mới được phép gọi close()"
+    correct_index: 2
+    explanation: "Sending to a closed channel triggers a runtime panic in Go; keeping close() strictly on the sender/producer side guarantees no further sends can race with closing."
+    explanation_vi: "Gửi dữ liệu vào channel đã đóng gây runtime panic trong Go; chỉ phía gửi (producer) mới biết chắc không còn dữ liệu phát sinh nên phải là bên giữ quyền đóng channel."
+  - id: q3
+    section_anchor: mutex
+    prompt: "When choosing between a channel and sync.Mutex in a Go backend, which use case fits a channel more naturally?"
+    prompt_vi: "Khi lựa chọn giữa channel và sync.Mutex trong backend Go, bài toán nào phù hợp tự nhiên hơn với channel?"
+    options:
+      - "Transferring data ownership, coordinating producer-consumer pipelines, or multiplexing signals"
+      - "Guarding brief read/write updates to a small in-memory counter or cache map across handlers"
+      - "Replacing durable distributed message brokers like Kafka to persist events across restarts"
+      - "Achieving lock-free linear read scaling across 64 cores for an immutable routing snapshot"
+    options_vi:
+      - "Chuyển ownership dữ liệu, điều phối pipeline producer-consumer hoặc ghép nhiều tín hiệu"
+      - "Bảo vệ thao tác đọc/ghi ngắn trên một biến đếm hoặc cache map nhỏ trong bộ nhớ"
+      - "Thay thế message broker phân tán bền vững như Kafka để lưu sự kiện qua các lần restart"
+      - "Đạt khả năng đọc song song lock-free tuyến tính trên 64 nhân cho bảng định tuyến bất biến"
+    correct_index: 0
+    explanation: "Use channels for communication, coordination, ownership transfer, pipelines, and worker pools; use sync.Mutex when multiple goroutines simply need mutual exclusion over a shared in-memory state."
+    explanation_vi: "Dùng channel cho giao tiếp, phối hợp, chuyển giao ownership, pipeline và worker pool; dùng sync.Mutex khi nhiều goroutine chỉ cần kiểm soát critical section trên shared state trong RAM."

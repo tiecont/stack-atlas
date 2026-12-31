@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-02-local-cache-vs-redis
+article_slug: articles/redis/local-cache-vs-redis
+title: "Local Cache vs Redis Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-multi-instance-inconsistency
+    prompt: "A Go service runs 10 pods behind a round-robin Load Balancer and caches user profiles in each pod's local cache (5-minute TTL). After updating their name on Pod A (which clears Pod A's cache), the user refreshes and sees their old name. Why?"
+    prompt_vi: "Một Go service chạy 10 pod sau Load Balancer round-robin và cache user profile trong local cache mỗi pod (TTL 5 phút). Người dùng vừa đổi tên qua Pod A (Pod A đã xóa cache của nó), bấm F5 vẫn thấy tên cũ. Vì sao?"
+    options:
+      - "Local caches are isolated per pod; clearing Pod A leaves Pods B–J stale, so the next GET on Pod B violates read-your-own-writes."
+      - "Go's sync.RWMutex defers map key deletion until the next full garbage collection mark cycle completes."
+      - "Round-robin Load Balancers cache HTTP responses internally for 5 minutes whenever a POST follows a GET."
+      - "PostgreSQL commits from Pod A remain invisible to Pod B for 5 minutes even when reading from Primary."
+    options_vi:
+      - "Local cache cô lập theo pod; xóa trên Pod A để lại dữ liệu cũ ở Pod B–J nên GET kế tiếp vào Pod B vi phạm read-your-own-writes."
+      - "sync.RWMutex của Go trì hoãn việc xóa phần tử khỏi map cho tới khi chu kỳ đánh dấu GC kế tiếp hoàn tất."
+      - "Load Balancer round-robin tự lưu đệm phản hồi HTTP nội bộ trong 5 phút mỗi khi có POST đi sau GET."
+      - "Commit PostgreSQL từ Pod A bị ẩn với Pod B trong suốt 5 phút ngay cả khi đọc trực tiếp từ Primary."
+    correct_index: 0
+    explanation: "In-process caches maintain separate timelines per pod. Mutable user data expecting read-your-own-writes across a multi-pod fleet belongs in a shared Redis cache where one DEL invalidates the whole fleet."
+    explanation_vi: "Local cache tạo dòng thời gian tách biệt trên mỗi pod. Dữ liệu người dùng sửa đổi được và đòi hỏi read-your-own-writes trên nhiều pod cần đặt ở Redis dùng chung để một lệnh DEL có hiệu lực toàn cụm."
+  - id: q2
+    section_anchor: 1-local-cache
+    prompt: "A Go pod stores 5 million pointer-rich structs (strings and slices) in a 2 GB local map behind one sync.RWMutex with lazy-only expiration. Soon API p99 spikes by hundreds of milliseconds and pods get OOMKilled. What are the root causes?"
+    prompt_vi: "Một pod Go lưu 5 triệu struct chứa nhiều con trỏ (string và slice) trong map local 2 GB bọc bởi một sync.RWMutex duy nhất và chỉ xóa lười khi đọc. Chẳng bao lâu p99 API tăng hàng trăm ms và pod bị OOMKilled. Nguyên nhân gốc là gì?"
+    options:
+      - "fnv.New32a() hashing leaks background goroutines whenever a sharded Go local cache exceeds 16 buckets."
+      - "Millions of heap pointers stall Go GC (plus global RWMutex contention), while unbounded lazy expiry leaks unread keys until OOMKill."
+      - "Go maps cannot hold values over 64 bytes without automatically paging entries to synchronous disk swap."
+      - "Lazy expiration frees memory immediately upon expiry but saturates TCP connections back to PostgreSQL."
+    options_vi:
+      - "Hàm băm fnv.New32a() làm rò rỉ goroutine nền mỗi khi một local cache phân mảnh trong Go vượt quá 16 bucket."
+      - "Hàng triệu con trỏ heap gây Go GC pause dài (cùng nghẽn RWMutex), còn map không trần chỉ xóa lười rò rỉ khóa cho tới khi OOMKill."
+      - "Map của Go không thể lưu giá trị lớn hơn 64 byte mà không tự động đẩy các mục sang vùng swap đồng bộ trên đĩa."
+      - "Cơ chế xóa lười giải phóng bộ nhớ ngay lập tức khi hết hạn nhưng lại làm bão hòa kết nối TCP về PostgreSQL."
+    correct_index: 1
+    explanation: "Pointer-heavy maps stall Go's GC, a single global RWMutex bottlenecks multi-core traffic, and lazy-only unbounded maps leak expired keys. Use bounded sharded caches (Otter/Ristretto), pointer-free byte buffers (BigCache/FreeCache), or Redis."
+    explanation_vi: "Map lớn nhiều con trỏ gây GC pause nặng, một RWMutex chung gây contention đa lõi, và map không trần chỉ xóa lười gây rò RAM dẫn tới OOMKill. Hãy dùng cache phân mảnh có trần cứng (Otter/Ristretto), buffer byte không con trỏ (BigCache/FreeCache) hoặc Redis."
+  - id: q3
+    section_anchor: 4-khi-n-o-d-ng-g
+    prompt: "In a Two-Level Cache (L1 Local + L2 Redis) for hot catalog keys, why is relying solely on Redis Pub/Sub to invalidate L1 risky, and how do you harden it?"
+    prompt_vi: "Trong mô hình cache hai tầng (L1 Local + L2 Redis) cho hot key catalog, vì sao chỉ dựa vào Redis Pub/Sub để xóa L1 lại rủi ro, và cách gia cố an toàn là gì?"
+    options:
+      - "Redis Pub/Sub freezes all GET commands across the entire cluster for 10 seconds every time an invalidation publishes."
+      - "Set L1 TTL longer than L2 Redis TTL (e.g., L1 = 1 hour, L2 = 5 minutes) so L1 shields against dropped Pub/Sub messages."
+      - "Remove L2 Redis whenever L1 is deployed because cold pods warm faster directly from PostgreSQL than from L2."
+      - "Pub/Sub is fire-and-forget so brief disconnects drop deletes; keep L1 TTL short (3–30 s) and/or flush L1 on disconnect via RESP3 CLIENT TRACKING."
+    options_vi:
+      - "Redis Pub/Sub đóng băng toàn bộ lệnh GET trên cả cụm trong 10 giây mỗi khi có thông điệp xóa được phát đi."
+      - "Đặt TTL của L1 dài hơn TTL của L2 Redis (ví dụ L1 = 1 giờ, L2 = 5 phút) để L1 bù đắp các tin nhắn Pub/Sub bị rớt."
+      - "Bỏ tầng L2 Redis khi đã triển khai L1 vì các pod khởi động lạnh sẽ làm ấm trực tiếp từ PostgreSQL nhanh hơn lấy từ L2."
+      - "Pub/Sub là fire-and-forget nên đứt mạng ngắn mất lệnh xóa; giữ TTL L1 ngắn (3–30s) và/hoặc dùng CLIENT TRACKING (RESP3) tự xóa L1 khi rớt mạng."
+    correct_index: 3
+    explanation: "Fire-and-forget Pub/Sub does not replay missed invalidations after a transient disconnect. Hardening L1+L2 requires keeping L1 TTL much shorter than L2 and clearing L1 on reconnect (or using RESP3 CLIENT TRACKING)."
+    explanation_vi: "Pub/Sub kiểu fire-and-forget không phát lại tin nhắn đã mất sau khi rớt kết nối. Gia cố L1+L2 đòi hỏi giữ TTL L1 ngắn hơn nhiều so với L2 và xóa L1 khi reconnect (hoặc dùng CLIENT TRACKING của RESP3)."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-11-pprof
+article_slug: articles/golang/pprof
+title: "Profiling với pprof Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "When analyzing Go memory with 'go tool pprof', what is the difference between heap 'inuse_space' and 'alloc_space' (or the allocs profile), and why shouldn't a heap profile be read as an exact census?"
+    prompt_vi: "Khi phân tích bộ nhớ Go bằng 'go tool pprof', sự khác biệt giữa 'inuse_space' và 'alloc_space' (hoặc allocs profile) là gì, và vì sao không nên đọc heap profile như một bản kiểm kê chính xác từng byte?"
+    options:
+      - "inuse_space measures full container OS RSS including Linux page cache, whereas alloc_space tracks only goroutine stack growth"
+      - "alloc_space reports objects surviving live across GC cycles, while inuse_space counts cumulative objects freed since process start"
+      - "Go's heap profiler pauses all goroutines to build an exact 100% census of every single heap byte allocated since boot"
+      - "inuse_space tracks live retained memory, alloc_space tracks cumulative allocation churn, and both rely on statistical sampling"
+    options_vi:
+      - "inuse_space đo toàn bộ OS RSS của container gồm cả Linux page cache, còn alloc_space chỉ theo dõi phần mở rộng stack của goroutine"
+      - "alloc_space báo cáo các đối tượng sống sót qua chu kỳ GC, còn inuse_space đếm tổng đối tượng đã được giải phóng từ lúc khởi động"
+      - "Heap profiler của Go tạm dừng toàn bộ goroutine để dựng bản kiểm kê chính xác 100% từng byte heap đã cấp phát từ khi boot"
+      - "inuse_space theo dõi RAM đang giữ sống, alloc_space ghi tổng lịch sử cấp phát (GC churn), và cả hai đều dựa trên lấy mẫu thống kê"
+    correct_index: 3
+    explanation: "By default Go samples roughly once per 512 KiB allocated (MemProfileRate). Use inuse_space (especially diffing two snapshots over time) to hunt leaks/retention, and alloc_space / alloc_objects to hunt high allocation rates driving GC CPU."
+    explanation_vi: "Mặc định Go lấy mẫu khoảng mỗi 512 KiB được cấp phát (MemProfileRate). Dùng inuse_space (đặc biệt so sánh diff hai thời điểm) để săn memory leak/retention, và dùng alloc_space / alloc_objects để săn tốc độ cấp phát cao gây tốn CPU GC."
+  - id: q2
+    section_anchor: s5
+    prompt: "A developer adds 'import _ \"net/http/pprof\"' to debug latency in an API server that calls 'http.ListenAndServe(\":8080\", nil)'. Why does this create an immediate production security and availability incident?"
+    prompt_vi: "Một lập trình viên thêm 'import _ \"net/http/pprof\"' để debug độ trễ trên API server đang chạy 'http.ListenAndServe(\":8080\", nil)'. Vì sao thao tác này lập tức gây ra sự cố bảo mật và khả dụng trên production?"
+    options:
+      - "It mounts /debug/pprof on http.DefaultServeMux publicly, leaking internal process data and enabling costly profiling DoS attacks"
+      - "Importing net/http/pprof enables continuous 100% CPU profiling overhead in the background even when nobody hits /debug/pprof"
+      - "http.ListenAndServe(':8080', nil) stops routing all application endpoints as soon as net/http/pprof registers its init() handlers"
+      - "net/http/pprof continuously writes raw heap dump files onto the container root filesystem until the pod runs out of disk"
+    options_vi:
+      - "Nó gắn /debug/pprof công khai vào http.DefaultServeMux, làm lộ dữ liệu nội bộ tiến trình và cho phép tấn công DoS qua profiling nặng"
+      - "Import net/http/pprof bật chạy nền CPU profiling liên tục tốn 100% CPU ngay cả khi không có ai gọi vào /debug/pprof"
+      - "http.ListenAndServe(':8080', nil) sẽ chặn toàn bộ route nghiệp vụ của ứng dụng ngay khi net/http/pprof đăng ký handler trong init()"
+      - "net/http/pprof tự động ghi liên tục các file heap dump thô xuống đĩa gốc của container cho tới khi pod cạn dung lượng lưu trữ"
+    correct_index: 0
+    explanation: "Passing nil to http.ListenAndServe uses http.DefaultServeMux, where net/http/pprof's init() mounts /debug/pprof/*. Always serve production APIs on an explicit http.NewServeMux() and expose pprof only on a private loopback/admin listener (e.g., 127.0.0.1:6060)."
+    explanation_vi: "Truyền nil cho http.ListenAndServe đồng nghĩa dùng http.DefaultServeMux, nơi hàm init() của net/http/pprof gắn sẵn /debug/pprof/*. Luôn dùng http.NewServeMux() riêng cho API public và chỉ mở pprof trên listener nội bộ/loopback như 127.0.0.1:6060."
+  - id: q3
+    section_anchor: s4
+    prompt: "A Go API shows p99 request latency jumping from 20 ms to 900 ms, yet container CPU utilization sits at only 8%. Which profiling strategy matches this hypothesis best?"
+    prompt_vi: "Một Go API có p99 request latency vọt từ 20 ms lên 900 ms, nhưng mức sử dụng CPU của container chỉ ở 8%. Chiến lược profiling nào khớp nhất với giả thuyết này?"
+    options:
+      - "Optimize whichever function ranks #1 in a 30-second CPU profile from a local synthetic benchmark, as top-CPU code always drives p99"
+      - "Collect only a single heap inuse_space snapshot because Go's CPU profiler ignores functions executing inside net/http handlers"
+      - "Inspect goroutine, block, and mutex profiles, execution traces, and network/DB metrics—low CPU signals waiting/contention, not hot loops"
+      - "Skip pprof entirely and lower GOGC because any 900 ms tail-latency spike at 8% CPU utilization must be caused by GC cycles"
+    options_vi:
+      - "Tối ưu hàm đứng số 1 trong CPU profile 30 giây từ micro-benchmark local vì hàm tốn CPU nhất luôn quyết định p99 latency"
+      - "Chỉ thu thập đúng một snapshot heap inuse_space vì CPU profiler của Go bỏ qua các hàm chạy bên trong net/http handler"
+      - "Kiểm tra goroutine, block, mutex profile, execution trace và độ trễ mạng/DB—CPU thấp báo hiệu chờ đợi/tranh chấp khóa chứ không phải đốt CPU"
+      - "Bỏ qua pprof hoàn toàn và hạ thấp GOGC vì bất kỳ đợt tăng tail latency lên 900 ms ở mức 8% CPU nào cũng chỉ do chu kỳ GC"
+    correct_index: 2
+    explanation: "Choose the profile to match the symptom: CPU profiles sample only goroutines actively executing on CPU, missing time spent blocked on mutexes, channels, or database I/O. Always pair hypothesis-driven profiles with production-like traffic and before/after comparisons."
+    explanation_vi: "Chọn đúng profile theo triệu chứng: CPU profile chỉ lấy mẫu các goroutine đang thực thi trên CPU, bỏ lỡ thời gian chờ mutex, channel hoặc I/O cơ sở dữ liệu. Hãy chọn công cụ theo giả thuyết trên tải sát production và so sánh profile trước/sau khi sửa."

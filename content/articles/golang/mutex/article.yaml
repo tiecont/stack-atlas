@@ -7,16 +7,24 @@ category: concurrency
 tags:
 - golang
 - concurrency
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: go-concurrency
-prerequisites: []
-related: []
+prerequisites:
+- season-03-concurrency-03-race-condition
+related:
+- season-03-concurrency-05-rwmutex
+- season-03-concurrency-06-atomic
+exercises:
+- go-worker-pool
+checkpoint_id: articles/golang/mutex
 status: published
 url: /articles/golang/mutex/
 authors:
 - tiecont
 legacy_urls:
 - /season-03-concurrency/04-mutex.html
+created_at: '2025-11-19'
+updated_at: '2026-10-16'
 schema_version: 1

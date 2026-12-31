@@ -1,12 +1,152 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Client
-  |
-Order API
-  |
-Postgres: orders + outbox
-  |
-Kafka
-  |
-Saga Orchestrator
- /        Inventory  Payment
-   \        /
-   events / compensation</pre></div></section><section id="failure-drills"><h2>Failure drills</h2><ul><li>publish duplicate</li><li>consumer crash sau DB commit</li><li>payment timeout nhưng charge có thể đã thành công</li><li>inventory reserve xong rồi payment fail</li><li>event đến sai thứ tự</li><li>service restart giữa saga</li></ul></section><section id="definition-of-done"><h2>Definition of done</h2><div class="callout ">Phải chỉ ra state machine, idempotency boundary, retry policy, compensation, audit trail và cách replay/recover sau crash.</div></section>
+<p class="lead">Bài Capstone này hợp nhất toàn bộ Season 12 vào một kiến trúc production end-to-end cho luồng <strong>Order -&gt; Inventory -&gt; Payment</strong>: dùng Transactional Outbox, Inbox Deduplication, Saga Orchestration kèm Pivot Transaction rõ ràng, Idempotency Key xuyên PSP và bộ kịch bản diễn tập phục hồi sau mọi sự cố.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Capstone Order-Inventory-Payment với Outbox, Kafka, Saga Orchestrator, Inbox Deduplication và Recovery Sweeper">
+    <defs>
+      <marker id="dtx-arr-10" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Production Order Workflow: Outbox + Saga Orchestrator + Inbox + Recovery</text>
+    <rect x="14" y="42" width="128" height="62" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="78" y="63" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Order API + DB</text>
+    <text x="78" y="79" text-anchor="middle" fill="#0369a1" font-size="9">Idempotency-Key</text>
+    <text x="78" y="94" text-anchor="middle" fill="#334155" font-size="9">orders + outbox TX</text>
+    <rect x="172" y="42" width="144" height="62" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="244" y="63" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Saga Orchestrator</text>
+    <text x="244" y="79" text-anchor="middle" fill="#334155" font-size="9">State Machine + Timer</text>
+    <text x="244" y="94" text-anchor="middle" fill="#92400e" font-size="9">Inbox + Outbox TX</text>
+    <rect x="352" y="34" width="134" height="44" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="419" y="53" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Inventory (Step 1)</text>
+    <text x="419" y="68" text-anchor="middle" fill="#166534" font-size="9">Reserve / Release TTL</text>
+    <rect x="352" y="88" width="134" height="44" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="419" y="107" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment (PIVOT)</text>
+    <text x="419" y="122" text-anchor="middle" fill="#6b21a8" font-size="9">Ledger + PSP Same Key</text>
+    <rect x="506" y="42" width="118" height="82" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="565" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Post-Pivot Fanout</text>
+    <text x="565" y="84" text-anchor="middle" fill="#166534" font-size="9">OrderConfirmed</text>
+    <text x="565" y="100" text-anchor="middle" fill="#334155" font-size="9">-&gt; Email / Search</text>
+    <text x="565" y="116" text-anchor="middle" fill="#334155" font-size="9">-&gt; Analytics</text>
+    <rect x="14" y="142" width="610" height="40" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="319" y="160" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Kafka Event Backbone (partition_key = order_id) + Timeout Sweeper + T+1 PSP Reconciliation</text>
+    <text x="319" y="174" text-anchor="middle" fill="#334155" font-size="9">Mọi bước đều Replayable · Idempotent · Có Audit Trail &amp; DLQ Alert</text>
+    <line x1="142" y1="73" x2="170" y2="73" stroke="#475569" stroke-width="2" marker-end="url(#dtx-arr-10)"/>
+    <line x1="316" y1="62" x2="350" y2="56" stroke="#16a34a" stroke-width="2" marker-end="url(#dtx-arr-10)"/>
+    <line x1="316" y1="84" x2="350" y2="108" stroke="#9333ea" stroke-width="2" marker-end="url(#dtx-arr-10)"/>
+    <line x1="486" y1="108" x2="504" y2="92" stroke="#475569" stroke-width="1.8" marker-end="url(#dtx-arr-10)"/>
+  </svg>
+  <figcaption>Thiết kế lai chuẩn doanh nghiệp: Orchestration giữ chặt chuỗi Order -&gt; Inventory -&gt; Payment (Pivot), sau đó Choreography phát sự kiện OrderConfirmed ra các dịch vụ phụ trợ.</figcaption>
+</figure>
+
+<section id="end-to-end-flow">
+  <h2>1. Kiến trúc Luồng Dữ liệu và Ranh giới Idempotency</h2>
+  <p>Một thiết kế chịu được thực tế production phải định rõ ranh giới sở hữu và điểm bất biến ở từng dịch vụ:</p>
+  <ul>
+    <li><strong>Order API:</strong> Nhận <code>POST /orders</code> kèm <code>Idempotency-Key</code> từ client. Trong một local PostgreSQL transaction, tạo bản ghi <code>orders</code> ở trạng thái <code>PENDING</code>, lưu khóa idempotency và ghi sự kiện <code>order.created.v1</code> vào <code>outbox_events</code>. Trả ngay <code>202 Accepted</code> cùng <code>order_id</code> cho client theo dõi trạng thái.</li>
+    <li><strong>Saga Orchestrator:</strong> Tiêu thụ <code>order.created.v1</code> (qua Inbox), tạo bản ghi <code>saga_instances</code> (<code>WAITING_INVENTORY</code>, <code>step_deadline_at = now() + 30s</code>) và phát lệnh <code>inventory.reserve</code> qua Outbox.</li>
+    <li><strong>Inventory Service (Compensatable Step):</strong> Giữ hàng bằng bảng <code>reservations(order_id UNIQUE, sku, qty, status, expires_at)</code> kèm ràng buộc <code>available_qty &gt;= qty</code>. Nếu <code>inventory.release</code> đến trước <code>inventory.reserve</code> do mạng đảo thứ tự, lưu dòng tombstone <code>RELEASED</code> để từ chối mọi lệnh giữ hàng đến trễ.</li>
+    <li><strong>Payment Service (Pivot Transaction):</strong> Trước khi gọi PSP (Stripe/VNPay), ghi nhận ý định thu tiền với <code>idempotency_key = "pay:" + order_id</code> rồi <strong>commit DB trước</strong> để không giữ mở kết nối PostgreSQL qua mạng. Khi nhận xác nhận (hoặc webhook/polling xác nhận sau timeout), ghi Double-Entry Ledger và phát <code>payment.captured.v1</code>; nếu thẻ bị từ chối rõ ràng thì phát <code>payment.failed.v1</code> để Orchestrator kích hoạt bù trừ <code>inventory.release</code> và <code>order.cancel</code>.</li>
+  </ul>
+</section>
+
+<section id="failure-drill-matrix">
+  <h2>2. Bảng Diễn tập 6 Kịch bản Lỗi Bắt buộc (Failure Drills)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kịch bản Sự cố</th>
+        <th>Cơ chế Bảo vệ</th>
+        <th>Trạng thái cuối cùng kỳ vọng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1. Outbox Relay publish lặp 2 lần</strong></td>
+        <td>Inbox <code>UNIQUE(consumer, event_id)</code> chung DB TX</td>
+        <td>Bước chỉ thực thi đúng 1 lần; bản sao thứ 2 bị skip an toàn</td>
+      </tr>
+      <tr>
+        <td><strong>2. Consumer crash sau DB commit, trước Kafka offset commit</strong></td>
+        <td>Kafka giao lại message + Inbox Deduplication</td>
+        <td>Không trừ kho hay thu tiền trùng; offset tiến lên sau retry</td>
+      </tr>
+      <tr>
+        <td><strong>3. Payment HTTP timeout mơ hồ (không rõ đã trừ tiền chưa)</strong></td>
+        <td>Giữ <code>PAYMENT_PENDING</code> + Query PSP với cùng Idempotency Key</td>
+        <td>Tuyệt đối không hủy đơn vội; hội tụ đúng kết quả thật từ PSP</td>
+      </tr>
+      <tr>
+        <td><strong>4. Inventory giữ xong nhưng thẻ bị từ chối</strong></td>
+        <td>Orchestrator chuyển <code>COMPENSATING</code> -&gt; <code>inventory.release</code></td>
+        <td>Tồn kho hoàn lại nguyên vẹn, đơn hàng chuyển <code>CANCELLED</code></td>
+      </tr>
+      <tr>
+        <td><strong>5. Lệnh hủy đến trước lệnh tạo (Out-of-order)</strong></td>
+        <td>Tombstone <code>CANCELLED/RELEASED</code> theo <code>order_id</code></td>
+        <td>Lệnh cũ đến trễ bị bỏ qua, không tạo đơn hay giữ kho ma</td>
+      </tr>
+      <tr>
+        <td><strong>6. Pod Orchestrator bị OOMKill giữa chừng</strong></td>
+        <td>State bền vững trong <code>saga_instances</code> + Timeout Sweeper</td>
+        <td>Pod mới tự nhận việc và tiếp tục đúng bước đang dở</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sweeper-recovery-code">
+  <h2>3. Recovery Sweeper xử lý Saga kẹt quá hạn trong Go</h2>
+  <p>Bất kỳ hệ thống phân tán nào cũng cần một tiến trình quét định kỳ các Saga vượt <code>step_deadline_at</code> để chủ động kiểm tra trạng thái thật hoặc kích hoạt bù trừ an toàn.</p>
+  <pre><code class="language-go">func (w *SagaSweeper) RecoverTimedOutSagas(ctx context.Context) error {
+	rows, err := w.db.QueryContext(ctx, `
+		SELECT saga_id, order_id, status FROM saga_instances
+		WHERE status IN ('WAITING_INVENTORY', 'WAITING_PAYMENT', 'COMPENSATING')
+		  AND step_deadline_at &lt;= now()
+		ORDER BY step_deadline_at ASC
+		LIMIT 50
+		FOR UPDATE SKIP LOCKED
+	`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var sagaID, orderID, status string
+		if err := rows.Scan(&amp;sagaID, &amp;orderID, &amp;status); err != nil {
+			return err
+		}
+		switch status {
+		case "WAITING_INVENTORY":
+			// An toàn để hủy &amp; gửi lệnh release (xử lý được cả lệnh đến ngược)
+			_ = w.triggerCompensation(ctx, sagaID, orderID, "INVENTORY_TIMEOUT")
+		case "WAITING_PAYMENT":
+			// Pivot mơ hồ: truy vấn trạng thái từ Payment/PSP thay vì hủy mù quáng!
+			_ = w.enqueuePaymentStatusPoll(ctx, sagaID, orderID)
+		case "COMPENSATING":
+			// Tiếp tục retry bước bù trừ chưa xong hoặc bắn alert nếu vượt max_attempts
+			_ = w.retryCompensation(ctx, sagaID, orderID)
+		}
+	}
+	return rows.Err()
+}</code></pre>
+</section>
+
+<section id="observability-governance">
+  <h2>4. Observability và Kiểm toán cho Distributed Transactions</h2>
+  <ul>
+    <li><strong>Bốn chỉ số SRE bắt buộc:</strong> <code>outbox_oldest_unpublished_age_seconds</code> (&lt; 5s), <code>saga_stuck_in_flight_total{status}</code> (cảnh báo khi &gt; 0 quá 5 phút), <code>saga_compensation_rate</code> (tỷ lệ bù trừ bất thường báo hiệu lỗi PSP hoặc tồn kho), và <code>dlq_events_total</code>.</li>
+    <li><strong>Audit Trail &amp; Replayability:</strong> Ghi toàn bộ lịch sử chuyển trạng thái vào bảng append-only <code>saga_audit_log(saga_id, from_state, to_state, causation_event_id, created_at)</code> và truyền <code>traceparent</code> qua mọi bản ghi Outbox để xem trọn một đơn hàng trên cùng một cây trace từ HTTP checkout cho tới email xác nhận.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Definition of Done của Capstone Distributed Transactions</strong>Hệ thống chỉ đạt chuẩn production khi vượt qua cả 6 bài Failure Drills trên staging với kết quả: 0 đơn hàng mất dấu, 0 trường hợp thu tiền hai lần, 0 rò rỉ tồn kho sau timeout, và 100% sai lệch được phát hiện qua đối soát tự động.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Nghiệm thu Capstone Order -&gt; Inventory -&gt; Payment</h2>
+  <ul class="checklist">
+    <li>Mọi ranh giới ghi + phát event đều dùng Transactional Outbox; mọi consumer đều dùng Inbox Deduplication chung DB TX.</li>
+    <li>Bước thu tiền (Pivot) dùng <code>Idempotency-Key</code> bền vững, commit trước khi gọi PSP và xử lý timeout bằng trạng thái chờ + polling.</li>
+    <li>Bước giữ kho có reservation TTL + xử lý được out-of-order cancellation (tombstone).</li>
+    <li>Đã triển khai Recovery Sweeper, DLQ alerting, đối soát T+1 và diễn tập đủ 6 kịch bản lỗi tự động.</li>
+  </ul>
+</section>

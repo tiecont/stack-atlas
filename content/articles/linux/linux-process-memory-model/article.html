@@ -1,0 +1,172 @@
+<p class="lead">Mọi tiến trình trên Linux — từ một worker Python xử lý log cho tới database PostgreSQL nhiều terabyte — đều vận hành bên trong một không gian địa chỉ ảo cô lập do kernel cấp phát theo cơ chế lười (<strong>demand paging</strong>). Hiểu chính xác cách <code>fork()</code>/<code>execve()</code>, <strong>Copy-on-Write (CoW)</strong>, các chỉ số bộ nhớ <strong>VSS/RSS/PSS/USS</strong> và <strong>OOM Killer</strong> hoạt động là nền tảng bắt buộc để chẩn đoán rò rỉ bộ nhớ, spike độ trễ và container bị tiêu diệt đột ngột bằng mã thoát <code>137</code>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Bản đồ không gian địa chỉ ảo của tiến trình Linux ánh xạ qua Page Table và MMU sang Physical RAM và Swap">
+    <defs>
+      <marker id="arr-linux-process-memory-model" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Virtual Address Space -&gt; Page Table / MMU -&gt; Physical RAM &amp; Swap</text>
+
+    <rect x="20" y="38" width="210" height="162" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="125" y="56" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Process Virtual Memory (VSS)</text>
+    <rect x="34" y="64" width="182" height="22" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+    <text x="125" y="79" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">Stack (grows down · 8 MiB rlimit)</text>
+    <rect x="34" y="92" width="182" height="24" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="125" y="108" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">mmap() · Shared Libs &amp; Anon</text>
+    <rect x="34" y="122" width="182" height="24" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="125" y="138" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">Heap (brk / malloc · grows up)</text>
+    <rect x="34" y="152" width="182" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+    <text x="125" y="166" text-anchor="middle" fill="#075985" font-size="9" font-weight="700">BSS / Data (global &amp; static)</text>
+    <rect x="34" y="176" width="182" height="18" rx="4" fill="#e2e8f0" stroke="#475569" stroke-width="1.2"/>
+    <text x="125" y="189" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">.text (read-only code · shared)</text>
+
+    <rect x="275" y="72" width="150" height="84" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="350" y="96" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">MMU + TLB</text>
+    <text x="350" y="114" text-anchor="middle" fill="#5b21b6" font-size="9">4-level Page Table</text>
+    <text x="350" y="129" text-anchor="middle" fill="#5b21b6" font-size="9">Minor vs Major Fault</text>
+    <text x="350" y="144" text-anchor="middle" fill="#5b21b6" font-size="9">Copy-on-Write (PTE RO)</text>
+
+    <rect x="475" y="42" width="225" height="72" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="587" y="63" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">Physical RAM Frames (RSS)</text>
+    <text x="587" y="81" text-anchor="middle" fill="#166534" font-size="9">Anon Private (USS) + Shared File Pages</text>
+    <text x="587" y="97" text-anchor="middle" fill="#166534" font-size="9">Page Cache (reclaimable before OOM)</text>
+
+    <rect x="475" y="130" width="225" height="68" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="587" y="151" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">Swap / Memory Pressure</text>
+    <text x="587" y="169" text-anchor="middle" fill="#991b1b" font-size="9">kswapd reclaim -&gt; direct reclaim</text>
+    <text x="587" y="185" text-anchor="middle" fill="#991b1b" font-size="9">OOM Killer: oom_score + oom_score_adj</text>
+
+    <line x1="230" y1="114" x2="273" y2="114" stroke="#475569" stroke-width="2" marker-end="url(#arr-linux-process-memory-model)"/>
+    <line x1="425" y1="96" x2="473" y2="78" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-linux-process-memory-model)"/>
+    <line x1="425" y1="132" x2="473" y2="158" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-linux-process-memory-model)"/>
+  </svg>
+  <figcaption>Linux chỉ ánh xạ trang nhớ vật lý khi tiến trình thực sự chạm vào địa chỉ ảo (demand paging). Khi RAM cạn và không thể thu hồi thêm page cache hay swap, OOM Killer sẽ chấm điểm để kết thúc tiến trình.</figcaption>
+</figure>
+
+<section id="process-lifecycle">
+  <h2>1. Vòng đời tiến trình: task_struct, fork, exec và Zombie</h2>
+  <p>Trong kernel Linux, cả tiến trình (process) lẫn luồng (thread) đều được biểu diễn bằng cùng một cấu trúc dữ liệu <code>task_struct</code> và cùng được tạo ra thông qua họ lời gọi hệ thống <code>clone()</code> / <code>clone3()</code>. Điểm khác biệt nằm ở các cờ chia sẻ tài nguyên: một tiến trình mới qua <code>fork()</code> có không gian địa chỉ ảo (<code>mm_struct</code>) độc lập nhưng sao chép bảng phân trang theo cơ chế <strong>Copy-on-Write (CoW)</strong>, còn một thread (<code>pthread_create</code>) đặt cờ <code>CLONE_VM | CLONE_FILES | CLONE_SIGHAND</code> để chia sẻ chung bộ nhớ và file descriptor với tiến trình cha.</p>
+  <p>Cặp nguyên thủy <code>fork()</code> rồi <code>execve()</code> tách biệt rạch ròi hai giai đoạn: nhân bản ngữ cảnh tiến trình (mở rộng, chuyển hướng file descriptor <code>stdin/stdout/stderr</code>, hạ quyền, gắn cgroup) và thay thế ảnh chương trình thực thi bằng binary mới. Khi tiến trình con kết thúc bằng <code>exit_group()</code>, kernel giải phóng toàn bộ bộ nhớ, file descriptor và page table của nó, nhưng <strong>vẫn giữ lại một mục nhỏ trong bảng tiến trình</strong> chứa PID, exit code và thống kê CPU (<code>rusage</code>) cho tới khi tiến trình cha gọi <code>waitpid()</code>. Khoảng thời gian chờ thu hoạch này gọi là trạng thái <strong>Zombie (<code>Z</code>)</strong>. Một zombie không chiếm RAM đáng kể, nhưng nếu dịch vụ spawn liên tục hàng nghìn tiến trình con mà không gọi <code>wait()</code>, bảng PID (<code>kernel.pid_max</code> hoặc giới hạn <code>pids.max</code> trong cgroup) sẽ cạn kiệt khiến toàn bộ container không thể <code>fork()</code> thêm tiến trình mới.</p>
+  <p>Trái ngược với trạng thái chờ có thể ngắt (<code>S</code> — Interruptible Sleep), trạng thái <strong>Uninterruptible Sleep (<code>D</code>)</strong> xuất hiện khi tiến trình bị chặn sâu bên trong lời gọi I/O của kernel (ví dụ đĩa NVMe hỏng, NFS server treo cứng hoặc khóa VFS). Tiến trình ở trạng thái <code>D</code> không xử lý bất kỳ signal nào kể cả <code>SIGKILL</code> cho tới khi tác vụ kernel hoàn tất, đồng thời vẫn được tính vào chỉ số <strong>Load Average</strong> của Linux.</p>
+</section>
+
+<section id="virtual-memory-and-cow">
+  <h2>2. Không gian địa chỉ ảo, Demand Paging và Copy-on-Write</h2>
+  <p>Trên kiến trúc x86-64, mỗi tiến trình thấy một không gian địa chỉ ảo 48-bit (128 TiB user space) hoàn toàn liền mạch và cô lập. Khi chương trình gọi <code>malloc(1 GiB)</code> hoặc <code>mmap()</code>, glibc hoặc Go runtime chỉ đăng ký một vùng <strong>Virtual Memory Area (VMA)</strong> mới trong kernel; hầu như chưa có khung RAM vật lý (4 KiB page frame) nào được cấp phát ngay lập tức. Hành vi này gọi là <strong>memory overcommit</strong> kết hợp <strong>demand paging</strong>.</p>
+  <p>Chỉ khi CPU thực thi lệnh đọc hoặc ghi đầu tiên vào một trang ảo chưa ánh xạ, phần cứng MMU sẽ phát sinh ngoại lệ <strong>Page Fault</strong>:</p>
+  <ul>
+    <li><strong>Minor Page Fault:</strong> Trang vật lý đã có sẵn trong RAM (hoặc là trang 0 mới cấp từ free list của kernel, hoặc là shared library như <code>libc.so</code> đã nằm trong page cache). Kernel chỉ cần cập nhật Page Table Entry (PTE) mà không đụng tới đĩa, tốn vài trăm nanosecond tới vài microsecond.</li>
+    <li><strong>Major Page Fault:</strong> Dữ liệu trang nằm trên đĩa (file thực thi, file <code>mmap</code> chưa nạp hoặc trang đã bị đẩy xuống Swap). Tiến trình bị chặn chờ I/O đĩa, kéo độ trễ lên mức millisecond và trực tiếp gây tail latency spike trên API.</li>
+    <li><strong>Copy-on-Write (CoW) Fault:</strong> Ngay sau <code>fork()</code> (chẳng hạn khi Redis chạy <code>BGSAVE</code> hoặc Gunicorn tạo pre-fork worker), cả cha và con trỏ tới cùng các khung RAM vật lý nhưng kernel đánh dấu toàn bộ PTE là <strong>read-only</strong>. Ngay khoảnh khắc một bên ghi vào bất kỳ byte nào của trang 4 KiB đó, kernel bắt page fault, cấp phát một bản sao vật lý mới, sao chép 4 KiB và bật lại quyền ghi. Nếu ứng dụng dùng Garbage Collector hay reference counting (như CPython sửa <code>ob_refcnt</code> ngay cả khi chỉ đọc đối tượng), cơn bão CoW sẽ nhanh chóng nhân đôi mức tiêu thụ RAM thật.</li>
+  </ul>
+</section>
+
+<section id="memory-metrics-table">
+  <h2>3. Phân biệt chính xác VSS, RSS, PSS và USS khi đọc số liệu</h2>
+  <p>Sai lầm phổ biến nhất khi giám sát bộ nhớ Linux là cộng dồn <code>RSS</code> của mọi tiến trình rồi kết luận hệ thống đang dùng vượt quá RAM vật lý. Bảng dưới đây phân tách bốn thước đo cốt lõi mà kỹ sư vận hành phải đọc đúng ngữ cảnh từ <code>/proc/&lt;pid&gt;/smaps_rollup</code>:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Chỉ số</th>
+        <th>Định nghĩa kỹ thuật</th>
+        <th>Cách đọc trong /proc</th>
+        <th>Khi nào dùng trên Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>VSS / VSZ</strong></td>
+        <td>Tổng kích thước mọi vùng địa chỉ ảo đã đăng ký (kể cả chưa chạm tới, file mmap, guard pages)</td>
+        <td><code>VmSize</code> trong <code>/proc/&lt;pid&gt;/status</code></td>
+        <td>Kiểm tra giới hạn <code>RLIMIT_AS</code>; <strong>không</strong> phản ánh RAM vật lý thật</td>
+      </tr>
+      <tr>
+        <td><strong>RSS</strong></td>
+        <td>Tổng các trang vật lý đang thường trú trong RAM của tiến trình (bao gồm 100% trang dùng chung)</td>
+        <td><code>Rss</code> trong <code>smaps_rollup</code> / cột <code>RES</code> trong <code>top</code></td>
+        <td>Ước lượng footprint một tiến trình đơn lẻ; sẽ bị <strong>đếm trùng</strong> khi cộng nhiều worker</td>
+      </tr>
+      <tr>
+        <td><strong>PSS</strong></td>
+        <td>Proportional Set Size: trang riêng + (trang dùng chung / số tiến trình đang chia sẻ)</td>
+        <td><code>Pss</code> trong <code>/proc/&lt;pid&gt;/smaps_rollup</code></td>
+        <td>Chỉ số chuẩn nhất để <strong>cộng tổng</strong> tiêu thụ RAM của nhóm worker (Gunicorn, Nginx, PHP-FPM)</td>
+      </tr>
+      <tr>
+        <td><strong>USS</strong></td>
+        <td>Unique Set Size: chỉ tính các trang riêng tư thuộc độc quyền tiến trình (Private_Clean + Private_Dirty)</td>
+        <td><code>Private_Clean + Private_Dirty</code> trong <code>smaps_rollup</code></td>
+        <td>Xác định chính xác lượng RAM sẽ được <strong>giải phóng ngay lập tức</strong> nếu kill tiến trình này</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="oom-killer-and-inspection">
+  <h2>4. Cơ chế chấm điểm OOM Killer và script kiểm tra thực chiến</h2>
+  <p>Khi toàn bộ host (hoặc riêng một cgroup container) không thể cấp phát thêm trang nhớ sau khi đã đẩy page cache sạch và quét reclaim, kernel kích hoạt <strong>OOM Killer</strong> để cứu hệ thống khỏi treo hoàn toàn. Kernel tính điểm <code>oom_badness()</code> dựa trên tỷ lệ RAM + swap mà tiến trình chiếm so với tổng hạn mức (thang 0 đến 1000) rồi cộng thêm hệ số điều chỉnh <code>/proc/&lt;pid&gt;/oom_score_adj</code> (từ <code>-1000</code> đến <code>+1000</code>). Giá trị <code>-1000</code> miễn trừ tiến trình khỏi OOM Killer (thường dùng cho <code>sshd</code> hoặc daemon quản trị cụm), trong khi tiến trình có tổng điểm cao nhất sẽ nhận <code>SIGKILL</code> không thể bắt giữ (mã thoát <code>128 + 9 = 137</code>).</p>
+  <p>Đoạn mã bash và Python sau giúp bạn đọc trực tiếp <code>smaps_rollup</code>, <code>oom_score</code> và <code>oom_score_adj</code> của các tiến trình đang chạy trên một node Linux mà không cần cài thêm công cụ ngoài:</p>
+  <pre><code class="language-bash">#!/usr/bin/env bash
+# Liệt kê top 10 tiến trình theo PSS (KiB) kèm USS và điểm OOM thực tế
+set -euo pipefail
+
+printf "%-7s %-20s %10s %10s %10s %6s %6s\n" \
+  "PID" "COMM" "RSS_KiB" "PSS_KiB" "USS_KiB" "OOM" "ADJ"
+
+for pid_dir in /proc/[0-9]*; do
+  pid="${pid_dir#/proc/}"
+  [[ -r "$pid_dir/smaps_rollup" &amp;&amp; -r "$pid_dir/comm" ]] || continue
+  comm=$(tr -d '\n' &lt; "$pid_dir/comm" 2&gt;/dev/null || echo "?")
+  oom=$(cat "$pid_dir/oom_score" 2&gt;/dev/null || echo 0)
+  adj=$(cat "$pid_dir/oom_score_adj" 2&gt;/dev/null || echo 0)
+  awk -v pid="$pid" -v comm="$comm" -v oom="$oom" -v adj="$adj" '
+    /^Rss:/           { rss = $2 }
+    /^Pss:/           { pss = $2 }
+    /^Private_Clean:/ { pc  = $2 }
+    /^Private_Dirty:/ { pd  = $2 }
+    END {
+      uss = pc + pd
+      if (pss &gt; 0) {
+        printf "%-7s %-20.20s %10d %10d %10d %6d %6d\n",
+               pid, comm, rss, pss, uss, oom, adj
+      }
+    }
+  ' "$pid_dir/smaps_rollup" 2&gt;/dev/null
+done | sort -k4 -nr | head -n 10</code></pre>
+  <p>Khi một container Kubernetes bị OOMKill, đừng chỉ nhìn vào <code>kubectl describe pod</code> thấy <code>OOMKilled (Exit Code 137)</code>. Hãy kiểm tra thêm <code>dmesg -T | grep -iE "killed process|oom-kill"</code> trên node hoặc metric <code>container_memory_working_set_bytes</code> so với <code>memory.events</code> (<code>oom</code>, <code>oom_kill</code>) của cgroup để biết liệu tiến trình bị giết bởi <strong>cgroup OOM</strong> (vượt <code>limits.memory</code>) hay bởi <strong>host-level OOM</strong> (node bị overcommit tổng thể).</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi thực tế trên Production và cách phòng tránh</h2>
+  <ul>
+    <li><strong>Bão Copy-on-Write khi pre-fork worker hoặc Redis BGSAVE:</strong> Trên dịch vụ Python/Ruby hoặc Redis đang chiếm 70% RAM container, một lần <code>fork()</code> + ghi dữ liệu nền sẽ phá vỡ các trang CoW và nhân đôi <code>Anon</code> memory, kích hoạt OOM Killer chỉ sau vài giây. <em>Khắc phục:</em> chừa tối thiểu 35–40% headroom cho tiến trình có <code>fork()</code>, dùng <code>gc.freeze()</code> trước khi fork trong CPython, hoặc cấu hình cgroup memory limit phù hợp với worst-case CoW.</li>
+    <li><strong>Đánh giá sai Page Cache là Memory Leak:</strong> Kỹ sư thấy cột <code>free</code> trong lệnh <code>free -h</code> chỉ còn vài chục MiB nên vội nâng cấp RAM hoặc khởi động lại dịch vụ, trong khi phần lớn RAM đang nằm ở <strong>Page Cache</strong> sạch sẵn sàng thu hồi tức thì. <em>Khắc phục:</em> luôn theo dõi cột <code>available</code> (<code>MemAvailable</code> trong <code>/proc/meminfo</code>) và <code>memory.current - inactive_file</code> trên cgroup v2 thay vì nhìn vào <code>MemFree</code>.</li>
+    <li><strong>Tích tụ Zombie process làm cạn PID limit:</strong> Container chạy ứng dụng trực tiếp làm PID 1 mà không có bộ thu hoạch tiến trình mồ côi (subreaper) hoặc quên gọi <code>waitpid()</code> sau khi spawn công cụ dòng lệnh (<code>ffmpeg</code>, <code>git</code>, <code>pdftotext</code>). Khi đạt ngưỡng <code>pids.max</code>, mọi request cần spawn mới trả về <code>EAGAIN: Resource temporarily unavailable</code>. <em>Khắc phục:</em> luôn dùng init tối giản như <code>tini</code> / <code>dumb-init</code> làm PID 1 trong container và đảm bảo tiến trình cha thu hoạch mọi tiến trình con.</li>
+    <li><strong>Memory Fragmentation trong allocator (glibc malloc / arenas):</strong> Ứng dụng đa luồng tạo hàng chục glibc arena nhưng không trả vùng trống về OS vì có các block nhỏ ghim ở đầu heap, khiến RSS tăng đều dù object đã được giải phóng. <em>Khắc phục:</em> giới hạn <code>MALLOC_ARENA_MAX=2</code> hoặc <code>4</code>, cân nhắc <code>jemalloc</code> / <code>mimalloc</code> và đặt <code>GOMEMLIMIT</code> mềm cho dịch vụ Go.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Lưu ý về vm.overcommit_memory và Swap trên Container:</strong> Tắt hoàn toàn swap trên node Kubernetes giúp tránh hiện tượng thrashing làm kéo dài độ trễ hàng trăm millisecond, nhưng cũng đồng nghĩa mọi đợt tăng đột biến bộ nhớ ẩn danh (anonymous pages) vượt <code>memory.max</code> sẽ chạm thẳng OOM Killer mà không có vùng đệm. Luôn cấu hình <code>GOMEMLIMIT</code> hoặc giới hạn heap tường minh thấp hơn <code>limits.memory</code> ít nhất 15–20% để runtime chủ động GC trước khi kernel ra tay.</div>
+
+<section id="checklist">
+  <h2>6. Checklist vận hành Process &amp; Memory trên Linux</h2>
+  <ul class="checklist">
+    <li>Giám sát bộ nhớ dựa trên <code>PSS</code>, <code>USS</code> và <code>MemAvailable</code> / Working Set (loại trừ inactive page cache), không dựa vào <code>VSZ</code> hay <code>MemFree</code>.</li>
+    <li>Kiểm tra định kỳ <code>dmesg</code> và <code>memory.events</code> để phát hiện sớm hiện tượng <code>high</code> throttling và <code>oom_kill</code> trước khi gây gián đoạn diện rộng.</li>
+    <li>Cấu hình <code>oom_score_adj</code> hợp lý cho các daemon hạ tầng cốt lõi (<code>-999</code> đến <code>-1000</code>) và giữ tiến trình ứng dụng ở mức trung tính hoặc dương theo QoS class.</li>
+    <li>Chạy tiến trình con dưới init reaper (<code>tini</code> hoặc <code>systemd</code>) và xử lý <code>SIGCHLD</code> / <code>waitpid()</code> đầy đủ để ngăn rò rỉ Zombie PID.</li>
+    <li>Tính toán sẵn headroom cho <strong>Copy-on-Write</strong> với mọi workload có cơ chế <code>fork()</code> (Redis snapshot, Gunicorn, worker pool).</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://man7.org/linux/man-pages/man5/proc_pid_smaps.5.html">Linux man-pages: proc_pid_smaps(5) &amp; smaps_rollup</a></li>
+    <li><a href="https://docs.kernel.org/admin-guide/mm/concepts.html">The Linux Kernel Documentation: Memory Management Concepts</a></li>
+    <li><a href="https://docs.kernel.org/filesystems/proc.html">The Linux Kernel Documentation: /proc filesystem &amp; OOM score</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man2/clone.2.html">Linux man-pages: clone(2) &amp; process creation flags</a></li>
+  </ul>
+</section>

@@ -5,7 +5,6 @@ import { SearchTrigger } from '@/features/search/components/search-dialog';
 import { SiteShell } from '@/components/site-shell';
 import { loadCatalog } from '@/lib/content/loader';
 import type { Metadata } from 'next';
-import { sitePath } from '@/lib/site-path';
 
 export const metadata: Metadata = {
   title: { absolute: 'Stack Atlas' },
@@ -67,11 +66,11 @@ export default function HomePage() {
                 systems engineers build and run.
               </p>
               <div className="hero-actions">
-                <Link className="button button-primary" href={sitePath('/topics/')}>
+                <Link className="button button-primary" href="/topics/">
                   Explore topics <span aria-hidden="true">→</span>
                 </Link>
-                <Link className="button button-secondary" href={sitePath('/practice/')}>
-                  Open Go IDE <span aria-hidden="true">→</span>
+                <Link className="button button-secondary" href="/practice/">
+                  Open Practice IDE <span aria-hidden="true">→</span>
                 </Link>
                 <SearchTrigger>
                   Search the Atlas <kbd>/</kbd>
@@ -115,7 +114,7 @@ export default function HomePage() {
               <h2>Explore by topic</h2>
               <p>Find knowledge by the technology or engineering subject you want to understand.</p>
             </div>
-            <Link className="text-link" href={sitePath('/topics/')}>
+            <Link className="text-link" href="/topics/">
               All topics <span aria-hidden="true">→</span>
             </Link>
           </div>
@@ -128,7 +127,7 @@ export default function HomePage() {
               <h2>Learning paths</h2>
               <p>Study selected articles in an order that builds useful mental models.</p>
             </div>
-            <Link className="text-link" href={sitePath('/paths/')}>
+            <Link className="text-link" href="/paths/">
               All paths <span aria-hidden="true">→</span>
             </Link>
           </div>
@@ -143,7 +142,7 @@ export default function HomePage() {
               <h2>Recently updated</h2>
               <p>Articles appear here after their update date is recorded.</p>
             </div>
-            <Link className="text-link" href={sitePath('/articles/')}>
+            <Link className="text-link" href="/articles/">
               Browse all {articleCount} articles <span aria-hidden="true">→</span>
             </Link>
           </div>

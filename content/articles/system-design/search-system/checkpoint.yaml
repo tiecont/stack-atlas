@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-10-search-system
+article_slug: articles/system-design/search-system
+title: "Design Search System Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-index-pipeline-va-dinh-co-shard"
+    prompt: "In a 100M-doc, 20k QPS Search System (~300 GB primary index), how do you sync from PostgreSQL without dual-write drift, stale overwrites, or reindex downtime?"
+    prompt_vi: "Trong Search System 100 triệu tài liệu, 20k QPS (~300 GB primary index), làm sao đồng bộ từ PostgreSQL mà không lệch do dual-write, không bị bản cũ ghi đè bản mới và đổi schema không downtime?"
+    options:
+      - "Have the Go API write synchronously to both Postgres and Elasticsearch per request, put all 300 GB in 1 shard, and rebuild mappings during downtime"
+      - "Use Elasticsearch directly as the Source of Truth, index 1 document per HTTP request without versions, and split 300 GB into 300 tiny 1 GB shards"
+      - "Stream CDC/Outbox → Kafka (partitioned by doc_id) → Bulk Indexer using version=updated_at_ms + version_type=external_gte, size shards 20–50 GB (~10 primaries), and swap schemas via atomic Index Alias"
+      - "Run a nightly full-table PostgreSQL dump into Elasticsearch via from/size pagination while disabling OS page cache on all data nodes"
+    options_vi:
+      - "Để Go API ghi đồng bộ song song cả Postgres và Elasticsearch trên mỗi request, dồn 300 GB vào 1 shard duy nhất và sửa mapping trong giờ bảo trì"
+      - "Dùng thẳng Elasticsearch làm Source of Truth, ghi từng tài liệu một không gắn version và chia 300 GB thành 300 shard nhỏ 1 GB"
+      - "Đẩy thay đổi qua CDC/Outbox → Kafka (phân vùng theo doc_id) → Bulk Indexer gắn version=updated_at_ms + version_type=external_gte, định cỡ shard 20–50 GB (~10 primary) và đổi schema bằng blue-green reindex + atomic Index Alias swap"
+      - "Chạy dump toàn bảng PostgreSQL vào Elasticsearch mỗi đêm bằng phân trang from/size và tắt OS page cache trên mọi data node"
+    correct_index: 2
+    explanation: "CDC/Outbox → Kafka eliminates app dual-write drift; version_type=external_gte with updated_at_ms guarantees replayed/out-of-order events never overwrite newer docs; 20–50 GB Lucene shards balance parallelism vs scatter-gather cost; and atomic alias swaps give zero-downtime reindexing."
+    explanation_vi: "CDC/Outbox → Kafka loại bỏ lệch dữ liệu do dual-write; version_type=external_gte theo updated_at_ms chặn bản ghi cũ đi trễ ghi đè bản mới; shard 20–50 GB tối ưu cho Lucene; còn blue-green reindex + atomic swap alias giúp đổi analyzer/schema không downtime."
+  - id: q2
+    section_anchor: "su-co-san-xuat-va-diem-nghen-tim-kiem"
+    prompt: "Crawlers sending from=50000&size=50 OOMKill coordinating nodes, freeform user JSON bloats cluster state with thousands of fields, and *phone wildcards peg CPU at 100%. What stops all three?"
+    prompt_vi: "Crawler gọi from=50000&size=50 làm OOM coordinating node, JSON tự do từ người dùng sinh hàng chục nghìn trường làm tràn cluster state và truy vấn *phone đẩy CPU lên 100%. Giải pháp là gì?"
+    options:
+      - "Cap max_result_window (from <= 1,000) + use search_after with PIT, lock mappings to dynamic: strict moving custom metadata to flattened, and replace leading wildcards with edge_ngram + 500ms query timeout"
+      - "Increase coordinating node heap to 128 GB to absorb O((from+size) * shards), keep dynamic: true for flexible indexing, and put *phone inside filter context"
+      - "Set replica shards to zero so scatter-gather merges fewer hits, remove version_type=external_gte, and shorten refresh_interval to 100ms"
+      - "Disable BM25 relevance scoring globally, allow unbounded from/size for authenticated crawlers, and reject JSON documents with fewer than 5 keys"
+    options_vi:
+      - "Chặn max_result_window (from <= 1,000) + chuyển sang search_after với PIT, khóa mapping dynamic: strict kèm tách thuộc tính tùy biến vào flattened, và thay wildcard đầu chuỗi bằng edge_ngram + timeout cứng 500ms"
+      - "Tăng heap coordinating node lên 128 GB để chịu O((from+size) * shards), giữ dynamic: true cho linh hoạt và đưa *phone vào filter context"
+      - "Giảm số replica shard về 0 để giảm bước gom kết quả, bỏ version_type=external_gte và hạ refresh_interval xuống 100ms"
+      - "Tắt chấm điểm BM25 trên toàn bộ truy vấn toàn văn, mở khóa from/size cho crawler đã đăng nhập và từ chối tài liệu JSON dưới 5 trường"
+    correct_index: 0
+    explanation: "Deep from/size forces O((from+size) * shards) sorting on coordinating nodes (use search_after + PIT for O(size)). dynamic: strict + flattened halts mapping explosion, and edge_ngram + 500ms timeouts replace full inverted-dictionary scans from leading wildcards."
+    explanation_vi: "from/size sâu gây bùng nổ RAM O((from+size) * shards) trên coordinating node (phải đổi sang search_after + PIT). dynamic: strict + trường flattened chặn mapping explosion, còn edge_ngram + timeout 500ms thay thế việc quét toàn từ điển của *phone."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-phan-trang-va-freshness"
+    prompt: "How does refresh_interval trade freshness against indexing throughput, and what eventual-consistency rule governs moving from Search to Checkout?"
+    prompt_vi: "Tham số refresh_interval đánh đổi độ tươi dữ liệu với thông lượng lập chỉ mục ra sao, và quy tắc eventual consistency nào bắt buộc khi người dùng chuyển từ tìm kiếm sang thanh toán?"
+    options:
+      - "Keep refresh_interval = 1s even during 100M-doc bulk reindexes since segment merges cost zero IOPS, and read checkout price/stock directly from Elasticsearch"
+      - "refresh_interval = 1s gives 1–2s freshness at high merge-IOPS cost while 15s–30s boosts bulk throughput 3–5x; because Search is eventually consistent, Checkout must always read final price and stock from the transactional DB"
+      - "Set refresh_interval = 30m for all live catalogs and let Elasticsearch authorize inventory deductions whenever indexing lag exceeds 5 seconds"
+      - "Place BM25 text scoring in filter context and exact-match filters in query context so refresh_interval no longer impacts freshness or CPU"
+    options_vi:
+      - "Giữ nguyên refresh_interval = 1s kể cả lúc reindex 100 triệu tài liệu vì merge segment không tốn IOPS, và đọc thẳng giá/tồn kho thanh toán từ Elasticsearch"
+      - "refresh_interval = 1s cho độ tươi 1–2s nhưng tốn IOPS merge segment nhỏ còn 15s–30s tăng 3–5x thông lượng bulk index; vì Search chỉ eventual consistency nên Checkout luôn phải đọc giá và tồn kho cuối từ DB giao dịch"
+      - "Đặt refresh_interval = 30 phút cho mọi catalog chạy thật và cho phép Elasticsearch trực tiếp trừ kho mỗi khi indexing lag vượt 5 giây"
+      - "Đưa chấm điểm BM25 vào filter context và lọc chính xác vào query context để refresh_interval không còn ảnh hưởng tới độ tươi hay CPU"
+    correct_index: 1
+    explanation: "1s refresh offers near-real-time search at heavy segment-merge IOPS cost, whereas 15s–30s yields 3–5x higher bulk throughput. Since search indexes always lag the transactional Source of Truth, set a clear freshness SLO, run periodic checksum reconciliation, and always read authoritative price/stock from Postgres at checkout."
+    explanation_vi: "refresh_interval = 1s cho độ tươi 1–2s nhưng tốn IOPS gộp segment nhỏ, trong khi 15s–30s tăng 3–5x thông lượng bulk index. Vì Search luôn đi sau Source of Truth, phải chốt freshness SLO, đối soát định kỳ và luôn đọc giá bán, tồn kho cuối cùng từ DB giao dịch khi thanh toán."

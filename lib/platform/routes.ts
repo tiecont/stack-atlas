@@ -3,17 +3,20 @@ import type { WebPlatform } from './config';
 export type PlatformRouteDecision =
   { kind: 'next' } | { kind: 'not-found' } | { kind: 'redirect'; destination: string };
 
-const SHARED_AUTH_ROUTES = ['/login', '/register', '/account'];
+const SHARED_AUTH_ROUTES = ['/login', '/register', '/account', '/reset-password', '/settings'];
 const LEARNER_ROUTES = [
+  '/dashboard',
   '/articles',
   '/topics',
   '/paths',
+  '/practice',
+  '/enterprise',
+  '/verify',
   '/search',
   '/labs',
   '/examples',
   '/about',
   '/api/search',
-  '/robots.txt',
   '/sitemap.xml',
 ];
 
@@ -28,6 +31,7 @@ function isSharedRoute(pathname: string): boolean {
     pathname === '/api/healthz/' ||
     pathname === '/favicon.ico' ||
     pathname === '/icon.svg' ||
+    pathname === '/robots.txt' ||
     SHARED_AUTH_ROUTES.some((route) => isAtOrBelow(pathname, route))
   );
 }
@@ -36,7 +40,7 @@ export function platformRouteDecision(
   platform: WebPlatform,
   pathname: string,
 ): PlatformRouteDecision {
-  if (platform === 'admin' && (pathname === '/robots.txt' || pathname === '/sitemap.xml')) {
+  if (platform === 'admin' && pathname === '/sitemap.xml') {
     return { kind: 'not-found' };
   }
 

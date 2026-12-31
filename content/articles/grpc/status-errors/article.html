@@ -1,1 +1,167 @@
-<section id="codes"><h2>Codes</h2><ul><li>InvalidArgument</li><li>NotFound</li><li>AlreadyExists</li><li>Unauthenticated</li><li>PermissionDenied</li><li>Unavailable</li><li>DeadlineExceeded</li></ul></section><section id="go"><h2>Go</h2><pre><code>return nil, status.Error(codes.NotFound, &quot;user not found&quot;)</code></pre></section><section id="retry"><h2>Retry</h2><p>Không phải mọi code đều retry được. Unavailable có thể transient; InvalidArgument thì không.</p></section>
+<p class="lead">Một gRPC error không chỉ là chuỗi thông báo để con người đọc trong log mà là tín hiệu điều khiển máy-tới-máy quyết định xem client có được phép retry, mở circuit breaker, làm mới token hay hiển thị lỗi form cho người dùng.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Mô hình lỗi gRPC từ Standard Status Code kết hợp Rich Error Details qua trailer grpc-status-details-bin">
+<defs>
+<marker id="arr-err" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">gRPC Rich Error Model trên HTTP/2 Trailers</text>
+<rect x="20" y="48" width="154" height="96" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="97" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Domain Error (Go)</text>
+<text x="97" y="90" text-anchor="middle" fill="#334155" font-size="9">ErrInvalidEmail</text>
+<text x="97" y="106" text-anchor="middle" fill="#334155" font-size="9">ErrInsufficientStock</text>
+<text x="97" y="122" text-anchor="middle" fill="#0369a1" font-size="9">Status + WithDetails()</text>
+<rect x="204" y="48" width="212" height="96" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="310" y="68" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">HTTP/2 Trailers (Wire)</text>
+<rect x="216" y="78" width="188" height="17" rx="4" fill="#ddd6fe" stroke="#8b5cf6" stroke-width="1"/>
+<text x="310" y="90" text-anchor="middle" fill="#4c1d95" font-size="9">grpc-status: 3 (InvalidArgument)</text>
+<rect x="216" y="99" width="188" height="17" rx="4" fill="#ddd6fe" stroke="#8b5cf6" stroke-width="1"/>
+<text x="310" y="111" text-anchor="middle" fill="#4c1d95" font-size="9">grpc-message: invalid payload</text>
+<rect x="216" y="120" width="188" height="17" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="310" y="132" text-anchor="middle" fill="#92400e" font-size="9">grpc-status-details-bin (Any[])</text>
+<rect x="446" y="48" width="174" height="96" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="533" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client Handling</text>
+<text x="533" y="90" text-anchor="middle" fill="#15803d" font-size="9">st := status.Convert(err)</text>
+<text x="533" y="108" text-anchor="middle" fill="#334155" font-size="9">BadRequest -&gt; Field UI</text>
+<text x="533" y="126" text-anchor="middle" fill="#b91c1c" font-size="9">Unavailable -&gt; Backoff</text>
+<line x1="174" y1="96" x2="202" y2="96" stroke="#475569" stroke-width="2" marker-end="url(#arr-err)"/>
+<line x1="416" y1="96" x2="444" y2="96" stroke="#475569" stroke-width="2" marker-end="url(#arr-err)"/>
+<rect x="20" y="158" width="600" height="26" rx="6" fill="#fee2e2" stroke="#fca5a5" stroke-width="1"/>
+<text x="320" y="175" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Chỉ retry lỗi transient (Unavailable) trên thao tác idempotent — KHÔNG retry InvalidArgument / AlreadyExists</text>
+</svg>
+<figcaption>Rich Error Model đính kèm protobuf chuẩn (BadRequest, ErrorInfo, RetryInfo) vào trailer nhị phân để client xử lý có cấu trúc.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">16 mã trạng thái chuẩn và Rich Error Model</h2>
+<p>gRPC định nghĩa cố định 17 mã trạng thái từ <code>0</code> (<code>OK</code>) đến <code>16</code> (<code>Unauthenticated</code>) truyền qua trailer <code>grpc-status</code>. Điểm mạnh của bộ mã chuẩn này là mọi hạ tầng xung quanh — từ Envoy proxy, Prometheus alerting đến client SDK — đều hiểu chung một ngữ nghĩa: <code>InvalidArgument</code> là lỗi do phía gọi (không tính vào server error budget), còn <code>Internal</code> hay <code>Unavailable</code> phản ánh bất ổn của dịch vụ.</p>
+<p>Khi một mã trạng thái đơn lẻ chưa đủ biểu diễn chi tiết (ví dụ danh sách 3 trường form bị sai hoặc mã lỗi nghiệp vụ <code>INSUFFICIENT_BALANCE</code>), gRPC mở rộng bằng <strong>Rich Error Model</strong> (<code>google.rpc.Status</code>) đóng gói trong trailer <code>grpc-status-details-bin</code>. Trong Go, bạn tạo status qua <code>status.New(...)</code> rồi gắn các payload chuẩn từ gói <code>google.golang.org/genproto/googleapis/rpc/errdetails</code> như <code>BadRequest</code>, <code>ErrorInfo</code>, <code>PreconditionFailure</code> hoặc <code>RetryInfo</code> thay vì nhồi JSON tự chế vào chuỗi message.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">Phân loại gRPC Status Codes và chiến lược phản ứng</h2>
+<table>
+<thead>
+<tr>
+<th>gRPC Code</th>
+<th>HTTP tương đương</th>
+<th>Cho phép Retry?</th>
+<th>Ngữ nghĩa sử dụng chuẩn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InvalidArgument</code></td>
+<td>400 Bad Request</td>
+<td><strong>Không</strong></td>
+<td>Đầu vào sai định dạng hoặc vi phạm ràng buộc, gửi lại vẫn lỗi</td>
+</tr>
+<tr>
+<td><code>FailedPrecondition</code></td>
+<td>400 / 412</td>
+<td><strong>Không</strong></td>
+<td>Trạng thái hệ thống chưa thỏa điều kiện (ví dụ đơn đã thanh toán)</td>
+</tr>
+<tr>
+<td><code>NotFound</code> / <code>AlreadyExists</code></td>
+<td>404 / 409</td>
+<td><strong>Không</strong></td>
+<td>Tài nguyên không tồn tại hoặc khóa duy nhất bị trùng</td>
+</tr>
+<tr>
+<td><code>Unauthenticated</code> / <code>PermissionDenied</code></td>
+<td>401 / 403</td>
+<td><strong>Làm mới token / Không</strong></td>
+<td>Thiếu hoặc hỏng xác thực vs không đủ quyền trên tài nguyên</td>
+</tr>
+<tr>
+<td><code>ResourceExhausted</code></td>
+<td>429 Too Many Requests</td>
+<td><strong>Có (kèm backoff)</strong></td>
+<td>Vượt quota, rate limit hoặc giới hạn kích thước bản tin</td>
+</tr>
+<tr>
+<td><code>Unavailable</code></td>
+<td>503 Service Unavailable</td>
+<td><strong>Có (nếu idempotent)</strong></td>
+<td>Lỗi tạm thời tầng mạng, pod đang restart hoặc mất kết nối</td>
+</tr>
+<tr>
+<td><code>DeadlineExceeded</code></td>
+<td>504 Gateway Timeout</td>
+<td><strong>Thận trọng</strong></td>
+<td>Hết ngân sách thời gian; server có thể đã xử lý xong một phần</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Đính kèm và đọc Rich Error Details trong Go</h2>
+<p>Đoạn mã minh họa server trả về lỗi cấu trúc <code>BadRequest</code> + <code>ErrorInfo</code> và client bóc tách an toàn bằng <code>status.FromError</code>:</p>
+<pre><code class="language-go">package ordererr
+
+import (
+	"fmt"
+
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func NewInvalidOrderErr(field, desc string) error {
+	st := status.New(codes.InvalidArgument, "order validation failed")
+	br := &amp;errdetails.BadRequest{
+		FieldViolations: []*errdetails.BadRequest_FieldViolation{
+			{Field: field, Description: desc},
+		},
+	}
+	ei := &amp;errdetails.ErrorInfo{
+		Reason: "INVALID_ORDER_PAYLOAD",
+		Domain: "order.atlas.internal",
+	}
+	detailed, err := st.WithDetails(br, ei)
+	if err != nil {
+		return st.Err()
+	}
+	return detailed.Err()
+}
+
+func InspectOrderErr(err error) string {
+	st, ok := status.FromError(err)
+	if !ok {
+		return "non-grpc error"
+	}
+	for _, d := range st.Details() {
+		if br, ok := d.(*errdetails.BadRequest); ok {
+			return fmt.Sprintf("code=%s violations=%d", st.Code(), len(br.GetFieldViolations()))
+		}
+	}
+	return st.Code().String()
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Sai lầm thường gặp với gRPC Error Model</h2>
+<ul>
+<li><strong>Trả <code>codes.OK</code> kèm trường <code>error_code</code> bên trong response message:</strong> Làm mù hoàn toàn metrics tỷ lệ lỗi của proxy, service mesh và OpenTelemetry vì tầng transport tưởng mọi RPC đều thành công 100%.</li>
+<li><strong>Chuyển tiếp nguyên mã lỗi từ downstream lên upstream mà không dịch ngữ cảnh:</strong> Nếu Service A gọi Service B bị <code>InvalidArgument</code> do bug của chính Service A, trả tiếp <code>InvalidArgument</code> về cho user cuối sẽ đổ lỗi sai cho client; trường hợp đó phải ánh xạ sang <code>codes.Internal</code>.</li>
+<li><strong>Gửi thông điệp lỗi DB/stack trace vào <code>status.Errorf</code>:</strong> Vừa lộ cấu trúc bảng dữ liệu nhạy cảm, vừa khiến các client viết logic so khớp chuỗi mong manh dễ vỡ.</li>
+<li><strong>Cấu hình retry mù quáng cho <code>Internal</code> hoặc <code>DeadlineExceeded</code>:</strong> Nhân đôi tải lên một dịch vụ đang quá tải (retry storm) và có nguy cơ trừ tiền hoặc tạo đơn hàng trùng lặp.</li>
+</ul>
+<div class="callout warn"><strong>Đừng nhầm lẫn <code>Aborted</code> với <code>FailedPrecondition</code></strong>Hãy trả <code>codes.Aborted</code> khi lỗi phát sinh do xung đột đồng thời (như optimistic lock / serialization failure trong PostgreSQL) mà client có thể thử lại cả chuỗi đọc-sửa-ghi. Trả <code>FailedPrecondition</code> khi trạng thái hiện tại không cho phép hành động đó cho tới khi một tác vụ khác thay đổi hệ thống.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist chuẩn hóa Error Model cho dịch vụ gRPC</h2>
+<ul class="checklist">
+<li>Xây dựng một hàm mapper tập trung chuyển đổi domain errors sang gRPC status codes chuẩn, không để lọt <code>codes.Unknown</code>.</li>
+<li>Dùng <code>errdetails.BadRequest</code> và <code>errdetails.ErrorInfo</code> cho lỗi cần máy phân tích thay vì ghép JSON vào chuỗi message.</li>
+<li>Kiểm tra ranh giới lỗi giữa các service: lỗi do gọi sai downstream phải chuyển thành <code>codes.Internal</code> ở phía caller.</li>
+<li>Phân tách alert SLO theo nhóm mã lỗi: loại trừ <code>InvalidArgument</code>/<code>NotFound</code> khỏi tỷ lệ lỗi server 5xx.</li>
+</ul>
+</section>

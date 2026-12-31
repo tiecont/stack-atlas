@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-14-testing-http-services
+article_slug: articles/golang/testing-http-services
+title: "Testing HTTP Services Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-real-server-khi-c-n-network-behavior
+    prompt: "When testing Go HTTP code, how should you decide between httptest.NewRecorder() and httptest.NewServer()?"
+    prompt_vi: "Khi kiểm thử dịch vụ HTTP trong Go, nên chọn giữa httptest.NewRecorder() và httptest.NewServer() dựa trên tiêu chí nào?"
+    options:
+      - "Use httptest.NewRecorder() only for POST endpoints because it cannot parse URL path parameters in GET requests without a socket"
+      - "Use NewRecorder() for fast in-process handler contract checks, and NewServer() for real TCP behavior like timeouts or redirects"
+      - "Use httptest.NewServer() for every unit test because httptest.NewRecorder() cannot execute http.Handler middleware chains"
+      - "Use httptest.NewRecorder() whenever you need to test TLS certificate validation and real TCP connection reset semantics"
+    options_vi:
+      - "Chỉ dùng httptest.NewRecorder() cho các endpoint POST vì nó không đọc được tham số đường dẫn URL trong request GET nếu thiếu socket"
+      - "Dùng NewRecorder() cho test contract handler nhanh trong tiến trình, và NewServer() cho hành vi mạng TCP thật như timeout hay redirect"
+      - "Dùng httptest.NewServer() cho mọi unit test vì httptest.NewRecorder() không chạy được chuỗi middleware của http.Handler"
+      - "Dùng httptest.NewRecorder() mỗi khi cần kiểm thử xác thực chứng chỉ TLS và hành vi ngắt kết nối TCP thực tế"
+    correct_index: 1
+    explanation: "httptest.NewRecorder invokes Handler.ServeHTTP directly with zero socket overhead, making it ideal for most HTTP boundary tests. httptest.NewServer binds a real local TCP listener, which is needed when testing client transport behavior, redirects, or wire-level timeouts."
+    explanation_vi: "httptest.NewRecorder gọi trực tiếp Handler.ServeHTTP không tốn chi phí mở socket nên lý tưởng cho phần lớn test HTTP boundary. httptest.NewServer mở listener TCP thật trên loopback, phù hợp khi kiểm tra hành vi của HTTP client, redirect hoặc timeout ở tầng mạng."
+  - id: q2
+    section_anchor: 4-race-detector
+    prompt: "A Go HTTP service has 90% unit test coverage using sequential happy-path httptest cases, yet production crashes under concurrent traffic with 'fatal error: concurrent map writes' and returns 500 instead of 504 on repository timeouts. What testing gaps allowed both bugs to ship?"
+    prompt_vi: "Một Go HTTP service có độ phủ unit test 90% bằng các ca httptest happy-path chạy tuần tự, nhưng lên production bị sập dưới tải đồng thời với lỗi 'fatal error: concurrent map writes' và trả 500 thay vì 504 khi repository timeout. Thiếu sót kiểm thử nào đã để lọt cả hai lỗi này?"
+    options:
+      - "httptest.NewRequest reuses one TCP connection sequentially, hiding JSON marshaling errors unless fuzzing is enabled"
+      - "The Go compiler disables map bounds checks during go test unless the -coverprofile flag is passed on the command line"
+      - "It omitted concurrent tests under 'go test -race ./...' and never stubbed repository failures (not-found, timeout, conflict)"
+      - "Table-driven tests cannot verify HTTP error codes above 499 unless an external PostgreSQL instance is attached during tests"
+    options_vi:
+      - "httptest.NewRequest tái sử dụng tuần tự cùng một kết nối TCP nên che giấu lỗi marshal JSON trừ khi bật fuzzing"
+      - "Trình biên dịch Go tắt kiểm tra map trong lúc chạy go test nếu không truyền cờ -coverprofile trên dòng lệnh"
+      - "Bộ test bỏ qua việc chạy test đồng thời với 'go test -race ./...' và chưa stub các lỗi repository (not-found, timeout, conflict)"
+      - "Table-driven test không thể kiểm chứng mã lỗi HTTP từ 500 trở lên nếu không kết nối với một PostgreSQL thật trong lúc test"
+    correct_index: 2
+    explanation: "Because net/http handles every request on its own goroutine, data races on shared state are best caught with concurrent tests under go test -race. Likewise, table-driven boundary tests must deliberately inject stubbed dependency failures—not just happy paths."
+    explanation_vi: "Vì net/http phục vụ mỗi request trên một goroutine riêng, lỗi data race trên trạng thái dùng chung cần được bắt bằng test đồng thời với go test -race. Song song đó, bộ test HTTP phải chủ động tiêm lỗi giả lập từ dependency (404, timeout, conflict) chứ không chỉ test happy path."
+  - id: q3
+    section_anchor: 2-test-dependency-failure
+    prompt: "Why does asserting observable HTTP contracts with simple dependency stubs produce better tests than strict mocks that assert every internal method call order?"
+    prompt_vi: "Vì sao kiểm chứng HTTP contract quan sát được bằng các stub đơn giản tạo ra bộ test bền vững hơn so với các mock khắt khe kiểm tra từng thứ tự gọi hàm nội bộ?"
+    options:
+      - "Asserting observable status, headers, body, and side effects survives harmless internal refactors while still testing failure paths"
+      - "Go's testing package forbids mock libraries from asserting call counts inside subtests created with t.Run"
+      - "Simple stubs execute automatically inside isolated OS processes, eliminating any possibility of shared-memory data races"
+      - "Strict call-order mocks cannot simulate context.DeadlineExceeded or sentinel errors returned by a repository interface"
+    options_vi:
+      - "Kiểm tra status, headers, body và side effect quan sát được vẫn pass sau các refactor nội bộ vô hại mà vẫn phủ đủ luồng lỗi"
+      - "Gói testing của Go cấm thư viện mock kiểm tra số lần gọi hàm bên trong các subtest tạo bằng t.Run"
+      - "Stub đơn giản tự động chạy trong tiến trình OS cô lập nên loại bỏ hoàn toàn khả năng phát sinh data race trên bộ nhớ dùng chung"
+      - "Mock kiểm tra thứ tự gọi hàm không thể giả lập lỗi context.DeadlineExceeded hoặc sentinel error từ interface repository"
+    correct_index: 0
+    explanation: "Overmocking couples tests to implementation details rather than API contracts: even a behavior-preserving refactor breaks brittle call-order assertions. Stubbing dependencies to drive observable HTTP outcomes keeps tests resilient and meaningful."
+    explanation_vi: "Overmocking trói chặt bài test vào chi tiết cài đặt nội bộ thay vì hành vi API: chỉ một thay đổi refactor vô hại cũng làm đỏ test. Dùng stub để kiểm thử kết quả quan sát được tại biên HTTP giúp bộ test vừa tin cậy vừa dễ bảo trì."

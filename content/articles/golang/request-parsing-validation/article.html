@@ -1,11 +1,124 @@
-<p class="lead">Một endpoint không nên tin dữ liệu từ client. Validation tốt tách ba việc: decode transport, validate shape, rồi enforce business invariant.</p><h2 id="1-decode-c-gi-i-h-n">1. Decode có giới hạn</h2><pre><span class="code-label">go</span><code>r.Body = http.MaxBytesReader(w, r.Body, 1&lt;&lt;20)
-dec := json.NewDecoder(r.Body)
-dec.DisallowUnknownFields()
+<p class="lead">Một HTTP endpoint production không bao giờ được tin dữ liệu đi qua mạng. Parsing và validation chuẩn tách rõ ba lớp phòng thủ nối tiếp: giới hạn transport body, decode chặt chẽ cú pháp JSON, rồi kiểm tra quy tắc hình dạng trước khi trao dữ liệu sạch cho tầng business invariant.</p>
 
-if err := dec.Decode(&amp;input); err != nil {
-    // 400
-}</code></pre><p>Giới hạn body giúp tránh việc endpoint vô tình nhận payload cực lớn và giữ memory/connection quá lâu.</p><h2 id="2-transport-validation-kh-c-domain-validation">2. Transport validation khác domain validation</h2><p>Email thiếu format là validation ở boundary. “User này không được apply job này” là business rule và nên nằm gần domain/service logic.</p><h2 id="3-error-response-ph-i-n-nh">3. Error response phải ổn định</h2><pre><span class="code-label">go</span><code>type APIError struct {
-    Code    string         `json:"code"`
-    Message string         `json:"message"`
-    Fields  map[string]string `json:"fields,omitempty"`
-}</code></pre><h2 id="4-ng-expose-l-i-n-i-b">4. Đừng expose lỗi nội bộ</h2><p>Database error, stack trace hoặc SQL text không nên trả thẳng cho client. Log nội bộ có correlation ID; response chỉ chứa contract cần thiết.</p><div class="callout "><strong>Boundary</strong>Validation là nơi biến input không đáng tin thành dữ liệu mà core logic có thể tin hơn.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Giới hạn payload trước khi decode.</li><li>Tách transport validation khỏi business rules.</li><li>Error contract phải ổn định và không leak internals.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết endpoint POST /users giới hạn body 64 KiB, từ chối field lạ và trả lỗi field-level cho email/name.</div>
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Chuỗi phòng thủ 4 lớp khi parse và validate HTTP request trong Go">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Request Boundary Pipeline: Untrusted Bytes to Validated Command</text>
+<rect x="16" y="54" width="144" height="72" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="88" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. Transport Guard</text>
+<text x="88" y="96" text-anchor="middle" fill="#334155" font-size="9">MaxBytesReader</text>
+<text x="88" y="112" text-anchor="middle" fill="#475569" font-size="9">Content-Type JSON</text>
+<line x1="160" y1="90" x2="184" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M182,85 L192,90 L182,95 Z" fill="#334155"/>
+<rect x="194" y="54" width="154" height="72" rx="10" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.5"/>
+<text x="271" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. Strict Decode</text>
+<text x="271" y="96" text-anchor="middle" fill="#334155" font-size="9">DisallowUnknownFields</text>
+<text x="271" y="112" text-anchor="middle" fill="#475569" font-size="9">Single JSON Value</text>
+<line x1="348" y1="90" x2="372" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M370,85 L380,90 L370,95 Z" fill="#334155"/>
+<rect x="382" y="54" width="154" height="72" rx="10" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/>
+<text x="459" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">3. Input Validation</text>
+<text x="459" y="96" text-anchor="middle" fill="#334155" font-size="9">Required, Range, Regex</text>
+<text x="459" y="112" text-anchor="middle" fill="#475569" font-size="9">Field-Level Map</text>
+<line x1="536" y1="90" x2="560" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M558,85 L568,90 L558,95 Z" fill="#334155"/>
+<rect x="570" y="54" width="134" height="72" rx="10" fill="#dcfce7" stroke="#86efac" stroke-width="1.6"/>
+<text x="637" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">4. Domain Rules</text>
+<text x="637" y="96" text-anchor="middle" fill="#334155" font-size="9">State &amp; Ownership</text>
+<text x="637" y="112" text-anchor="middle" fill="#475569" font-size="9">Trusted Command</text>
+<line x1="88" y1="126" x2="88" y2="156" stroke="#dc2626" stroke-width="1.4"/>
+<path d="M84,154 L88,162 L92,154 Z" fill="#dc2626"/>
+<rect x="28" y="164" width="120" height="34" rx="7" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.3"/>
+<text x="88" y="185" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">413 / 415 Reject</text>
+<line x1="271" y1="126" x2="271" y2="156" stroke="#dc2626" stroke-width="1.4"/>
+<path d="M267,154 L271,162 L275,154 Z" fill="#dc2626"/>
+<rect x="206" y="164" width="130" height="34" rx="7" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.3"/>
+<text x="271" y="185" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">400 Malformed JSON</text>
+<line x1="459" y1="126" x2="459" y2="156" stroke="#dc2626" stroke-width="1.4"/>
+<path d="M455,154 L459,162 L463,154 Z" fill="#dc2626"/>
+<rect x="389" y="164" width="140" height="34" rx="7" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.3"/>
+<text x="459" y="185" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">422 Field Errors</text>
+<line x1="637" y1="126" x2="637" y2="156" stroke="#dc2626" stroke-width="1.4"/>
+<path d="M633,154 L637,162 L641,154 Z" fill="#dc2626"/>
+<rect x="572" y="164" width="130" height="34" rx="7" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.3"/>
+<text x="637" y="185" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">403 / 409 Conflict</text>
+</svg>
+<figcaption>Mỗi lớp lọc một loại lỗi khác nhau và trả đúng mã trạng thái HTTP thay vì gom chung mọi lỗi vào 400 mơ hồ.</figcaption>
+</figure>
+
+<h2 id="1-decode-c-gi-i-h-n">1. Decode có giới hạn và kiểm tra dữ liệu dư</h2>
+<p>Không bao giờ gọi <code>io.ReadAll(r.Body)</code> hoặc <code>json.NewDecoder(r.Body).Decode</code> trần mà chưa bọc <code>http.MaxBytesReader</code>. Khi vượt ngưỡng byte cho phép, <code>MaxBytesReader</code> trả <code>*http.MaxBytesError</code> và ra hiệu cho <code>http.Server</code> đóng kết nối để tránh client xấu tiếp tục đẩy hàng trăm megabyte rác vào bộ nhớ. Bên cạnh đó, bật <code>DisallowUnknownFields()</code> giúp phát hiện sớm lỗi gõ sai tên trường từ phía client, còn bước gọi <code>Decode</code> thứ hai đảm bảo body chỉ chứa duy nhất một JSON object:</p>
+<pre><span class="code-label">go</span><code class="language-go">func decodeJSON[T any](w http.ResponseWriter, r *http.Request, maxBytes int64) (T, error) {
+	var dst T
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		return dst, ErrUnsupportedMediaType // 415
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(&amp;dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &amp;maxErr) {
+			return dst, ErrPayloadTooLarge // 413
+		}
+		return dst, fmt.Errorf("%w: %v", ErrMalformedJSON, err) // 400
+	}
+	if err := dec.Decode(&amp;struct{}{}); !errors.Is(err, io.EOF) {
+		return dst, fmt.Errorf("%w: multiple JSON values", ErrMalformedJSON)
+	}
+	return dst, nil
+}</code></pre>
+
+<h2 id="2-transport-validation-kh-c-domain-validation">2. Transport validation khác domain validation</h2>
+<p>Kiểm tra cú pháp JSON, độ dài chuỗi, định dạng email hay khoảng giá trị dương thuộc về <strong>boundary validation</strong> — chỉ cần nhìn bản thân DTO là đủ kết luận ngay lập tức mà không đụng tới database. Ngược lại, quy tắc như “ứng viên này đã nộp đơn vào vị trí này rồi” hoặc “tài khoản đang bị khóa không được rút tiền” cần trạng thái hiện tại trong hệ thống nên là <strong>domain validation</strong>, đặt trong service/domain layer và chạy bên trong transaction khi cần đảm bảo bất biến đồng thời.</p>
+
+<h2 id="3-error-response-ph-i-n-nh">3. Error response phải ổn định và trả đủ lỗi theo trường</h2>
+<p>Client giao diện cần hiển thị đồng thời mọi ô nhập liệu đang sai thay vì bắt người dùng sửa từng trường một qua nhiều lần gọi API. Hãy thu thập toàn bộ lỗi input vào cấu trúc ổn định với mã lỗi machine-readable:</p>
+<pre><span class="code-label">go</span><code class="language-go">type APIError struct {
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Fields  map[string]string `json:"fields,omitempty"`
+}
+
+func (req CreateUserRequest) Validate() map[string]string {
+	fields := make(map[string]string)
+	if !strings.Contains(req.Email, "@") || len(req.Email) &gt; 254 {
+		fields["email"] = "invalid_email_format"
+	}
+	if l := utf8.RuneCountInString(strings.TrimSpace(req.Name)); l &lt; 2 || l &gt; 80 {
+		fields["name"] = "must_be_2_to_80_chars"
+	}
+	return fields
+}</code></pre>
+
+<table>
+<thead>
+<tr><th>Lớp kiểm tra</th><th>Ví dụ vi phạm</th><th>HTTP Status</th><th>Vị trí đặt code</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Transport Guard</strong></td><td>Body vượt 1 MiB, thiếu <code>application/json</code></td><td><code>413</code> / <code>415</code></td><td>HTTP decode helper hoặc middleware</td></tr>
+<tr><td><strong>Syntax &amp; Type</strong></td><td>JSON cụt ngoặc, field lạ, gửi chuỗi vào trường số</td><td><code>400</code></td><td><code>json.Decoder</code> + kiểm tra <code>io.EOF</code></td></tr>
+<tr><td><strong>Schema &amp; Bounds</strong></td><td>Email sai định dạng, số lượng âm, tên rỗng</td><td><code>422</code></td><td>Method <code>Validate()</code> trên request DTO</td></tr>
+<tr><td><strong>Domain Invariant</strong></td><td>Email đã tồn tại, đơn hàng đã giao không thể hủy</td><td><code>409</code> / <code>403</code></td><td>Domain service + unique constraint ở DB</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-ng-expose-l-i-n-i-b">4. Đừng expose lỗi nội bộ ra ngoài contract</h2>
+<p>Chuỗi lỗi gốc từ <code>encoding/json</code> thường chứa tên Go struct nội bộ (như <code>json: cannot unmarshal string into Go struct field CreateOrderCmd.AmountCents of type int64</code>), còn lỗi DB chứa tên bảng và cột. Hãy ghi log chi tiết kèm <code>request_id</code> ở phía server, và chỉ ánh xạ ra mã lỗi an toàn cùng tên JSON field công khai cho client.</p>
+<div class="callout "><strong>Boundary</strong>Validation là ranh giới biến byte không đáng tin từ mạng thành command có kiểu dữ liệu hợp lệ mà core logic có thể tin cậy.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình trong Parsing và Validation</h2>
+<ul>
+<li><strong>Bỏ quên <code>MaxBytesReader</code> dẫn đến OOM:</strong> Một request gửi payload JSON 500 MB có thể khiến tiến trình Go cấp phát bộ nhớ đột biến và bị Kubernetes OOMKill, kéo sập mọi request hợp lệ khác trên cùng pod.</li>
+<li><strong>Bỏ qua <code>DisallowUnknownFields</code>:</strong> Client gõ nhầm <code>"amout": 50000</code> thay vì <code>"amount"</code>; Go âm thầm bỏ qua field lạ và gán <code>Amount = 0</code>, tạo ra đơn hàng giá 0 đồng nếu không có rule ràng buộc chặt.</li>
+<li><strong>Bỏ sót trailing JSON trong body:</strong> <code>dec.Decode(&amp;dst)</code> chỉ đọc object đầu tiên; payload <code>{"a":1}{"a":2}</code> vẫn lọt qua bình thường nếu không kiểm tra <code>io.EOF</code>, mở ra rủi ro request smuggling giữa gateway và backend.</li>
+<li><strong>Đếm độ dài bằng <code>len(s)</code> thay vì rune cho chuỗi tiếng Việt:</strong> Tên người dùng có dấu Unicode bị cắt hoặc từ chối oan vì <code>len("Nguyễn")</code> đếm theo byte (8) thay vì số ký tự thực (6).</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Luôn bọc <code>http.MaxBytesReader</code> và kiểm tra <code>Content-Type</code> trước khi decode.</li><li>Bật <code>DisallowUnknownFields</code> và xác nhận không còn dữ liệu thừa sau object JSON đầu tiên.</li><li>Tách rõ boundary validation (400/422) khỏi business invariant (403/409).</li><li>Error contract phải ổn định, trả đủ lỗi theo field và tuyệt đối không rò rỉ chi tiết nội bộ.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Viết endpoint <code>POST /users</code> giới hạn body 64 KiB, từ chối field lạ, kiểm tra <code>io.EOF</code> và trả lỗi field-level chuẩn 422 cho <code>email</code> và <code>name</code>.</div>

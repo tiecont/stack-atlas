@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-14-production-capstone
+article_slug: articles/golang/production-capstone
+title: "Capstone: Ship một Go Service Production-ready Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: capstone-coordinator-go
+    prompt: "In the capstone orders-service composition root coordinating PublicSrv (HTTP API), AdminSrv (pprof/metrics), Kafka workers, PostgreSQL, and OpenTelemetry, what shutdown invariant prevents valid Kafka messages from failing mid-batch into retry/DLQ storms?"
+    prompt_vi: "Trong composition root của dịch vụ capstone orders-service điều phối PublicSrv (HTTP API), AdminSrv (pprof/metrics), Kafka worker, PostgreSQL và OpenTelemetry, tính bất biến shutdown nào ngăn các tin Kafka hợp lệ bị lỗi nửa chừng và rơi hàng loạt vào retry/DLQ?"
+    options:
+      - "Register defer db.Close() immediately after starting Kafka worker goroutines so main() closes PostgreSQL as soon as SIGTERM unblocks"
+      - "Shut down AdminSrv first and cancel the database context before PublicSrv.Shutdown() so Prometheus stops scraping draining pods"
+      - "Call workersWG.Wait() before canceling workerPollCtx so Kafka consumers continue polling until the topic partition empties"
+      - "Mark /readyz 503, wait propagation, stop worker polling, drain both PublicSrv.Shutdown() and workersWG.Wait(), then call CloseDB and FlushOTel last"
+    options_vi:
+      - "Đăng ký defer db.Close() ngay sau khi spawn các goroutine Kafka worker để hàm main() đóng PostgreSQL ngay khi SIGTERM mở khóa"
+      - "Tắt AdminSrv trước và hủy context của database trước khi gọi PublicSrv.Shutdown() để Prometheus ngừng scrape các pod đang drain"
+      - "Gọi workersWG.Wait() trước khi hủy workerPollCtx để các Kafka consumer tiếp tục poll cho tới khi partition trống hẳn"
+      - "Đổi /readyz sang 503, chờ rút tuyến, dừng poll worker, đợi cả PublicSrv.Shutdown() lẫn workersWG.Wait() xong rồi mới gọi CloseDB và FlushOTel"
+    correct_index: 3
+    explanation: "If defer db.Close() runs while HTTP handlers or Kafka worker goroutines are still finishing in-flight batches, writes fail immediately and push valid events into retries or DLQ. Both ingress loops must drain fully before closing outbound DB and telemetry connections."
+    explanation_vi: "Nếu defer db.Close() chạy trong lúc HTTP handler hoặc goroutine Kafka worker vẫn đang ghi batch in-flight, các giao dịch sẽ thất bại nửa chừng và đẩy hàng loạt tin hợp lệ vào retry/DLQ. Cả hai luồng nhận tải phải drain xong hoàn toàn rồi mới đóng DB và xả telemetry."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An orders-service team ships both the HTTP API and heavy Kafka consumer inside one Kubernetes Deployment and drops an old PostgreSQL column during the same release. Under a Kafka lag burst, API p99 collapses; when on-call runs `kubectl rollout undo` to the prior `@sha256` digest, every rolled-back pod enters CrashLoopBackOff. Why?"
+    prompt_vi: "Đội phát triển orders-service chạy chung cả HTTP API lẫn Kafka consumer nặng trong cùng một Kubernetes Deployment và xóa luôn một cột PostgreSQL cũ ngay trong đợt release đó. Khi Kafka dồn lag, p99 của API sập mạnh; khi on-call chạy `kubectl rollout undo` về `@sha256` cũ, toàn bộ pod rollback rơi vào CrashLoopBackOff. Nguyên nhân liên tầng là gì?"
+    options:
+      - "kubectl rollout undo cannot revert Deployments that reference immutable @sha256 image digests instead of semantic version tags"
+      - "Running HTTP and Kafka in one Go binary causes net/http to share its ReadHeaderTimeout with the Kafka consumer poll loop"
+      - "Shared Pod Kafka bursts starved API CPU/heap (hurting p99), and premature DROP COLUMN broke the prior @sha256 binary's SQL on rollback"
+      - "CrashLoopBackOff occurred because distroless/static:nonroot deletes the local /tmp directory during Kubernetes pod rollbacks"
+    options_vi:
+      - "Lệnh kubectl rollout undo không thể quay ngược các Deployment sử dụng mã băm @sha256 bất biến thay cho semantic version tag"
+      - "Chạy chung HTTP và Kafka trong một binary Go khiến net/http dùng chung ReadHeaderTimeout với vòng lặp poll của Kafka consumer"
+      - "Kafka dồn lag dùng chung Pod đốt sạch CPU/heap làm sập p99 của API, còn DROP COLUMN sớm làm hỏng SQL của binary @sha256 cũ lúc rollback"
+      - "CrashLoopBackOff xảy ra vì image distroless/static:nonroot tự xóa thư mục /tmp cục bộ trong quá trình rollback pod trên Kubernetes"
+    correct_index: 2
+    explanation: "Cross-layer resilience requires isolating noisy workloads and keeping schema releases backward-compatible across the rollback window. Dropping columns in the same deploy destroys instant rollback safety."
+    explanation_vi: "Độ bền liên tầng đòi hỏi cô lập tải gây nhiễu và giữ schema tương thích ngược suốt cửa sổ rollback. Xóa cột cũ ngay trong cùng đợt deploy phá hủy hoàn toàn khả năng quay lại digest cũ trong sự cố."
+  - id: q3
+    section_anchor: kich-ban-va-vong-doi-end-to-end
+    prompt: "How should the capstone team split HTTP and Kafka workloads as scale grows while preserving 'build once', and in what order should a rehearsed Game-Day incident recovery proceed?"
+    prompt_vi: "Khi lưu lượng tăng cao, đội capstone nên tách tải HTTP và Kafka như thế nào mà vẫn giữ nguyên tắc 'build once', và quy trình diễn tập xử lý sự cố (Game-Day) nên thực hiện theo thứ tự nào?"
+    options:
+      - "Split the repo into two separate Dockerfiles compiled with different --build-arg flags, and run 'migrate down' before touching flags"
+      - "Run one @sha256 image as two Deployments (--mode=api and --mode=worker) for isolated scaling; recover via kill switch -> rollback @sha256 -> replay DLQ"
+      - "Keep HTTP and Kafka in one Deployment with GOMEMLIMIT=100% and scale replicas to 0 during incidents while CI builds a hotfix"
+      - "Replay the entire Dead Letter Queue first to recover lost orders, then disable readiness probes, then roll back the container image"
+    options_vi:
+      - "Tách thành hai Dockerfile biên dịch lại với các cờ --build-arg khác nhau, và chạy 'migrate down' trước khi đụng tới feature flag"
+      - "Chạy cùng một image @sha256 bằng hai Deployment (--mode=api và --mode=worker) để tách scale; khôi phục theo thứ tự kill switch -> rollback @sha256 -> replay DLQ"
+      - "Giữ nguyên HTTP và Kafka trong cùng một Deployment với GOMEMLIMIT=100% và hạ replicas về 0 khi có sự cố để chờ CI build bản vá nóng"
+      - "Replay toàn bộ Dead Letter Queue trước để cứu đơn hàng, sau đó tắt readiness probe rồi mới rollback container image"
+    correct_index: 1
+    explanation: "Using mode flags (--mode=api, --mode=worker) on the exact same signed @sha256 artifact isolates CPU/memory/HPA blast radius without duplicating CI supply chains. Rehearsed Game-Day ordering stops bleeding fastest: kill switch (seconds) -> rollback immutable digest (minutes) -> controlled DLQ replay after confirming stability."
+    explanation_vi: "Dùng cờ chế độ (--mode=api, --mode=worker) trên cùng một artifact @sha256 đã ký giúp tách biệt biên tài nguyên và HPA mà không nhân đôi chuỗi cung ứng CI. Thứ tự Game-Day cầm máu nhanh nhất là: bật kill switch (vài giây) -> rollback digest cũ (vài phút) -> kiểm tra và replay DLQ có kiểm soát."

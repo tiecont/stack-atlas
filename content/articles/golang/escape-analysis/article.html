@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Escape analysis trả lời câu hỏi: compiler có thể chứng minh storage chỉ cần sống trong scope/frame an toàn hay không? Nếu không, value có thể phải escape sang heap.</p><p>Đây là analysis tĩnh và thay đổi khi compiler cải tiến; output diagnostic là công cụ học/điều tra, không phải API stability contract.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><strong>Escape analysis</strong> là phân tích tĩnh liên hàm của compiler Go để chứng minh storage của biến có an toàn trong stack frame hiện tại hay không. Nếu không chứng minh được, biến bị chuyển lên heap (<em>escapes to heap</em>).</p><p>Output của <code>-gcflags="-m"</code> giải thích lý do từng allocation. Thuật toán này cải tiến theo từng bản Go, nên hãy xem nó là công cụ điều tra chứ không phải contract cố định.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,16 +6,55 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Value lifetime</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Compiler proves?</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Stay / Escape</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>func value() User {
-    return User{Name: &quot;A&quot;}
-}
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">func value() User { return User{Name: "A"} } // stay on stack
 
 func pointer() *User {
-    u := User{Name: &quot;B&quot;}
+    u := User{Name: "B"} // moved to heap
     return &amp;u
+}
+
+func boxLog(id int) string {
+    return fmt.Sprintf("req-%d", id) // id escapes qua ...any
+}
+
+func dynSlice(n int) int {
+    buf := make([]byte, n) // escapes: n động lúc runtime
+    return len(buf)
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Capture bởi closure, lưu pointer vào object sống lâu hơn, conversion/interface boxing trong một số context, hoặc trả pointer có thể ảnh hưởng escape. Nhưng optimizer có thể làm kết quả khác trực giác đơn giản.</p><p>Dùng `-gcflags=-m` để xem lý do. Sau đó xác nhận bằng benchmark `-benchmem` vì “escape” không tự động nói cho bạn mức ảnh hưởng production.</p><pre><span class="code-label">Example</span><code>go test -run=^$ -bench=. -benchmem ./internal/hotpath
-go test -gcflags=&quot;-m=2&quot; ./internal/hotpath</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Escape analysis hữu ích khi tối ưu serializer, parser, hot loop, pool object hoặc middleware chạy trên mọi request. Nó ít quan trọng hơn correctness và tail latency từ dependency ở hầu hết endpoint bình thường.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Refactor code khó đọc chỉ để làm một value “does not escape”.</li><li>Tin vào blog cũ về compiler behavior mà không kiểm tra toolchain hiện tại.</li><li>Đếm allocation mà không đo bytes/op, CPU và end-to-end latency.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Escape analysis giải thích allocation, không thay thế benchmark.</li><li>Compiler internals thay đổi; kiểm tra phiên bản đang dùng.</li><li>Optimize hot path đã được profile.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Bốn nguồn escape phổ biến nhất: trả pointer biến local; <strong>interface boxing</strong> (truyền giá trị vào <code>...any</code> như <code>fmt.Printf</code> hoặc gọi method qua interface không devirtualize được); <strong>closure capture</strong> biến local bị sửa đổi hoặc goroutine giữ tham chiếu; và <code>make([]T, n)</code> với <code>n</code> động hoặc vượt ngưỡng stack (~64 KB).</p><p>Escape analysis gắn chặt với <strong>inlining</strong>: hàm con nhỏ (cost &lt; 80) được gộp vào caller giúp tham số <code>leaking param</code> ở lại stack. Dùng <code>-gcflags="-m=2"</code> xem nguyên nhân, rồi xác nhận bằng <code>-benchmem</code>.</p><pre><span class="code-label">bash</span><code class="language-bash">go build -gcflags="-m=2" ./internal/hotpath
+go test -run=^$ -bench=. -benchmem -count=10 ./internal/hotpath</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Tác nhân Escape</th>
+      <th>Log <code>-gcflags=-m</code></th>
+      <th>Giảm thiểu &amp; Đánh đổi</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Trả pointer (<code>&amp;u</code>)</td>
+      <td><code>moved to heap: u</code></td>
+      <td>Trả value nhỏ hoặc caller truyền <code>dst *User</code></td>
+    </tr>
+    <tr>
+      <td>Interface boxing</td>
+      <td><code>x escapes to heap</code></td>
+      <td>Dùng <code>strconv.AppendInt</code>, <code>log/slog</code> (<code>slog.Int</code>)</td>
+    </tr>
+    <tr>
+      <td>Closure capture</td>
+      <td><code>moved to heap</code></td>
+      <td>Truyền tham số tường minh, tránh tạo closure trong loop</td>
+    </tr>
+    <tr>
+      <td>Dynamic <code>make</code></td>
+      <td><code>make([]byte, n) escapes</code></td>
+      <td>Dùng stack array <code>var buf [64]byte</code> cho case phổ biến</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Escape analysis giá trị nhất trên serializer, parser, logging và HTTP middleware chạy mọi request. Ở endpoint nghiệp vụ thông thường, code rõ ràng và latency DB/network quan trọng hơn ép từng biến ở lại stack.</p><div class="callout"><strong>Production note:</strong> Một dòng <code>escapes to heap</code> lúc khởi động là vô hại, nhưng <code>fmt.Sprintf</code> trong vòng lặp 100.000 phần tử mỗi request có thể tạo hàng trăm MB rác/giây. Dùng <code>pprof -alloc_objects</code> để chọn đúng điểm tối ưu.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Viết code rối rắm chỉ để ép biến ngoài hot path hiện <code>does not escape</code>.</li><li>Tin blog cũ mà không chạy <code>-gcflags="-m=2"</code> trên toolchain hiện hành.</li><li>Chỉ đếm <code>allocs/op</code> mà bỏ qua <code>B/op</code>, CPU và tail latency.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li><code>-gcflags="-m=2"</code> giải thích <em>tại sao</em>; <code>pprof</code> và <code>benchstat</code> quyết định <em>có đáng sửa không</em>.</li><li>Interface boxing, closure capture và dynamic <code>make</code> là nguồn escape âm thầm hay gặp nhất.</li><li>Giữ helper hot-path gọn để compiler inline và giảm <code>leaking param</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Middleware logging bùng nổ allocation làm tăng <code>p99</code>:</strong> <code>fmt.Sprintf</code> hoặc logger <code>...any</code> box mọi primitive lên heap trên từng request. <em>Chẩn đoán:</em> <code>go tool pprof -alloc_objects</code> và <code>-gcflags="-m=2"</code>. <em>Khắc phục:</em> dùng <code>log/slog</code> typed (<code>slog.String</code>, <code>slog.Int</code>) hoặc <code>strconv.Append*</code>.</li><li><strong>Phá vỡ inline vô tình làm tăng gấp đôi heap alloc:</strong> Thêm nhánh log lỗi vào helper vượt inline budget (80) khiến tham số thành <code>leaking param</code>. <em>Chẩn đoán:</em> <code>-gcflags="-m=2"</code> báo <code>cannot inline</code> và <code>benchstat</code> tăng <code>allocs/op</code>. <em>Khắc phục:</em> tách slow path sang hàm con riêng.</li><li><strong>Data race vì tái dùng buffer sai vòng đời khi ép zero-escape:</strong> Truyền slice tái dùng hoặc <code>unsafe.Slice</code> sang goroutine bất đồng bộ làm ghi đè ngầm. <em>Chẩn đoán:</em> <code>go test -race ./...</code>. <em>Khắc phục:</em> copy tường minh trước khi chia sẻ giữa goroutine.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

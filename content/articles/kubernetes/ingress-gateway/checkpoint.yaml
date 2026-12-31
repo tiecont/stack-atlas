@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-04-ingress-gateway
+article_slug: articles/kubernetes/ingress-gateway
+title: "Ingress, Gateway và Edge Routing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "ingress-vs-gateway"
+    prompt: "How does the Kubernetes Gateway API improve upon the legacy Ingress API in multi-team clusters?"
+    prompt_vi: "Kubernetes Gateway API khắc phục những hạn chế nào của Ingress API truyền thống trên cụm nhiều đội ngũ?"
+    options:
+      - "It merges public IPs, TLS certificates, and every team's routing paths into one file driven by vendor annotations"
+      - "It separates RBAC roles (Platform owns GatewayClass/Gateway; App teams own HTTPRoute/GRPCRoute), provides typed fields for canary weights, timeouts, and ReferenceGrant, and supports HTTP, gRPC, TLS, and TCP/UDP natively"
+      - "It replaces kube-proxy and CoreDNS so internal Services no longer need EndpointSlices"
+      - "It moves business authorization and record-ownership logic into Edge Lua scripts automatically"
+    options_vi:
+      - "Gộp IP công khai, chứng chỉ TLS và quy tắc định tuyến của mọi nhóm vào một file YAML dùng vendor annotations"
+      - "Tách phân quyền RBAC rõ ràng (Platform giữ GatewayClass/Gateway; App team giữ HTTPRoute/GRPCRoute), cung cấp trường schema chuẩn cho canary weight, timeout, ReferenceGrant và hỗ trợ native HTTP, gRPC, TLS, TCP/UDP"
+      - "Thay thế hoàn toàn kube-proxy và CoreDNS để các Service nội bộ không còn phụ thuộc vào EndpointSlice"
+      - "Đưa tự động toàn bộ logic phân quyền nghiệp vụ và kiểm tra quyền sở hữu dữ liệu vào Lua script ở tầng Edge"
+    correct_index: 1
+    explanation: "Legacy Ingress packed infra and routing into one object reliant on controller-specific annotations; Gateway API cleanly decouples Platform infrastructure from App routes with validated first-class schema fields."
+    explanation_vi: "Ingress cũ gộp hạ tầng và routing vào một file đầy vendor annotations dễ lỗi khi nâng cấp; Gateway API tách vai trò giữa Platform và App team với các trường schema chuẩn có validation ngay từ đầu."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go API behind an Ingress/Gateway sees random 502 Bad Gateway errors on idle connections, attackers spoof IP rate limits, and /debug/pprof is reachable from the Internet. What three misconfigurations explain this?"
+    prompt_vi: "Một Go API phía sau Ingress/Gateway dính lỗi 502 Bad Gateway ngẫu nhiên trên kết nối idle, kẻ tấn công vượt qua rate limit theo IP và truy cập được /debug/pprof từ Internet. Ba lỗi cấu hình nào gây ra sự cố này?"
+    options:
+      - "Go's IdleTimeout is shorter than the Gateway/LB keep-alive timeout (TCP FIN race -> 502), reading the first X-Forwarded-For IP without trusted proxy hops allows spoofing, and /metrics & /debug/pprof were exposed on the public port without Edge blocks"
+      - "Setting HTTPRoute timeouts.backendRequest shorter than timeouts.request leaked /debug/pprof and triggered 502s"
+      - "Terminating TLS 1.3 via cert-manager stripped X-Forwarded-For headers and forced Go to drop connections every 5s"
+      - "Splitting traffic 90/10 across canary backendRefs made Go reject idle keep-alive sockets with 502"
+    options_vi:
+      - "IdleTimeout của Go ngắn hơn keep-alive timeout của Gateway/LB (race TCP FIN -> 502), đọc IP đầu tiên trong X-Forwarded-For mà thiếu số trusted proxy hops tạo lỗ hổng spoofing, và mở /metrics cùng /debug/pprof trên cổng public mà không chặn tại Edge"
+      - "Đặt timeouts.backendRequest ngắn hơn timeouts.request trong HTTPRoute làm lộ /debug/pprof và gây lỗi 502"
+      - "Kết thúc TLS 1.3 bằng cert-manager xóa mất header X-Forwarded-For và ép Go ngắt kết nối mỗi 5 giây"
+      - "Chia tải canary 90/10 qua hai backendRefs khiến Go HTTP server từ chối các socket keep-alive bằng mã 502"
+    correct_index: 0
+    explanation: "Keep Go's IdleTimeout strictly longer than the upstream Proxy/LB keep-alive timeout to eliminate FIN-race 502s, parse X-Forwarded-For using trusted proxy hop counts, and isolate or block /metrics, /healthz, and /debug/pprof at Edge."
+    explanation_vi: "Luôn đặt IdleTimeout của Go dài hơn keep-alive timeout của Proxy/LB phía trước để triệt tiêu lỗi 502 do race TCP FIN, cấu hình đúng trusted proxy hops khi đọc X-Forwarded-For và tách port nội bộ hoặc chặn /metrics, /healthz, /debug/pprof tại Edge."
+  - id: q3
+    section_anchor: "comparison"
+    prompt: "What architectural boundary should you keep between the Edge Gateway and internal Go microservices?"
+    prompt_vi: "Ranh giới kiến trúc nào cần được giữ vững giữa tầng Edge Gateway và các microservice Go bên trong cluster?"
+    options:
+      - "Set Go's IdleTimeout shorter than Gateway keep-alive and place user data-ownership checks inside Ingress Lua scripts"
+      - "Create a separate Cloud LoadBalancer Service per microservice instead of sharing one Gateway Controller"
+      - "Keep Edge thin for cross-cutting concerns (TLS 1.3 via cert-manager, routing, WAF, coarse rate limit, max_body_size, request ID) and align request/backendRequest timeouts with Go without putting business logic at Edge"
+      - "Expose /metrics and /healthz on the public API hostname so external tools can scrape Prometheus directly"
+    options_vi:
+      - "Đặt IdleTimeout của Go ngắn hơn keep-alive của Gateway và đưa logic kiểm tra quyền sở hữu dữ liệu vào Lua script của Ingress"
+      - "Tạo một Cloud LoadBalancer Service riêng cho từng microservice thay vì dùng chung một Gateway Controller"
+      - "Giữ Edge mỏng cho các mối quan tâm xuyên cắt (TLS 1.3 qua cert-manager, routing, WAF, coarse rate limit, max_body_size, request ID) và đồng bộ timeout request/backendRequest với Go, tuyệt đối không đưa business logic ra Edge"
+      - "Mở công khai /metrics và /healthz trên cùng hostname API công cộng để các hệ thống ngoài scrape trực tiếp"
+    correct_index: 2
+    explanation: "A thin Edge handles TLS, routing, body limits, and coarse protection cleanly across dozens of services while business logic stays in Go and aligned timeouts prevent Edge 504s from leaving heavy backend work running."
+    explanation_vi: "Tầng Edge mỏng xử lý tập trung TLS, routing, giới hạn body và bảo vệ thô cho hàng chục dịch vụ, còn business logic nằm trong Go và đồng bộ timeout giúp tránh Edge trả 504 trong khi backend vẫn chạy giao dịch nặng."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-12-pagination-keyset
+article_slug: articles/postgresql/pagination-keyset
+title: "Pagination ở PostgreSQL: Offset vs Keyset Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-keyset-query
+    prompt: "In keyset pagination using WHERE status = 'open' AND (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC LIMIT 51, what exact roles do id and LIMIT 51 serve?"
+    prompt_vi: "Trong phân trang keyset với WHERE status = 'open' AND (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC LIMIT 51, cột id và LIMIT 51 đóng vai trò chính xác là gì?"
+    options:
+      - "id forces PostgreSQL to choose a Bitmap Heap Scan, while the extra row in LIMIT 51 carries server-side cursor state."
+      - "Row-wise tuple comparison requires at least two columns to compile, while LIMIT 51 enables automatic OFFSET page caching."
+      - "Unique id acts as a tie-breaker creating total order for equal timestamps, while LIMIT N + 1 (51) detects has_more without running COUNT(*)."
+      - "id filters out rows with NULL created_at automatically, while LIMIT 51 lets API clients jump directly to arbitrary page numbers."
+    options_vi:
+      - "id ép PostgreSQL chọn Bitmap Heap Scan, còn dòng dư trong LIMIT 51 dùng để chứa metadata trạng thái cursor từ server."
+      - "Phép so sánh tuple đòi hỏi tối thiểu hai cột mới biên dịch được, còn LIMIT 51 kích hoạt bộ đệm OFFSET tự động."
+      - "Cột id duy nhất làm tie-breaker tạo thứ tự toàn phần khi trùng mốc thời gian, còn LIMIT N + 1 (51) xác định has_more mà không cần COUNT(*)."
+      - "id tự động loại các dòng có created_at IS NULL, còn LIMIT 51 cho phép API client nhảy thẳng tới số trang bất kỳ."
+    correct_index: 2
+    explanation: "Without a unique tie-breaker like id, rows sharing identical created_at timestamps get skipped or duplicated across pages. Requesting pageSize + 1 rows computes has_more cheaply without a full COUNT(*)."
+    explanation_vi: "Thiếu khóa chính duy nhất id làm tie-breaker sẽ làm mất hoặc lặp bản ghi có cùng created_at. Lấy dư 1 dòng (LIMIT N + 1) biết ngay còn trang kế tiếp mà không tốn câu SELECT COUNT(*)."
+  - id: q2
+    section_anchor: 3-index-match
+    prompt: "A paginated endpoint runs ORDER BY created_at DESC, id ASC against a default B-tree index ON jobs (created_at, id). EXPLAIN (ANALYZE, BUFFERS) reports Sort Method: external merge Disk and high temp_blks_written. Why?"
+    prompt_vi: "Một endpoint phân trang chạy ORDER BY created_at DESC, id ASC trên B-tree index mặc định ON jobs (created_at, id). EXPLAIN (ANALYZE, BUFFERS) báo Sort Method: external merge Disk và temp_blks_written tăng mạnh. Vì sao?"
+    options:
+      - "PostgreSQL B-tree indexes can only scan forward in ASC order and are structurally unable to scan backward for DESC queries."
+      - "Mixed directions (DESC, ASC) cannot scan an all-ASC index forward or backward; create a direction-matched index (e.g., created_at DESC, id DESC)."
+      - "Row-wise tuple comparisons disable B-tree index usage whenever the table has a partial index predicate WHERE status = 'open'."
+      - "external merge Disk occurred because OFFSET 0 was omitted from the keyset query, preventing PostgreSQL from streaming rows."
+    options_vi:
+      - "B-tree index của PostgreSQL chỉ quét xuôi theo chiều ASC và về mặt cấu trúc không thể quét ngược cho truy vấn DESC."
+      - "Chiều sắp xếp trộn lẫn (DESC, ASC) không quét xuôi hay ngược được index mặc định; cần tạo index khớp chiều (ví dụ created_at DESC, id DESC)."
+      - "Phép so sánh tuple tự động tắt việc dùng B-tree index mỗi khi bảng có điều kiện partial index WHERE status = 'open'."
+      - "external merge Disk xảy ra vì câu keyset thiếu OFFSET 0 nên PostgreSQL không stream trực tiếp các dòng từ index."
+    correct_index: 1
+    explanation: "An index on (a ASC, b ASC) serves (a ASC, b ASC) forward and (a DESC, b DESC) backward, but NOT mixed (a DESC, b ASC). Mismatched sort order forces a full Sort node that spills to disk when exceeding work_mem. (For mixed direction, create (a DESC, b ASC) and expand the predicate to OR.)"
+    explanation_vi: "Index (a ASC, b ASC) quét xuôi cho (a ASC, b ASC) và quét ngược cho (a DESC, b DESC), nhưng không phục vụ chiều trộn (a DESC, b ASC), buộc PostgreSQL phải Sort và đổ ra đĩa. Với chiều trộn, cần tạo index đúng chiều và viết điều kiện OR tách tường minh."
+  - id: q3
+    section_anchor: 4-cursor-opaque
+    prompt: "Why should keyset pagination APIs expose an opaque Base64URL-encoded JSON cursor preserving RFC3339Nano precision instead of raw timestamp/ID query parameters or OFFSET?"
+    prompt_vi: "Vì sao API phân trang keyset nên trả về opaque cursor JSON mã hóa Base64URL giữ đủ độ chính xác RFC3339Nano thay vì để client tự ghép raw timestamp/ID hoặc dùng OFFSET?"
+    options:
+      - "Base64URL encoding automatically sanitizes SQL syntax so decoded cursor fields can be interpolated directly into SQL strings."
+      - "Opaque cursors enable random jumping to arbitrary pages like page=42 in O(1) time without traversing intermediate pages."
+      - "PostgreSQL timestamptz stores only whole-second precision unless timestamps arrive encoded inside Base64URL JSON payloads."
+      - "Encapsulates sort keys cleanly, prevents second-level truncation that silently drops same-millisecond rows, and keeps deep pages O(log N + K)."
+    options_vi:
+      - "Mã hóa Base64URL tự động làm sạch cú pháp SQL nên các trường sau giải mã có thể nối chuỗi thẳng vào câu lệnh SQL."
+      - "Opaque cursor cho phép client nhảy ngẫu nhiên tới trang bất kỳ như page=42 trong O(1) mà không cần đi qua trang trước."
+      - "Kiểu timestamptz của PostgreSQL chỉ lưu độ chính xác theo giây trừ khi timestamp được gửi trong JSON Base64URL."
+      - "Che giấu cấu trúc khóa sắp xếp, tránh cắt độ chính xác thời gian xuống giây gây mất dòng cùng mili-giây, và giữ trang sâu ở O(log N + K)."
+    correct_index: 3
+    explanation: "Truncating cursor timestamps to whole seconds silently loses rows created in the same second, opaque Base64URL cursors decouple clients from internal sort columns, and keyset seek avoids OFFSET's O(N) scan-and-discard and concurrent write drift."
+    explanation_vi: "Cắt timestamp của cursor xuống giây sẽ bỏ sót các bản ghi tạo trong cùng một giây, opaque Base64URL tách hợp đồng API khỏi cột SQL nội bộ, còn keyset tránh chi phí O(N) và lệch dòng của OFFSET."

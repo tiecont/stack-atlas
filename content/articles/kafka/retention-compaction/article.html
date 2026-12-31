@@ -1,1 +1,84 @@
-<p class="lead">Kafka có thể lưu history hoặc giữ latest value theo key. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="time-size-retention">Time/size retention</h2><p>Delete retention xóa segment cũ theo time/size policy. Consumer chậm hơn retention window có thể mất khả năng replay phần dữ liệu đã bị xóa.</p><h2 id="compaction">Compaction</h2><p>Compacted topic cố giữ bản ghi mới nhất cho mỗi key theo thời gian, hữu ích cho changelog/state bootstrap. Nó không phải map realtime đơn giản và cleanup không xảy ra tức thì.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Compaction intuition"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Compaction intuition</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">k=A v1</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">k=B v1</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">k=A v2</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Compacted State</text></svg><figcaption>Latest value theo key được giữ về lâu dài.</figcaption></figure><h2 id="tombstone">Tombstone</h2><p>Record với key và null value thường biểu diễn delete trong compacted topic. Tombstone cũng có retention semantics riêng.</p><h2 id="chon-policy">Chọn policy</h2><p>Audit event stream thường dùng delete retention; changelog/reference state có thể dùng compaction; một topic có thể cấu hình kết hợp tùy use case.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Retention quyết định replay horizon.</li><li>Compaction xoay quanh key.</li><li>Consumer SLA phải nhỏ hơn retention horizon nếu cần replay.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Chính sách retention và log compaction quyết định đồng thời replay horizon, chi phí ổ đĩa và độ sạch của state bootstrap; lệch một tham số segment hay tombstone đủ gây đầy đĩa hoặc sinh zombie state.</p>
+
+<h2 id="time-size-retention">Time/size retention</h2>
+<p>Với <code>cleanup.policy=delete</code>, Kafka chỉ xóa theo <strong>closed log segment</strong> khi quá <code>retention.ms</code> hoặc tổng kích thước vượt <code>retention.bytes</code>. Điểm hay bị bỏ sót là <strong>active segment không bao giờ bị xóa hay nén</strong> cho tới khi roll theo <code>segment.bytes</code> (mặc định 1 GiB) hoặc <code>segment.ms</code> (7 ngày), nên topic ít traffic có thể giữ dữ liệu lâu hơn dự kiến rất nhiều nếu không hạ <code>segment.ms</code>.</p>
+
+<h2 id="compaction">Compaction</h2>
+<p><code>cleanup.policy=compact</code> dùng Log Cleaner chạy nền giữ bản ghi mới nhất cho mỗi key non-null. Cleaner chỉ nén các closed segment “dirty” khi tỷ lệ chưa nén vượt <code>min.cleanable.dirty.ratio</code> (mặc định 0.5) hoặc chạm <code>max.compaction.lag.ms</code>. Vì active segment và vùng dirty chưa dọn vẫn chứa nhiều phiên bản của cùng một key, consumer đọc từ đầu vẫn thấy bản ghi lặp trước khi hội tụ về trạng thái cuối.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Compaction intuition"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Compaction intuition</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">k=A v1</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">k=B v1</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">k=A v2</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Compacted State</text></svg><figcaption>Compaction chạy nền trên closed segments; trạng thái hội tụ dần về latest value theo key.</figcaption></figure>
+
+<h2 id="tombstone">Tombstone</h2>
+<p>Để xóa một key khỏi compacted topic, producer gửi <strong>tombstone</strong> (có key, <code>Value: nil</code>). Sau khi cleaner nén qua, các giá trị cũ bị xóa ngay nhưng bản thân tombstone vẫn được giữ tối thiểu <code>delete.retention.ms</code> (mặc định 24 giờ) để consumer đang offline kịp nhận lệnh xóa trước khi tombstone biến mất vĩnh viễn. Với topic có consumer đọc chậm hoặc cần thời gian đối soát trước khi bản ghi mới bị gộp mất lịch sử trung gian, bạn có thể đặt thêm <code>min.compaction.lag.ms</code> để đảm bảo bản ghi vừa ghi không bị nén quá sớm.</p>
+
+<h2 id="chon-policy">Chọn policy</h2>
+<p>Ngoài <code>delete</code> và <code>compact</code>, chế độ <code>cleanup.policy=compact,delete</code> vừa nén key trùng vừa tự dọn segment quá hạn <code>retention.ms</code>, tránh đĩa phình vô hạn theo số key lịch sử; kết hợp lệnh <code>kafka-configs.sh</code> và cách phát tombstone chuẩn trong Go:</p>
+
+<pre><span class="code-label">bash</span><code class="language-bash">kafka-configs.sh --bootstrap-server kafka-1:9092 \
+  --alter --entity-type topics --entity-name product-catalog-state \
+  --add-config cleanup.policy=compact,delete,\
+retention.ms=2592000000,segment.bytes=268435456,\
+segment.ms=86400000,min.cleanable.dirty.ratio=0.3,\
+delete.retention.ms=604800000</code></pre>
+
+<pre><span class="code-label">go</span><code class="language-go">// Phát tombstone chuẩn trong franz-go: Value bắt buộc là nil
+tombstone := &amp;kgo.Record{Topic: "product-catalog-state", Key: []byte("sku-904"), Value: nil}
+if err := cl.ProduceSync(ctx, tombstone).FirstErr(); err != nil {
+    return err
+}</code></pre>
+
+<table>
+<thead>
+<tr>
+<th><code>cleanup.policy</code></th>
+<th>Key bắt buộc</th>
+<th>Cách dọn đĩa</th>
+<th>Rủi ro chính</th>
+<th>Use case chuẩn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>delete</code></td>
+<td>Không</td>
+<td>Xóa segment theo TTL/size</td>
+<td>Lag quá retention mất replay</td>
+<td>Audit log, sự kiện đơn hàng</td>
+</tr>
+<tr>
+<td><code>compact</code></td>
+<td>Có</td>
+<td>Gộp key trùng + tombstone</td>
+<td>Đĩa tăng theo tổng unique key</td>
+<td>Changelog, CDC state store</td>
+</tr>
+<tr>
+<td><code>compact,delete</code></td>
+<td>Có</td>
+<td>Nén key + hết hạn TTL</td>
+<td>Key lâu không đổi bị xóa mất</td>
+<td>Cache/feature state có TTL</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout warn"><strong>Đừng nhầm slice rỗng với tombstone</strong>Trong <code>franz-go</code>, bắt buộc gửi <code>Value: nil</code> (không phải <code>[]byte{}</code> rỗng) để broker đánh dấu tombstone; payload 0 byte vẫn được coi là giá trị hợp lệ tồn tại mãi mãi.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Log Cleaner chết ngầm làm đầy đĩa:</strong> Thiếu <code>log.cleaner.dedupe.buffer.size</code> hoặc gặp batch lỗi khiến cleaner thread dừng hẳn trong khi broker vẫn nhận ghi. <em>Khắc phục:</em> cấp đủ dedupe buffer, tăng <code>log.cleaner.threads</code> và alert khi cleaner ngừng chạy. <em>Tín hiệu:</em> <code>LogCleanerManager:time-since-last-run-ms</code> và <code>max-dirty-percent &gt; 80%</code>.</li>
+<li><strong>Zombie record trong materialized view:</strong> Consumer gián đoạn 48 giờ vượt <code>delete.retention.ms</code> (24 giờ) nên bỏ lỡ tombstone đã bị dọn. <em>Khắc phục:</em> đặt <code>delete.retention.ms</code> tối thiểu 7 ngày (lớn hơn SLA phục hồi). <em>Tín hiệu:</em> <code>consumer_lag_time_seconds</code> tiệm cận <code>delete.retention.ms</code>.</li>
+<li><strong>Mất khả năng replay khi spike lưu lượng:</strong> <code>retention.bytes</code> quá chặt làm xóa log sau vài giờ spike dù <code>retention.ms</code> đặt 7 ngày. <em>Khắc phục:</em> sizing đĩa theo đỉnh traffic × replay SLA, alert đĩa từ 75%. <em>Tín hiệu:</em> <code>kafka.log:type=Log,name=Size</code> và <code>disk_used_percent</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Đặt <code>retention.ms</code> rộng hơn nhiều lần thời gian phát hiện sự cố và replay consumer.</li>
+<li>Tinh chỉnh đồng bộ <code>segment.bytes</code>, <code>segment.ms</code> và <code>min.cleanable.dirty.ratio</code> cho topic compaction.</li>
+<li>Giữ <code>delete.retention.ms</code> đủ dài (ví dụ 7 ngày) và luôn gửi <code>Value: nil</code> cho tombstone.</li>
+<li>Giám sát trực tiếp metric Log Cleaner để phát hiện sớm cleaner thread ngừng chạy.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

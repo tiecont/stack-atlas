@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-12-http2-multiplexing
+article_slug: articles/networking/http2-multiplexing
+title: "HTTP/2: Multiplexing và Connection Behavior Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "streams"
+    prompt: "How does HTTP/2 multiplexing change request concurrency over a connection, and which blocking limitation still persists underneath it?"
+    prompt_vi: "Cơ chế ghép kênh (multiplexing) của HTTP/2 thay đổi cách xử lý request đồng thời trên một kết nối như thế nào, và giới hạn chặn (blocking) nào vẫn còn tồn tại ở tầng bên dưới?"
+    options:
+      - "Frames from multiple logical request/response streams interleave on one connection, but TCP-level head-of-line blocking still exists because the underlying TCP byte stream is strictly ordered"
+      - "HTTP/2 opens one dedicated TCP socket per logical stream so packet loss on one stream never stalls any other stream"
+      - "HTTP/2 eliminates all head-of-line blocking at every network layer by replacing TCP with raw IP packets"
+      - "HTTP/2 streams can only execute strictly one after another in FIFO order on a shared connection"
+    options_vi:
+      - "Các frame từ nhiều stream request/response logic có thể xen kẽ trên cùng một kết nối, nhưng head-of-line blocking ở tầng TCP vẫn tồn tại vì TCP bên dưới là một dòng byte có thứ tự nghiêm ngặt"
+      - "HTTP/2 mở riêng một socket TCP cho từng stream logic nên mất gói ở stream này không bao giờ làm chậm stream khác"
+      - "HTTP/2 xóa bỏ hoàn toàn head-of-line blocking ở mọi tầng mạng bằng cách thay TCP bằng gói IP thô"
+      - "Các stream HTTP/2 chỉ có thể chạy tuần tự nghiêm ngặt theo thứ tự FIFO trên một kết nối dùng chung"
+    correct_index: 0
+    explanation: "HTTP/2 multiplexes interleaved frames of many logical streams over a single TCP connection, eliminating HTTP/1.1 request-level blocking while still remaining subject to TCP-layer head-of-line blocking when packets are lost."
+    explanation_vi: "HTTP/2 ghép xen kẽ các frame của nhiều stream logic lên một kết nối TCP duy nhất, giải quyết nghẽn ở tầng HTTP/1.1 nhưng vẫn chịu head-of-line blocking của TCP khi có mất gói tin."
+  - id: q2
+    section_anchor: "debug"
+    prompt: "During a benchmark comparing 50 concurrent Go client requests, you observe 50 active TCP connections in ss -tnp even though you expected HTTP/2 multiplexing to use far fewer connections. What is the first thing you should verify in your Go client?"
+    prompt_vi: "Trong lúc benchmark 50 request đồng thời từ Go client, bạn thấy ss -tnp báo có tới 50 kết nối TCP đang hoạt động dù kỳ vọng HTTP/2 multiplexing sẽ dùng ít kết nối hơn nhiều. Điều đầu tiên bạn nên kiểm chứng trong Go client là gì?"
+    options:
+      - "Check whether GOMAXPROCS is set lower than 50, because Go disables HTTP/2 whenever GOMAXPROCS < concurrency"
+      - "Verify whether the client called net.LookupIP before client.Do, because DNS caching disables stream multiplexing"
+      - "Inspect resp.Proto on the actual response to confirm whether HTTP/2.0 or HTTP/1.1 was really negotiated before interpreting connection counts"
+      - "Import golang.org/x/net/http2 manually in every handler, because Go 1.27 removed HTTP/2 from net/http"
+    options_vi:
+      - "Kiểm tra xem GOMAXPROCS có nhỏ hơn 50 không, vì Go tắt HTTP/2 bất cứ khi nào GOMAXPROCS thấp hơn mức đồng thời"
+      - "Kiểm tra xem client có gọi net.LookupIP trước client.Do không, vì DNS cache làm vô hiệu hóa ghép kênh stream"
+      - "Kiểm tra giá trị resp.Proto trên response thực tế để xác nhận giao thức được đàm phán là HTTP/2.0 hay HTTP/1.1 trước khi suy diễn số lượng kết nối"
+      - "Import thủ công golang.org/x/net/http2 trong mọi handler vì Go 1.27 đã gỡ bỏ HTTP/2 khỏi thư viện chuẩn net/http"
+    correct_index: 2
+    explanation: "Seeing 50 TCP connections for 50 concurrent requests is a classic sign that the connection actually negotiated HTTP/1.1 instead of HTTP/2.0. Printing or logging resp.Proto confirms the negotiated protocol before tuning pool assumptions."
+    explanation_vi: "Thấy 50 kết nối TCP cho 50 request đồng thời là dấu hiệu điển hình cho thấy kết nối thực tế đã đàm phán về HTTP/1.1 thay vì HTTP/2.0. Kiểm tra resp.Proto giúp xác nhận đúng phiên bản giao thức trước khi diễn giải số kết nối hay độ trễ."
+  - id: q3
+    section_anchor: "go127"
+    prompt: "When configuring and tuning HTTP/2 in modern Go (such as Go 1.27), what operational practice should you follow regarding net/http vs external packages and connection pool mental models?"
+    prompt_vi: "Khi cấu hình và tinh chỉnh HTTP/2 trên Go hiện đại (như Go 1.27), bạn nên tuân theo quy tắc thực hành nào liên quan đến net/http so với thư viện ngoài và mô hình tư duy về connection pool?"
+    options:
+      - "Always copy legacy golang.org/x/net/http2 Transport hacks from older blog posts to override standard library defaults"
+      - "Size MaxIdleConnsPerHost to equal peak concurrent requests on the assumption that 50 HTTP/2 requests still require 50 TCP connections"
+      - "Disable HTTP/2 on internal Go APIs because net/http only supports HTTP/2 on clients and not on http.Server"
+      - "Use the built-in net/http Server and Transport HTTP/2 protocol configuration documented for your exact Go toolchain version, and adjust pool sizing to reflect multiplexed streams rather than 1-request-per-TCP-connection"
+    options_vi:
+      - "Luôn sao chép các mẹo cấu hình golang.org/x/net/http2 từ các bài viết cũ để ghi đè mặc định của thư viện chuẩn"
+      - "Đặt MaxIdleConnsPerHost bằng đúng số request đồng thời đỉnh điểm theo giả định 50 request HTTP/2 vẫn cần 50 kết nối TCP"
+      - "Tắt HTTP/2 trên các API Go nội bộ vì net/http chỉ hỗ trợ HTTP/2 ở phía client chứ không có trên http.Server"
+      - "Dùng cấu hình giao thức HTTP/2 tích hợp sẵn trên http.Server và http.Transport theo đúng tài liệu phiên bản Go đang dùng, đồng thời điều chỉnh tư duy pool sizing theo mô hình nhiều stream trên cùng kết nối thay vì 1 request = 1 kết nối TCP"
+    correct_index: 3
+    explanation: "Modern Go includes HTTP/2 directly inside standard library net/http with first-class protocol configuration on Server and Transport, so most apps do not need x/net/http2 directly and should tune pools for multiplexed streams using docs matching their toolchain version."
+    explanation_vi: "Go hiện đại tích hợp sẵn HTTP/2 và cấu hình protocol trực tiếp trên Server và Transport trong net/http; phần lớn ứng dụng không cần import trực tiếp x/net/http2 và cần đọc tài liệu đúng phiên bản Go cùng tư duy pool mới theo cơ chế ghép kênh stream."

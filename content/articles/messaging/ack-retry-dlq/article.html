@@ -1,1 +1,89 @@
-<p class="lead">Consumer tốt không chỉ xử lý success. Nó cần một state machine cho transient failure, permanent failure và malformed message.</p><h2 id="1-ack-sau-khi-n-o">1. ACK sau khi nào?</h2><p>Thông thường ACK sau khi business side effect cần thiết đã thành công theo contract. ACK quá sớm có thể mất work khi process crash.</p><h2 id="2-retry-policy">2. Retry policy</h2><p>Transient network/db errors có thể retry. Validation error do payload invalid thường không có ích khi retry vô hạn.</p><h2 id="3-backoff-v-jitter">3. Backoff và jitter</h2><p>Retry ngay lập tức hàng nghìn messages có thể làm dependency đang lỗi càng overload.</p><h2 id="4-dlq">4. DLQ</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Failure pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Failure pipeline</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry exhausted</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DLQ</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Operator/repair</text></svg><figcaption>DLQ là nơi giữ message cần phân tích/repair, không phải thùng rác quên đi.</figcaption></figure><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>ACK placement quyết định loss/duplicate trade-off.</li><li>Retry cần classify error.</li><li>DLQ cần monitoring và replay runbook.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế retry matrix cho email provider timeout, invalid email và database unavailable.</div>
+<p class="lead">Consumer production không chỉ chạy happy path. Nó phải là một máy trạng thái rõ ràng cho lỗi tạm thời, lỗi vĩnh viễn và thông điệp lỗi định dạng để tránh sập dây chuyền toàn hệ thống.</p>
+
+<h2 id="1-ack-sau-khi-n-o">1. ACK sau khi nào?</h2>
+<p>Thời điểm gửi <code>ACK</code> quyết định đánh đổi giữa mất dữ liệu và trùng lặp. Với nghiệp vụ quan trọng, chỉ <code>ACK</code> sau khi ghi DB commit xong. <code>ACK</code> ngay lúc nhận sẽ đánh mất job nếu worker crash giữa chừng; ngược lại, giữ unacked quá lâu vượt <code>AckWait</code> sẽ khiến broker giao lại message song song.</p>
+
+<h2 id="2-retry-policy">2. Retry policy</h2>
+<p>Không phải lỗi nào cũng nên thử lại. Hãy phân loại lỗi dứt khoát tại handler: <strong>transient error</strong> (timeout mạng, DB deadlock, HTTP 429/503) đáng retry có giới hạn; <strong>permanent error</strong> (JSON sai cú pháp, thiếu trường bắt buộc, vi phạm luật nghiệp vụ 400) phải đẩy thẳng sang DLQ ngay lần đầu để tránh đốt CPU vô ích.</p>
+
+<h2 id="3-backoff-v-jitter">3. Backoff và jitter</h2>
+<p>Retry tức thì hàng nghìn message sẽ dội bom vào downstream vốn đang quá tải. Dùng <strong>exponential backoff kèm full jitter</strong> qua các delay queue tách tầng (<code>retry.5s</code>, <code>retry.30s</code>, <code>retry.5m</code>) thay vì gọi <code>time.Sleep</code> chặn goroutine consumer, giúp giải phóng slot xử lý cho các message khỏe mạnh khác.</p>
+
+<h2 id="4-dlq">4. DLQ</h2>
+<p>Dead-Letter Queue giữ lại message đã cạn lần retry hoặc hỏng cấu trúc kèm metadata lỗi (<code>x-error-reason</code>, <code>x-retry-count</code>, <code>x-failed-at</code>). DLQ chỉ có giá trị khi đi kèm cảnh báo tức thời và công cụ redrive có kiểm soát tốc độ sau khi sửa bug.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Failure pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Failure pipeline</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry exhausted</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DLQ</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Operator/repair</text></svg><figcaption>DLQ giữ lại message để phân tích, sửa lỗi và redrive có kiểm soát thay vì bỏ quên.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">func routeFailure(msg Message, err error, attempt int) error {
+	if errors.Is(err, ErrPermanent) || attempt &gt;= 5 {
+		msg.Headers["x-error-reason"] = err.Error()
+		msg.Headers["x-retry-count"] = strconv.Itoa(attempt)
+		return publishToDLQ(msg) // ACK bản gốc sau khi ghi DLQ bền vững
+	}
+	// Full Jitter: random(0, min(maxCap, base * 2^attempt))
+	capDelay := min(5*time.Minute, 2*time.Second&lt;&lt;attempt)
+	delay := time.Duration(rand.Int64N(int64(capDelay)))
+	return msg.NakWithDelay(delay)
+}</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Cơ chế retry</th>
+      <th>Rủi ro poison loop</th>
+      <th>Chiếm slot worker</th>
+      <th>Giữ thứ tự partition</th>
+      <th>Phù hợp nhất</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>NACK(requeue=true)</code></td>
+      <td>Rất cao, xoay vòng 100% CPU</td>
+      <td>Có, chặn đầu hàng đợi</td>
+      <td>Có nếu 1 consumer</td>
+      <td>Chỉ khi lỗi do restart pod</td>
+    </tr>
+    <tr>
+      <td>Sleep trong process</td>
+      <td>Trung bình nếu có cap</td>
+      <td>Cao, cạn goroutine/prefetch</td>
+      <td>Có</td>
+      <td>Retry ngắn dưới 2 giây</td>
+    </tr>
+    <tr>
+      <td>Tiered Delay Queue</td>
+      <td>Thấp, giới hạn số lần nhảy</td>
+      <td>Không, trả slot ngay</td>
+      <td>Không, message nhảy tầng</td>
+      <td>Work queue &amp; webhook/email</td>
+    </tr>
+    <tr>
+      <td>DB Outbox Scheduler</td>
+      <td>Thấp, kiểm soát linh hoạt</td>
+      <td>Không</td>
+      <td>Tùy truy vấn theo entity</td>
+      <td>Workflow phức tạp dài hạn</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Hot requeue loop do poison message</h3>
+  <p><strong>Nguyên nhân:</strong> Consumer gọi <code>Nack(requeue=true)</code> khi gặp lỗi JSON invalid; một message hỏng quay vòng hàng nghìn lần/giây làm nghẽn CPU và đầy ổ đĩa log. <strong>Khắc phục:</strong> Phân biệt lỗi permanent để reject thẳng sang DLQ và đặt giới hạn <code>delivery-limit</code> trên broker. <strong>Tín hiệu giám sát:</strong> <code>consumer_nack_requeue_total</code> và <code>broker_max_delivery_count</code>.</p>
+
+  <h3>5.2. Retry storm đánh sập dependency vừa hồi phục</h3>
+  <p><strong>Nguyên nhân:</strong> Cổng email gặp sự cố 3 phút khiến 20.000 job cùng xếp vào retry queue cố định 60 giây không jitter; đúng giây thứ 60 toàn bộ bắn lại cùng lúc làm dịch vụ sập tiếp. <strong>Khắc phục:</strong> Áp dụng exponential backoff kèm full jitter và giới hạn tốc độ tiêu thụ retry queue. <strong>Tín hiệu giám sát:</strong> <code>retry_queue_depth</code> và <code>downstream_http_5xx_rate</code>.</p>
+
+  <h3>5.3. DLQ tích tụ âm thầm không ai xử lý</h3>
+  <p><strong>Nguyên nhân:</strong> Hệ thống đẩy 8.000 sự kiện xuất hóa đơn vào DLQ nhưng không có alert; đến cuối tháng đối soát mới phát hiện thất thoát. <strong>Khắc phục:</strong> Cấu hình cảnh báo ngay khi DLQ tăng, đính kèm stack/reason ở header và chuẩn bị CLI redrive có rate limit. <strong>Tín hiệu giám sát:</strong> <code>dlq_messages_ready</code> và <code>dlq_oldest_message_age_seconds</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí kiểm duyệt cơ chế ACK, Retry và DLQ trước khi go-live</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Phân loại tường minh <code>TransientError</code> (retry có backoff + jitter) và <code>PermanentError</code> (đẩy thẳng DLQ) cho mọi consumer.</li>
+    <li>Đặt trần số lần retry cứng (ví dụ tối đa 5 lần) ở cả code lẫn broker để triệt tiêu vòng lặp vô hạn.</li>
+    <li>Bật cảnh báo on-call ngay khi <code>dlq_messages_ready &gt; 0</code> trên các luồng tài chính hoặc đơn hàng.</li>
+    <li>Viết sẵn và diễn tập runbook redrive DLQ có rate limit và chế độ dry-run trước khi có sự cố thật.</li>
+  </ul>

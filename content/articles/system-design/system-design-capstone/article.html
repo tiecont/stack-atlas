@@ -1,19 +1,165 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Users
-  |
-CDN / Edge
-  |
-API Gateway
-  |
-+ Identity
-+ Jobs
-+ Applications
-+ Payments
-     |
-Postgres / Redis
-     |
-Kafka
- |      Search   Notifications
- |
-Elasticsearch
+<p class="lead">Bài capstone này kết nối toàn bộ khóa System Design vào một thiết kế production end-to-end cho Global Marketplace (nền tảng kết nối ứng viên/khách hàng với tin tuyển dụng/dịch vụ toàn cầu): 20 triệu DAU, 150k read RPS, 5k write RPS, p99 đọc &lt; 120ms, p99 checkout &lt; 400ms và 99.99% availability xuyên 3 region. Mọi thành phần đều gắn chặt với giả định tải, giới hạn nhất quán và kịch bản lỗi rõ ràng.</p>
 
-Observability + Kubernetes + Multi-region</pre></div></section><section id="deliverables"><h2>Deliverables</h2><ul><li>requirements</li><li>capacity estimates</li><li>API/data model</li><li>cache strategy</li><li>partitioning</li><li>messaging</li><li>consistency</li><li>failure handling</li><li>SLOs</li><li>cost/headroom</li></ul></section><section id="final-standard"><h2>Final standard</h2><div class="callout ">Không cần kiến trúc &#x27;hoành tráng&#x27;. Cần kiến trúc có assumptions rõ, bottleneck rõ và trade-off được giải thích.</div></section>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="End-to-end Global Marketplace architecture across Edge CDN, API Gateway, core services, PostgreSQL outbox, Redis, Kafka, Elasticsearch, and Notifications">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="21" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Global Marketplace End-to-End Architecture (3 Regions)</text>
+    <rect x="12" y="56" width="82" height="68" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="53" y="79" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">CDN / Edge</text>
+    <text x="53" y="95" text-anchor="middle" fill="#334155" font-size="8">150k R / 5k W</text>
+    <text x="53" y="110" text-anchor="middle" fill="#0284c7" font-size="8" font-weight="700">Anycast WAF</text>
+    <line x1="94" y1="90" x2="116" y2="90" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="118" y="44" width="96" height="92" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="166" y="65" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">API Gateway</text>
+    <text x="166" y="81" text-anchor="middle" fill="#334155" font-size="8">Auth JWT</text>
+    <text x="166" y="95" text-anchor="middle" fill="#334155" font-size="8">Rate Limit</text>
+    <text x="166" y="109" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Load Shedding</text>
+    <text x="166" y="124" text-anchor="middle" fill="#087f70" font-size="8">Home Routing</text>
+    <line x1="214" y1="90" x2="238" y2="90" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="240" y="34" width="124" height="114" rx="9" fill="#ffffff" stroke="#087f70" stroke-width="1.5"/>
+    <text x="302" y="51" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Core Go Services</text>
+    <rect x="250" y="58" width="104" height="18" rx="4" fill="#e6f7f5" stroke="#087f70" stroke-width="1"/>
+    <text x="302" y="70" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">Identity &amp; Profiles</text>
+    <rect x="250" y="80" width="104" height="18" rx="4" fill="#e6f7f5" stroke="#087f70" stroke-width="1"/>
+    <text x="302" y="92" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">Listings / Jobs</text>
+    <rect x="250" y="102" width="104" height="18" rx="4" fill="#e6f7f5" stroke="#087f70" stroke-width="1"/>
+    <text x="302" y="114" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">Orders / Apply</text>
+    <rect x="250" y="124" width="104" height="18" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1"/>
+    <text x="302" y="136" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">Payments Ledger</text>
+    <line x1="364" y1="68" x2="394" y2="56" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <line x1="364" y1="108" x2="394" y2="116" stroke="#d97706" stroke-width="1.6" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="396" y="34" width="110" height="48" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="451" y="54" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Postgres + Redis</text>
+    <text x="451" y="69" text-anchor="middle" fill="#334155" font-size="8">Sharded + Outbox</text>
+    <rect x="396" y="94" width="110" height="50" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="451" y="114" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kafka Bus</text>
+    <text x="451" y="129" text-anchor="middle" fill="#334155" font-size="8">Events &amp; Saga</text>
+    <line x1="451" y1="82" x2="451" y2="92" stroke="#d97706" stroke-width="1.5" marker-end="url(#svg-arrow-warn)"/>
+    <line x1="506" y1="108" x2="530" y2="70" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <line x1="506" y1="126" x2="530" y2="130" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <rect x="532" y="36" width="96" height="48" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="580" y="56" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Elasticsearch</text>
+    <text x="580" y="71" text-anchor="middle" fill="#334155" font-size="8">Search (&lt;5s lag)</text>
+    <rect x="532" y="98" width="96" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="580" y="118" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Notifications</text>
+    <text x="580" y="133" text-anchor="middle" fill="#334155" font-size="8">Email/Push/SMS</text>
+    <rect x="12" y="158" width="616" height="28" rx="7" fill="#e2e8f0" stroke="#64748b" stroke-width="1"/>
+    <text x="320" y="176" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Cross-Cutting: Object Storage (CV/Media) | Kubernetes Multi-Region Cells | OTel + Metrics + Alerts (40% Headroom)</text>
+  </svg>
+  <figcaption>Tổng thể Global Marketplace: tách miền dữ liệu theo độ nhất quán, gắn kết qua Transactional Outbox và Kafka, chạy trên 3 vùng tế bào độc lập có 40% headroom.</figcaption>
+</figure>
+
+<section id="sec-architecture-budget">
+  <h2 id="phan-bo-tai-ranh-gioi-dich-vu-va-du-lieu">Phân bổ tải, ranh giới dịch vụ và dữ liệu</h2>
+  <p>Với <strong>20 triệu DAU</strong>, lưu lượng đỉnh đạt <strong>150k read RPS</strong> và <strong>5k write RPS</strong> (tỉ lệ đọc/ghi 30:1). Ở luồng đọc, CDN và Redis Cluster hấp thụ ~70% (~105k RPS cho trang chi tiết job/listing, avatar, bộ lọc phổ biến), Elasticsearch gánh ~20% (~30k QPS tìm kiếm có facet và ranking), còn PostgreSQL read replicas chỉ gánh ~10% (~15k RPS cho trạng thái đơn hàng, hồ sơ cá nhân và kiểm tra tồn kho cuối). Ảnh và tệp đính kèm (CV/portfolio) đi trực tiếp qua pre-signed multipart upload lên S3 + CDN, hoàn toàn không đi qua Go app server.</p>
+  <p>Trên luồng ghi, hệ thống chia thành 4 bounded context rõ ràng — <strong>Identity</strong>, <strong>Listings/Jobs</strong>, <strong>Applications/Orders</strong> (kèm reservation chống trùng/oversell) và <strong>Payments</strong> (double-entry ledger). Dữ liệu phân vùng theo <em>Home-Region</em> (<code>us-east</code>, <code>eu-west</code>, <code>ap-southeast</code>) kết hợp shard theo <code>tenant_id/listing_id</code>. Mọi thay đổi nghiệp vụ ghi đồng thời bảng chính và bảng <code>outbox_events</code> trong cùng một PostgreSQL ACID transaction; Outbox Relay đẩy sự kiện vào Kafka để đồng bộ Elasticsearch (&lt; 5s freshness), gửi thông báo đa kênh và kích hoạt bước kế tiếp của Checkout/Application Saga.</p>
+</section>
+
+<section id="sec-consistency-matrix">
+  <h2 id="ma-tran-nhat-quan-slo-va-degraded-mode-theo-mien">Ma trận nhất quán, SLO và Degraded Mode theo miền</h2>
+  <p>Thay vì áp một mức consistency đắt đỏ cho toàn marketplace, mỗi subdomain sở hữu hợp đồng lưu trữ, SLO và phương án hạ cấp riêng.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Subdomain</th>
+        <th>Source of Truth</th>
+        <th>Consistency &amp; SLO</th>
+        <th>Hành vi khi dependency suy giảm</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Identity &amp; Auth</strong></td>
+        <td>Postgres + Redis JWT revocations</td>
+        <td>Strong write, p99 &lt; 50ms</td>
+        <td>Dùng JWT ngắn hạn (15m) + local JWKS cache xác thực không cần DB</td>
+      </tr>
+      <tr>
+        <td><strong>Listings &amp; Search</strong></td>
+        <td>Postgres → CDC → Elasticsearch</td>
+        <td>Eventual (&lt; 5s lag), p99 &lt; 120ms</td>
+        <td>Search chết → fallback về danh mục hot cached trên Redis/CDN</td>
+      </tr>
+      <tr>
+        <td><strong>Orders / Inventory</strong></td>
+        <td>Sharded Postgres (Home-Region)</td>
+        <td>Strong atomic guard, p99 &lt; 200ms</td>
+        <td>Load shedding ưu tiên checkout, từ chối browse thấp ưu tiên</td>
+      </tr>
+      <tr>
+        <td><strong>Payments Ledger</strong></td>
+        <td>Postgres Double-Entry + PSP</td>
+        <td>Serializable/Strict, zero double-charge</td>
+        <td>PSP timeout → giữ <code>PENDING</code> + async poll + đối soát T+1</td>
+      </tr>
+      <tr>
+        <td><strong>Notifications</strong></td>
+        <td>Kafka Priority Lanes + Workers</td>
+        <td>At-least-once, OTP &lt; 5s, Promo async</td>
+        <td>Marketing bị tắt/trì hoãn, bảo toàn 100% làn OTP &amp; biên lai</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-saga">
+  <h2 id="luong-xu-ly-giao-dich-idempotent-va-outbox-trong-go">Luồng xử lý giao dịch idempotent và Outbox trong Go</h2>
+  <p>Gom khóa idempotency, kiểm tra slot/tồn kho và ghi sự kiện Outbox vào đúng một transaction PostgreSQL giúp kết nối mượt sang Kafka mà không bị lỗi dual-write.</p>
+  <pre><code class="language-go">func (s *OrderService) PlaceOrder(ctx context.Context, cmd PlaceOrderCmd) (Order, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Order{}, err
+	}
+	defer tx.Rollback()
+
+	if existing, ok, err := s.orders.FindByIdemKey(ctx, tx, cmd.UserID, cmd.IdemKey); err != nil || ok {
+		return existing, err
+	}
+	if err := s.inventory.ReserveAtomic(ctx, tx, cmd.ListingID, cmd.Qty); err != nil {
+		return Order{}, err // 409 Conflict if slot/stock exhausted
+	}
+	ord, err := s.orders.InsertPending(ctx, tx, cmd)
+	if err != nil {
+		return Order{}, err
+	}
+	if err := s.outbox.Enqueue(ctx, tx, "order.reserved.v1", ord.ID, ord); err != nil {
+		return Order{}, err
+	}
+	return ord, tx.Commit()
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="kich-ban-su-co-tong-the-chi-phi-va-headroom">Kịch bản sự cố tổng thể, chi phí và headroom</h2>
+  <ul>
+    <li><strong>Suy giảm dây chuyền khi Search hoặc Notification chậm:</strong> Nếu luồng đăng tin gọi đồng bộ Elasticsearch hay Email API, độ trễ 3 giây của dịch vụ phụ sẽ làm cạn connection pool của lõi Marketplace; bắt buộc tách hoàn toàn qua Kafka + circuit breaker để giao dịch lõi vẫn đạt 99.99%.</li>
+    <li><strong>Kafka consumer lag phình lớn trong giờ cao điểm:</strong> KEDA autoscaler mở rộng consumer theo độ sâu lag trên từng priority topic, đồng thời giới hạn kích thước batch ghi để không làm nghẽn cụm Elasticsearch đích.</li>
+    <li><strong>Mất toàn bộ một Region:</strong> Hai vùng còn lại được cấp phát sẵn <strong>40% headroom</strong> (vận hành bình thường dưới 55% CPU/IOPS) để hấp thụ tải định tuyến lại mà không cần chờ cấp máy mới; chi phí tối ưu nhờ tiered storage (S3/rollups) và tắt môi trường dư thừa ngoài giờ cao điểm ở tầng batch.</li>
+    <li><strong>Mù quan sát khi sự cố xảy ra xuyên dịch vụ:</strong> Mọi request gắn <code>trace_id</code> OpenTelemetry xuyên qua Gateway, Go services, Kafka header và worker; cảnh báo bám thẳng vào <em>SLO error budget burn-rate</em> thay vì hàng trăm alert CPU gây nhiễu.</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Tiêu chuẩn hoàn thành của một thiết kế Capstone</strong>
+  Không cần kiến trúc "hoành tráng" chồng chất công nghệ; một thiết kế production xuất sắc phải trình bày rõ các giả định định lượng, chứng minh nút thắt bằng con số, nêu cụ thể failure mode ở mọi biên kết nối và giải thích thuyết phục từng trade-off chi phí lẫn độ nhất quán.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Đã chốt requirements, phân bổ đọc/ghi (150k R / 5k W), mục tiêu SLO/error budget và chi phí headroom 40% xuyên 3 vùng.</li>
+    <li>Mỗi subdomain có Source of Truth riêng, mức consistency phù hợp và kế hoạch degraded mode khi phụ thuộc gặp sự cố.</li>
+    <li>Loại bỏ hoàn toàn dual-write bằng Transactional Outbox + Kafka; mọi lệnh ghi và consumer đều idempotent.</li>
+    <li>Dòng tiền và tồn kho tuân thủ double-entry ledger, reservation có TTL, Saga bù trừ và đối soát T+1 tự động.</li>
+    <li>Bảo vệ toàn tuyến bằng rate limiting, priority load shedding, direct S3 upload và cảnh báo burn-rate theo SLO thực tế.</li>
+    <li>Đã lập kế hoạch diễn tập failover multi-region, backup restore drill và tối ưu chi phí tiered storage định kỳ.</li>
+  </ul>
+</section>

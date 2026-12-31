@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-15-timeout
+article_slug: articles/golang/timeout
+title: "Timeout Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s4
+    prompt: "In a backend where an incoming HTTP request has a 2-second budget and calls a downstream service plus PostgreSQL, how should layered timeouts be allocated?"
+    prompt_vi: "Trong backend mà mỗi HTTP request đến có ngân sách 2 giây và gọi tiếp một service downstream cùng PostgreSQL, layered timeout nên phân bổ ra sao?"
+    options:
+      - "Assign 3 seconds to both the DB query and service call so transient spikes never cancel prematurely"
+      - "Give each inner call a tighter budget under the parent deadline (e.g., 800ms service, 300ms DB)"
+      - "Apply a timeout only at the outer HTTP ingress and pass context.Background() to internal DB calls"
+      - "Set independent 2-second timeouts at every layer without deriving them from the request context"
+    options_vi:
+      - "Cấp 3 giây cho cả truy vấn DB lẫn service call để các đợt trễ ngắn không bị hủy quá sớm"
+      - "Cấp ngân sách tầng con nhỏ hơn hạn tầng cha (ví dụ 800ms cho service, 300ms cho DB query)"
+      - "Chỉ đặt timeout ở tầng HTTP ingress ngoài cùng và truyền context.Background() cho truy vấn DB"
+      - "Đặt cùng mức 2 giây độc lập ở mọi tầng mà không dẫn xuất từ context của request cha"
+    correct_index: 1
+    explanation: "Child timeouts should be strictly smaller than parent deadlines so inner failures surface early enough for the handler to log, fall back, or return a clean error before the outer budget expires."
+    explanation_vi: "Timeout tầng con phải nhỏ hơn deadline tầng cha để lỗi ở dependency trả về kịp lúc cho handler xử lý hoặc phản hồi mã lỗi hợp lý trước khi hết ngân sách tổng."
+  - id: q2
+    section_anchor: s5
+    prompt: "A high-rate consumer runs select { case msg := <-ch: handle(msg); case <-time.After(5*time.Second): ... } in a loop at 50,000 msgs/sec, spiking heap allocations and timer overhead. What is the fix?"
+    prompt_vi: "Một consumer tốc độ cao chạy select { case msg := <-ch: handle(msg); case <-time.After(5*time.Second): ... } trong vòng lặp 50.000 msg/giây, làm tăng vọt cấp phát heap và chi phí timer. Cách sửa là gì?"
+    options:
+      - "Wrap handle(msg) in a separate goroutine so time.After stops blocking Go's network poller"
+      - "Move ch into a sync.Mutex loop because select evaluates time.After only once before looping"
+      - "Increase GOMAXPROCS so the runtime spreads time.After's dedicated OS threads across more cores"
+      - "Reuse a single time.NewTimer outside the loop and stop/reset it instead of allocating time.After each cycle"
+    options_vi:
+      - "Bọc handle(msg) vào goroutine riêng để time.After ngừng chặn network poller của Go runtime"
+      - "Đổi ch sang vòng lặp sync.Mutex vì select chỉ khởi tạo time.After một lần trước khi vào vòng lặp"
+      - "Tăng GOMAXPROCS để runtime dàn đều các OS thread riêng của time.After lên nhiều nhân CPU hơn"
+      - "Tạo một time.NewTimer bên ngoài vòng lặp rồi stop/reset đúng cách thay vì cấp phát time.After mỗi vòng"
+    correct_index: 3
+    explanation: "Calling time.After on every hot-loop iteration allocates a new timer per message (and holds unreferenced timers until expiry in older Go runtimes); reusing one time.NewTimer with proper Stop/Reset removes allocation churn."
+    explanation_vi: "Gọi time.After trong hot loop tạo ra cấp phát timer mới ở mọi lượt lặp; tái sử dụng một time.NewTimer duy nhất kết hợp Stop/Reset đúng cách giúp tránh áp lực cấp phát và GC."
+  - id: q3
+    section_anchor: s2
+    prompt: "Why is using Go's default http.DefaultClient (or &http.Client{} with zero Timeout) hazardous in production microservices?"
+    prompt_vi: "Vì sao dùng http.DefaultClient mặc định (hoặc &http.Client{} với Timeout bằng 0) lại nguy hiểm trong các microservice production?"
+    options:
+      - "http.DefaultClient retries failed POST requests up to 10 times automatically, creating duplicate writes"
+      - "http.DefaultClient disables HTTP keep-alive pooling and immediately exhausts local ephemeral ports"
+      - "Zero Timeout waits indefinitely, letting a hung dependency pin goroutines and sockets forever"
+      - "http.DefaultClient ignores context deadlines attached via http.NewRequestWithContext automatically"
+    options_vi:
+      - "http.DefaultClient tự động retry request POST lỗi tới 10 lần gây ghi trùng lặp dữ liệu"
+      - "http.DefaultClient tắt tái sử dụng kết nối keep-alive làm cạn kiệt ngay cổng tạm cục bộ"
+      - "Timeout bằng 0 đồng nghĩa chờ vô hạn, khiến dependency bị treo giữ chặt goroutine và socket mãi mãi"
+      - "http.DefaultClient tự động bỏ qua deadline của context truyền qua http.NewRequestWithContext"
+    correct_index: 2
+    explanation: "In distributed systems, no timeout means accepting infinite waits; always configure explicit http.Client timeouts and propagate context deadlines down to HTTP and database calls (db.QueryContext)."
+    explanation_vi: "Trong hệ thống phân tán, không có timeout đồng nghĩa chấp nhận chờ vô hạn; luôn cấu hình Timeout cho http.Client và truyền context có deadline xuống cả HTTP lẫn DB (db.QueryContext)."

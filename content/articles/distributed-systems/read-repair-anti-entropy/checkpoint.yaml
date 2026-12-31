@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-09-read-repair-anti-entropy
+article_slug: articles/distributed-systems/read-repair-anti-entropy
+title: "Read Repair và Anti-entropy Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "ba-lop-hoi-tu-ban-sao"
+    prompt: "Why can Read Repair alone never guarantee full replica convergence across a keyspace, and how does Merkle Tree Anti-Entropy efficiently close that gap?"
+    prompt_vi: "Vì sao chỉ riêng Read Repair không bao giờ đảm bảo hội tụ toàn bộ bản sao trên cả keyspace, và Anti-Entropy dùng Merkle Tree giải quyết lỗ hổng đó hiệu quả ra sao?"
+    options:
+      - "Read Repair only repairs writes while a node is offline, whereas Merkle Trees replay hinted handoffs indefinitely"
+      - "Read Repair only heals hot keys that clients actually read (leaving cold/historical keys permanently diverged); Merkle Tree Anti-Entropy hashes key ranges hierarchically so replicas verify identical ranges in `O(1)` root comparison and descend only divergent branches in `O(log B)` exchanges to stream solely missing buckets"
+      - "Read Repair cannot detect digest mismatches when `R >= 2`, whereas Merkle Trees stream the entire SSTable dataset on every sync"
+      - "Read Repair deletes tombstones before `gc_grace_seconds`, whereas Merkle Trees lock all writes globally during repair"
+    options_vi:
+      - "Read Repair chỉ sửa các lệnh ghi lúc node đang ngoại tuyến, còn Merkle Tree phát lại hinted handoff vô thời hạn"
+      - "Read Repair chỉ chữa lành các khóa nóng được client đọc tới (để mặc các khóa nguội/lịch sử phân kỳ vĩnh viễn); Merkle Tree Anti-Entropy băm phân cấp các dải khóa giúp hai replica khớp nhánh giống nhau trong `O(1)` ở gốc và chỉ đi sâu vào nhánh lệch trong `O(log B)` vòng trao đổi để truyền đúng phân đoạn bị thiếu"
+      - "Read Repair không thể phát hiện sai lệch digest khi `R >= 2`, còn Merkle Tree truyền toàn bộ dữ liệu SSTable trong mỗi lần đồng bộ"
+      - "Read Repair tự xóa tombstone trước `gc_grace_seconds`, còn Merkle Tree khóa toàn bộ lệnh ghi toàn cục trong lúc sửa"
+    correct_index: 1
+    explanation: "Read Repair operates strictly on the active read path, so rarely accessed historical partitions diverge silently until a node replacement causes data loss. Merkle Trees compare root hashes in O(1) and recurse via `DiffBuckets` only where subtree hashes differ, minimizing network transfer across cold keyspaces."
+    explanation_vi: "Read Repair chỉ chạy trên đường đọc thực tế nên các phân vùng lịch sử ít truy cập sẽ âm thầm phân kỳ cho đến khi thay node làm mất dữ liệu. Merkle Tree so khớp root hash trong O(1) và chỉ đệ quy qua `DiffBuckets` xuống nhánh lệch hash, tối thiểu hóa băng thông mạng cho toàn bộ keyspace."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A user deletes an account record in Cassandra (RF=3, `gc_grace_seconds = 10 days`). Node B was offline during the delete and remained unrepaired for 12 days. After Node B rejoins and repair runs, the deleted user account suddenly reappears across the cluster. Why?"
+    prompt_vi: "Một bản ghi tài khoản bị xóa trong Cassandra (RF=3, `gc_grace_seconds = 10 ngày`). Node B bị offline lúc xóa và không được chạy repair suốt 12 ngày. Sau khi Node B trực tuyến trở lại và repair chạy, tài khoản đã xóa bỗng sống lại trên toàn cụm. Vì sao?"
+    options:
+      - "Hinted Handoff replayed the original `INSERT` after exceeding its 3-hour window"
+      - "Blocking Read Repair rolled back the DELETE because Node B returned a higher SHA-256 digest"
+      - "The Merkle Tree root hash collided on the deleted bucket and restored an older snapshot"
+      - "DELETE only wrote a tombstone marker on live nodes; after 10 days (`gc_grace_seconds`) expired without anti-entropy reaching Node B, the other nodes purged the tombstone so subsequent repair treated Node B's old live row as authoritative and copied it back (Zombie / Data Resurrection)"
+    options_vi:
+      - "Hinted Handoff đã phát lại câu lệnh `INSERT` ban đầu sau khi vượt quá cửa sổ lưu 3 giờ"
+      - "Blocking Read Repair đã rollback lệnh DELETE vì Node B trả về mã băm SHA-256 lớn hơn"
+      - "Mã băm gốc của Merkle Tree bị đụng độ tại phân đoạn đã xóa nên khôi phục ảnh snapshot cũ"
+      - "Lệnh DELETE chỉ ghi dấu xóa (tombstone) lên các node đang sống; sau khi quá hạn 10 ngày (`gc_grace_seconds`) mà anti-entropy chưa tới được Node B, các node kia đã dọn sạch tombstone nên lần repair tiếp theo xem bản ghi cũ còn sót trên B là hợp lệ và chép ngược về toàn cụm (Zombie / Data Resurrection)"
+    correct_index: 3
+    explanation: "In Dynamo-style stores, deletes are recorded as tombstones. If an offline replica misses the tombstone and doesn't receive anti-entropy repair before `gc_grace_seconds`, live replicas garbage-collect the tombstone, causing later repair to resurrect the stale row from the returning node."
+    explanation_vi: "Trong các hệ kiểu Dynamo, lệnh xóa được ghi nhận dưới dạng tombstone. Nếu replica offline bỏ lỡ tombstone và không được chạy anti-entropy trước hạn `gc_grace_seconds`, các node sống sẽ dọn mất tombstone, khiến lần repair sau hồi sinh bản ghi cũ từ node mới quay lại."
+  - id: q3
+    section_anchor: "so-sanh-co-che-repair"
+    prompt: "How should you tune the three convergence layers—Hinted Handoff, Read Repair, and Merkle Anti-Entropy—so a busy production cluster stays converged without blowing up P99 latency or exhausting disk space?"
+    prompt_vi: "Nên phối hợp và tinh chỉnh ba lớp hội tụ — Hinted Handoff, Read Repair và Merkle Anti-Entropy — thế nào để cụm production tải cao luôn hội tụ mà không làm nổ độ trễ P99 hay tràn ổ đĩa?"
+    options:
+      - "Cap Hinted Handoff duration (e.g., ~3h) and alert/rebuild nodes down longer, use digest-based Read Repair on hot paths, and schedule throttled incremental Merkle Anti-Entropy repairs at intervals shorter than half of `gc_grace_seconds`"
+      - "Set Hinted Handoff retention to unlimited so offline nodes never require rebuilding, and disable Anti-Entropy permanently"
+      - "Run full unthrottled Merkle Tree rebuilds across all tables simultaneously during peak traffic hours"
+      - "Always transmit full payloads (never digests) from every replica on every read and rely solely on Async Read Repair for historical archives"
+    options_vi:
+      - "Giới hạn thời gian lưu Hinted Handoff (ví dụ ~3 giờ) và cảnh báo rebuild sớm nếu node chết lâu, dùng digest-based Read Repair trên đường đọc nóng, và lập lịch chạy incremental Merkle Anti-Entropy có giới hạn I/O với chu kỳ ngắn hơn một nửa `gc_grace_seconds`"
+      - "Đặt thời gian giữ Hinted Handoff không giới hạn để node chết không bao giờ phải rebuild, và tắt hẳn Anti-Entropy"
+      - "Chạy full repair dựng lại Merkle Tree không giới hạn tốc độ trên toàn bộ bảng cùng lúc ngay giờ cao điểm"
+      - "Luôn truyền toàn bộ payload (không dùng hash digest) từ mọi replica cho mỗi lệnh đọc và chỉ dựa vào Async Read Repair cho dữ liệu lịch sử"
+    correct_index: 0
+    explanation: "Capping hints prevents dead nodes from filling coordinator disks; digest-based read repair avoids multiplying network payload transfers on hot reads; and rate-limited incremental anti-entropy scheduled faster than `gc_grace_seconds / 2` guarantees tombstones propagate before purge without saturating peak disk I/O."
+    explanation_vi: "Giới hạn hint tránh tràn đĩa coordinator khi node chết kéo dài; digest-based read repair tiết kiệm băng thông trên đường nóng; còn chạy incremental anti-entropy có giới hạn I/O theo chu kỳ nhỏ hơn `gc_grace_seconds / 2` đảm bảo tombstone lan tỏa trước khi bị dọn mà không làm nghẽn đĩa giờ cao điểm."

@@ -1,1 +1,143 @@
-<p class="lead">PostgreSQL có thể abort transaction vì deadlock hoặc serializable conflict. App production cần phân biệt retryable errors với permanent errors.</p><h2 id="1-deadlock-detection">1. Deadlock detection</h2><p>Database chọn một transaction làm victim để break deadlock. App nhận error và transaction đó bị rollback.</p><h2 id="2-serializable-failure">2. Serializable failure</h2><p>Serializable isolation có thể trả serialization failure dù logic từng statement đúng.</p><h2 id="3-retry-whole-transaction">3. Retry whole transaction</h2><p>Retry thường phải chạy lại toàn bộ transaction function trên transaction mới, không retry một statement giữa transaction đã aborted.</p><h2 id="4-backoff-bound">4. Backoff + bound</h2><p>Retry count phải giới hạn và có jitter/backoff nếu contention có thể tiếp tục.</p><div class="callout warn"><strong>Side effects</strong>Đừng gửi email/HTTP side effect bên trong transaction function sẽ được retry, nếu side effect không idempotent.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Retry only classified transient failures.</li><li>Retry whole transaction.</li><li>External side effects cần tách/idempotent.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết helper WithTxRetry(ctx, maxAttempts, fn) ở mức pseudo-code.</div>
+<p class="lead">Dưới tải đồng thời, PostgreSQL có thể hủy transaction vì deadlock (<code>40P01</code>) hoặc xung đột tuần tự hóa (<code>40001</code>). Ứng dụng production phải phân loại chính xác lỗi retry được với lỗi vĩnh viễn và tách side effect ra khỏi vòng lặp thử lại.</p>
+
+<h2 id="1-deadlock-detection">1. Deadlock detection</h2>
+<p>Deadlock xảy ra khi hai transaction khóa dòng theo thứ tự ngược nhau. Sau <code>deadlock_timeout</code> (mặc định 1s), PostgreSQL hủy một nạn nhân với <code>SQLSTATE 40P01</code>. Cách phòng tận gốc là luôn khóa bản ghi theo thứ tự chuẩn thống nhất (<code>ORDER BY id ASC FOR UPDATE</code>).</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ chu trình deadlock 40P01 và vòng lặp WithTxRetry thử lại toàn bộ transaction kèm full jitter backoff">
+    <defs>
+      <marker id="arr-rt" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-rt-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc"/>
+    <text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Chu trình Deadlock (40P01) &amp; Vòng lặp WithTxRetry (40001 / 40P01)</text>
+    <rect x="18" y="42" width="212" height="162" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+    <text x="124" y="62" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="800">Deadlock Wait-For Graph</text>
+    <rect x="34" y="76" width="72" height="32" rx="6" fill="#ffffff" stroke="#ef4444"/>
+    <text x="70" y="96" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="800">Tx 1</text>
+    <rect x="142" y="76" width="72" height="32" rx="6" fill="#ffffff" stroke="#ef4444"/>
+    <text x="178" y="96" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="800">Tx 2</text>
+    <line x1="106" y1="86" x2="138" y2="86" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-rt-red)"/>
+    <line x1="142" y1="98" x2="110" y2="98" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-rt-red)"/>
+    <text x="124" y="128" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">Tx1 giữ A chờ B ↔ Tx2 giữ B chờ A</text>
+    <rect x="34" y="144" width="180" height="44" rx="6" fill="#fecaca" stroke="#dc2626"/>
+    <text x="124" y="163" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="800">Sau deadlock_timeout (1s)</text>
+    <text x="124" y="179" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Abort 1 victim → SQLSTATE 40P01</text>
+    <rect x="246" y="42" width="456" height="162" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+    <text x="474" y="62" text-anchor="middle" fill="#166534" font-size="12" font-weight="800">Máy trạng thái WithTxRetry (Retry toàn bộ Transaction mới)</text>
+    <rect x="262" y="80" width="96" height="36" rx="6" fill="#e0f2fe" stroke="#38bdf8"/>
+    <text x="310" y="102" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="800">1. BeginTx</text>
+    <line x1="358" y1="98" x2="388" y2="98" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-rt)"/>
+    <rect x="392" y="80" width="114" height="36" rx="6" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="449" y="102" text-anchor="middle" fill="#14532d" font-size="11" font-weight="800">2. fn(tx)+Commit</text>
+    <line x1="506" y1="98" x2="544" y2="98" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-rt)"/>
+    <rect x="548" y="80" width="138" height="36" rx="6" fill="#bbf7d0" stroke="#16a34a"/>
+    <text x="617" y="102" text-anchor="middle" fill="#14532d" font-size="11" font-weight="800">OK / Lỗi 23xxx dừng</text>
+    <line x1="449" y1="116" x2="449" y2="146" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-rt-red)"/>
+    <text x="516" y="136" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="800">40001 / 40P01</text>
+    <rect x="342" y="150" width="224" height="40" rx="6" fill="#fef3c7" stroke="#f59e0b"/>
+    <text x="454" y="168" text-anchor="middle" fill="#92400e" font-size="11" font-weight="800">3. Rollback + Full Jitter Backoff</text>
+    <text x="454" y="182" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">Nếu attempt &lt; max &amp;&amp; ctx còn hạn</text>
+    <path d="M342 170 L310 170 L310 120" fill="none" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-rt)"/>
+  </svg>
+  <figcaption>Mỗi lần retry phải Rollback transaction hỏng và mở BeginTx mới sau thời gian chờ có full jitter.</figcaption>
+</figure>
+
+<h2 id="2-serializable-failure">2. Serializable failure</h2>
+<p>Dưới mức cô lập <code>REPEATABLE READ</code> hoặc <code>SERIALIZABLE</code> (SSI phát hiện chu trình đọc-ghi), PostgreSQL trả về <code>SQLSTATE 40001</code> dù từng câu lệnh hợp lệ. Đây là hành vi kiểm soát đồng thời chuẩn mực — ứng dụng phải chủ động retry.</p>
+
+<h2 id="3-retry-whole-transaction">3. Retry whole transaction</h2>
+<p>Khi transaction đã vào trạng thái aborted, mọi câu SQL gửi tiếp trên cùng handle đều báo lỗi <code>25P02</code>. Bạn phải <code>Rollback</code> và chạy lại <strong>toàn bộ</strong> callback trên một <code>BeginTx</code> mới để đọc lại snapshot mới nhất.</p>
+
+<h2 id="4-backoff-bound">4. Backoff + bound</h2>
+<p>Giới hạn cứng 3–5 lần thử, dùng exponential backoff kèm <strong>full jitter</strong> để phá đồng bộ tranh chấp, và dừng ngay khi <code>ctx.Done()</code> hết hạn.</p>
+<pre><span class="code-label">go</span><code class="language-go">func WithTxRetry(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions,
+    maxAttempts int, fn func(pgx.Tx) error) error {
+    base := 25 * time.Millisecond
+    for attempt := 1; attempt &lt;= maxAttempts; attempt++ {
+        tx, err := pool.BeginTx(ctx, opts)
+        if err != nil { return err }
+        if err = fn(tx); err == nil { err = tx.Commit(ctx) }
+        if err == nil { return nil }
+        _ = tx.Rollback(ctx)
+        var pgErr *pgconn.PgError
+        retryable := errors.As(err, &amp;pgErr) &amp;&amp; (pgErr.Code == "40001" || pgErr.Code == "40P01")
+        if !retryable || attempt == maxAttempts { return err }
+        wait := time.Duration(rand.Int64N(int64(base&lt;&lt;(attempt-1)) + 1))
+        select {
+        case &lt;-time.After(wait):
+        case &lt;-ctx.Done(): return ctx.Err()
+        }
+    }
+    return nil
+}</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>SQLSTATE</th>
+      <th>Nguyên nhân</th>
+      <th>Retry cả Tx?</th>
+      <th>Phòng ngừa cấu trúc</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>40P01</code></td>
+      <td>Deadlock giữa ≥2 Tx</td>
+      <td>Có (3–5 lần + jitter)</td>
+      <td>Khóa dòng theo ID tăng dần</td>
+    </tr>
+    <tr>
+      <td><code>40001</code></td>
+      <td>Serialization / snapshot conflict</td>
+      <td>Có (3–5 lần + jitter)</td>
+      <td>Giữ Tx ngắn, thu hẹp tập đọc</td>
+    </tr>
+    <tr>
+      <td><code>55P03</code></td>
+      <td><code>lock_timeout</code> / <code>NOWAIT</code></td>
+      <td>Tùy SLA (giới hạn chặt)</td>
+      <td>Dùng <code>SKIP LOCKED</code> cho queue</td>
+    </tr>
+    <tr>
+      <td><code>23505</code> / <code>23514</code></td>
+      <td>Vi phạm unique / check</td>
+      <td>Không bao giờ</td>
+      <td>Trả lỗi domain 409 / 400</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout warn"><strong>Side effects</strong>Không gọi thanh toán, gửi email hay webhook trong callback có retry. Ghi sự kiện vào bảng transactional Outbox trong cùng Tx, hoặc phát side effect kèm idempotency key sau khi <code>Commit</code> thành công.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Bão retry đồng bộ trên dòng nóng:</strong> 50 worker gặp <code>40001</code> rồi ngủ 50ms cố định không jitter và đồng loạt đập vào lại, đẩy CPU lên 100%. <em>Khắc phục:</em> full jitter backoff, trần 3–5 lần thử và khử điểm nóng bằng thứ tự khóa. <em>Giám sát:</em> <code>db_tx_retry_attempts_total{sqlstate}</code>, <code>pg_stat_database.deadlocks</code> và tỷ lệ 503 cạn retry.</li>
+    <li><strong>Tính tiền hoặc gửi email trùng vì side effect trong closure retry:</strong> API bên ngoài đã chạy nhưng <code>Commit</code> sau đó nhận <code>40001</code>, khiến lần retry kế tiếp thực thi lại side effect. <em>Khắc phục:</em> giữ closure thuần SQL và đẩy sự kiện qua bảng Outbox. <em>Giám sát:</em> cảnh báo trùng idempotency key và độ trễ hàng đợi Outbox.</li>
+    <li><strong>Retry một câu lệnh trên Tx đã hỏng gây chuỗi lỗi <code>25P02</code>:</strong> Không rollback khi câu lệnh giữa giao dịch lỗi làm mọi lệnh tiếp theo thất bại liên hoàn. <em>Khắc phục:</em> luôn bọc qua <code>WithTxRetry</code> mở <code>BeginTx</code> mới mỗi attempt. <em>Giám sát:</em> bộ đếm SQLSTATE <code>25P02</code> (phải bằng 0).</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn">
+  <strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Chỉ retry nhóm mã tạm thời (<code>40001</code>, <code>40P01</code>); trả lỗi ngay với nhóm <code>23xxx</code> và syntax.</li>
+    <li>Mọi lần thử lại đều <code>Rollback</code>, chạy lại toàn bộ hàm nghiệp vụ trên <code>BeginTx</code> mới và kiểm tra <code>ctx.Done()</code>.</li>
+    <li>Giới hạn số lần thử (3–5) kèm full jitter backoff để tránh bão tranh chấp.</li>
+    <li>Không có lệnh gọi HTTP/email thiếu idempotency bên trong closure transaction có retry.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener">PostgreSQL Transaction Isolation</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS" target="_blank" rel="noopener">PostgreSQL Deadlocks</a></li>
+  </ul>
+</div>

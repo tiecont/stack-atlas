@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-14-testing-benchmarking
+article_slug: articles/golang/testing-benchmarking
+title: "Testing, Table Tests và Benchmark Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "Why should a Go benchmark run with 'go test -bench=. -benchmem' and isolate fixture setup (e.g., via b.ResetTimer()) outside the measured loop?"
+    prompt_vi: "Vì sao khi chạy benchmark Go nên bật 'go test -bench=. -benchmem' và tách phần chuẩn bị dữ liệu mẫu (như dùng b.ResetTimer()) ra khỏi vòng lặp được đo?"
+    options:
+      - "-benchmem automatically enables the race detector and fails the benchmark whenever any local variable escapes to the heap"
+      - "-benchmem reports B/op and allocs/op alongside ns/op, while excluding setup keeps one-time fixture cost out of per-op numbers"
+      - "Without b.ResetTimer(), package testing executes the benchmark loop exactly once (b.N == 1) and skips statistical warm-up"
+      - "b.ResetTimer() suspends the garbage collector for the entire benchmark run so ns/op excludes background mark-sweep overhead"
+    options_vi:
+      - "-benchmem tự động bật race detector và đánh trượt benchmark mỗi khi có bất kỳ biến cục bộ nào bị escape lên heap"
+      - "-benchmem báo thêm B/op và allocs/op cạnh ns/op, còn tách setup giữ chi phí khởi tạo mẫu không làm méo số đo từng lượt"
+      - "Nếu thiếu b.ResetTimer(), package testing chỉ chạy vòng lặp benchmark đúng 1 lần (b.N == 1) và bỏ qua bước hiệu chuẩn thống kê"
+      - "b.ResetTimer() tạm ngưng hoàn toàn garbage collector trong cả lượt chạy benchmark để ns/op không tính chi phí mark-sweep"
+    correct_index: 1
+    explanation: "A fast ns/op micro-benchmark can still cause production GC pauses if it allocates heavily per op; -benchmem exposes B/op and allocs/op, while resetting timers after fixture construction keeps measurements focused on the actual code under test."
+    explanation_vi: "Một hàm chạy có vẻ nhanh theo ns/op vẫn có thể gây áp lực GC trên production nếu cấp phát nhiều; -benchmem phơi bày rõ B/op và allocs/op, còn reset timer sau bước tạo fixture giúp số đo phản ánh đúng đoạn code cần tối ưu."
+  - id: q2
+    section_anchor: s5
+    prompt: "A team enforces 100% unit-test coverage by mocking every internal dependency method call sequence. Refactoring a helper breaks 40 tests, while a broken SQL query and a concurrent map race still reach production. What is the root cause?"
+    prompt_vi: "Một nhóm ép mục tiêu 100% unit-test coverage bằng cách mock chặt thứ tự gọi từng method nội bộ. Chỉ sửa nhẹ một helper đã làm vỡ 40 test, trong khi một câu SQL lỗi và một data race vẫn lọt lên production. Nguyên nhân gốc là gì?"
+    options:
+      - "Mock-coupled tests verify call sequences instead of behavior, while skipping DB integration tests and -race misses real bugs"
+      - "Table-driven tests in Go cannot run safely under t.Parallel() whenever database or HTTP dependencies are involved"
+      - "Go's testing coverage tool ignores any function accepting an interface parameter, making mock-based coverage numbers invalid"
+      - "go test -bench=. must complete successfully before go test -race can instrument concurrent goroutines in the same package"
+    options_vi:
+      - "Test bám chặt mock chỉ chứng minh thứ tự gọi chứ không kiểm tra hành vi, còn bỏ qua DB integration test và -race để lọt bug thật"
+      - "Table-driven test trong Go không thể chạy an toàn với t.Parallel() bất cứ khi nào có phụ thuộc cơ sở dữ liệu hay HTTP"
+      - "Công cụ đo coverage của Go bỏ qua mọi hàm nhận tham số interface, khiến chỉ số coverage dùng mock hoàn toàn vô nghĩa"
+      - "Phải chạy qua go test -bench=. thành công trước thì go test -race mới gắn được công cụ dò race cho goroutine cùng package"
+    correct_index: 0
+    explanation: "Brittle interaction mocks break on harmless refactors without validating real contracts. Testing observable behavior with lightweight fakes, validating PostgreSQL/Redis in integration tests, and running 'go test -race ./...' catches real production risks."
+    explanation_vi: "Mock chi tiết chuỗi lời gọi làm test cực kỳ dễ vỡ khi refactor mà không đảm bảo contract thực tế. Cần test hành vi bằng fake nhẹ, kiểm chứng PostgreSQL/Redis bằng integration test, và chạy 'go test -race ./...' để chặn bug thật."
+  - id: q3
+    section_anchor: s4
+    prompt: "How should a backend engineering team balance unit tests, httptest, integration tests, and benchmarks in a Go service?"
+    prompt_vi: "Một nhóm kỹ sư backend nên cân bằng unit test, httptest, integration test và benchmark như thế nào trong một Go service?"
+    options:
+      - "Prioritize micro-benchmarking every string and JSON helper first so network and database bottlenecks become negligible later"
+      - "Replace all PostgreSQL and Redis integration tests with generated mocks so CI finishes under 2 seconds at 100% line coverage"
+      - "Skip unit tests completely and rely solely on end-to-end staging tests because Go's static type system guarantees domain logic"
+      - "Test by risk: table unit tests with fakes for domain, httptest for HTTP, integration tests for DB/cache, benchmarks on hot paths"
+    options_vi:
+      - "Ưu tiên viết micro-benchmark cho mọi hàm xử lý chuỗi và JSON trước để nút thắt mạng và DB trở nên không đáng kể về sau"
+      - "Thay toàn bộ integration test PostgreSQL và Redis bằng mock tự sinh để CI chạy dưới 2 giây và đạt 100% line coverage"
+      - "Bỏ hoàn toàn unit test và chỉ chạy test end-to-end trên staging vì hệ thống kiểu tĩnh của Go đã bảo chứng logic nghiệp vụ"
+      - "Test theo rủi ro: table unit test với fake cho domain, httptest cho HTTP, integration test cho DB/cache, benchmark trên hot path"
+    correct_index: 3
+    explanation: "Testing is a fast feedback loop tailored to failure risk, not ceremony. Combining fast table-driven domain tests, httptest boundary checks, real storage contract tests, and evidence-backed benchmarks maximizes confidence without brittle maintenance."
+    explanation_vi: "Testing là vòng phản hồi nhanh theo rủi ro, không phải thủ tục hình thức. Kết hợp table-driven test cho domain, httptest ở tầng biên HTTP, integration test cho DB thật và benchmark dựa trên profile đem lại độ tin cậy cao nhất."

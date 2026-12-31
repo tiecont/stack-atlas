@@ -1,0 +1,200 @@
+<p class="lead">Sự cố production thực tế hiếm khi gắn nhãn gọn gàng là "lỗi mạng" hay "lỗi bộ nhớ". Một cơn bão retry từ client có thể đồng thời làm đầy bảng <code>nf_conntrack</code>, đẩy độ sâu <strong>Accept Queue</strong> lên kịch trần, làm <strong>CFS CPU throttling</strong> đóng băng worker và kéo theo <strong>OOMKill mã thoát 137</strong> trong vòng ba phút. Bài Capstone này hợp nhất mọi trụ cột của lộ trình Linux thành một phương pháp điều tra có hệ thống, cây quyết định bằng chứng và bộ script triage không phá hủy để bạn xử lý sự cố bình tĩnh và chính xác.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Cây quyết định chẩn đoán sự cố Linux 5 bước từ cảnh báo P99/5xx qua Triage 60s, phân loại 4 phân hệ CPU/RAM/IO/Net tới khắc phục bền vững">
+    <defs>
+      <marker id="arr-linux-operations-capstone" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Production Linux Incident Triage Flow: Evidence -&gt; Isolate -&gt; Mitigate</text>
+
+    <rect x="20" y="74" width="132" height="72" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.6"/>
+    <text x="86" y="96" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">1. Alert / Pager</text>
+    <text x="86" y="113" text-anchor="middle" fill="#991b1b" font-size="9">502/504 · P99 &gt; 2s</text>
+    <text x="86" y="128" text-anchor="middle" fill="#991b1b" font-size="9">Exit 137 / Restart</text>
+
+    <rect x="176" y="74" width="144" height="72" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+    <text x="248" y="96" text-anchor="middle" fill="#78350f" font-size="10" font-weight="700">2. 60s Triage</text>
+    <text x="248" y="113" text-anchor="middle" fill="#92400e" font-size="9">dmesg · PSI · vmstat</text>
+    <text x="248" y="128" text-anchor="middle" fill="#92400e" font-size="9">ss · nstat · cgroup</text>
+
+    <rect x="352" y="36" width="188" height="34" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>
+    <text x="446" y="57" text-anchor="middle" fill="#0c4a6e" font-size="9" font-weight="700">CPU/Sched: cpu.stat · perf · runqlat</text>
+
+    <rect x="352" y="78" width="188" height="34" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+    <text x="446" y="99" text-anchor="middle" fill="#14532d" font-size="9" font-weight="700">Mem/OOM: PSS · memory.events</text>
+
+    <rect x="352" y="120" width="188" height="34" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="446" y="141" text-anchor="middle" fill="#4c1d95" font-size="9" font-weight="700">VFS/IO: iostat · dirty · lsof +L1</text>
+
+    <rect x="352" y="162" width="188" height="34" rx="6" fill="#fce7f3" stroke="#db2777" stroke-width="1.3"/>
+    <text x="446" y="183" text-anchor="middle" fill="#831843" font-size="9" font-weight="700">Net: conntrack · ListenOverflows</text>
+
+    <rect x="572" y="74" width="130" height="72" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+    <text x="637" y="96" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">4. Stabilize</text>
+    <text x="637" y="113" text-anchor="middle" fill="#166534" font-size="9">Capture evidence</text>
+    <text x="637" y="128" text-anchor="middle" fill="#166534" font-size="9">Fix + Postmortem</text>
+
+    <line x1="152" y1="110" x2="174" y2="110" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="320" y1="95" x2="350" y2="53" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="320" y1="105" x2="350" y2="95" stroke="#16a34a" stroke-width="1.5" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="320" y1="115" x2="350" y2="137" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="320" y1="125" x2="350" y2="179" stroke="#db2777" stroke-width="1.5" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="540" y1="53" x2="570" y2="95" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="540" y1="95" x2="570" y2="105" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="540" y1="137" x2="570" y2="115" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-linux-operations-capstone)"/>
+    <line x1="540" y1="179" x2="570" y2="125" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-linux-operations-capstone)"/>
+  </svg>
+  <figcaption>Quy trình điều tra bài bản luôn bắt đầu bằng thu thập bằng chứng hệ điều hành không phá hủy (Triage 60 giây), khoanh vùng đúng phân hệ rồi mới thực thi hành động ổn định hóa dịch vụ.</figcaption>
+</figure>
+
+<section id="case-study-anatomy">
+  <h2>1. Tình huống Capstone: Sự cố dây chuyền trên cụm API Gateway + Worker</h2>
+  <p>Hãy đặt mình vào ca trực lúc 20:15 giờ cao điểm của một nền tảng xử lý đơn hàng chạy trên các node Linux (cgroups v2, systemd + container runtime). Hệ thống cảnh báo đồng loạt nổ ra: tỷ lệ <code>502/504</code> ở cổng API nhảy lên 14%, độ trễ P99 tăng từ 35ms lên 2.8 giây, một số container worker liên tục khởi động lại với mã thoát <code>137</code>, còn một vài yêu cầu gọi ra ngoài báo lỗi <code>connect: cannot assign requested address</code> và thỉnh thoảng mất đúng 5 giây mới phân giải xong DNS.</p>
+  <p>Phản xạ tệ nhất lúc này là vội vàng chạy <code>systemctl restart</code> hoặc xóa hết pod để "cắt cơn". Việc khởi động lại mù quáng vừa phá hủy toàn bộ bằng chứng trong <code>/proc</code>, <code>conntrack</code> và cgroup, vừa khiến lượng traffic đang xếp hàng dồn vào các node sống sót còn lại, kích hoạt hiệu ứng domino sập 100% cụm. Thay vào đó, kỹ sư Linux bản lĩnh chia nhiệm vụ làm hai tuyến song song: <strong>cắt tải/giảm bán kính ảnh hưởng</strong> (bật rate limit, cách ly 1 node lỗi để khám nghiệm thay vì xóa) và chạy <strong>gói Triage 60 giây</strong> trên node bị ảnh hưởng.</p>
+</section>
+
+<section id="symptom-evidence-matrix">
+  <h2>2. Ma trận Triệu chứng — Bằng chứng Kernel — Nguyên nhân gốc</h2>
+  <p>Mọi triệu chứng mơ hồ ở tầng HTTP đều để lại dấu vân tay rõ ràng trong nhân Linux. Bảng tham chiếu sau giúp ánh xạ nhanh từ tín hiệu bề mặt sang bằng chứng kernel cần kiểm chứng ngay:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Triệu chứng quan sát</th>
+        <th>Lệnh &amp; Bằng chứng Kernel cần đọc</th>
+        <th>Nguyên nhân gốc khả dĩ</th>
+        <th>Hành động xử lý khẩn &amp; lâu dài</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Exit Code 137 đột ngột</strong></td>
+        <td><code>dmesg -T | grep -i oom</code>; <code>memory.events</code> (<code>oom_kill</code>); PSS/USS</td>
+        <td>Rò rỉ heap, bão Copy-on-Write sau <code>fork()</code> hoặc đặt <code>memory.max</code> quá sát</td>
+        <td>Đặt <code>GOMEMLIMIT</code> / heap cap mềm, thêm headroom CoW, phân tích heap profile trước khi tăng RAM</td>
+      </tr>
+      <tr>
+        <td><strong>P99 spike 100–300ms dù CPU &lt; 40%</strong></td>
+        <td><code>cpu.stat</code> (<code>nr_throttled</code>); <code>cpu.pressure</code>; <code>runqlat</code></td>
+        <td>CFS CPU throttling do số luồng runtime vượt xa hạn mức <code>cpu.max</code></td>
+        <td>Đồng bộ <code>GOMAXPROCS</code> / thread pool với cgroup quota; xem xét bỏ hard CPU limit nếu phù hợp QoS</td>
+      </tr>
+      <tr>
+        <td><strong>Connection spike đúng 1s / 3s / 5s</strong></td>
+        <td><code>ss -lnt</code> (<code>Recv-Q</code> vs <code>Send-Q</code>); <code>nstat</code> (<code>ListenOverflows</code>); <code>nf_conntrack</code></td>
+        <td>1s/3s: tràn Accept Queue; 5s: race UDP conntrack DNS hoặc tràn bảng conntrack</td>
+        <td>Tăng đồng bộ <code>somaxconn</code> + backlog app; nâng <code>nf_conntrack_max</code>; dùng NodeLocal DNSCache</td>
+      </tr>
+      <tr>
+        <td><strong><code>EMFILE</code> / <code>EAGAIN</code> / <code>ENOSPC</code> kỳ lạ</strong></td>
+        <td><code>ls /proc/$PID/fd | wc -l</code>; <code>pids.current</code>; <code>df -i</code>; <code>lsof +L1</code></td>
+        <td>Rò rỉ FD, tích tụ Zombie chạm <code>pids.max</code>, cạn inode hoặc file đã xóa vẫn mở FD</td>
+        <td>Đặt <code>LimitNOFILE</code>, gắn <code>tini</code> reaper, dọn hoặc reload tiến trình giữ FD tệp log đã unlink</td>
+      </tr>
+      <tr>
+        <td><strong>Load Average tăng vọt nhưng %us CPU thấp</strong></td>
+        <td><code>ps -eo stat,pid,wchan,comm | grep ^D</code>; <code>iostat -xz 1</code>; <code>io.pressure</code></td>
+        <td>Tiến trình kẹt trạng thái <code>D</code> chờ đĩa quá tải, bão dirty writeback hoặc NFS treo</td>
+        <td>Kiểm tra <code>vm.dirty_bytes</code>, băng thông NVMe/EBS burst credit và tách luồng log/I/O nặng</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="automated-triage-bundle">
+  <h2>3. Script thu thập bằng chứng Triage 60 giây (Read-Only &amp; An toàn)</h2>
+  <p>Trong một ca trực căng thẳng, gõ tay 15 lệnh rời rạc rất dễ sót thông tin hoặc vô tình chạy lệnh gây tải lớn. Chuẩn hóa một script triage <strong>chỉ đọc (non-destructive)</strong> lưu gói bằng chứng có dấu thời gian trước khi restart dịch vụ giúp đội ngũ vừa ổn định hệ thống nhanh, vừa có đầy đủ dữ liệu cho buổi postmortem:</p>
+  <pre><code class="language-bash">#!/usr/bin/env bash
+# Gói thu thập bằng chứng Linux Production Triage (chỉ đọc, overhead cực thấp)
+set -euo pipefail
+
+OUT="/tmp/linux-triage-$(hostname)-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$OUT"
+
+{
+  echo "=== UPTIME &amp; UNAME ==="
+  uptime; uname -a
+  echo "=== MEMORY &amp; PSI ==="
+  free -m
+  for f in /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io; do
+    [[ -r "$f" ]] &amp;&amp; { echo "--- $f ---"; cat "$f"; }
+  done
+  echo "=== TOP 10 MEMORY (RSS) &amp; D-STATE / ZOMBIE ==="
+  ps -eo pid,ppid,stat,pcpu,pmem,rss,wchan:24,comm --sort=-rss | head -n 11
+  echo "--- D-state and Zombie processes ---"
+  ps -eo pid,ppid,stat,wchan:24,comm | awk '$3 ~ /^[DZ]/'
+} &gt; "$OUT/01-system-overview.txt"
+
+{
+  echo "=== KERNEL RING BUFFER (OOM / conntrack / IO errors) ==="
+  dmesg -T | grep -iE "oom|killed process|conntrack|nf_conntrack|nvme|ext4|xfs|segfault|link is down" | tail -n 80 || true
+} &gt; "$OUT/02-dmesg-alerts.txt"
+
+{
+  echo "=== NETWORK LISTEN QUEUES &amp; COUNTERS ==="
+  ss -lnt
+  echo "--- TCP states ---"
+  ss -tan | awk 'NR&gt;1 {c[$1]++} END {for (k in c) printf "%-14s %d\n", k, c[k]}'
+  echo "--- nstat drops/overflows ---"
+  nstat -az TcpExtListenOverflows TcpExtListenDrops TcpRetransSegs TcpExtTCPSynRetrans 2&gt;/dev/null || true
+  echo "--- conntrack ---"
+  if [[ -r /proc/sys/net/netfilter/nf_conntrack_count ]]; then
+    echo "count=$(cat /proc/sys/net/netfilter/nf_conntrack_count) max=$(cat /proc/sys/net/netfilter/nf_conntrack_max)"
+  fi
+} &gt; "$OUT/03-network.txt"
+
+{
+  echo "=== DISK SPACE, INODES &amp; UNLINKED OPEN FILES ==="
+  df -h; echo "--- inodes ---"; df -ih
+  echo "--- vmstat 1 3 ---"
+  vmstat 1 3
+  echo "--- unlinked open files (top 20) ---"
+  lsof +L1 2&gt;/dev/null | head -n 21 || true
+} &gt; "$OUT/04-storage-io.txt"
+
+echo "Triage bundle captured at: $OUT"</code></pre>
+  <p>Khi áp dụng gói triage này vào tình huống sự cố lúc 20:15, các mảnh ghép lập tức khớp nhau: <code>02-dmesg-alerts.txt</code> báo <code>nf_conntrack: table full</code> trên node gateway (giải thích lỗi DNS 5s và kết nối rớt); <code>03-network.txt</code> cho thấy 26.000 socket <code>TIME_WAIT</code> trỏ tới upstream thanh toán (do một bản deploy mới vô tình tắt HTTP keep-alive client pool, gây ra lỗi <code>EADDRNOTAVAIL</code>); trong khi một batch worker kế bên bị <code>cpu.stat</code> throttle 68% và tăng vọt hàng đợi trong RAM dẫn tới OOMKill mã 137.</p>
+</section>
+
+<section id="root-cause-and-hardening-plan">
+  <h2>4. Chuỗi khắc phục hai pha: Cắt máu ngay và Miễn dịch dài hạn</h2>
+  <p>Khắc phục sự cố chuyên nghiệp luôn tách rạch hai pha để không bao giờ đánh đổi độ ổn định lấy tốc độ vá tạm:</p>
+  <ol>
+    <li><strong>Pha 1 — Ổn định hóa tức thời (Mitigation trong 5–15 phút):</strong> Rollback bản deploy làm tắt HTTP Keep-Alive để dập ngay cơn bão <code>TIME_WAIT</code> và giải phóng <code>nf_conntrack</code>; nâng tạm <code>net.netfilter.nf_conntrack_max</code> kèm <code>hashsize</code>; bật rate-limit bảo vệ ở edge để ngăn retry storm từ client; mở tạm hạn mức CPU cho worker để xả hàng đợi tồn đọng mà không chạm OOM.</li>
+    <li><strong>Pha 2 — Miễn dịch hệ thống (Hardening &amp; Guardrails sau Postmortem):</strong> Đưa các chỉ số kernel vào tầng cảnh báo sớm (alert khi <code>nf_conntrack &gt; 70%</code>, <code>nr_throttled &gt; 15%</code>, <code>memory.pressure full &gt; 2%</code>, <code>TcpExtListenOverflows &gt; 0</code>); khóa chuẩn cấu hình systemd/Kubernetes (<code>NoNewPrivileges</code>, <code>drop: ["ALL"]</code>, Seccomp-BPF fail-closed probe cho sandbox, <code>preStop</code> graceful drain); đồng thời viết bài test tải (load test + chaos injection) kiểm chứng rằng mất một node hoặc bật retry storm không còn gây sập dây chuyền.</li>
+  </ol>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Bốn bẫy tư duy chí mạng khi xử lý Sự cố Linux Production</h2>
+  <ul>
+    <li><strong>Chữa triệu chứng bằng Restart trước khi thu thập bằng chứng:</strong> Khởi động lại dịch vụ ngay lập tức khiến mọi trạng thái <code>/proc</code>, socket queue và nguyên nhân deadlock tan biến, buộc đội ngũ phải đợi sự cố tái diễn lần hai, lần ba mới tìm ra gốc rễ. <em>Khắc phục:</em> luôn tách 1 instance lỗi ra khỏi load balancer (cordon/drain) để chụp triage bundle rồi mới recycle.</li>
+    <li><strong>Áp dụng chỉnh sửa <code>sysctl</code> tạm thời quên lưu bền vững (hoặc ngược lại):</strong> Gõ <code>sysctl -w ...</code> lúc chữa cháy giúp hệ thống êm lại, nhưng hai tuần sau node khởi động lại sau bản vá kernel thì sự cố quay lại nguyên vẹn vì thiếu file cấu hình trong <code>/etc/sysctl.d/99-production.conf</code> và IaC/Ansible.</li>
+    <li><strong>Chỉnh tham số hệ điều hành mà bỏ qua tầng ứng dụng:</strong> Nâng <code>nf_conntrack_max</code> lên 2 triệu hay <code>ulimit -n</code> lên 1 triệu chỉ trì hoãn thảm họa thêm vài phút nếu nguyên nhân gốc là ứng dụng rò rỉ file descriptor hoặc tạo mới HTTP Client trong mỗi request thay vì dùng chung connection pool.</li>
+    <li><strong>Nhầm lẫn giữa tương quan và nhân quả trong sự cố dây chuyền:</strong> Thấy worker chết OOMKill liền vội tăng RAM gấp đôi từ 4 GiB lên 8 GiB, trong khi nguyên nhân kích hoạt là downstream chậm (vì tràn Accept Queue) làm hàng chục nghìn request kẹt trong RAM chờ timeout. Tăng RAM không giải quyết nút thắt mà chỉ làm đợt sập kế tiếp tốn gấp đôi thời gian hồi phục.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Tư duy của Kỹ sư Hệ thống Linux thực thụ:</strong> Hệ điều hành không bao giờ nói dối — mọi hiện tượng chậm, treo hay chết tiến trình đều để lại con số định lượng trong <code>/proc</code>, <code>/sys/fs/cgroup</code>, <code>dmesg</code>, <code>nstat</code> và tracepoints của eBPF. Biến những con số đó thành thói quen quan sát chủ động giúp bạn kiểm soát hoàn toàn hạ tầng thay vì chạy theo sự cố.</div>
+
+<section id="checklist">
+  <h2>6. Checklist sẵn sàng Vận hành Linux Production (Capstone DoD)</h2>
+  <ul class="checklist">
+    <li>Có sẵn runbook và script Triage 60 giây chỉ đọc (PSI, <code>dmesg</code>, <code>ss</code>, <code>nstat</code>, <code>conntrack</code>, <code>cgroups v2</code>, <code>lsof +L1</code>) được kiểm thử định kỳ trong các buổi GameDay.</li>
+    <li>Dashboard Node/Container theo dõi đủ 4 phân hệ theo USE Method kèm PSI, CPU throttling, PSS/Working Set, Accept Queue overflows và conntrack utilization.</li>
+    <li>Mọi daemon và container đều có graceful shutdown chuẩn hóa (exec form, readiness drain trước <code>Shutdown</code>, ngân sách thời gian nhỏ hơn <code>TimeoutStopSec</code>).</li>
+    <li>Mọi workload thực thi mã hoặc nhạy cảm đều khóa chặt theo nguyên tắc tối thiểu đặc quyền: cgroups v2, Namespaces, <code>drop ALL capabilities</code>, <code>NO_NEW_PRIVS</code> và Seccomp-BPF fail-closed.</li>
+    <li>Mọi thay đổi <code>sysctl</code>, giới hạn cgroup và hardening unit đều được quản lý qua mã nguồn (IaC) và gắn liền với bài học từ số liệu đo đạc thực tế.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://www.brendangregg.com/usemethod.html">Brendan Gregg: The USE Method &amp; Linux Performance Analysis in 60,000 Milliseconds</a></li>
+    <li><a href="https://docs.kernel.org/admin-guide/index.html">The Linux Kernel Administrator's Guide</a></li>
+    <li><a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">The Linux Kernel Documentation: Control Group v2 &amp; Resource Accounting</a></li>
+    <li><a href="https://sre.google/sre-book/effective-troubleshooting/">Google SRE Book: Effective Troubleshooting</a></li>
+  </ul>
+</section>

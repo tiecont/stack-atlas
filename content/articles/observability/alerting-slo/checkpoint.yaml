@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-11-alerting-slo
+article_slug: articles/observability/alerting-slo
+title: "Alerting, SLI, SLO và Error Budget Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "A checkout service defines a 30-day availability SLO of 99.9% (0.1% error budget). Why does a multi-window burn-rate alert require both a 1-hour window and a 5-minute window to exceed a burn rate of 14.4 before paging on-call?"
+    prompt_vi: "Một dịch vụ checkout đặt SLO Availability 30 ngày là 99.9% (Error Budget 0.1%). Vì sao alert Multi-Window Burn Rate yêu cầu cả cửa sổ dài 1 giờ lẫn cửa sổ ngắn 5 phút cùng vượt burn rate 14.4 trước khi gọi page on-call?"
+    options:
+      - "The 1h window confirms sustained budget burn (2% of monthly budget in 1h) while the 5m window ensures the incident is still active and resolves the alert promptly after a rollback"
+      - "The 5m window calculates CPU saturation while the 1h window aggregates heap memory growth to correlate infrastructure causes"
+      - "Prometheus PromQL cannot compute rate() over a 1h window unless it is paired with a 5m sub-query of identical label cardinality"
+      - "A burn rate of 14.4 guarantees zero error budget is consumed until the full 30-day rolling window resets"
+    options_vi:
+      - "Cửa sổ 1h xác nhận tốc độ đốt ngân sách thực sự (2% ngân sách tháng trong 1h) còn cửa sổ 5m đảm bảo sự cố vẫn đang tiếp diễn và tự tắt cảnh báo nhanh sau khi rollback"
+      - "Cửa sổ 5m tính mức bão hòa CPU trong khi cửa sổ 1h gom mức tăng heap memory để đối chiếu nguyên nhân hạ tầng"
+      - "PromQL của Prometheus không thể tính rate() trên cửa sổ 1h nếu không ghép cặp với truy vấn con 5m có cùng cardinality nhãn"
+      - "Burn rate 14.4 đảm bảo không có Error Budget nào bị tiêu thụ cho tới khi cửa sổ trượt 30 ngày được reset hoàn toàn"
+    correct_index: 0
+    explanation: "Requiring both long (1h) and short (5m) windows to exceed burn rate 14.4 prevents brief transient spikes from paging while guaranteeing fast alert auto-resolution once a mitigation or rollback stops the errors."
+    explanation_vi: "Yêu cầu đồng thời cửa sổ dài (1h) và cửa sổ ngắn (5m) vượt burn rate 14.4 vừa chặn các gai nhiễu thoáng qua gây báo giả, vừa giúp cảnh báo tắt nhanh ngay khi rollback chặn được lỗi."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "At 4:00 AM, a low-traffic B2B endpoint receives only 2 requests in 5 minutes; 1 fails due to a transient network blip, pushing the error ratio to 50% and firing a high-urgency page. What missing safeguard caused this false positive?"
+    prompt_vi: "Lúc 4 giờ sáng, một endpoint B2B ít traffic chỉ nhận 2 request trong 5 phút; 1 request lỗi mạng thoáng qua đẩy tỷ lệ lỗi lên 50% và kích hoạt page khẩn cấp. Biện pháp bảo vệ nào bị thiếu gây ra báo giả này?"
+    options:
+      - "Replacing the Prometheus Counter with a Gauge so failed requests reset automatically every scrape interval"
+      - "Adding a minimum traffic volume threshold (e.g., rate(requests) > min_rps) or gating on minimum bad events so low-traffic noise cannot trigger a page"
+      - "Raising the SLO from 99.9% to 99.99% so small error spikes stay below the paging threshold"
+      - "Disabling the Dead Man's Switch alert during off-peak night hours"
+    options_vi:
+      - "Thay Counter của Prometheus bằng Gauge để các request lỗi tự reset sau mỗi chu kỳ scrape"
+      - "Bổ sung điều kiện lưu lượng tối thiểu (ví dụ rate(requests) > min_rps) hoặc ngưỡng số sự kiện lỗi tối thiểu để nhiễu low-traffic không kích hoạt page"
+      - "Nâng SLO từ 99.9% lên 99.99% để các đỉnh lỗi nhỏ nằm dưới ngưỡng gọi page"
+      - "Tắt cảnh báo Dead Man's Switch trong các khung giờ thấp điểm ban đêm"
+    correct_index: 1
+    explanation: "On low-QPS endpoints, 1 or 2 errors yield a huge error percentage despite negligible user impact; pairing burn-rate rules with a minimum request rate or minimum bad-event count eliminates low-traffic false pages."
+    explanation_vi: "Trên endpoint lưu lượng thấp, chỉ 1–2 lỗi đã tạo tỷ lệ lỗi rất lớn dù tác động thực tế không đáng kể; kết hợp rule burn-rate với ngưỡng lưu lượng tối thiểu hoặc số lỗi tối thiểu giúp loại bỏ báo giả ban đêm."
+  - id: q3
+    section_anchor: "alerting-models"
+    prompt: "Why should an alert that only justifies snoozing until morning be routed as severity: ticket (slow burn) rather than severity: page, and what protects against Prometheus/Alertmanager itself failing silently?"
+    prompt_vi: "Vì sao một cảnh báo mà hành động hợp lý nhất lúc 3 giờ sáng chỉ là bấm snooze chờ sáng mai xử lý phải đặt ở severity: ticket (slow burn) thay vì severity: page, và cơ chế nào phát hiện chính Prometheus/Alertmanager bị chết im lặng?"
+    options:
+      - "Tickets bypass SLO calculation entirely, and raising CPU alerts above 80% guarantees Alertmanager stays reachable"
+      - "Paging should be reserved exclusively for infrastructure metrics like disk usage, while business endpoints rely on manual Grafana checks"
+      - "Paging for non-urgent issues causes alert fatigue that blinds on-call to real outages; a continuously firing Dead Man's Switch (watchdog) sent to an external receiver detects monitoring pipeline failure"
+      - "Slow-burn rules cannot evaluate over 30-day SLO budgets, so Alertmanager automatically forwards them to Slack instead of PagerDuty"
+    options_vi:
+      - "Ticket bỏ qua hoàn toàn phép tính SLO, còn đặt cảnh báo CPU > 80% đảm bảo Alertmanager luôn hoạt động"
+      - "Page chỉ nên dành riêng cho metric hạ tầng như dung lượng đĩa, còn endpoint nghiệp vụ dựa vào kiểm tra Grafana thủ công"
+      - "Gọi page cho việc chưa khẩn cấp gây alert fatigue khiến trực ca bỏ sót sự cố thật; một Dead Man's Switch (watchdog) bắn nhịp tim liên tục ra dịch vụ ngoài giúp phát hiện hệ thống giám sát chết"
+      - "Rule slow-burn không đánh giá được ngân sách SLO 30 ngày nên Alertmanager tự động chuyển sang Slack thay vì PagerDuty"
+    correct_index: 2
+    explanation: "Every page must demand immediate human action to preserve on-call trust (fast burn -> page, slow burn -> ticket), while an external Dead Man's Switch alerts when the expected watchdog heartbeat stops arriving."
+    explanation_vi: "Mọi cảnh báo page phải xứng đáng đánh thức kỹ sư hành động ngay (fast burn -> page, slow burn -> ticket) để tránh alert fatigue, đồng thời Dead Man's Switch ngoài cụm sẽ báo động khi nhịp tim watchdog ngừng đến."

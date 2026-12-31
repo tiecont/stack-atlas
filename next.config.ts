@@ -74,6 +74,34 @@ const nextConfig: NextConfig = {
         source: '/admin/:path*',
         headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
       },
+      {
+        source: '/login/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/register/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/account/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/reset-password/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/dashboard/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/settings/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/enterprise/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
     ];
   },
   outputFileTracingIncludes: {
@@ -87,14 +115,18 @@ const nextConfig: NextConfig = {
     '/api/search': ['./content/**/*.yaml', './content/**/*.html'],
     '/sitemap.xml': ['./content/**/*.yaml', './content/**/*.html'],
     '/robots.txt': ['./content/site.yaml'],
+    '/labs': labFiles,
     '/labs/*': labFiles,
     '/labs/*/files/*': labFiles,
+    '/examples': exampleFiles,
     '/examples/*': exampleFiles,
     '/examples/*/files/*': exampleFiles,
   },
   outputFileTracingExcludes: {
+    '/labs': privateLabFiles,
     '/labs/*': privateLabFiles,
     '/labs/*/files/*': privateLabFiles,
+    '/examples': privateExampleFiles,
     '/examples/*': privateExampleFiles,
     '/examples/*/files/*': privateExampleFiles,
   },

@@ -7,16 +7,27 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: beginner
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-core-transactions
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-postgres-rls-sql
+prerequisites:
+- season-06-postgresql-with-go-04-query-scan-types
+related:
+- season-06-postgresql-with-go-06-transactions
+- season-06-postgresql-with-go-07-isolation-levels
+exercises:
+- sql-cohort-retention
+- sql-top-k-per-group
+checkpoint_id: articles/postgresql/schema-migrations
 status: published
 url: /articles/postgresql/schema-migrations/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/05-schema-migrations.html
+created_at: '2026-04-27'
+updated_at: '2026-11-02'
 schema_version: 1

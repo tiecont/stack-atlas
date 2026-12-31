@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-14-performance-capstone
+article_slug: articles/performance/performance-capstone
+title: "Capstone: Tối ưu API bằng Evidence Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "In the GET /v1/orders/feed capstone at 3,000 RPS (baseline p99 = 420ms, CPU = 42%, DB WaitDuration = 280ms), why did fixing Round 1 (eliminating 31 N+1 DB queries + 30 sequential Redis GETs) drop p99 to 135ms while causing pod CPU to jump from 42% up to 88%?"
+    prompt_vi: "Trong bài Capstone tối ưu GET /v1/orders/feed ở 3.000 RPS (baseline p99 = 420ms, CPU = 42%, DB WaitDuration = 280ms), vì sao việc xử lý xong Vòng 1 (loại bỏ 31 truy vấn DB N+1 + 30 lệnh Redis GET tuần tự) lại kéo p99 xuống 135ms nhưng đồng thời đẩy CPU pod tăng từ 42% lên 88%?"
+    options:
+      - "Because PostgreSQL ANY($1) queries execute SQL parsing inside the Go application's CPU cores"
+      - "Because Redis MGET/Pipeline introduced an infinite busy-wait spin loop inside the HTTP handler"
+      - "Because once I/O and DB pool-wait bottlenecks were cleared, goroutines stopped stalling off-CPU and executed far more work concurrently—exposing the previously hidden Round 2 bottleneck (JSON encoding allocations and 26% GC CPU)"
+      - "Because Round 1 accidentally lowered GOGC to 10, doubling garbage collector CPU usage"
+    options_vi:
+      - "Vì truy vấn PostgreSQL ANY($1) chạy bộ phân tích cú pháp SQL ngay trên các nhân CPU của ứng dụng Go"
+      - "Vì Redis MGET/Pipeline tạo ra một vòng lặp chờ bận vô hạn (spin loop) bên trong HTTP handler"
+      - "Vì sau khi gỡ bỏ nút thắt chờ I/O và DB pool wait, các goroutine không còn bị kẹt off-CPU mà xử lý đồng thời nhiều hơn—làm lộ rõ nút thắt Vòng 2 bị che khuất trước đó (allocation khi mã hóa JSON và 26% CPU GC)"
+      - "Vì Vòng 1 vô tình hạ GOGC xuống 10 khiến mức tiêu thụ CPU của garbage collector tăng gấp đôi"
+    correct_index: 2
+    explanation: "When a service is heavily I/O-bound (280ms waiting on DB pool), CPU looks artificially low (42%). Removing the N+1 I/O wait unlocks throughput and unmasks the next bottleneck on the critical path—JSON allocations and GC (88% CPU, 26% GC)—which Round 2 then cuts to 58% CPU and 48ms p99."
+    explanation_vi: "Khi dịch vụ bị nghẽn nặng ở chờ I/O (280ms DB pool wait), CPU trông thấp giả tạo (42%). Gỡ bỏ nút thắt N+1 giúp goroutine chạy thông hơn và làm lộ nút thắt tiếp theo là allocation JSON cùng GC (CPU 88%, GC 26%), mở đường cho Vòng 2 kéo p99 xuống 48ms."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "Why would starting the capstone by optimizing encoding/json first—and skipping a CI benchstat regression test plus final capacity math—be graded as a failed optimization report?"
+    prompt_vi: "Vì sao bắt đầu bài Capstone bằng việc tối ưu encoding/json ngay từ đầu—cùng với việc bỏ qua benchmark hồi quy benchstat trên CI và bài toán capacity cuối cùng—sẽ bị đánh trượt báo cáo tối ưu?"
+    options:
+      - "Because encoding/json cannot be benchmarked with go test -bench -benchmem in Go"
+      - "Because 2 pods used during load testing are always sufficient for 3-AZ production clusters once p99 < 80ms"
+      - "Because documenting trade-offs for composite indexes and sync.Pool is unnecessary once p99 drops to 48ms"
+      - "Fixing JSON first saves ~4ms while DB wait dominates 280ms, missing CI benchmarks invite regressions, and 3-AZ N-1 headroom needs 6+ pods instead of 2"
+    options_vi:
+      - "Vì gói encoding/json không thể đo bằng go test -bench -benchmem trong Go"
+      - "Vì 2 pod dùng trong lúc load test luôn đủ an toàn cho cụm production 3 AZ khi p99 < 80ms"
+      - "Vì không cần giải thích trade-off của composite index hay sync.Pool sau khi p99 đã giảm xuống 48ms"
+      - "Sửa JSON trước chỉ giảm ~4ms khi DB wait chiếm 280ms, thiếu benchmark CI dễ hồi quy, và headroom N-1 trên 3 AZ cần tối thiểu 6 pod thay vì 2 pod test"
+    correct_index: 3
+    explanation: "Evidence-driven optimization attacks the #1 bottleneck first (I/O/DB -> CPU/Allocs -> GC/Limits), explicitly documents trade-offs (e.g., index write overhead, buffer pool cap), locks gains with CI regression benchmarks, and translates final per-pod capacity into multi-AZ production replicas."
+    explanation_vi: "Tối ưu theo bằng chứng phải đánh đúng nút thắt số 1 trước (I/O/DB -> CPU/Allocs -> GC/Limits), ghi rõ đánh đổi của từng thay đổi (chi phí ghi index, trần buffer pool), khóa thành quả bằng regression benchmark trên CI và chốt kế hoạch replica đa AZ cho production."
+  - id: q3
+    section_anchor: "checklist"
+    prompt: "What five mandatory artifacts define a complete, production-grade Performance Capstone acceptance report?"
+    prompt_vi: "Năm mảnh ghép bắt buộc nào cấu thành định nghĩa hoàn thành của một báo cáo nghiệm thu Performance Capstone đạt chuẩn production?"
+    options:
+      - "(1) Before/after quantitative metrics under the same Open-Model load scenario, (2) per-round bottleneck evidence (pprof, trace, EXPLAIN ANALYZE), (3) explicit trade-off analysis, (4) CI regression benchmarks verified with benchstat, and (5) a production Capacity Plan (min replicas, headroom, GOMEMLIMIT, MaxOpenConns, HPA/load shedding)"
+      - "(1) A single laptop microbenchmark, (2) raising GOMAXPROCS to 64, (3) setting GOGC=off, (4) removing all SQL indexes, and (5) doubling HTTP timeouts"
+      - "(1) Closed-model RPS peak, (2) a Flame Graph before optimization only, (3) raw access logs, (4) manual curl timing, and (5) a single-AZ pod count"
+      - "(1) Changing DB pool, JSON codec, and GC settings simultaneously in one commit, (2) reporting mean latency only, (3) skipping warm-up, (4) deleting old baselines, and (5) disabling rate limits"
+    options_vi:
+      - "(1) Bảng số liệu định lượng trước/sau dưới cùng kịch bản Open-Model, (2) bằng chứng nút thắt mỗi vòng (pprof, trace, EXPLAIN ANALYZE), (3) phân tích trade-off rõ ràng, (4) regression benchmark chạy trong CI kiểm chứng bằng benchstat, và (5) bản Capacity Plan (số replica tối thiểu, headroom, GOMEMLIMIT, MaxOpenConns, HPA/load shedding)"
+      - "(1) Một bài microbenchmark trên laptop, (2) nâng GOMAXPROCS lên 64, (3) đặt GOGC=off, (4) xóa toàn bộ SQL index, và (5) tăng gấp đôi HTTP timeout"
+      - "(1) Đỉnh RPS mô hình vòng kín, (2) chỉ cần một Flame Graph trước tối ưu, (3) file access log thô, (4) đo thời gian thủ công bằng curl, và (5) số lượng pod trên 1 AZ"
+      - "(1) Đổi cùng lúc DB pool, JSON codec và cấu hình GC trong một commit, (2) chỉ báo cáo độ trễ trung bình, (3) bỏ qua warm-up, (4) xóa số liệu baseline cũ, và (5) tắt rate limit"
+    correct_index: 0
+    explanation: "A mature performance report proves every step reproducibly: identical Open-Model before/after comparison, root-cause evidence per round, transparent engineering trade-offs, automated CI regression protection, and a multi-AZ capacity plan."
+    explanation_vi: "Một báo cáo hiệu năng trưởng thành phải chứng minh tái lập được từng bước: đối chứng trước/sau cùng kịch bản Open-Model, bằng chứng nút thắt từng vòng, nêu rõ trade-off, cài cổng chống hồi quy trong CI và chốt kế hoạch capacity đa AZ."

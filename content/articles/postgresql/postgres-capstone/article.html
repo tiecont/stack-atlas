@@ -1,1 +1,98 @@
-<p class="lead">Bài cuối Season 06 kết nối mọi thứ: correctness trước, rồi performance, rồi operational behavior. Một persistence layer tốt không chỉ “query được data” mà còn fail có kiểm soát dưới concurrency.</p><h2 id="1-schema">1. Schema</h2><ul class="checklist"><li>Primary keys và constraints rõ.</li><li>Indexes theo query patterns.</li><li>Migrations backward-compatible.</li></ul><h2 id="2-runtime-database-layer">2. Runtime database layer</h2><ul class="checklist"><li>Pool có giới hạn.</li><li>Context/deadline cho queries.</li><li>Transactions ngắn.</li><li>Classify conflict/not-found/retryable errors.</li></ul><h2 id="3-performance-workflow">3. Performance workflow</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Tuning workflow"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Tuning workflow</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Slow API</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Trace Query</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">EXPLAIN</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Fix Index/SQL</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Load Test</text></svg><figcaption>Đừng tối ưu mù: trace → plan → hypothesis → measure.</figcaption></figure><h2 id="4-operational-checklist">4. Operational checklist</h2><ul class="checklist"><li>Pool stats metrics.</li><li>Query latency histograms.</li><li>Migration runbook.</li><li>Backup/restore thuộc infra nhưng app phải hiểu recovery assumptions.</li><li>Load test với data volume gần production.</li></ul><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Correctness → observability → performance.</li><li>Pool, locks và query plan đều ảnh hưởng p99.</li><li>SQL knowledge là core backend skill.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Xây persistence layer cho users/jobs/applications với pgx hoặc database/sql + sqlc, kèm migrations, indexes và EXPLAIN notes.</div>
+<p class="lead">Bài tổng kết Season 06 ghép nối trọn vẹn persistence layer cho Go + PostgreSQL: ưu tiên tính đúng đắn dữ liệu, rồi năng lực quan sát, tiếp đến hiệu năng truy vấn và kỷ luật vận hành dưới sự cố.</p>
+
+<h2 id="1-schema">1. Schema</h2>
+<p>Thiết kế bảng <code>users</code> / <code>jobs</code> / <code>applications</code> đặt invariant trực tiếp ở DB: khóa chính <code>BIGINT GENERATED ALWAYS AS IDENTITY</code>, unique index chống trùng, composite index khớp chiều keyset và B-tree index cho mọi cột FK con. Mọi migration online phải dùng <code>CREATE INDEX CONCURRENTLY</code>, <code>NOT VALID</code> và <code>lock_timeout</code>.</p>
+<pre><span class="code-label">sql</span><code class="language-sql">CREATE TABLE applications (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    job_id     BIGINT NOT NULL REFERENCES jobs(id) ON DELETE RESTRICT,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    status     TEXT NOT NULL CHECK (status IN ('submitted', 'reviewed', 'rejected')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX CONCURRENTLY apps_job_user_uidx ON applications (job_id, user_id);
+CREATE INDEX CONCURRENTLY apps_job_created_idx ON applications (job_id, created_at DESC, id DESC);
+CREATE INDEX CONCURRENTLY apps_user_id_idx ON applications (user_id);</code></pre>
+
+<h2 id="2-runtime-database-layer">2. Runtime database layer</h2>
+<p>Tầng runtime kết hợp <code>pgxpool</code> giới hạn theo tổng cụm/PgBouncer, <code>context.WithTimeout</code> cho mọi câu lệnh và mã sinh <code>sqlc</code>. Ghi đa bước đi qua <code>WithTxRetry</code> (full jitter cho <code>40001</code>/<code>40P01</code>), dùng <code>ANY($1)</code> / <code>pgx.Batch</code> chống N+1 và dịch <code>SQLSTATE</code> sang domain error.</p>
+<pre><span class="code-label">go</span><code class="language-go">func (s *Store) ApplyJob(ctx context.Context, jobID, userID int64) (int64, error) {
+    var appID int64
+    err := WithTxRetry(ctx, s.pool, pgx.TxOptions{}, 3, func(tx pgx.Tx) error {
+        q := s.q.WithTx(tx)
+        row, err := q.InsertApplication(ctx, db.InsertApplicationParams{JobID: jobID, UserID: userID})
+        if err != nil { return err }
+        appID = row.ID
+        return q.EnqueueOutboxEvent(ctx, db.EnqueueOutboxEventParams{Topic: "application.created", AggregateID: row.ID})
+    })
+    return appID, mapPgError(err)
+}</code></pre>
+
+<h2 id="3-performance-workflow">3. Performance workflow</h2>
+<p>Tối ưu theo chu trình bằng chứng: lọc top <code>total_exec_time</code> từ <code>pg_stat_statements</code> và trace p99, đọc <code>EXPLAIN (ANALYZE, BUFFERS)</code>, sửa index/SQL rồi xác nhận lại qua load test.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Tuning workflow"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Tuning workflow</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Slow API</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Trace Query</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">EXPLAIN</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Fix Index/SQL</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Load Test</text></svg><figcaption>Đừng tối ưu mù: trace → plan → hypothesis → measure.</figcaption></figure>
+
+<h2 id="4-operational-checklist">4. Operational checklist</h2>
+<p>Vận hành an toàn nối liền giám sát pool ứng dụng, sức khỏe autovacuum và diễn tập khôi phục PITR từ WAL archiving:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Lớp kiến trúc</th>
+      <th>Cơ chế cốt lõi</th>
+      <th>Rủi ro được chặn</th>
+      <th>Tín hiệu giám sát</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Đúng đắn dữ liệu</td>
+      <td><code>UNIQUE</code>, <code>CHECK</code>, <code>FK</code>, <code>ON CONFLICT</code>, Outbox</td>
+      <td>Race condition, trùng dữ liệu, mất event</td>
+      <td>SQLSTATE <code>23xxx</code>, data audit</td>
+    </tr>
+    <tr>
+      <td>Truy vấn &amp; Index</td>
+      <td>Keyset seek, <code>ANY($1)</code>, <code>sqlc</code>, allowlist sort</td>
+      <td>N+1, <code>OFFSET</code> sâu, SQLi, Seq Scan</td>
+      <td><code>pg_stat_statements</code>, queries/req p99</td>
+    </tr>
+    <tr>
+      <td>Pool &amp; Concurrency</td>
+      <td><code>pgxpool</code> + PgBouncer, <code>WithTxRetry</code>, timeout</td>
+      <td>Lỗi <code>53300</code>, deadlock, <code>idle in tx</code></td>
+      <td><code>AcquireDuration</code>, <code>pg_stat_activity</code></td>
+    </tr>
+    <tr>
+      <td>Vận hành &amp; Phục hồi</td>
+      <td>Autovacuum tuning, failover DSN, diễn tập PITR</td>
+      <td>Phình bảng, XID wraparound, hỏng backup</td>
+      <td><code>n_dead_tup</code>, <code>age(datfrozenxid)</code>, RTO</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Bẫy “mượt trên 1.000 dòng seed”:</strong> Query <code>OFFSET</code> hoặc thiếu index chạy 3ms ở staging nhưng gây bão I/O trên 50 triệu dòng production, hoặc migration thiếu <code>lock_timeout</code> chặn toàn bộ traffic. <em>Khắc phục:</em> chạy <code>EXPLAIN (ANALYZE, BUFFERS)</code> trên volume lớn và ép <code>lock_timeout = '3s'</code>. <em>Giám sát:</em> top query mới trong <code>pg_stat_statements</code> và hàng đợi <code>pg_locks</code>.</li>
+    <li><strong>Autovacuum trễ và nguy cơ XID wraparound trên bảng ghi nóng:</strong> Ngưỡng mặc định 20% quá trễ với bảng trăm triệu dòng, gây phình bảng và giảm cache hit ratio. <em>Khắc phục:</em> hạ <code>autovacuum_vacuum_scale_factor = 0.02</code> cho bảng nóng và giữ Tx ngắn. <em>Giám sát:</em> <code>n_dead_tup</code>, <code>max(age(datfrozenxid))</code> và tỷ lệ <code>blks_hit</code>.</li>
+    <li><strong>Kẹt kết nối read-only sau failover và backup chưa diễn tập:</strong> Pool giữ kết nối cũ tới replica trả lỗi <code>25006</code> cho tới khi restart pod, hoặc WAL archive hỏng âm thầm. <em>Khắc phục:</em> bật <code>target_session_attrs=read-write</code> trong DSN và diễn tập restore PITR hàng quý. <em>Giám sát:</em> lỗi <code>25006</code>, <code>pg_stat_archiver</code> và mốc thời gian restore test gần nhất.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Checklist kiểm duyệt tổng thể trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Schema đã khóa invariant bằng constraints, có index cho mọi FK/keyset và migration tuân thủ <code>lock_timeout</code> + <code>CONCURRENTLY</code>.</li>
+    <li>Go layer dùng <code>sqlc</code> + <code>pgxpool</code> giới hạn theo cụm, có <code>WithTxRetry</code> (full jitter), timeout và ánh xạ <code>SQLSTATE</code>.</li>
+    <li>Mọi endpoint nóng đã kiểm chứng <code>EXPLAIN (ANALYZE, BUFFERS)</code> trên volume gần production, sạch N+1 và <code>OFFSET</code> sâu.</li>
+    <li>Giám sát phủ đủ <code>pg_stat_statements</code>, <code>pool.Stat()</code>, autovacuum, XID age và quy trình diễn tập PITR.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://www.postgresql.org/docs/current/monitoring-stats.html" target="_blank" rel="noopener">PostgreSQL Cumulative Statistics</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/routine-vacuuming.html" target="_blank" rel="noopener">PostgreSQL Routine Vacuuming</a></li>
+  </ul>
+</div>

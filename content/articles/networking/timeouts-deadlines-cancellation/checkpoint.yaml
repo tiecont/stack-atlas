@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-10-timeouts-deadlines-cancellation
+article_slug: articles/networking/timeouts-deadlines-cancellation
+title: "Timeout, Deadline và Cancellation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "conn"
+    prompt: "How do net.Conn deadlines differ from Go's context.Context deadlines, and how do they complement each other in a networked backend?"
+    prompt_vi: "Deadline trên net.Conn khác gì với deadline của context.Context trong Go, và hai cơ chế này bổ trợ cho nhau thế nào trong một hệ thống backend mạng?"
+    options:
+      - "They are identical aliases: calling context.WithTimeout automatically rewrites every open net.Conn's SetDeadline in the entire Go process"
+      - "net.Conn deadlines only work on UDP sockets, whereas context deadlines only work on TCP listeners"
+      - "context.Context cancels kernel TCP sockets directly without cooperation from higher-level libraries"
+      - "net.Conn deadlines directly bound I/O operations on a specific socket connection, while context.Context is a request-lifecycle cancellation/budget abstraction honored across higher-level APIs and downstream calls"
+    options_vi:
+      - "Chúng là hai tên gọi giống hệt nhau: gọi context.WithTimeout sẽ tự động sửa SetDeadline của mọi net.Conn đang mở trong toàn tiến trình Go"
+      - "Deadline của net.Conn chỉ hoạt động trên socket UDP còn deadline của context chỉ hoạt động trên TCP listener"
+      - "context.Context trực tiếp ngắt socket TCP trong kernel mà không cần các thư viện cấp cao kiểm tra"
+      - "Deadline của net.Conn tác động trực tiếp lên các thao tác I/O của một kết nối cụ thể, còn context.Context là lớp trừu tượng quản lý vòng đời hủy và ngân sách thời gian được các API cấp cao tôn trọng xuyên suốt các lời gọi downstream"
+    correct_index: 3
+    explanation: "net.Conn deadlines operate at the socket I/O layer (protecting individual reads/writes), while context.Context propagates a shared request-level deadline and cancellation signal down through HTTP clients, DB drivers, and child operations."
+    explanation_vi: "Deadline trên net.Conn hoạt động trực tiếp ở tầng I/O của từng socket, trong khi context.Context lan truyền ngân sách thời gian và tín hiệu hủy theo vòng đời request xuyên suốt HTTP client, DB driver và các tác vụ con."
+  - id: q2
+    section_anchor: "context"
+    prompt: "An API endpoint has a 1-second latency SLO, yet engineers configured a 30s timeout on the API, 30s on dependency A, and 30s on dependency B, plus 3 retries on each dependency. During a partial outage of dependency A, goroutines pile up and latency collapses. What anti-pattern caused this?"
+    prompt_vi: "Một API endpoint có SLO độ trễ 1 giây, nhưng đội kỹ sư đặt timeout độc lập 30s ở API, 30s ở dependency A, 30s ở dependency B kèm 3 lần retry cho mỗi dependency. Khi dependency A suy giảm nhẹ, goroutine dồn ứ và độ trễ sụp đổ. Anti-pattern nào đã gây ra sự cố này?"
+    options:
+      - "Using http.NewRequestWithContext instead of http.NewRequest, which disables transport dial timeouts"
+      - "Calling defer cancel() after context.WithTimeout, which prematurely cancels healthy downstream responses"
+      - "Treating every layer's timeout independently instead of propagating a single parent-child time budget (r.Context()) and coordinating retry counts with the remaining budget"
+      - "Setting a separate TLS handshake timeout alongside a whole-request timeout in http.Transport"
+    options_vi:
+      - "Dùng http.NewRequestWithContext thay vì http.NewRequest làm vô hiệu hóa dial timeout của transport"
+      - "Gọi defer cancel() sau context.WithTimeout khiến các phản hồi downstream khỏe mạnh bị hủy quá sớm"
+      - "Chọn timeout độc lập tùy ý ở từng tầng thay vì truyền một ngân sách thời gian cha-con thống nhất (từ r.Context()) và thiết kế retry bám sát thời gian còn lại"
+      - "Cấu hình riêng TLS handshake timeout song song với whole-request timeout trong http.Transport"
+    correct_index: 2
+    explanation: "A parent request owns one end-to-end time budget. Independent 30s timeouts plus multi-attempt retries let child calls run far past the caller's deadline, wasting goroutines and triggering retry storms when dependencies slow down."
+    explanation_vi: "Request cha chỉ có một ngân sách thời gian đầu-cuối duy nhất. Đặt các timeout 30s rời rạc kèm nhiều lần retry khiến công việc con chạy vượt xa hạn mức của caller, giữ kẹt goroutine và gây bão retry khi dependency chậm."
+  - id: q3
+    section_anchor: "retry"
+    prompt: "Why must timeout policy and retry policy be designed together rather than bolting 3 automatic retries onto every failed outbound call?"
+    prompt_vi: "Vì sao chính sách timeout và chính sách retry phải được thiết kế song hành thay vì mặc định gắn 3 lần retry tự động cho mọi lời gọi ra ngoài bị lỗi?"
+    options:
+      - "Because multiplying attempt timeouts by retry counts can blow past latency SLOs, amplify load into a retry storm, and duplicate side effects if the error class or operation is not idempotent"
+      - "Because Go's context.WithTimeout automatically doubles the remaining deadline on every failed retry attempt"
+      - "Because HTTP 400 Bad Request and TLS certificate mismatches always succeed on the second retry attempt"
+      - "Because net.Dialer forbids reusing a Transport after any single request encounters a timeout"
+    options_vi:
+      - "Vì tổng thời gian của các lần timeout nhân số lần retry có thể phá vỡ SLO độ trễ, khuếch đại lưu lượng thành bão retry và gây tác dụng phụ trùng lặp nếu loại lỗi hoặc thao tác không có tính idempotent"
+      - "Vì context.WithTimeout của Go tự động nhân đôi phần thời gian còn lại sau mỗi lần thử lại thất bại"
+      - "Vì lỗi HTTP 400 Bad Request và lỗi không khớp chứng chỉ TLS luôn thành công ở lần thử lại thứ hai"
+      - "Vì net.Dialer cấm tái sử dụng http.Transport sau khi có bất kỳ một request nào gặp timeout"
+    correct_index: 0
+    explanation: "Worst-case latency grows with each retry attempt, retries under overload worsen congestion into retry storms, and non-idempotent operations or permanent client/validation errors should never be blindly retried."
+    explanation_vi: "Độ trễ trường hợp xấu nhất tăng theo từng lần thử lại, retry trong lúc hệ thống quá tải sẽ tạo thành bão retry, và các thao tác không idempotent hoặc lỗi vĩnh viễn tuyệt đối không được retry mù quáng."

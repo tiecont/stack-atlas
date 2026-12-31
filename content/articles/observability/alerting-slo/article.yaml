@@ -6,16 +6,28 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-observability-telemetry
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-15-observability-10-opentelemetry
+related:
+- season-15-observability-12-observability-capstone
+labs:
+- otel-slo-burnrate
+exercises:
+- py-log-aggregator
+- py-rate-window
+checkpoint_id: articles/observability/alerting-slo
 status: published
 url: /articles/observability/alerting-slo/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/11-alerting-slo.html
+created_at: '2025-06-04'
+updated_at: '2026-10-06'
 schema_version: 1

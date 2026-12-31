@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-07-go-trace
+article_slug: articles/performance/go-trace
+title: "go tool trace Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "What diagnostic question does go tool trace answer that pprof cannot, and what does a sudden spike in Scheduler wait inside Goroutine analysis typically indicate?"
+    prompt_vi: "Công cụ go tool trace trả lời được câu hỏi chẩn đoán nào mà pprof không làm được, và cột Scheduler wait tăng vọt trong báo cáo Goroutine analysis thường chỉ ra nguyên nhân nào?"
+    options:
+      - "go tool trace measures 60-minute aggregated function percentages, and high Scheduler wait means DNS lookup took too long"
+      - "go tool trace replaces unit tests by detecting race conditions, and high Scheduler wait means the Go heap has zero allocations"
+      - "go tool trace records microsecond-accurate causal timeline events across Ps, goroutines, netpoller, syscalls, and GC; high Scheduler wait (time spent Runnable waiting for a P) points to Linux CFS CPU throttling from mismatched GOMAXPROCS/cgroup limits or tight CPU-bound loops starving runnable queues"
+      - "go tool trace profiles SQL execution plans inside PostgreSQL, and high Scheduler wait reflects missing composite B-tree indexes"
+    options_vi:
+      - "go tool trace đo tỷ lệ phần trăm hàm tổng hợp trong 60 phút, còn Scheduler wait cao nghĩa là tra cứu DNS mất quá nhiều thời gian"
+      - "go tool trace thay thế unit test để phát hiện race condition, còn Scheduler wait cao nghĩa là Go heap không có cấp phát nào"
+      - "go tool trace ghi nhật ký sự kiện theo trục thời gian chính xác tới micro giây của các P, goroutine, netpoller, syscall và GC; Scheduler wait cao (thời gian ở trạng thái Runnable chờ được xếp lên P) chỉ ra Linux CFS CPU throttling do lệch GOMAXPROCS/cgroup hoặc vòng lặp CPU dày làm tắc hàng đợi runnable"
+      - "go tool trace phân tích kế hoạch thực thi SQL trong PostgreSQL, còn Scheduler wait cao phản ánh việc thiếu composite B-tree index"
+    correct_index: 2
+    explanation: "Whereas pprof aggregates statistical samples over 30–60s, go tool trace (low-overhead since Go 1.22) captures exact microsecond event timelines. High Scheduler wait exposes runnable goroutines queued behind CFS throttling or CPU-hogging loops."
+    explanation_vi: "Khác với pprof tổng hợp thống kê trong 30–60 giây, go tool trace (chi phí rất thấp từ Go 1.22) ghi lại diễn biến nhân-quả chính xác theo micro giây. Scheduler wait cao phơi bày goroutine sẵn sàng chạy nhưng phải xếp hàng vì CFS throttling hoặc vòng lặp đốt CPU."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "Looking at a 2-second execution trace from a Kubernetes pod experiencing 60ms tail spikes, you notice two distinct visual patterns: (A) completely blank white gaps across ALL P rows with no STW GC event, and (B) request goroutines frequently interrupted inline by GC Mark Assist blocks. What is the root cause of each?"
+    prompt_vi: "Khi xem một file execution trace 2 giây từ một pod Kubernetes đang gặp spike độ trễ đuôi 60ms, bạn thấy hai dấu hiệu rõ rệt: (A) những khoảng trống trắng đồng loạt trên tất cả các hàng P mà không có pha STW GC nào, và (B) goroutine xử lý request thường bị chen ngang bởi khối GC Mark Assist. Nguyên nhân gốc của từng dấu hiệu là gì?"
+    options:
+      - "(A) means the load generator paused sending requests; (B) means GOMEMLIMIT was set too high so background GC stopped running"
+      - "(A) is almost certainly Kubernetes cgroup CPU throttling freezing all OS threads (cross-check nr_throttled and GOMAXPROCS vs limits.cpu); (B) means request allocation rate outpaced background GC marking, forcing request goroutines to pause and help mark—requiring allocation-rate reduction"
+      - "(A) is caused by HTTP/1.1 keep-alive reuse; (B) is caused by sync.Mutex lock contention on a shared map"
+      - "(A) indicates normal network poller idle time; (B) indicates that adding trace.NewTask slowed down the GC pacer"
+    options_vi:
+      - "(A) nghĩa là máy sinh tải tạm ngừng gửi request; (B) nghĩa là đặt GOMEMLIMIT quá cao nên GC nền ngừng chạy"
+      - "(A) gần như chắc chắn là CPU throttling từ cgroups Kubernetes đóng băng đồng loạt các OS thread (cần đối chiếu nr_throttled và GOMAXPROCS với limits.cpu); (B) nghĩa là tốc độ cấp phát của request vượt tốc độ quét nền của GC, ép request phải tự dừng phụ quét—giải pháp gốc là giảm allocation rate"
+      - "(A) do cơ chế tái sử dụng kết nối HTTP/1.1 keep-alive; (B) do tranh chấp khóa sync.Mutex trên một map dùng chung"
+      - "(A) là thời gian nhàn rỗi bình thường của network poller; (B) cho thấy việc gắn trace.NewTask đã làm chậm GC pacer"
+    correct_index: 1
+    explanation: "Simultaneous blank gaps across every P without STW GC are the signature of OS-level CFS CPU throttling. Inline GC Mark Assist blocks show mutator goroutines paying the debt of excessive allocation rates; reducing allocations removes the assist pauses."
+    explanation_vi: "Khoảng trắng đồng loạt trên mọi hàng P mà không phải STW GC là dấu ấn kinh điển của cgroup CPU throttling. Các khối GC Mark Assist xen thẳng vào goroutine request cho thấy tốc độ cấp phát vượt sức quét nền của GC; giảm allocation mới giải quyết tận gốc."
+  - id: q3
+    section_anchor: "code-example"
+    prompt: "How should you collect and narrow down a production execution trace when 5,000 goroutines run concurrently and a 50ms latency glitch only occurs once every few minutes?"
+    prompt_vi: "Bạn nên thu thập và khoanh vùng execution trace trên production như thế nào khi có 5.000 goroutine chạy đồng thời và sự cố khựng 50ms chỉ xuất hiện hiếm hoi mỗi vài phút một lần?"
+    options:
+      - "Capture a continuous 60-second /debug/pprof/trace?seconds=60 file and scroll manually across all 5,000 goroutines in the browser"
+      - "Run go test -trace=trace.out on a single-iteration unit test with 1 goroutine to reproduce the production tail glitch"
+      - "Avoid runtime/trace completely and rely exclusively on 5-minute CPU profiles because trace files cannot filter individual requests"
+      - "Keep manual trace windows short (1–3s), instrument critical paths with runtime/trace.NewTask and trace.WithRegion to filter the slowest requests directly under User-defined tasks, and use trace.FlightRecorder (in-memory ring buffer) to snapshot rare anomalies on trigger"
+    options_vi:
+      - "Chụp liên tục 60 giây bằng /debug/pprof/trace?seconds=60 rồi cuộn tìm thủ công qua cả 5.000 goroutine trên trình duyệt"
+      - "Chạy go test -trace=trace.out trên một unit test lặp đúng 1 lần với 1 goroutine để tái hiện sự cố đuôi trên production"
+      - "Tránh hoàn toàn runtime/trace và chỉ dựa vào CPU profile 5 phút vì file trace không thể lọc từng request riêng lẻ"
+      - "Giữ cửa sổ chụp ngắn (1–3 giây), gắn runtime/trace.NewTask và trace.WithRegion quanh critical path để lọc thẳng request chậm nhất trong mục User-defined tasks, và kết hợp trace.FlightRecorder (ring buffer trong RAM) để bắt các sự cố hiếm gặp"
+    correct_index: 3
+    explanation: "Long 30–60s traces under load generate huge multi-hundred-MB files that crash the viewer. Short 1–3s captures, trace.NewTask/WithRegion annotations for isolating top-latency requests, and FlightRecorder ring buffers for rare glitches make tracing practical in production."
+    explanation_vi: "Chụp trace 30–60 giây dưới tải tạo file hàng trăm MB làm treo trình duyệt. Giữ cửa sổ 1–3 giây, đánh dấu trace.NewTask/WithRegion để bấm thẳng vào request p99 chậm nhất và dùng FlightRecorder dạng ring buffer giúp bắt gọn cả lỗi hiếm gặp trên production."

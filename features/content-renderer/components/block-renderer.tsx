@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { CalloutBlock } from './blocks/callout-block';
 import { CodeBlock } from './blocks/code-block';
+import { DiagramBlock } from './blocks/diagram-block';
 import { DividerBlock } from './blocks/divider-block';
 import { HeadingBlock } from './blocks/heading-block';
 import { ImageBlock } from './blocks/image-block';
@@ -23,6 +24,7 @@ export const CONTENT_BLOCK_RENDERER_REGISTRY: Record<
   divider: () => <DividerBlock />,
   related_content: (block) =>
     block.type === 'related_content' ? <RelatedContentBlock block={block.props} /> : null,
+  diagram: (block) => (block.type === 'diagram' ? <DiagramBlock block={block.props} /> : null),
 };
 
 export function BlockRenderer({

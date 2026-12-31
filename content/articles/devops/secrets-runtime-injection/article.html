@@ -1,0 +1,246 @@
+<p class="lead">Một trong những con đường nhanh nhất dẫn tới sự cố lộ dữ liệu trên production là để rò rỉ thông tin bí mật (database password, API key, signing key) trong lịch sử Git, trong layer container image, trong tệp Terraform State hoặc trong các biến môi trường bị dump ra log crash. Quản lý secrets chuẩn production tách hoàn toàn bí mật khỏi vòng đời mã nguồn bằng <strong>Workload Identity</strong>, cấp phát <strong>Dynamic Secrets ngắn hạn</strong> qua HashiCorp Vault hoặc Cloud Secrets Manager, nạp trực tiếp vào bộ nhớ <code>tmpfs</code> lúc runtime qua <strong>Secrets Store CSI Driver</strong>, và hỗ trợ <strong>xoay vòng (rotation) không gián đoạn</strong>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ Runtime Secret Injection dùng Workload Identity xác thực với Vault hoặc Cloud KMS, mount vào tmpfs qua CSI Driver và xoay vòng hai pha không gián đoạn">
+    <defs>
+      <marker id="arr-secrets-runtime-injection" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Runtime Secret Injection: Workload Identity -&gt; Vault / CSI tmpfs -&gt; Rotation</text>
+
+    <rect x="16" y="40" width="154" height="66" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="93" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Workload Identity</text>
+    <text x="93" y="79" text-anchor="middle" fill="#0369a1" font-size="9">Projected SA JWT</text>
+    <text x="93" y="94" text-anchor="middle" fill="#334155" font-size="8">Bound Audience · TTL 1h</text>
+
+    <rect x="198" y="40" width="164" height="66" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="280" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Vault / Secrets Mgr</text>
+    <text x="280" y="79" text-anchor="middle" fill="#5b21b6" font-size="9">OIDC Auth + Policy</text>
+    <text x="280" y="94" text-anchor="middle" fill="#334155" font-size="8">Dynamic Lease · Audit Log</text>
+
+    <rect x="390" y="40" width="146" height="66" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="463" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">CSI Secret Driver</text>
+    <text x="463" y="79" text-anchor="middle" fill="#92400e" font-size="9">In-Memory tmpfs</text>
+    <text x="463" y="94" text-anchor="middle" fill="#334155" font-size="8">Không ghi đĩa · Auto-sync</text>
+
+    <rect x="564" y="40" width="140" height="66" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+    <text x="634" y="62" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">App Container</text>
+    <text x="634" y="79" text-anchor="middle" fill="#166534" font-size="9">/run/secrets/db</text>
+    <text x="634" y="94" text-anchor="middle" fill="#334155" font-size="8">Watch &amp; Hot Reload</text>
+
+    <line x1="170" y1="73" x2="196" y2="73" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-secrets-runtime-injection)"/>
+    <line x1="362" y1="73" x2="388" y2="73" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-secrets-runtime-injection)"/>
+    <line x1="536" y1="73" x2="562" y2="73" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-secrets-runtime-injection)"/>
+
+    <rect x="16" y="128" width="688" height="74" rx="8" fill="#f8fafc" stroke="#475569" stroke-width="1.4"/>
+    <text x="360" y="147" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Chu kỳ Xoay vòng Không gián đoạn (Dual-Active Credential Window)</text>
+
+    <rect x="28" y="156" width="202" height="36" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+    <text x="129" y="172" text-anchor="middle" fill="#1e3a8a" font-size="9" font-weight="700">1. Cấp Secret v2 song song v1</text>
+    <text x="129" y="185" text-anchor="middle" fill="#334155" font-size="8">Cả v1 và v2 đều hợp lệ</text>
+
+    <rect x="258" y="156" width="204" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+    <text x="360" y="172" text-anchor="middle" fill="#14532d" font-size="9" font-weight="700">2. CSI cập nhật tệp · App reload</text>
+    <text x="360" y="185" text-anchor="middle" fill="#334155" font-size="8">Pool kết nối mới dùng v2</text>
+
+    <rect x="490" y="156" width="202" height="36" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+    <text x="591" y="172" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">3. Drain kết nối cũ -&gt; Revoke v1</text>
+    <text x="591" y="185" text-anchor="middle" fill="#7f1d1d" font-size="8">Hoàn tất rotation · 0% 5xx</text>
+
+    <line x1="230" y1="174" x2="256" y2="174" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-secrets-runtime-injection)"/>
+    <line x1="462" y1="174" x2="488" y2="174" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-secrets-runtime-injection)"/>
+  </svg>
+  <figcaption>Bí mật không bao giờ đi qua Git hay ghi xuống đĩa node; Pod tự chứng minh danh tính bằng Projected JWT để nhận bí mật động trên tmpfs và xoay vòng mượt qua cửa sổ hai khóa.</figcaption>
+</figure>
+
+<section id="secret-zero-problem">
+  <h2>1. Bài toán Secret Zero và bản chất của Workload Identity</h2>
+  <p>Mọi hệ thống quản lý bí mật đều phải trả lời một câu hỏi hóc búa gọi là <strong>Secret Zero</strong>: <em>"Để ứng dụng đọc được mật khẩu database từ Vault hay AWS Secrets Manager, bản thân ứng dụng lấy chìa khóa nào để xác thực với Vault?"</em>. Nếu bạn cấp cho ứng dụng một Vault Token tĩnh hoặc AWS Access Key dài hạn rồi đặt vào ConfigMap hay biến môi trường, bạn không hề loại bỏ rủi ro mà chỉ gom mọi bí mật về một chìa khóa chủ duy nhất còn nguy hiểm hơn.</p>
+  <p>Lời giải hiện đại cho Secret Zero là <strong>Workload Identity</strong> (như Kubernetes Projected ServiceAccount Token kết hợp Vault Kubernetes Auth, AWS IRSA / Pod Identity, hoặc GCP Workload Identity Federation). Khi kubelet khởi tạo Pod, API server cấp cho Pod một JWT ký mật mã học có vòng đời ngắn (ví dụ 1 giờ), gắn chặt <code>namespace</code>, <code>serviceAccountName</code>, <code>podUID</code> và trường <code>audience</code> riêng biệt. Pod gửi JWT đó cho Vault hoặc Cloud STS; hệ thống xác minh chữ ký công khai qua OIDC Discovery của cụm và chỉ trả về đúng các bí mật mà ServiceAccount đó được phép đọc theo nguyên tắc đặc quyền tối thiểu.</p>
+  <p>Quan trọng hơn nữa, với cơ sở dữ liệu như PostgreSQL hay cloud IAM, thay vì chia sẻ chung một mật khẩu tĩnh cho 20 replica, <strong>Vault Dynamic Secrets Engine</strong> sẽ tạo riêng một tài khoản tạm thời (ví dụ <code>v-k8s-orderapi-9f2a</code>) với TTL 1 giờ cho từng phiên làm việc và tự động thu hồi (revoke) ngay khi lease hết hạn hoặc Pod bị xóa.</p>
+</section>
+
+<section id="injection-patterns-comparison">
+  <h2>2. So sánh các cơ chế nạp Secret vào Kubernetes Runtime</h2>
+  <p>Ngay cả khi đã có Vault hoặc Cloud Secrets Manager, cách bạn đưa giá trị bí mật vào bên trong container quyết định trực tiếp đến nguy cơ rò rỉ trong <code>etcd</code>, gánh nặng vận hành và khả năng xoay vòng không cần khởi động lại Pod.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế nạp Secret</th>
+        <th>Lưu trong K8s <code>etcd</code>?</th>
+        <th>Hỗ trợ Auto-Rotation</th>
+        <th>Ưu điểm &amp; Đánh đổi vận hành</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Kubernetes Secret (thuần / SealedSecrets / SOPS)</strong></td>
+        <td>Có (Base64; cần bật KMS encryption-at-rest)</td>
+        <td>Thủ công (commit lại Git)</td>
+        <td>Đơn giản, tương thích GitOps hoàn toàn, không phụ thuộc mạng ngoài lúc Pod start; nhưng rotation chậm và phải bảo vệ chặt <code>etcd</code> RBAC.</td>
+      </tr>
+      <tr>
+        <td><strong>External Secrets Operator (ESO)</strong></td>
+        <td>Có (đồng bộ từ Vault/AWS sang K8s Secret)</td>
+        <td>Có (poll định kỳ + cần Reloader hoặc file watch)</td>
+        <td>Ứng dụng đọc chuẩn K8s Secret mà không cần sửa code; tuy nhiên vẫn tạo bản sao trong <code>etcd</code> và chịu độ trễ đồng bộ.</td>
+      </tr>
+      <tr>
+        <td><strong>Secrets Store CSI Driver (Volume tmpfs)</strong></td>
+        <td>Không (mặc định chỉ mount vào RAM <code>tmpfs</code>)</td>
+        <td>Có (CSI tự cập nhật tệp trên volume theo chu kỳ)</td>
+        <td>Không lưu vết trên đĩa node hay <code>etcd</code>; rủi ro là nếu Vault/KMS sập đúng lúc Pod scale-out, Pod mới sẽ kẹt ở bước mount volume.</td>
+      </tr>
+      <tr>
+        <td><strong>Vault Agent Sidecar / Native SDK</strong></td>
+        <td>Không (render vào shared <code>emptyDir</code> memory)</td>
+        <td>Rất tốt (hỗ trợ Dynamic Lease renew + gửi <code>SIGHUP</code>)</td>
+        <td>Mạnh nhất cho Dynamic DB credentials và tự động gia hạn lease; đánh đổi là tăng chi phí RAM/CPU sidecar và độ phức tạp shutdown Pod.</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="csi-and-hot-reload">
+  <h2>3. Thực chiến: Secrets Store CSI Driver và Đọc File Secret An toàn trong Go</h2>
+  <p>Khi sử dụng <strong>Secrets Store CSI Driver</strong>, tuyệt đối hạn chế nạp bí mật nhạy cảm qua biến môi trường (<code>env</code> / <code>envFrom</code>) vì hai lý do: thứ nhất, Kubernetes <strong>không bao giờ cập nhật giá trị biến môi trường</strong> của một container đang chạy kể cả khi Secret đã được xoay vòng; thứ hai, biến môi trường dễ bị phơi bày vô tình trong <code>/proc/1/environ</code>, crash dump, hoặc log debug của các thư viện bên thứ ba. Thay vào đó, hãy mount bí mật như tệp chỉ đọc trên RAM (<code>tmpfs</code>) và thiết kế ứng dụng đọc lại khi tệp thay đổi.</p>
+  <pre><code class="language-yaml">apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: order-api-vault-secrets
+  namespace: commerce-prod
+spec:
+  provider: vault
+  parameters:
+    vaultAddress: "https://vault.security.svc:8200"
+    roleName: "order-api-prod"
+    vaultCACertPath: "/etc/ssl/certs/vault-ca.crt"
+    objects: |
+      - objectName: "db-password"
+        secretPath: "secret/data/prod/order-api/database"
+        secretKey: "password"
+      - objectName: "jwt-signing-key"
+        secretPath: "secret/data/prod/order-api/auth"
+        secretKey: "private_key_pem"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-api
+  namespace: commerce-prod
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order-api
+    spec:
+      serviceAccountName: order-api-sa
+      containers:
+        - name: api
+          image: ghcr.io/org/order-api@sha256:9f3a8c...
+          env:
+            # Truyền ĐƯỜNG DẪN tệp thay vì truyền trực tiếp giá trị mật khẩu
+            - name: DB_PASSWORD_FILE
+              value: "/run/secrets/vault/db-password"
+          volumeMounts:
+            - name: vault-secrets
+              mountPath: "/run/secrets/vault"
+              readOnly: true
+      volumes:
+        - name: vault-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: "order-api-vault-secrets"</code></pre>
+  <p>Ở tầng ứng dụng Go, việc hỗ trợ đọc bí mật từ đường dẫn tệp (<code>*_FILE</code>) kết hợp kiểm tra định kỳ hoặc <code>fsnotify</code> cho phép pool kết nối cập nhật mật khẩu mới mà không cần khởi động lại tiến trình hay làm đứt các request đang xử lý:</p>
+  <pre><code class="language-go">package secretcfg
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"sync/atomic"
+)
+
+// SecretHolder giữ giá trị bí mật hiện hành an toàn cho truy cập đồng thời (lock-free read).
+type SecretHolder struct {
+	path    string
+	current atomic.Value // lưu string
+}
+
+func NewSecretHolder(envFileKey string) (*SecretHolder, error) {
+	p := strings.TrimSpace(os.Getenv(envFileKey))
+	if p == "" {
+		return nil, fmt.Errorf("thiếu biến cấu hình đường dẫn bí mật %s", envFileKey)
+	}
+	h := &amp;SecretHolder{path: p}
+	if err := h.Reload(); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+func (h *SecretHolder) Reload() error {
+	raw, err := os.ReadFile(h.path)
+	if err != nil {
+		return fmt.Errorf("không thể đọc tệp secret %s: %w", h.path, err)
+	}
+	val := strings.TrimSpace(string(raw))
+	if val == "" {
+		return fmt.Errorf("tệp secret %s rỗng sau khi trim", h.path)
+	}
+	h.current.Store(val)
+	return nil
+}
+
+func (h *SecretHolder) Value() string {
+	v, _ := h.current.Load().(string)
+	return v
+}</code></pre>
+</section>
+
+<section id="zero-downtime-rotation">
+  <h2>4. Thiết kế Rotation không gián đoạn với cửa sổ hai khóa (Dual-Active Window)</h2>
+  <p>Rất nhiều đội ngũ cài đặt xoay vòng mật khẩu tự động nhưng lại tự tay đánh sập production đúng vào lúc 0 giờ ngày đầu tháng. Nguyên nhân là cơ chế <strong>đổi tại chỗ (in-place overwrite)</strong>: hệ thống đổi mật khẩu tài khoản <code>app_user</code> trên PostgreSQL sang giá trị <code>v2</code> trong khi các Pod đang chạy vẫn giữ bộ đệm mật khẩu <code>v1</code> tới tận 2 phút sau mới reload, khiến toàn bộ kết nối mới mở đều báo lỗi xác thực <code>28P01 password authentication failed</code>.</p>
+  <p>Để xoay vòng bí mật hoàn toàn không gián đoạn (zero-downtime), bắt buộc phải áp dụng mô hình <strong>Dual-Active Credentials</strong> (hoặc Dynamic Users của Vault):
+  tại thời điểm <code>T0</code>, bộ điều phối tạo tài khoản/khóa <code>v2</code> song song trong khi <code>v1</code> vẫn hợp lệ (với JWT signing key, JWKS endpoint xuất bản đồng thời cả <code>kid=v1</code> và <code>kid=v2</code> để verify token cũ nhưng ký token mới bằng <code>v2</code>). Tại <code>T1</code>, CSI Driver hoặc ESO cập nhật bí mật mới và các Pod mở kết nối mới bằng <code>v2</code> (cấu hình <code>ConnMaxLifetime</code> nhỏ hơn cửa sổ chuyển tiếp để kết nối cũ tự xoay vòng sạch sẽ). Chỉ đến <code>T2</code> — sau khi kiểm chứng qua telemetry rằng lưu lượng dùng <code>v1</code> đã giảm về 0 — hệ thống mới thu hồi vĩnh viễn <code>v1</code>.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các sự cố thực tế với Secrets Management và Runtime Injection</h2>
+  <ul>
+    <li><strong>Cụm Vault bị Sealed hoặc mất kết nối làm tê liệt Autoscaling:</strong> Nếu Pod sử dụng CSI Driver không có cache dự phòng và Vault gặp sự cố khởi động lại ở trạng thái sealed, các Pod đang chạy vẫn sống nhưng toàn bộ Pod mới khi HPA scale-out sẽ kẹt cứng ở <code>ContainerCreating</code> trong lúc lưu lượng đang tăng đột biến. <em>Khắc phục:</em> Triển khai Vault HA Raft tối thiểu 3 node với Auto-Unseal qua Cloud KMS, bật giám sát <code>vault_core_unsealed == 1</code>, và kiểm thử kịch bản failover định kỳ.</li>
+    <li><strong>Bật <code>subPath</code> khi mount Secret Volume làm mất khả năng tự cập nhật tệp:</strong> Trong Kubernetes, việc dùng <code>volumeMounts[].subPath</code> để mount một tệp duy nhất từ Secret/CSI volume chặn hoàn toàn cơ chế cập nhật atomic symlink của kubelet; tệp bí mật trong container bị đóng băng vĩnh viễn cho tới khi Pod restart. <em>Khắc phục:</em> Luôn mount cả thư mục cha (ví dụ <code>/run/secrets/vault</code>) mà không dùng <code>subPath</code>.</li>
+    <li><strong>Rò rỉ bí mật vào log ứng dụng, panic stack trace hoặc error response:</strong> Đọc bí mật an toàn từ Vault nhưng sau đó in cả struct <code>Config</code> bằng <code>fmt.Printf("%+v", cfg)</code> hoặc đưa chuỗi kết nối PostgreSQL chứa password vào thông báo lỗi gửi sang Sentry/ELK. <em>Khắc phục:</em> Che giấu giá trị nhạy cảm bằng custom type (implement <code>fmt.Stringer</code> và <code>json.Marshaler</code> trả về <code>"[REDACTED]"</code>) kết hợp bộ lọc audit redaction ở tầng observability.</li>
+    <li><strong>Quên thu hồi Lease động khi Graceful Shutdown dẫn tới cạn kiệt kết nối DB:</strong> Khi dùng Vault Dynamic DB secrets với chu kỳ rollout nhanh mà không gọi revoke lease lúc Pod tắt hoặc đặt <code>max_ttl</code> quá dài, bảng <code>pg_roles</code> tích tụ hàng nghìn role tạm thời làm chậm kiểm tra phân quyền PostgreSQL. <em>Khắc phục:</em> Đặt <code>default_ttl</code> ngắn hợp lý (1–4 giờ), giới hạn <code>max_ttl</code>, và cấu hình Vault Agent tự động revoke lease khi nhận <code>SIGTERM</code>.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Chặn Secret trước khi chạm tới Git History</strong>Một khi khóa bí mật đã được push lên Git remote (kể cả đã xóa ở commit kế tiếp), hãy mặc định rằng khóa đó <strong>đã bị lộ hoàn toàn</strong> và lập tức thu hồi + xoay vòng khóa thay vì chỉ chạy <code>git push --force</code>. Kết hợp pre-commit hook (Gitleaks) và Push Protection phía Git server để ngăn ngay từ gốc.</div>
+
+<section id="checklist">
+  <h2>6. Checklist Quản lý Secrets và Runtime Injection</h2>
+  <ul class="checklist">
+    <li>Tuyệt đối không lưu plaintext secret trong Git, Dockerfile, Helm values chưa mã hóa hoặc biến môi trường CI dùng chung.</li>
+    <li>Xác thực giữa workload và kho bí mật hoàn toàn bằng Workload Identity ngắn hạn (OIDC/IRSA/Projected SA JWT), loại bỏ Secret Zero tĩnh.</li>
+    <li>Mount bí mật qua tệp trên RAM <code>tmpfs</code> (CSI Driver / Vault Agent) không dùng <code>subPath</code> để hỗ trợ cập nhật tự động.</li>
+    <li>Quy trình rotation áp dụng cửa sổ hai khóa (Dual-Active) hoặc Dynamic Secrets kèm <code>ConnMaxLifetime</code> và cảnh báo giám sát lỗi xác thực.</li>
+    <li>Bật mã hóa <code>etcd</code> bằng KMS cho mọi Kubernetes Secret còn lại và kiểm soát chặt audit log truy cập bí mật.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://secrets-store-csi-driver.sigs.k8s.io/">Kubernetes SIG-Auth — Secrets Store CSI Driver Documentation</a></li>
+    <li><a href="https://developer.hashicorp.com/vault/docs/auth/kubernetes">HashiCorp Vault Docs — Kubernetes Auth Method &amp; Dynamic Secrets</a></li>
+    <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Kubernetes Docs — Secrets Security &amp; Encryption at Rest</a></li>
+    <li><a href="https://external-secrets.io/latest/">External Secrets Operator — Official Documentation</a></li>
+  </ul>
+</section>

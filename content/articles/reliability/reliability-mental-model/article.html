@@ -1,3 +1,128 @@
-<section id="failure-l-tr-ng-th-i-b-nh-th-ng"><h2>Failure là trạng thái bình thường</h2><p>Network chậm, dependency timeout, process restart và traffic burst đều là chuyện bình thường. Reliability engineering bắt đầu bằng việc xem failure là thứ phải thiết kế trước.</p><div class="diagram"><pre>Request -&gt; API -&gt; DB -&gt; Cache -&gt; Payment
-             X       X       X
-Một lỗi downstream có thể lan ngược thành cascading failure.</pre></div></section><section id="m-c-ti-u-th-c-t"><h2>Mục tiêu thực tế</h2><div class="callout ">Không loại bỏ mọi failure; hãy giới hạn blast radius, fail nhanh khi cần và phục hồi có kiểm soát.</div></section><section id="ba-c-u-h-i"><h2>Ba câu hỏi</h2><ul><li>Failure xảy ra ở đâu?</li><li>Failure lan truyền bằng cơ chế nào?</li><li>Hệ thống giảm tải và phục hồi ra sao?</li></ul></section>
+<p class="lead">Trong hệ thống phân tán ở quy mô production, ổ cứng hỏng, mạng chập chờn, pod Kubernetes bị khởi động lại, truy vấn database chậm đột biến hay một nhà cung cấp thanh toán bỗng dưng timeout là chuyện xảy ra hằng ngày. <strong>Reliability engineering</strong> không phải nỗ lực viển vông nhằm loại bỏ 100% lỗi, mà là kỷ luật thiết kế kiến trúc để mọi sự cố cục bộ bị cô lập trong một <em>blast radius</em> nhỏ, không leo thang thành sập dây chuyền (cascading failure) và có thể phục hồi định lượng theo <strong>Error Budget</strong>.</p>
+
+<section id="failure-l-tr-ng-th-i-b-nh-th-ng">
+<h2>Failure là trạng thái bình thường và cơ chế Cascading Failure</h2>
+<p>Một lỗi đơn lẻ ở tầng sâu hiếm khi tự nó giết chết cả hệ thống; thứ thực sự gây ra sự cố mất dịch vụ diện rộng (outage) là <strong>phản ứng dây chuyền</strong> của các tầng gọi phía trên. Hãy xem kịch bản kinh điển: dịch vụ thanh toán bên ngoài bỗng tăng độ trễ từ 80 ms lên 8 giây. Nếu API Gateway và Go Backend không có timeout ngắn, không cô lập bulkhead và lại retry không kiểm soát, mọi worker goroutine và DB connection pool sẽ nhanh chóng bị ghim cứng chờ đợi Payment. Chỉ sau 30 giây, cả các endpoint hoàn toàn không liên quan tới thanh toán như xem sản phẩm hay đăng nhập cũng hết sạch tài nguyên và đồng loạt trả HTTP 503.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="So sánh Cascading Failure khi không cô lập lỗi với thiết kế Reliability giới hạn Blast Radius bằng Timeout, Bulkhead và Circuit Breaker">
+<defs>
+<marker id="rel-arr-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#dc2626"/></marker>
+<marker id="rel-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#0d9488"/></marker>
+</defs>
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cascading Failure vs. Cô lập Blast Radius</text>
+<rect x="20" y="40" width="680" height="72" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+<text x="34" y="58" fill="#991b1b" font-size="11" font-weight="800">KHÔNG CÔ LẬP: Lỗi Payment lan ngược làm kiệt sạch API &amp; DB</text>
+<rect x="34" y="68" width="110" height="32" rx="8" fill="#fee2e2" stroke="#f87171"/>
+<text x="89" y="88" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">Client (503)</text>
+<rect x="184" y="68" width="128" height="32" rx="8" fill="#fee2e2" stroke="#f87171"/>
+<text x="248" y="88" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">API Pool: 100%</text>
+<rect x="352" y="68" width="132" height="32" rx="8" fill="#fee2e2" stroke="#f87171"/>
+<text x="418" y="88" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">DB Conns: Đầy</text>
+<rect x="524" y="68" width="156" height="32" rx="8" fill="#dc2626"/>
+<text x="602" y="88" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">Payment: Hang 8s</text>
+<line x1="524" y1="84" x2="488" y2="84" stroke="#dc2626" stroke-width="2.5" marker-end="url(#rel-arr-red)"/>
+<line x1="352" y1="84" x2="316" y2="84" stroke="#dc2626" stroke-width="2.5" marker-end="url(#rel-arr-red)"/>
+<line x1="184" y1="84" x2="148" y2="84" stroke="#dc2626" stroke-width="2.5" marker-end="url(#rel-arr-red)"/>
+<rect x="20" y="126" width="680" height="80" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+<text x="34" y="144" fill="#065f46" font-size="11" font-weight="800">CÓ BẢO VỆ: Timeout + Bulkhead + Circuit Breaker chặn đứng lan truyền</text>
+<rect x="34" y="156" width="118" height="36" rx="8" fill="#dcfce7" stroke="#34d399"/>
+<text x="93" y="178" text-anchor="middle" fill="#064e3b" font-size="11" font-weight="700">API Core: 200 OK</text>
+<rect x="192" y="156" width="144" height="36" rx="8" fill="#e0f2fe" stroke="#38bdf8"/>
+<text x="264" y="172" text-anchor="middle" fill="#075985" font-size="10" font-weight="700">Bulkhead (Max 20)</text>
+<text x="264" y="186" text-anchor="middle" fill="#0369a1" font-size="9">Timeout 300ms</text>
+<rect x="376" y="156" width="142" height="36" rx="8" fill="#fef3c7" stroke="#f59e0b"/>
+<text x="447" y="172" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Breaker: OPEN</text>
+<text x="447" y="186" text-anchor="middle" fill="#b45309" font-size="9">Fail-fast / Degrade</text>
+<rect x="556" y="156" width="124" height="36" rx="8" fill="#fee2e2" stroke="#f87171" stroke-dasharray="4 3"/>
+<text x="618" y="178" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Payment (Cô lập)</text>
+<line x1="152" y1="174" x2="188" y2="174" stroke="#0d9488" stroke-width="2.5" marker-end="url(#rel-arr-teal)"/>
+<line x1="336" y1="174" x2="372" y2="174" stroke="#0d9488" stroke-width="2.5" marker-end="url(#rel-arr-teal)"/>
+<line x1="518" y1="174" x2="552" y2="174" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>
+</svg>
+<figcaption>Cô lập tài nguyên và fail-fast biến sự cố mất toàn hệ thống thành suy giảm có kiểm soát chỉ trên tính năng bị ảnh hưởng.</figcaption>
+</figure>
+</section>
+
+<section id="m-c-ti-u-th-c-t">
+<h2>Mục tiêu thực tế: SLI, SLO và Error Budget</h2>
+<div class="callout note"><strong>Tư duy cốt lõi:</strong> Không cố đạt 100% uptime bằng mọi giá (chi phí tiệm cận vô cực và đóng băng tốc độ phát triển); hãy giới hạn blast radius, fail nhanh khi cần, và quản trị độ tin cậy bằng <strong>Error Budget</strong>.</div>
+<p>Một hệ thống chỉ đo được độ tin cậy khi định nghĩa ba khái niệm định lượng: <strong>SLI</strong> (Service Level Indicator — thước đo thực tế như tỷ lệ request thành công &lt; 300 ms), <strong>SLO</strong> (Service Level Objective — mục tiêu cam kết như 99.9% trong cửa sổ 30 ngày), và <strong>Error Budget</strong> (<code>100% - SLO</code>). Với SLO 99.9%, hệ thống có ngân sách lỗi đúng <code>43.2 phút</code> downtime (hoặc 0.1% request lỗi) mỗi tháng. Khi Error Budget còn dồi dào, đội ngũ tự tin đẩy tính năng mới; khi tốc độ đốt ngân sách (<em>burn rate</em>) tăng vọt bất thường, mọi phát hành rủi ro phải dừng lại để ưu tiên củng cố độ ổn định.</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Mức độ SLO</th><th>Error Budget / 30 ngày</th><th>Yêu cầu kiến trúc tối thiểu</th><th>Đánh đổi chi phí &amp; tốc độ phát hành</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>99.0% (Two nines)</strong></td><td>7 giờ 12 phút</td><td>Single-AZ, backup định kỳ, phục hồi thủ công</td><td>Chi phí thấp; chấp nhận maintenance window</td></tr>
+<tr><td><strong>99.9% (Three nines)</strong></td><td>43.2 phút</td><td>Multi-AZ, auto-failover DB, rolling deploy, timeout/bulkhead</td><td>Điểm ngọt cho đa số sản phẩm B2B/B2C</td></tr>
+<tr><td><strong>99.95%</strong></td><td>21.6 phút</td><td>Canary rollout tự động rollback, circuit breaker, load shedding</td><td>Đòi hỏi observability sâu và Chaos testing định kỳ</td></tr>
+<tr><td><strong>99.99% (Four nines)</strong></td><td>4.32 phút</td><td>Active-Active đa vùng, zero-downtime schema migration, cô lập cell</td><td>Chi phí hạ tầng và kỹ thuật nhân gấp nhiều lần</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="ba-c-u-h-i">
+<h2>Ba câu hỏi nền tảng và Mẫu phòng vệ trong Go</h2>
+<p>Trước khi đưa bất kỳ thành phần phụ thuộc (dependency) nào vào đường xử lý chính, hãy tự trả lời ba câu hỏi sau:</p>
+<ul>
+<li><strong>Failure xảy ra ở đâu?</strong> Từng điểm gọi mạng (HTTP, gRPC, PostgreSQL, Redis, Kafka) đều là ranh giới lỗi tiềm tàng — cần ngân sách timeout và phân loại lỗi rõ (transient vs permanent).</li>
+<li><strong>Failure lan truyền bằng cơ chế nào?</strong> Queue không giới hạn, retry đồng loạt không jitter, hoặc dùng chung một connection pool/worker pool giữa đường đọc quan trọng và tác vụ nền là những ống dẫn chính tạo cascading failure.</li>
+<li><strong>Hệ thống giảm tải và phục hồi ra sao?</strong> Cần cơ chế shed load (từ chối sớm bằng 429/503 khi quá tải), graceful degradation (trả kết quả rút gọn thay vì lỗi trắng), và mở lại lưu lượng từ từ (half-open probe) để tránh đánh sập lại dependency vừa hồi sinh.</li>
+</ul>
+<p>Đoạn mã Go dưới đây minh họa cách kết hợp <strong>Deadline Budget</strong>, <strong>Bulkhead Semaphore</strong> và <strong>Fail-Fast</strong> để bảo vệ đường chính khỏi một dependency bên ngoài đang bị treo:</p>
+<pre><code class="language-go">type PaymentGuard struct {
+	sem     chan struct{} // Bulkhead: tối đa 20 gọi Payment đồng thời trên mỗi pod
+	client  *http.Client
+	breaker CircuitBreaker
+}
+
+func (g *PaymentGuard) Charge(ctx context.Context, req ChargeRequest) (ChargeResult, error) {
+	if !g.breaker.Allow() {
+		return ChargeResult{}, ErrPaymentTemporarilyUnavailable // Fail-fast tức thì
+	}
+
+	// Không xếp hàng chờ vô hạn nếu bulkhead đã đầy
+	select {
+	case g.sem &lt;- struct{}{}:
+		defer func() { &lt;-g.sem }()
+	default:
+		return ChargeResult{}, ErrPaymentSaturated
+	}
+
+	// Cắt ngân sách thời gian chặt hơn deadline tổng của HTTP request
+	callCtx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+
+	res, err := g.doHTTPCall(callCtx, req)
+	if err != nil {
+		g.breaker.RecordFailure()
+		return ChargeResult{}, err
+	}
+	g.breaker.RecordSuccess()
+	return res, nil
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Retry Storm nhân tải lên 10× khi downstream đang hấp hối:</strong> Ba tầng microservice nối tiếp nhau (Gateway → Order → Payment), mỗi tầng cấu hình tự động retry 3 lần không backoff jitter. Khi Payment đạt 95% CPU và chậm lại, một request lỗi kích hoạt <code>3 × 3 × 3 = 27</code> lần gọi dồn dập (metastable failure), khiến Payment không bao giờ tự hồi phục ngay cả khi lưu lượng gốc đã giảm. <em>Khắc phục:</em> chỉ retry ở một tầng duy nhất (thường sát mép ngoài cùng), dùng exponential backoff kèm full jitter và đặt <strong>retry budget</strong> (tối đa 10% tổng lưu lượng được phép retry).</li>
+<li><strong>Chia sẻ chung tài nguyên giữa đường quan trọng và tính năng phụ (Shared Fate):</strong> Endpoint xuất báo cáo CSV nặng dùng chung PostgreSQL connection pool và HTTP worker với endpoint thanh toán; chỉ cần 5 quản trị viên bấm xuất báo cáo cùng lúc làm cạn sạch pool và kéo chết checkout. <em>Khắc phục:</em> tách cứng bulkhead theo mức độ ưu tiên (pool riêng, read replica riêng cho báo cáo, rate limit tách biệt).</li>
+<li><strong>Dependency mềm trở thành điểm lỗi cứng (Hard Dependency Creep):</strong> Tính năng gợi ý sản phẩm (Recommendation) ban đầu chỉ là phần bổ trợ trên trang chủ, nhưng developer gọi đồng bộ không có fallback; khi service Recommendation lỗi, toàn bộ trang chủ trả HTTP 500. <em>Khắc phục:</em> phân loại cứng <em>critical vs optional dependency</em> trong tài liệu kiến trúc và kiểm chứng định kỳ bằng GameDay (chủ động tắt service phụ trên staging/canary để đảm bảo trang chính vẫn trả 200).</li>
+</ul>
+<p><strong>Tín hiệu observability bắt buộc:</strong> <strong>Golden Signals</strong> (Latency p50/p95/p99, Traffic, Errors, Saturation), tốc độ đốt Error Budget đa cửa sổ (Multi-Window Multi-Burn-Rate Alerts: 5m/1h và 30m/6h), <code>bulkhead_rejected_total</code>, <code>retry_attempts_total</code> và <code>circuit_breaker_state</code> cho từng dependency.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Kỷ luật vận hành Reliability:</strong> Không một cuộc gọi mạng nào được phép thiếu timeout cứng; không một vòng retry nào được phép thiếu jitter và retry budget; và mọi dependency phụ phải có kịch bản suy giảm êm ái (graceful degradation).</div>
+<ul class="checklist">
+<li>Định nghĩa SLI, SLO và Error Budget bằng số liệu thực tế cho từng hành trình người dùng quan trọng trước khi tối ưu thêm phần trăm uptime.</li>
+<li>Đặt timeout phân tầng chặt chẽ (client timeout &gt; server handler timeout &gt; downstream dependency timeout) để cắt lỗi sớm.</li>
+<li>Áp dụng Bulkhead (tách pool/semaphore) và Circuit Breaker cho mọi dependency có nguy cơ chậm cục bộ nhằm chặn cascading failure.</li>
+<li>Ngăn chặn Retry Storm bằng exponential backoff + jitter và giới hạn retry budget toàn cục.</li>
+<li>Thiết lập cảnh báo theo tốc độ đốt Error Budget (burn rate) thay vì chỉ đặt ngưỡng cứng tĩnh gây nhiễu pager.</li>
+</ul>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: secrets-runtime-injection
+article_slug: articles/devops/secrets-runtime-injection
+title: "Quản lý Secrets và Runtime Injection: Vault, CSI và Rotation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: csi-and-hot-reload
+    prompt: "Why is mounting secrets as files on an in-memory `tmpfs` volume (without `subPath`) preferred over injecting secret values directly via Kubernetes container `env` variables?"
+    prompt_vi: "Tại sao việc mount bí mật dạng tệp trên volume `tmpfs` trong RAM (không dùng `subPath`) được ưu tiên hơn truyền trực tiếp giá trị bí mật qua biến môi trường `env` của container Kubernetes?"
+    options:
+      - "Because Kubernetes prohibits setting more than five environment variables per Pod specification"
+      - "Because `tmpfs` volumes automatically commit encrypted backups of every secret into Git"
+      - "Because environment variables cannot be updated in a running container during rotation and are more prone to accidental leaks via dumps or child processes"
+      - "Because Go programs cannot read environment variables when running under UID 65532"
+    options_vi:
+      - "Vì Kubernetes cấm khai báo quá năm biến môi trường trong mỗi cấu hình Pod"
+      - "Vì volume `tmpfs` tự động commit bản sao lưu mã hóa của mọi bí mật vào kho Git"
+      - "Vì biến môi trường không thể cập nhật khi container đang chạy lúc xoay vòng và dễ rò rỉ ngoài ý muốn qua crash dump hoặc tiến trình con"
+      - "Vì ứng dụng Go không thể đọc biến môi trường khi chạy dưới UID 65532"
+    correct_index: 2
+    explanation: "Container environment variables are immutable after process start and often leak in diagnostics, whereas tmpfs file mounts avoid disk persistence and receive atomic updates during rotation when `subPath` is avoided."
+    explanation_vi: "Biến môi trường bất biến sau khi tiến trình khởi chạy và dễ rò rỉ trong log/dump, còn tệp mount trên tmpfs không ghi xuống đĩa và nhận cập nhật tự động khi xoay vòng nếu không dùng `subPath`."
+  - id: q2
+    section_anchor: zero-downtime-rotation
+    prompt: "How does a Dual-Active credential window prevent 5xx authentication errors during automated database password rotation?"
+    prompt_vi: "Cơ chế cửa sổ hai khóa (Dual-Active credential window) ngăn chặn lỗi xác thực 5xx trong quá trình xoay vòng mật khẩu database tự động bằng cách nào?"
+    options:
+      - "It provisions credential v2 alongside v1, lets workloads reload and cycle connection pools to v2, and revokes v1 only after v1 usage drains to zero"
+      - "It pauses all incoming HTTP traffic at the Ingress controller for ten minutes while restarting every pod simultaneously"
+      - "It disables PostgreSQL password authentication globally during the rotation window"
+      - "It forces Kubernetes to store both passwords unencrypted in `ConfigMap` objects"
+    options_vi:
+      - "Nó tạo thông tin xác thực v2 song song với v1, cho phép workload reload và luân chuyển connection pool sang v2, rồi chỉ thu hồi v1 sau khi lưu lượng dùng v1 về 0"
+      - "Nó tạm dừng toàn bộ lưu lượng HTTP tại Ingress trong mười phút để khởi động lại đồng loạt mọi Pod"
+      - "Nó tắt tạm cơ chế xác thực mật khẩu của PostgreSQL trên toàn cụm trong suốt khung giờ xoay vòng"
+      - "Nó ép Kubernetes lưu cả hai mật khẩu ở dạng rõ trong đối tượng `ConfigMap`"
+    correct_index: 0
+    explanation: "In-place password overwrites break in-flight connection creation on replicas that have not yet reloaded; overlapping v1 and v2 windows eliminate auth races during cutover."
+    explanation_vi: "Ghi đè mật khẩu tại chỗ sẽ đánh sập các kết nối mới từ những replica chưa kịp reload; cửa sổ chồng lấn v1 và v2 loại bỏ hoàn toàn lỗi tranh chấp xác thực."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "A team mounts a CSI secret volume using `volumeMounts[].subPath: db-password` and enables CSI auto-rotation, yet the running container never sees the rotated file contents. What caused this?"
+    prompt_vi: "Một nhóm mount volume bí mật CSI bằng `volumeMounts[].subPath: db-password` và bật tự động xoay vòng trên CSI, nhưng container đang chạy không bao giờ thấy nội dung tệp mới. Nguyên nhân là gì?"
+    options:
+      - "Vault refuses to renew leases for pods mounted under `/run/secrets`"
+      - "Go's `os.ReadFile` caches file contents permanently inside the Linux kernel page cache"
+      - "Projected ServiceAccount JWT tokens disable all filesystem writes inside Distroless containers"
+      - "Kubernetes `subPath` mounts bind a single inode directly and bypass kubelet's atomic symlink swap, freezing the file until pod restart"
+    options_vi:
+      - "Vault từ chối gia hạn lease đối với các Pod mount dưới đường dẫn `/run/secrets`"
+      - "Hàm `os.ReadFile` của Go lưu cache nội dung tệp vĩnh viễn trong page cache của nhân Linux"
+      - "Projected ServiceAccount JWT token vô hiệu hóa mọi thao tác cập nhật filesystem trong container Distroless"
+      - "Cấu hình `subPath` của Kubernetes gắn trực tiếp một inode đơn lẻ và bỏ qua cơ chế đổi symlink nguyên tử của kubelet, làm tệp đóng băng tới khi Pod khởi động lại"
+    correct_index: 3
+    explanation: "Kubelet updates projected/CSI volumes by atomically swapping directory symlinks; `subPath` bypasses that symlink layer so rotated secrets never appear inside the running container."
+    explanation_vi: "Kubelet cập nhật volume bằng cách hoán đổi symlink ở cấp thư mục một cách nguyên tử; dùng `subPath` bỏ qua tầng symlink đó khiến bí mật xoay vòng không bao giờ cập nhật trong container đang chạy."

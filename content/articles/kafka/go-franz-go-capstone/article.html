@@ -1,6 +1,117 @@
-<p class="lead">Ghép producer, consumer, idempotency, metrics và graceful shutdown. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="topology">Topology</h2><p>Build một flow: Order API → Kafka <code>order-events</code> → Notification Consumer + Search Consumer. Mỗi consumer group có checkpoint và retry policy riêng.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Capstone topology"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Capstone topology</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Order API</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Kafka</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Notify Group</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Search Group</text></svg><figcaption>Một event backbone, nhiều projections độc lập.</figcaption></figure><h2 id="producer">Producer</h2><p>Key theo <code>order_id</code>, encode schema ổn định, expose delivery errors và không tự resend ngoài client policy nếu chưa hiểu duplicate semantics.</p><pre><span class="code-label">go</span><code>cl, err := kgo.NewClient(
+<p class="lead">Bài capstone này ghép trọn bộ mẫu thiết kế production vào pipeline Go + <code>franz-go</code>: idempotent producer có backpressure, manual-commit consumer gắn DB inbox, Prometheus metrics và graceful shutdown chịu được <code>SIGTERM</code>/<code>SIGKILL</code>.</p>
+
+<h2 id="topology">Topology</h2>
+<p><code>Order API</code> phát sự kiện vào <code>order-events</code> (12 partitions, RF=3, <code>min.insync.replicas=2</code>, key=<code>order_id</code>) cho hai consumer group độc lập: <code>notify-cg</code> (tiered retry + DLT) và <code>search-cg</code> (read model + bảng <code>processed_events</code>). Tách group giúp sự cố gửi thông báo không ảnh hưởng tìm kiếm.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Capstone topology"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Capstone topology</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Order API</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Kafka</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Notify Group</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Search Group</text></svg><figcaption>Một event backbone bền vững phục vụ nhiều projection độc lập với SLA và retry policy riêng.</figcaption></figure>
+
+<h2 id="producer">Producer</h2>
+<p><code>franz-go</code> bật sẵn idempotence và <code>AllISRAcks</code>; trên production hãy thêm nén Snappy/Zstd, trần <code>MaxBufferedRecords</code> để tạo backpressure thay vì OOM, hook <code>kprom</code> và gọi <code>Flush(ctx)</code> khi tắt:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">cl, err := kgo.NewClient(
     kgo.SeedBrokers(brokers...),
-    kgo.DefaultProduceTopic(&quot;order-events&quot;),
+    kgo.DefaultProduceTopic("order-events"),
+    kgo.RequiredAcks(kgo.AllISRAcks()),
+    kgo.ProducerBatchCompression(kgo.SnappyCompression()),
+    kgo.MaxBufferedRecords(50_000),
+    kgo.WithHooks(kprom.NewMetrics("order_pipeline")),
 )
-if err != nil { panic(err) }
-defer cl.Close()</code></pre><h2 id="consumer">Consumer</h2><p>Consumer xử lý at-least-once: DB transaction ghi projection + processed event ID, sau đó mới commit checkpoint. Có retry budget và DLQ operational.</p><h2 id="definition-of-done">Definition of done</h2><p>Test crash ở ba điểm: trước side effect, sau side effect nhưng trước commit, và trong rebalance. Quan sát lag, duplicate, retry và recovery.</p><div class="callout good"><strong>Lab cuối season</strong>Kill consumer liên tục trong lúc publish 100k events. Sau khi hệ thống ổn định, kiểm tra không mất business effect và duplicate được kiểm soát.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Producer/consumer guarantees phải được test bằng failure.</li><li>Idempotency là phần của domain persistence.</li><li>Observability và shutdown là production feature.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+if err != nil {
+    return err
+}
+defer func() {
+    fCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    _ = cl.Flush(fCtx)
+    cl.Close()
+}()</code></pre>
+
+<h2 id="consumer">Consumer</h2>
+<p>Consumer tắt auto-commit, chặn rebalance giữa batch bằng <code>BlockRebalanceOnPoll()</code>, commit trong <code>OnPartitionsRevoked</code> và luôn giải phóng bằng <code>defer cl.AllowRebalance()</code> trước khi đóng với <code>CloseAllowingRebalance()</code>:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">cl, err := kgo.NewClient(
+    kgo.SeedBrokers(brokers...),
+    kgo.ConsumerGroup("search-cg"),
+    kgo.ConsumeTopics("order-events"),
+    kgo.DisableAutoCommit(),
+    kgo.BlockRebalanceOnPoll(),
+    kgo.OnPartitionsRevoked(func(ctx context.Context, c *kgo.Client, _ map[string][]int32) {
+        _ = c.CommitMarkedOffsets(ctx)
+    }),
+)
+for ctx.Err() == nil {
+    fetches := cl.PollFetches(ctx)
+    if fetches.IsClientClosed() || errors.Is(fetches.Err(), context.Canceled) {
+        break
+    }
+    func() {
+        defer cl.AllowRebalance()
+        fetches.EachRecord(func(r *kgo.Record) {
+            if err := upsertSearchWithInbox(ctx, db, r); err == nil {
+                cl.MarkCommitRecords(r)
+            } else {
+                routeToRetryOrDLT(ctx, cl, r, err)
+            }
+        })
+        _ = cl.CommitMarkedOffsets(ctx)
+    }()
+}
+cl.CloseAllowingRebalance()</code></pre>
+
+<h2 id="definition-of-done">Definition of done</h2>
+<p>Chỉ đưa pipeline vào production sau khi vượt qua trọn vẹn bảng kiểm thử lỗi dưới tải thật:</p>
+
+<table>
+<thead>
+<tr>
+<th>Kịch bản lỗi</th>
+<th>Hành vi kỳ vọng</th>
+<th>Tín hiệu xác nhận</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SIGKILL</code> trước DB commit</td>
+<td>Event chạy lại sau restart</td>
+<td>Không mất bản ghi khi đối chiếu tổng đơn</td>
+</tr>
+<tr>
+<td><code>SIGKILL</code> sau DB, trước Kafka commit</td>
+<td>Inbox chặn duplicate an toàn</td>
+<td><code>inbox_duplicate_skipped_total &gt; 0</code>, số liệu khớp 100%</td>
+</tr>
+<tr>
+<td>Rolling restart (<code>SIGTERM</code>)</td>
+<td>Thoát trước grace period</td>
+<td><code>OnPartitionsRevoked</code> commit sạch, lag hồi phục &lt;30s</td>
+</tr>
+<tr>
+<td>Bơm 100 poison JSON giữa 100k events</td>
+<td>100 lỗi sang DLT, 100k sạch đi qua</td>
+<td><code>dlt_produced_total == 100</code>, main lag về 0</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout good"><strong>Lab cuối season</strong>Bắn 100.000 sự kiện vào <code>order-events</code> trong khi liên tục gửi <code>SIGTERM</code> và <code>SIGKILL</code> vào các pod <code>notify-cg</code> và <code>search-cg</code>; đối chiếu bảng đơn hàng, inbox và DLT để chứng minh không mất business effect.</div>
+
+<div class="callout warn"><strong>Bẫy <code>BlockRebalanceOnPoll</code></strong>Quên gọi <code>cl.AllowRebalance()</code> trên một nhánh <code>return</code>/<code>continue</code> sớm sẽ khóa rebalance vĩnh viễn cho tới khi bị broker đuổi khỏi group; luôn bọc batch bằng <code>defer cl.AllowRebalance()</code> và tắt bằng <code>CloseAllowingRebalance()</code>.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Pod bị Kubernetes <code>SIGKILL</code> khi rolling deploy:</strong> <code>PollFetches</code> không gắn <code>signal.NotifyContext</code> nên không thoát khi nhận <code>SIGTERM</code>, bỏ dở batch chưa commit. <em>Khắc phục:</em> hủy context trên <code>SIGTERM</code>, commit batch hiện tại rồi gọi <code>CloseAllowingRebalance()</code>. <em>Tín hiệu:</em> <code>graceful_shutdown_duration_seconds</code> và tỷ lệ pod bị <code>SIGKILL</code>.</li>
+<li><strong>Deadlock rebalance trên <code>franz-go</code>:</strong> Bật <code>BlockRebalanceOnPoll()</code> nhưng thoát sớm khi gặp lỗi parse mà quên <code>AllowRebalance()</code>, làm đứng cả consumer group. <em>Khắc phục:</em> bọc xử lý batch với <code>defer cl.AllowRebalance()</code>. <em>Tín hiệu:</em> <code>consumer_group_lag</code> tăng thẳng đứng khi CPU consumer về 0%.</li>
+<li><strong>OOMKill producer khi broker chậm:</strong> Gọi async <code>Produce</code> không đặt giới hạn bộ đệm làm heap Go phình vô hạn. <em>Khắc phục:</em> đặt <code>MaxBufferedRecords</code>/<code>MaxBufferedBytes</code> và trả HTTP 503 backpressure. <em>Tín hiệu:</em> <code>kprom_buffered_produce_bytes</code> và <code>go_memstats_heap_inuse_bytes</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Giữ <code>AllISRAcks()</code>, nén batch và đặt trần <code>MaxBufferedRecords</code> trên producer.</li>
+<li>Kết hợp <code>DisableAutoCommit()</code>, <code>BlockRebalanceOnPoll()</code>, <code>defer AllowRebalance()</code> và <code>OnPartitionsRevoked</code> ở consumer.</li>
+<li>Xuất metrics <code>kprom</code> cùng tỷ lệ inbox duplicate, DLT và thời gian graceful shutdown.</li>
+<li>Kiểm chứng bằng crash test thực tế (<code>SIGTERM</code>/<code>SIGKILL</code> + poison pill) trước khi go-live.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

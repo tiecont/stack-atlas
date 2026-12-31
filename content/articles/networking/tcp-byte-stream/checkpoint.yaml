@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-02-tcp-byte-stream
+article_slug: articles/networking/tcp-byte-stream
+title: "TCP: Connection, Byte Stream và Framing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "stream"
+    prompt: "A Go TCP client calls conn.Write([]byte(\"PING\")) twice in quick succession. What does TCP's reliable ordered byte-stream guarantee imply about what the server's conn.Read(buf) will return?"
+    prompt_vi: "Một TCP client viết bằng Go gọi conn.Write([]byte(\"PING\")) hai lần liên tiếp rất nhanh. Đảm bảo \"reliable ordered byte stream\" của TCP hàm ý điều gì về dữ liệu mà conn.Read(buf) ở phía server sẽ nhận được?"
+    options:
+      - "Each conn.Write is guaranteed to produce exactly one matching conn.Read containing 4 bytes"
+      - "Bytes arrive reliably and in order, but TCP preserves no message boundaries—Read may return \"PINGPING\" merged together, a partial fragment like \"PI\", or any split depending on buffers and timing"
+      - "The second Write will overwrite the first Write in the kernel buffer unless the server sends an application ACK"
+      - "TCP automatically inserts a newline delimiter between consecutive Write calls so ReadString('\\n') always works without protocol framing"
+    options_vi:
+      - "Mỗi lời gọi conn.Write đảm bảo tạo ra đúng một lần conn.Read tương ứng chứa trọn vẹn 4 byte"
+      - "Các byte đến nơi đáng tin cậy và đúng thứ tự nhưng TCP không giữ ranh giới thông điệp—Read có thể trả về \"PINGPING\" bị gộp, mảnh cắt dở như \"PI\" hoặc tách tùy theo buffer và thời điểm"
+      - "Lần Write thứ hai sẽ ghi đè lên lần Write đầu trong buffer kernel trừ khi server gửi lại gói ACK ở tầng ứng dụng"
+      - "TCP tự động chèn ký tự xuống dòng giữa hai lần Write liên tiếp nên ReadString('\\n') luôn chạy đúng mà không cần framing"
+    correct_index: 1
+    explanation: "TCP provides an ordered, reliable stream of bytes—not discrete messages. Because two Writes can coalesce into one Read or split across multiple Reads, the application protocol itself must define framing."
+    explanation_vi: "TCP cung cấp dòng byte có thứ tự và tin cậy chứ không gửi từng thông điệp tách rời. Do hai lần Write có thể bị gộp vào một lần Read hoặc tách nhỏ qua nhiều lần Read, bản thân giao thức ứng dụng bắt buộc phải định nghĩa framing."
+  - id: q2
+    section_anchor: "close"
+    prompt: "In a custom Go TCP protocol loop reading from a net.Conn, why must production error handling distinguish io.EOF from other read errors?"
+    prompt_vi: "Trong vòng lặp đọc dữ liệu từ net.Conn của một giao thức TCP tự viết bằng Go, vì sao logic xử lý lỗi production phải phân biệt io.EOF với các lỗi đọc khác?"
+    options:
+      - "Because io.EOF signals a normal graceful close by the peer, whereas errors like connection reset, read deadline exceeded, or network failure indicate an abnormal interruption that should be logged or alerted differently"
+      - "Because io.EOF means a partial TCP frame arrived and you should immediately retry Read on the same connection forever"
+      - "Because io.EOF only happens when the server's bufio.Writer forgot to call Flush()"
+      - "Because io.EOF indicates a DNS NXDOMAIN error during the TCP three-way handshake"
+    options_vi:
+      - "Vì io.EOF báo hiệu phía bên kia đã đóng kết nối bình thường, trong khi các lỗi như connection reset, quá hạn deadline hay đứt mạng là sự cố bất thường cần ghi log hoặc cảnh báo khác biệt"
+      - "Vì io.EOF có nghĩa là một frame TCP đến dở dang và bạn phải lặp lại Read trên cùng kết nối mãi mãi"
+      - "Vì io.EOF chỉ xảy ra khi bufio.Writer ở phía máy chủ quên gọi Flush()"
+      - "Vì io.EOF biểu thị lỗi DNS NXDOMAIN trong giai đoạn bắt tay ba bước TCP"
+    correct_index: 0
+    explanation: "Connection close has distinct semantics: a clean peer FIN yields io.EOF, while resets, timeouts, or crashes return non-EOF errors. Separating normal shutdown from unexpected transport failures keeps metrics and error handling accurate."
+    explanation_vi: "Thao tác đóng kết nối mang ngữ nghĩa riêng: peer đóng kết nối bình thường dẫn tới io.EOF, còn reset, quá hạn deadline hay crash trả về các lỗi khác. Tách bạch hai nhóm giúp xử lý vòng đời và cảnh báo production chuẩn xác."
+  - id: q3
+    section_anchor: "framing"
+    prompt: "You are designing a binary TCP protocol in Go whose payloads can contain arbitrary raw bytes (including 0x0a newline characters) and vary from 20 bytes to 2 MB. Which framing strategy fits best compared to newline delimiters?"
+    prompt_vi: "Bạn đang thiết kế một giao thức TCP nhị phân trong Go có payload chứa các byte thô tùy ý (bao gồm cả ký tự xuống dòng 0x0a) với kích thước dao động từ 20 byte đến 2 MB. Chiến lược framing nào phù hợp nhất so với dùng dấu phân tách newline?"
+    options:
+      - "Fixed-length 2 MB frames padded with zeros for every 20-byte message"
+      - "Relying on a single Read(make([]byte, 2<<20)) call assuming the OS aligns each Write to one Read"
+      - "Length-prefixed framing that writes the exact payload byte length before the payload bytes so the receiver reads an exact frame regardless of payload contents"
+      - "Newline-delimited framing without escaping because TCP skips newline bytes inside binary slices"
+    options_vi:
+      - "Dùng frame kích thước cố định 2 MB đệm số 0 cho mọi thông điệp dù chỉ dài 20 byte"
+      - "Dựa vào một lời gọi Read(make([]byte, 2<<20)) duy nhất với giả định hệ điều hành khớp từng lần Write với đúng một lần Read"
+      - "Dùng length-prefixed framing gửi độ dài byte chính xác trước phần payload để bên nhận đọc đủ từng frame bất kể nội dung nhị phân bên trong"
+      - "Dùng dấu phân tách newline không cần escape vì TCP tự bỏ qua byte xuống dòng trong slice nhị phân"
+    correct_index: 2
+    explanation: "Delimiter framing breaks when binary payloads contain the delimiter byte unless escaped, and huge fixed-length frames waste bandwidth. Length-prefixed framing cleanly handles arbitrary binary payloads of variable size while supporting partial-read loops."
+    explanation_vi: "Framing bằng ký tự phân tách dễ vỡ khi payload nhị phân chứa chính ký tự đó nếu không escape, còn frame cố định 2 MB gây lãng phí băng thông nặng. Length-prefixed framing định ranh giới chính xác cho dữ liệu nhị phân có độ dài biến thiên."

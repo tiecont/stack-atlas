@@ -7,16 +7,29 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-core-transactions
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-postgres-rls-sql
+prerequisites:
+- season-06-postgresql-with-go-07-isolation-levels
+related:
+- season-06-postgresql-with-go-09-indexes
+- season-06-postgresql-with-go-10-explain-analyze
+labs:
+- postgres-deadlock-explain
+exercises:
+- sql-cohort-retention
+- sql-top-k-per-group
+checkpoint_id: articles/postgresql/locking-concurrency
 status: published
 url: /articles/postgresql/locking-concurrency/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/08-locking-concurrency.html
+created_at: '2026-05-06'
+updated_at: '2026-11-23'
 schema_version: 1

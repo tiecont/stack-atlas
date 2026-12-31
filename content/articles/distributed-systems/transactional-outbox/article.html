@@ -1,11 +1,124 @@
-<section id="pattern"><h2>Pattern</h2><div class="diagram"><pre>BEGIN
-  INSERT orders
-  INSERT outbox_event
-COMMIT
-      |
-Outbox Publisher -&gt; Kafka</pre></div></section><section id="schema"><h2>Schema</h2><pre><code>create table outbox_events (
-  id uuid primary key,
-  topic text not null,
-  payload jsonb not null,
-  published_at timestamptz
-);</code></pre></section><section id="i-m-m-nh"><h2>Điểm mạnh</h2><p>DB đảm bảo order và outbox row commit cùng nhau. Publisher có thể retry tới khi publish thành công.</p></section>
+<p class="lead"><strong>Transactional Outbox</strong> giải quyết triệt để Dual Write bằng cách tận dụng đúng sức mạnh ACID sẵn có của cơ sở dữ liệu cục bộ: ghi đồng thời thay đổi nghiệp vụ và bản ghi sự kiện vào bảng <code>outbox_events</code> trong cùng một transaction, sau đó một tiến trình Relay riêng sẽ đẩy sự kiện sang Kafka với cam kết <strong>At-Least-Once Delivery</strong>.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Transactional Outbox với Local ACID Commit, Outbox Relay dùng FOR UPDATE SKIP LOCKED và Kafka Broker">
+    <defs>
+      <marker id="dtx-arr-3" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Transactional Outbox: Local ACID Commit + Dedicated Outbox Relay</text>
+    <rect x="16" y="54" width="118" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="75" y="79" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Order API</text>
+    <text x="75" y="97" text-anchor="middle" fill="#0369a1" font-size="9">1 Local ACID TX</text>
+    <text x="75" y="113" text-anchor="middle" fill="#334155" font-size="9">Atomicity 100%</text>
+    <rect x="162" y="42" width="166" height="106" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="245" y="62" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">PostgreSQL (Same TX)</text>
+    <rect x="176" y="72" width="138" height="28" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="1"/>
+    <text x="245" y="90" text-anchor="middle" fill="#0f172a" font-size="10">INSERT orders</text>
+    <rect x="176" y="108" width="138" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+    <text x="245" y="126" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">INSERT outbox_events</text>
+    <rect x="358" y="54" width="134" height="72" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="425" y="76" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Outbox Relay</text>
+    <text x="425" y="93" text-anchor="middle" fill="#6b21a8" font-size="9">SKIP LOCKED / CDC</text>
+    <text x="425" y="109" text-anchor="middle" fill="#334155" font-size="9">Retry + Backoff</text>
+    <rect x="520" y="54" width="104" height="72" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="572" y="80" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Kafka</text>
+    <text x="572" y="98" text-anchor="middle" fill="#92400e" font-size="9">At-Least-Once</text>
+    <text x="572" y="114" text-anchor="middle" fill="#334155" font-size="9">key=agg_id</text>
+    <text x="320" y="176" text-anchor="middle" fill="#475569" font-size="10">Relay có thể publish trùng nếu crash trước bước mark published -&gt; Consumer bắt buộc Idempotent!</text>
+    <line x1="134" y1="90" x2="160" y2="90" stroke="#475569" stroke-width="2" marker-end="url(#dtx-arr-3)"/>
+    <line x1="328" y1="122" x2="356" y2="100" stroke="#9333ea" stroke-width="2" marker-end="url(#dtx-arr-3)"/>
+    <line x1="492" y1="90" x2="518" y2="90" stroke="#d97706" stroke-width="2" marker-end="url(#dtx-arr-3)"/>
+  </svg>
+  <figcaption>Tách pha ghi nguyên tử vào PostgreSQL khỏi pha truyền mạng ra Kafka giúp API trả nhanh mà không bao giờ đánh mất sự kiện.</figcaption>
+</figure>
+
+<section id="outbox-mechanics">
+  <h2>1. Hai thành phần cốt lõi: Outbox Table và Relay Worker</h2>
+  <p>Trong mô hình Transactional Outbox, ứng dụng chỉ cần một local transaction duy nhất để ghi bảng nghiệp vụ (<code>orders</code>) và thêm một dòng vào bảng <code>outbox_events</code> (chứa <code>event_id</code>, <code>aggregate_id</code> làm Kafka partition key, <code>topic</code>, <code>payload</code>, <code>traceparent</code> và <code>available_at</code>). Nhờ tính nguyên tử của PostgreSQL, hoặc cả hai cùng xuất hiện sau <code>COMMIT</code>, hoặc cả hai cùng biến mất nếu <code>ROLLBACK</code>.</p>
+  <p>Một tiến trình <strong>Outbox Relay</strong> chạy tách biệt (hoặc replica chuyên biệt trên Kubernetes để không cạnh tranh CPU với API) liên tục lấy các dòng chưa xuất bản theo lô nhỏ (batch 50–200 dòng), gửi sang Kafka với <code>acks=all</code>, rồi đánh dấu <code>published_at = now()</code>. Điểm mấu chốt về ngữ nghĩa giao nhận: nếu Relay gửi tới Kafka thành công nhưng bị crash ngay trước khi cập nhật <code>published_at</code> vào DB, lần chạy kế tiếp sẽ gửi lại sự kiện đó — do đó Outbox đảm bảo <strong>At-Least-Once</strong>, và mọi consumer ở phía nhận bắt buộc phải hỗ trợ <strong>Idempotent / Inbox Deduplication</strong>.</p>
+</section>
+
+<section id="relay-comparison">
+  <h2>2. So sánh Polling Relay vs Transaction Log Tailing (CDC)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế Relay</th>
+        <th>Độ trễ (Lag)</th>
+        <th>Áp lực lên PostgreSQL</th>
+        <th>Khi nào nên chọn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Polling + <code>FOR UPDATE SKIP LOCKED</code></strong></td>
+        <td>100ms – 1,000ms (hoặc &lt;50ms với <code>LISTEN/NOTIFY</code>)</td>
+        <td>Thấp nếu có Partial Index trên <code>published_at IS NULL</code></td>
+        <td>Mặc định cho hầu hết hệ thống (&lt; 5,000 events/s), vận hành cực gọn</td>
+      </tr>
+      <tr>
+        <td><strong>CDC (Debezium đọc WAL)</strong></td>
+        <td>10ms – 100ms</td>
+        <td>Không chạy query <code>SELECT</code>, nhưng cần giám sát Replication Slot</td>
+        <td>Hệ thống thông lượng rất cao (&gt; 5,000–50,000 events/s) hoặc đã có nền tảng Kafka Connect</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="outbox-sql-code">
+  <h2>3. Schema Outbox Production và Truy vấn Claim không tranh chấp Lock</h2>
+  <p>Đừng quên tạo <strong>Partial Index</strong> để truy vấn lấy batch chỉ quét đúng tập nhỏ các bản ghi chưa gửi, bất kể bảng lịch sử có hàng chục triệu dòng, đồng thời chạy job dọn dẹp (retention/partition drop) định kỳ.</p>
+  <pre><code class="language-sql">CREATE TABLE outbox_events (
+    id            UUID        PRIMARY KEY,
+    topic         TEXT        NOT NULL,
+    partition_key TEXT        NOT NULL,
+    payload       JSONB       NOT NULL,
+    headers       JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    attempts      INT         NOT NULL DEFAULT 0,
+    available_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_outbox_pending
+    ON outbox_events (available_at, created_at)
+    WHERE published_at IS NULL;
+
+-- Claim batch an toàn khi chạy nhiều Relay replica song song (Lease bằng available_at)
+WITH claimed AS (
+    SELECT id FROM outbox_events
+    WHERE published_at IS NULL AND available_at &lt;= now()
+    ORDER BY created_at ASC
+    LIMIT 100
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox_events o
+SET attempts = o.attempts + 1,
+    available_at = now() + interval '30 seconds'
+FROM claimed
+WHERE o.id = claimed.id
+RETURNING o.id, o.topic, o.partition_key, o.payload, o.headers;</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes cần phòng tránh của Outbox Pattern</h2>
+  <ul>
+    <li><strong>Bỏ quên dọn dẹp bảng <code>outbox_events</code> (Table Bloat):</strong> Sau vài tháng, hàng trăm triệu bản ghi đã publish cộng với dead tuples do <code>UPDATE</code> liên tục làm bảng phình hàng trăm GB và gây nặng autovacuum. Hãy phân vùng bảng theo ngày/tuần (<code>PARTITION BY RANGE (created_at)</code>) và <code>DROP</code> partition cũ thay vì chạy <code>DELETE</code> lớn.</li>
+    <li><strong>Head-of-Line Blocking khi một event lỗi vĩnh viễn:</strong> Nếu một message vượt kích thước giới hạn của Kafka broker và Relay cứ chọn lại đúng dòng đó mỗi 100ms, toàn bộ hàng đợi phía sau bị tắc. Hãy tăng <code>available_at</code> theo exponential backoff và đẩy dòng vượt <code>max_attempts</code> sang trạng thái <code>dead_lettered</code> + cảnh báo alert.</li>
+    <li><strong>Quên bảo toàn thứ tự sự kiện trên cùng một Aggregate:</strong> Khi chạy nhiều Relay workers song song, event #2 của cùng <code>order_id</code> có thể được gửi trước event #1 nếu event #1 đang bị retry. Dùng single-leader relay (hoặc CDC WAL, hoặc thêm cột <code>aggregate_version</code>) khi thứ tự chặt là bắt buộc.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Giám sát chỉ số quan trọng nhất của Outbox</strong>Xuất Prometheus gauge <code>outbox_oldest_unpublished_age_seconds</code> (tuổi của dòng chưa gửi lâu nhất) và đặt cảnh báo ngay khi vượt quá 5 giây — đó là tín hiệu sớm nhất cho thấy Relay chết hoặc Kafka đang lỗi.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Transactional Outbox</h2>
+  <ul class="checklist">
+    <li>Bảng <code>outbox_events</code> có Partial Index <code>WHERE published_at IS NULL</code> và chiến lược dọn retention (partition drop/TTL).</li>
+    <li>Relay claim bản ghi bằng lease ngắn + <code>FOR UPDATE SKIP LOCKED</code>, không giữ mở DB transaction khi gọi mạng sang Kafka.</li>
+    <li>Đính kèm <code>event_id</code>, <code>traceparent</code> và <code>partition_key</code> để bảo toàn truy vết OTel và routing partition.</li>
+    <li>Có cảnh báo <code>outbox_oldest_unpublished_age_seconds</code> và cơ chế dead-letter cho bản ghi lỗi vượt ngưỡng retry.</li>
+  </ul>
+</section>

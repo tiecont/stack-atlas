@@ -7,16 +7,25 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-tuning-production
+prerequisites:
+- season-06-postgresql-with-go-10-explain-analyze
+related:
+- season-06-postgresql-with-go-12-pagination-keyset
+- season-06-postgresql-with-go-13-constraints-invariants
+exercises:
+- sql-top-k-per-group
+- sql-cohort-retention
+checkpoint_id: articles/postgresql/n-plus-one-batching
 status: published
 url: /articles/postgresql/n-plus-one-batching/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/11-n-plus-one-batching.html
+created_at: '2026-05-15'
+updated_at: '2026-12-14'
 schema_version: 1

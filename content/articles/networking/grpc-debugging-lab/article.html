@@ -1,9 +1,11 @@
-<p class="lead">Bài cuối nối các khái niệm lại: gRPC cho thấy một RPC abstraction vẫn chạy trên network protocol; debugging cho thấy bạn phải nhìn xuyên abstraction khi production có vấn đề.</p>
-<h2 id="grpc">1. gRPC thay function call bằng network call</h2>
-<p>Protocol Buffers định nghĩa service contract; code generation tạo client/server stubs. Nhưng gọi <code>client.GetUser(...)</code> vẫn có thể gặp DNS failure, connect timeout, TLS error, deadline exceeded hoặc server unavailable.</p>
-<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="RPC abstraction trên network stack"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">RPC abstraction trên network stack</text><path d="M190 137.5 C220 137.5,205 137.5,235 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M385 137.5 C415 137.5,400 137.5,430 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M580 137.5 C610 137.5,595 137.5,625 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M745 137.5 C775 137.5,760 137.5,790 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="40" y="105" width="150" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Go method</text><rect x="235" y="105" width="150" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="310.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">gRPC</text><rect x="430" y="105" width="150" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="505.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">HTTP/2</text><rect x="625" y="105" width="120" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="685.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TLS</text><rect x="790" y="105" width="75" height="65" rx="16" fill="#f1f5f9" stroke="#cbd5e1"/><text x="827.5" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TCP</text></svg><figcaption>RPC làm API ergonomic hơn; nó không xóa network failure modes.</figcaption></figure>
-<h2 id="proto">2. Contract-first</h2>
-<pre><span class="code-label">proto</span><code>syntax = "proto3";
+<p class="lead">Bài tổng kết nối toàn bộ Season 04 lại thành một bức tranh hoàn chỉnh: gRPC cho thấy một RPC abstraction hiện đại vẫn chạy hoàn toàn trên HTTP/2, TLS và TCP; còn network debugging trang bị tư duy và công cụ để bạn nhìn xuyên qua mọi lớp abstraction khi production gặp sự cố.</p>
+<h2 id="grpc">1. gRPC thay function call bằng network call có hợp đồng chặt</h2>
+<p>Protocol Buffers định nghĩa service contract và dữ liệu nhị phân gọn nhẹ; code generator tạo ra client và server stub chuẩn kiểu tĩnh. Nhưng lời gọi <code>client.GetUser(ctx, req)</code> vẫn là một lời gọi mạng thực thụ: nó vẫn đi qua DNS resolution, TCP connect, TLS handshake, HTTP/2 stream multiplexing, và vẫn có thể thất bại với mã trạng thái gRPC như <code>DEADLINE_EXCEEDED</code>, <code>UNAVAILABLE</code> hay <code>RESOURCE_EXHAUSTED</code>.</p>
+<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="RPC abstraction trên network stack"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">RPC abstraction trên network stack</text><path d="M190 137.5 C220 137.5,205 137.5,235 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M385 137.5 C415 137.5,400 137.5,430 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M580 137.5 C610 137.5,595 137.5,625 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M745 137.5 C775 137.5,760 137.5,790 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="40" y="105" width="150" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Go method</text><rect x="235" y="105" width="150" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="310.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">gRPC</text><rect x="430" y="105" width="150" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="505.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">HTTP/2</text><rect x="625" y="105" width="120" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="685.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TLS</text><rect x="790" y="105" width="75" height="65" rx="16" fill="#f1f5f9" stroke="#cbd5e1"/><text x="827.5" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">TCP</text></svg><figcaption>gRPC giúp API giữa microservice chặt chẽ và nhanh hơn; nó không hề xóa bỏ các chế độ lỗi của tầng mạng bên dưới.</figcaption></figure>
+<h2 id="proto">2. Contract-first với Protobuf và tính tương thích ngược</h2>
+<pre><span class="code-label">proto</span><code class="language-proto">syntax = "proto3";
+
+package user.v1;
 
 service UserService {
   rpc GetUser(GetUserRequest) returns (User);
@@ -16,35 +18,50 @@ message GetUserRequest {
 message User {
   string id = 1;
   string name = 2;
+  reserved 3; // Không bao giờ tái sử dụng field number đã bỏ!
 }</code></pre>
-<p>Generated types giảm ambiguity so với hand-written JSON contract, nhưng versioning vẫn cần compatibility discipline.</p>
-<h2 id="trace">3. HTTP client tracing</h2>
-<pre><span class="code-label">go</span><code>trace := &amp;httptrace.ClientTrace{
-    DNSStart: func(info httptrace.DNSStartInfo) {
-        log.Println("dns start", info.Host)
-    },
-    GotConn: func(info httptrace.GotConnInfo) {
-        log.Println("reused:", info.Reused)
-    },
+<p>Protobuf mã hóa dữ liệu theo <strong>field number</strong> chứ không theo tên trường, giúp payload nhỏ và parse nhanh hơn JSON rất nhiều. Tuy nhiên kỷ luật versioning cực kỳ quan trọng: tuyệt đối không đổi kiểu dữ liệu hay tái sử dụng field number đã xóa (hãy đánh dấu <code>reserved</code>) để tránh dịch sai byte giữa bản client cũ và server mới trong lúc rolling update.</p>
+<h2 id="trace">3. Đo bóc tách từng pha mạng bằng httptrace</h2>
+<pre><span class="code-label">go</span><code class="language-go">var dnsStart, connStart, tlsStart time.Time
+trace := &amp;httptrace.ClientTrace{
+    DNSStart:             func(httptrace.DNSStartInfo) { dnsStart = time.Now() },
+    DNSDone:              func(i httptrace.DNSDoneInfo) { log.Printf("dns=%s err=%v", time.Since(dnsStart), i.Err) },
+    ConnectStart:         func(_, _ string) { connStart = time.Now() },
+    ConnectDone:          func(_, _ string, err error) { log.Printf("tcp=%s err=%v", time.Since(connStart), err) },
+    TLSHandshakeStart:    func() { tlsStart = time.Now() },
+    TLSHandshakeDone:     func(_ tls.ConnectionState, err error) { log.Printf("tls=%s err=%v", time.Since(tlsStart), err) },
+    GotConn:              func(i httptrace.GotConnInfo) { log.Printf("reused=%v idle=%s", i.Reused, i.IdleTime) },
+    GotFirstResponseByte: func() { log.Printf("ttfb_reached") },
 }
 
-ctx := httptrace.WithClientTrace(context.Background(), trace)
-req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
-_, _ = client.Do(req)</code></pre>
-<p><code>httptrace</code> giúp tách latency thành DNS/connect/connection reuse/request events thay vì chỉ biết “Do mất 800ms”.</p>
-<h2 id="testing">4. httptest: test network behavior không cần service thật</h2>
-<pre><span class="code-label">go</span><code>srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ctx := httptrace.WithClientTrace(r.Context(), trace)
+req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+if err != nil {
+    return err
+}
+resp, err := client.Do(req)</code></pre>
+<p><code>httptrace</code> biến một con số mờ mịt “request mất 800ms” thành bảng phân rã chính xác: 420ms ở DNS, 15ms ở TCP, 25ms ở TLS hay 780ms chờ server trả byte đầu tiên (TTFB).</p>
+<h2 id="testing">4. httptest: tái hiện hành vi mạng trong CI không cần server thật</h2>
+<pre><span class="code-label">go</span><code class="language-go">srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
     time.Sleep(100 * time.Millisecond)
+    w.Header().Set("Content-Type", "application/json")
     w.WriteHeader(http.StatusOK)
+    _, _ = w.Write([]byte(`{"status":"ok"}`))
 }))
 defer srv.Close()
 
+// srv.Client() tự động tin tưởng chứng chỉ TLS tạm của test server (không cần InsecureSkipVerify!)
+client := srv.Client()
+client.Timeout = 500 * time.Millisecond
 resp, err := client.Get(srv.URL)</code></pre>
-<p><code>httptest.NewTLSServer</code> còn hữu ích khi test TLS client behavior.</p>
-<h2 id="toolbox">5. Toolbox khi production có network issue</h2>
-<ul class="checklist"><li><code>curl -v</code>: HTTP/TLS/headers nhanh.</li><li><code>ss -tnp</code>: TCP sockets trên Linux.</li><li><code>dig</code>/<code>getent hosts</code>: DNS.</li><li><code>openssl s_client</code>: certificate/TLS inspection.</li><li><code>tcpdump</code>/<code>Wireshark</code>: packet-level khi cần đi sâu.</li><li><code>httptrace</code>: phase timing ngay trong Go client.</li><li><code>httptest</code>: reproduce timeout/status/TLS behavior trong tests.</li></ul>
-<h2 id="capstone">6. Capstone project</h2>
-<p>Xây một mini gateway bằng Go:</p>
-<ul><li>HTTP server nhận <code>GET /aggregate/<built-in function id></code>.</li><li>Gọi hai upstream services concurrent.</li><li>Reuse một configured <code>http.Client</code>.</li><li>Request có deadline 800ms và cancel downstream khi client disconnect.</li><li>Một upstream chạy TLS bằng <code>httptest.NewTLSServer</code>.</li><li>Gateway log DNS/connect/connection reuse bằng <code>httptrace</code>.</li><li>Expose một streaming endpoint SSE.</li><li>Graceful shutdown.</li></ul>
-<div class="callout good"><strong>Bạn hoàn thành Season 04 khi...</strong>Bạn có thể nhìn một lỗi outbound call và trả lời: nó fail ở DNS, dial, TLS, HTTP status, timeout hay application? Đồng thời bạn hiểu connection reuse và lifecycle thay vì chỉ tăng timeout.</div>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://grpc.io/docs/languages/go/quickstart/" target="_blank" rel="noreferrer">gRPC Go quickstart</a></li><li><a href="https://pkg.go.dev/net/http/httptrace" target="_blank" rel="noreferrer">httptrace</a></li><li><a href="https://pkg.go.dev/net/http/httptest" target="_blank" rel="noreferrer">httptest</a></li></ul></section>
+<p>Dùng <code>httptest.NewTLSServer</code> kết hợp <code>srv.Client()</code> giúp kiểm thử cả timeout, status code, retry lẫn TLS verification ngay trong <code>go test</code> chỉ mất vài mili-giây.</p>
+<h2 id="tradeoffs">So sánh REST/JSON (HTTP/1.1–2) và gRPC (Protobuf/HTTP/2)</h2>
+<table><thead><tr><th>Tiêu chí</th><th>REST + JSON qua HTTP</th><th>gRPC + Protobuf qua HTTP/2</th></tr></thead><tbody><tr><td>Hợp đồng dữ liệu (Schema)</td><td>Tùy chọn (OpenAPI); dễ trôi giữa docs và code</td><td>Bắt buộc (<code>.proto</code>); sinh code tĩnh đa ngôn ngữ</td></tr><tr><td>Hiệu năng &amp; băng thông</td><td>Text JSON lớn hơn, tốn CPU phản chiếu/escape</td><td>Nhị phân gọn, tuần tự hóa nhanh, hỗ trợ streaming 2 chiều</td></tr><tr><td>Khả năng debug trực tiếp</td><td>Cực dễ dùng <code>curl</code>, trình duyệt và đọc log thẳng</td><td>Cần <code>grpcurl</code>, reflection hoặc file descriptor <code>.proto</code></td></tr><tr><td>Tình huống tối ưu</td><td>Public API, tích hợp đối tác ngoài, web/mobile client</td><td>Giao tiếp nội bộ microservice-to-microservice độ trễ thấp</td></tr></tbody></table>
+<h2 id="toolbox">5. Toolbox thực chiến khi production có sự cố mạng</h2>
+<ul class="checklist"><li><code>curl -v -w 'dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer}\n'</code>: bóc tách từng pha HTTP/TLS ngay trên shell.</li><li><code>grpcurl -plaintext</code> / <code>grpcurl</code>: kiểm thử RPC và reflection trên endpoint gRPC.</li><li><code>ss -tnp</code> và <code>ss -s</code>: soi trạng thái socket (<code>ESTABLISHED</code>, <code>TIME_WAIT</code>, <code>CLOSE_WAIT</code>) và hàng đợi <code>Recv-Q/Send-Q</code>.</li><li><code>dig +stats</code> / <code>getent ahosts</code>: chẩn đoán phân giải DNS và search domain trong container.</li><li><code>openssl s_client -connect host:443 -servername host -showcerts</code>: xác minh chuỗi chứng chỉ TLS và ALPN.</li><li><code>tcpdump -i any -nn port 8080</code>: bắt gói tin mức packet khi mọi log tầng trên đều im lặng.</li><li><code>httptrace</code> và <code>httptest</code>: đo pha kết nối ngay trong code Go và tái hiện lỗi thành regression test.</li></ul>
+<h2 id="capstone">6. Capstone project Season 04</h2>
+<p>Xây dựng một mini aggregation gateway bằng Go:</p>
+<ul><li>HTTP server nhận <code>GET /aggregate/&lt;id&gt;</code> và xác thực định dạng <code>id</code>.</li><li>Gọi đồng thời hai upstream services (một REST/TLS bằng <code>httptest.NewTLSServer</code>, một gRPC hoặc HTTP/2) với <code>errgroup.WithContext</code>.</li><li>Tái sử dụng duy nhất một <code>http.Client</code> có <code>Transport</code> đã cấu hình <code>MaxIdleConnsPerHost</code> và <code>IdleConnTimeout</code>.</li><li>Đặt tổng deadline 800ms cho request và xác nhận hủy ngay lời gọi downstream khi client ngắt kết nối sớm.</li><li>Ghi log cấu trúc tách riêng thời gian DNS, TCP connect, TLS handshake và trạng thái <code>Reused</code> qua <code>httptrace</code>.</li><li>Expose một endpoint SSE streaming trạng thái tiến độ kèm heartbeat và <code>http.NewResponseController</code>.</li><li>Hỗ trợ graceful shutdown trên <code>SIGTERM</code> với giới hạn drain timeout rõ ràng.</li></ul>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Lệch tải gRPC nghiêm trọng trong Kubernetes (chỉ 1 Pod gánh toàn bộ traffic):</strong> Vì gRPC chạy hoàn toàn trên kết nối HTTP/2 sống rất lâu, gọi thẳng tới Kubernetes ClusterIP Service thông thường chỉ cân bằng tải một lần lúc mở TCP, bỏ mặc các Pod mới scale ra. <em>Chẩn đoán:</em> <code>ss -tnp</code> cho thấy client chỉ mở đúng 1 kết nối tới 1 Pod IP cố định. <em>Khắc phục:</em> dùng Headless Service + gRPC DNS resolver với chính sách <code>round_robin</code>, đặt <code>MaxConnectionAge</code> phía server, hoặc định tuyến qua L7 proxy (Envoy).</li><li><strong>Gọi gRPC không đặt Deadline (hoặc quên cấu hình Keepalive):</strong> Mặc định gRPC không giới hạn thời gian chạy cho một RPC nếu bạn truyền <code>context.Background()</code>; khi server bị treo lock hoặc firewall cắt kết nối rỗi, lời gọi treo vĩnh viễn. <em>Khắc phục:</em> luôn bọc mọi lời gọi RPC trong <code>context.WithTimeout</code> và cấu hình <code>keepalive.ClientParameters</code> khớp với <code>EnforcementPolicy</code> của server (tránh bị server trả <code>ENHANCE_YOUR_CALM</code> vì ping quá dày!).</li><li><strong>Lỗi tràn giới hạn kích thước bản tin mặc định 4 MiB của gRPC (<code>ResourceExhausted</code>):</strong> Nhồi toàn bộ danh sách hàng chục nghìn bản ghi vào một Unary RPC duy nhất vượt ngưỡng 4 MiB gây lỗi đột ngột khi dữ liệu tăng trưởng. <em>Khắc phục:</em> chuyển sang pagination hoặc server-streaming RPC thay vì liên tục nới <code>MaxRecvMsgSize</code> lên hàng trăm MB gây áp lực GC.</li></ul></section>
+<div class="callout good"><strong>Bạn hoàn thành Season 04 khi...</strong>Đứng trước một lỗi outbound call trên production, bạn trả lời được ngay bằng bằng chứng: nó fail ở DNS, TCP dial, TLS, HTTP/2 stream, timeout hay tầng ứng dụng? Đồng thời bạn chủ động thiết kế connection pooling, deadline budget và graceful shutdown thay vì vá víu bằng cách tăng timeout.</div>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://grpc.io/docs/languages/go/quickstart/" target="_blank" rel="noreferrer">gRPC Go quickstart</a></li><li><a href="https://pkg.go.dev/net/http/httptrace" target="_blank" rel="noreferrer">httptrace</a></li><li><a href="https://pkg.go.dev/net/http/httptest" target="_blank" rel="noreferrer">httptest</a></li></ul></section>

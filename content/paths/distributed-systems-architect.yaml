@@ -1,0 +1,144 @@
+id: distributed-systems-architect
+title: Distributed Systems & Consensus Architect
+description: Design fault-tolerant distributed systems covering replication, sharding, consensus protocols
+  (Raft/Paxos), distributed transactions, DDD architecture, and large-scale system design.
+status: published
+domain: distributed-systems
+difficulty:
+  start: intermediate
+  end: advanced
+modules:
+- id: ds-fundamentals
+  title: Distributed Systems Foundations
+  group: Failure & Consistency Models
+  order: 1
+  domain: distributed-systems
+  category: distributed-systems
+  legacy_index_urls:
+  - /season-10-distributed-systems/index.html
+  article_ids:
+  - season-10-distributed-systems-01-why-distributed-is-hard
+  - season-10-distributed-systems-02-latency-partial-failure
+  - season-10-distributed-systems-03-time-clocks-ordering
+  - season-10-distributed-systems-04-consistency-models
+  - season-10-distributed-systems-05-cap-theorem
+  - season-10-distributed-systems-06-pacelc
+  - season-10-distributed-systems-07-leader-follower-replication
+  - season-10-distributed-systems-08-quorum-leaderless
+  - season-10-distributed-systems-09-partitioning-sharding
+  - season-10-distributed-systems-10-consensus-problem
+  - season-10-distributed-systems-11-leader-election-leases-fencing
+  - season-10-distributed-systems-12-idempotency-deduplication
+  - season-10-distributed-systems-13-distributed-locks
+  - season-10-distributed-systems-14-failure-detection-split-brain
+  - season-10-distributed-systems-15-distributed-transactions-preview
+  - season-10-distributed-systems-16-capstone-distributed-design
+- id: ds-transactions
+  title: Distributed Transactions, Outbox & Sagas
+  group: Failure & Consistency Models
+  order: 2
+  domain: distributed-systems
+  category: transactions
+  legacy_index_urls:
+  - /season-12-distributed-transactions/index.html
+  article_ids:
+  - season-12-distributed-transactions-01-distributed-transaction-problem
+  - season-12-distributed-transactions-02-dual-write-problem
+  - season-12-distributed-transactions-03-transactional-outbox
+  - season-12-distributed-transactions-04-inbox-deduplication
+  - season-12-distributed-transactions-05-saga-basics
+  - season-12-distributed-transactions-06-orchestration
+  - season-12-distributed-transactions-07-choreography
+  - season-12-distributed-transactions-08-cdc
+  - season-12-distributed-transactions-09-two-phase-commit
+  - season-12-distributed-transactions-10-distributed-transactions-capstone
+- id: ds-data-replication
+  title: Distributed Data, Sharding & Conflict Resolution
+  group: Replication & Consensus
+  order: 3
+  domain: distributed-systems
+  category: data-systems
+  legacy_index_urls:
+  - /season-20-distributed-data/index.html
+  article_ids:
+  - season-20-distributed-data-01-distributed-data-mental-model
+  - season-20-distributed-data-02-replication-basics
+  - season-20-distributed-data-03-multi-leader
+  - season-20-distributed-data-04-leaderless-quorum
+  - season-20-distributed-data-05-consistency-models
+  - season-20-distributed-data-06-partitioning-sharding
+  - season-20-distributed-data-07-consistent-hashing
+  - season-20-distributed-data-08-rebalancing-hotspots
+  - season-20-distributed-data-09-read-repair-anti-entropy
+  - season-20-distributed-data-10-conflict-resolution
+  - season-20-distributed-data-11-distributed-locks
+  - season-20-distributed-data-12-case-studies
+  - season-20-distributed-data-13-distributed-data-capstone
+- id: ds-consensus-coordination
+  title: Consensus Protocols & Coordination
+  group: Replication & Consensus
+  order: 4
+  domain: distributed-systems
+  category: consensus
+  legacy_index_urls:
+  - /season-21-consensus-coordination/index.html
+  article_ids:
+  - season-21-consensus-coordination-01-consensus-problem
+  - season-21-consensus-coordination-02-safety-liveness
+  - season-21-consensus-coordination-03-quorum-majority
+  - season-21-consensus-coordination-04-leader-election
+  - season-21-consensus-coordination-05-replicated-log
+  - season-21-consensus-coordination-06-raft-mental-model
+  - season-21-consensus-coordination-07-log-matching
+  - season-21-consensus-coordination-08-membership-changes
+  - season-21-consensus-coordination-09-snapshots-compaction
+  - season-21-consensus-coordination-10-lease-fencing
+  - season-21-consensus-coordination-11-etcd-consul-kubernetes
+  - season-21-consensus-coordination-12-paxos-overview
+  - season-21-consensus-coordination-13-consensus-capstone
+- id: ds-architecture-patterns
+  title: DDD, Hexagonal, CQRS & Modular Architecture
+  group: Architecture & System Design
+  order: 5
+  domain: architecture
+  category: architecture
+  legacy_index_urls:
+  - /season-23-architecture-patterns/index.html
+  article_ids:
+  - season-23-architecture-patterns-01-architecture-mental-model
+  - season-23-architecture-patterns-02-layered-architecture
+  - season-23-architecture-patterns-03-clean-hexagonal
+  - season-23-architecture-patterns-04-ddd-bounded-context
+  - season-23-architecture-patterns-05-aggregate-invariants
+  - season-23-architecture-patterns-06-cqrs
+  - season-23-architecture-patterns-07-event-sourcing
+  - season-23-architecture-patterns-08-event-driven-architecture
+  - season-23-architecture-patterns-09-modular-monolith
+  - season-23-architecture-patterns-10-strangler-pattern
+  - season-23-architecture-patterns-11-architecture-decisions
+  - season-23-architecture-patterns-12-architecture-capstone
+- id: ds-system-design
+  title: Large-Scale System Design Case Studies
+  group: Architecture & System Design
+  order: 6
+  domain: system-design
+  category: system-design
+  legacy_index_urls:
+  - /season-24-system-design/index.html
+  article_ids:
+  - season-24-system-design-01-system-design-framework
+  - season-24-system-design-02-capacity-estimation
+  - season-24-system-design-03-url-shortener
+  - season-24-system-design-04-rate-limiter-design
+  - season-24-system-design-05-notification-service
+  - season-24-system-design-06-job-queue
+  - season-24-system-design-07-chat-system
+  - season-24-system-design-08-news-feed
+  - season-24-system-design-09-file-storage
+  - season-24-system-design-10-search-system
+  - season-24-system-design-11-payment-system
+  - season-24-system-design-12-inventory-system
+  - season-24-system-design-13-metrics-platform
+  - season-24-system-design-14-api-from-1k-to-10m
+  - season-24-system-design-15-multi-region
+  - season-24-system-design-16-system-design-capstone

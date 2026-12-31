@@ -1,2 +1,131 @@
-<section id="trade-off"><h2>Trade-off</h2><div class="diagram"><pre>More frequent GC -&gt; lower heap, more CPU
-Less frequent GC -&gt; larger heap, less GC CPU</pre></div></section><section id="memory-limit"><h2>Memory limit</h2><p>Memory limit giúp runtime điều chỉnh GC theo budget process, nhưng không thay thế việc sửa memory leak hoặc unbounded cache.</p></section><section id="measure"><h2>Measure</h2><p>Theo dõi GC CPU, heap growth, allocation rate và pause/tail latency.</p></section>
+<p class="lead">Garbage Collector của Go được thiết kế để tự cân bằng giữa độ trễ cực ngắn (thường dưới 1ms STW) và mức dùng bộ nhớ thông qua hai núm điều chỉnh chính: <code>GOGC</code> và <code>GOMEMLIMIT</code>. Hiểu toán học của GC pacer giúp bạn ngăn container bị Linux OOMKill mà không rơi vào vòng xoáy GC thrashing.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Biểu đồ cưa GC Pacing minh họa đường Live Heap, Target Heap theo GOGC và trần mềm GOMEMLIMIT dưới Container Limit">
+<defs>
+<marker id="arr-gc" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Go GC Pacing: Tương tác giữa Live Heap, GOGC và GOMEMLIMIT</text>
+<line x1="56" y1="162" x2="612" y2="162" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-gc)"/>
+<line x1="56" y1="162" x2="56" y2="36" stroke="#334155" stroke-width="1.8" marker-end="url(#arr-gc)"/>
+<line x1="56" y1="48" x2="604" y2="48" stroke="#dc2626" stroke-width="1.8"/>
+<text x="598" y="43" text-anchor="end" fill="#dc2626" font-size="9" font-weight="700">Container Memory Limit (1024 MiB - OOMKill)</text>
+<line x1="56" y1="72" x2="604" y2="72" stroke="#d97706" stroke-width="1.8" stroke-dasharray="6,3"/>
+<text x="598" y="67" text-anchor="end" fill="#b45309" font-size="9" font-weight="700">GOMEMLIMIT = 850 MiB (~80-85% soft limit)</text>
+<polyline points="62,130 150,86 164,126 260,82 276,120 380,74 394,114 480,73 494,108 584,73" fill="none" stroke="#0284c7" stroke-width="2.4"/>
+<polyline points="62,136 164,132 276,126 394,120 494,116 584,114" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-dasharray="4,3"/>
+<rect x="68" y="96" width="144" height="22" rx="4" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1"/>
+<text x="140" y="110" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">GOGC=100: Target = 2x Live</text>
+<rect x="386" y="84" width="184" height="22" rx="4" fill="#fef3c7" stroke="#fcd34d" stroke-width="1"/>
+<text x="478" y="98" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Chạm GOMEMLIMIT -&gt; GC chạy dày hơn</text>
+<text x="540" y="148" text-anchor="middle" fill="#15803d" font-size="9" font-weight="700">Live Heap sau mỗi vòng GC</text>
+<text x="320" y="182" text-anchor="middle" fill="#475569" font-size="9">Đánh đổi cốt lõi: GC chạy dày hơn -&gt; RAM thấp hơn nhưng tốn CPU hơn (tới ngưỡng 50% CPU limiter của Go)</text>
+</svg>
+<figcaption>Khi lưu lượng tăng làm heap tiến sát GOMEMLIMIT, pacer tự động ép GC chạy thường xuyên hơn để giữ tổng bộ nhớ runtime dưới trần mềm.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Toán học của GOGC, GOMEMLIMIT và cơ chế chống GC Thrashing</h2>
+<p>Go sử dụng bộ thu gom rác concurrent tri-color mark-and-sweep. Với cài đặt mặc định <code>GOGC=100</code>, công thức mục tiêu heap cho chu kỳ tiếp theo là: <code>Target Heap = Live Heap × (1 + GOGC/100)</code>. Nghĩa là sau khi GC quét xong còn lại 200 MB dữ liệu sống, runtime cho phép cấp phát thêm 200 MB rác nữa (tổng 400 MB) rồi mới chạy chu kỳ tiếp theo. Tăng <code>GOGC</code> (ví dụ 200 hoặc 400) giảm số lần GC và tiết kiệm CPU nhưng tốn gấp 2–4 lần RAM; ngược lại, giảm <code>GOGC</code> tiết kiệm RAM nhưng tăng mạnh CPU dành cho GC.</p>
+<p><strong><code>GOMEMLIMIT</code></strong> (ra mắt từ Go 1.19) bổ sung một <strong>giới hạn mềm (soft limit)</strong> cho tổng bộ nhớ do Go runtime quản lý (heap + stack + metadata runtime). Khi bộ nhớ tiến sát <code>GOMEMLIMIT</code> — kể cả lúc bạn đặt <code>GOGC=off</code> hoặc tải tăng đột biến — GC sẽ chạy sớm hơn để kìm mức RAM lại dưới trần container. Để tránh hiện tượng "death spiral" khi live heap thực sự chạm sát <code>GOMEMLIMIT</code> (GC chạy 100% thời gian mà chẳng thu hồi được gì), Go tích hợp sẵn <strong>GC CPU limiter</strong> chặn tổng CPU của GC tối đa ở mức 50% — cho phép tiến trình vượt nhẹ giới hạn mềm thay vì treo cứng vĩnh viễn.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">So sánh các cấu hình GC phổ biến trên Production</h2>
+<table>
+<thead>
+<tr>
+<th>Cấu hình</th>
+<th>Hành vi CPU &amp; RAM</th>
+<th>Khi nào phù hợp</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Mặc định (<code>GOGC=100</code>, không <code>GOMEMLIMIT</code>)</strong></td>
+<td>An toàn đa dụng nhưng dễ bị OOMKill khi live heap tăng vọt đột ngột x2</td>
+<td>Môi trường dev hoặc máy chủ có RAM rất dư dả</td>
+</tr>
+<tr>
+<td><strong><code>GOGC=100</code> + <code>GOMEMLIMIT=80..85% limit</code></strong></td>
+<td>Giữ hiệu năng ổn định bình thường, tự siết chặt GC khi gặp burst để tránh OOM</td>
+<td><strong>Khuyến nghị mặc định</strong> cho hầu hết microservice Go chạy trong container Kubernetes</td>
+</tr>
+<tr>
+<td><strong><code>GOGC=200..400</code> + <code>GOMEMLIMIT=85% limit</code></strong></td>
+<td>Tận dụng tối đa RAM đã trả tiền của container để giảm mạnh số chu kỳ GC và CPU</td>
+<td>Dịch vụ ổn định có live heap nhỏ nhưng allocation rate cao, dư RAM trên pod</td>
+</tr>
+<tr>
+<td><strong><code>GOGC=off</code> + <code>GOMEMLIMIT</code> cố định</strong></td>
+<td>Chỉ kích hoạt GC khi sát trần nhớ; giảm tối đa CPU GC lúc tải thấp</td>
+<td>Batch job hoặc service độc quyền RAM có bộ nhớ đỉnh dự đoán rất chính xác; rủi ro cao nếu dùng chung host</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Cấu hình GOMEMLIMIT theo Kubernetes Downward API và đo Metrics GC</h2>
+<p>Truyền cgroup memory limit qua Kubernetes YAML hoặc gói <code>automemlimit</code>, kết hợp xuất chỉ số <code>runtime/metrics</code> để quan sát tỷ lệ CPU dành cho GC và các lần chạm trần:</p>
+<pre><code class="language-go">package gcmon
+
+import (
+	"fmt"
+	"runtime/debug"
+	"runtime/metrics"
+)
+
+func ConfigureAndSnapshot(limitBytes int64) string {
+	// Đặt giới hạn mềm bằng 85% memory limit của container (chừa 15% cho OS/cgo/stack)
+	softLimit := (limitBytes * 85) / 100
+	debug.SetMemoryLimit(softLimit)
+
+	samples := []metrics.Sample{
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/gc/heap/goal:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/cpu/classes/gc/total:cpu-seconds"},
+		{Name: "/cpu/classes/total:cpu-seconds"},
+	}
+	metrics.Read(samples)
+
+	gcCPU := samples[3].Value.Float64()
+	totCPU := samples[4].Value.Float64()
+	gcRatio := 0.0
+	if totCPU &gt; 0 {
+		gcRatio = (gcCPU / totCPU) * 100
+	}
+	return fmt.Sprintf("live=%dMB goal=%dMB cycles=%d gc_cpu=%.1f%%",
+		samples[0].Value.Uint64()&gt;&gt;20,
+		samples[1].Value.Uint64()&gt;&gt;20,
+		samples[2].Value.Uint64(),
+		gcRatio,
+	)
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Cạm bẫy khi tinh chỉnh GC và GOMEMLIMIT</h2>
+<ul>
+<li><strong>Đặt <code>GOMEMLIMIT</code> bằng đúng 100% <code>limits.memory</code> của Kubernetes:</strong> <code>GOMEMLIMIT</code> không tính bộ nhớ ngoài Go runtime như binary text, thư viện C qua <code>cgo</code>, mmap hay Linux page cache. Luôn chừa khoảng đệm tối thiểu 10–20% (ví dụ container 1 GiB đặt <code>GOMEMLIMIT=850MiB</code>).</li>
+<li><strong>Dùng <code>GOMEMLIMIT</code> để che giấu Memory Leak hoặc Cache vô hạn:</strong> Khi live heap thực sự tăng sát ngưỡng mềm, GC buộc chạy liên tục (thrashing), làm CPU vọt lên 50%+ và p99 sụp đổ trước khi tiến trình vẫn bị OOMKill.</li>
+<li><strong>Bỏ quên chi phí quét con trỏ (Pointer-heavy heap):</strong> Một cache in-memory 500 MB chứa toàn <code>map[string]*Struct</code> có hàng triệu con trỏ sẽ khiến pha concurrent mark tốn gấp nhiều lần CPU so với 500 MB lưu mảng phẳng không con trỏ (<code>[]byte</code> / value slice).</li>
+<li><strong>Chỉnh <code>GOGC</code> mà không theo dõi đồng thời GC CPU % và p99 latency:</strong> Giảm <code>GOGC=25</code> làm đẹp biểu đồ RAM nhưng âm thầm làm tăng 4 lần số chu kỳ GC và Mark Assist.</li>
+</ul>
+<div class="callout warn"><strong>Nguyên tắc vàng: Giảm Allocation trước, chỉnh GC sau</strong>Tuning <code>GOGC</code> và <code>GOMEMLIMIT</code> chỉ dịch chuyển điểm cân bằng trên cùng một đường cong đánh đổi CPU/RAM. Cách duy nhất để cải thiện đồng thời cả CPU, RAM lẫn p99 là cắt giảm allocation rate trên hot path bằng <code>pprof</code>.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist vận hành GC và GOMEMLIMIT trong Production</h2>
+<ul class="checklist">
+<li>Cấu hình <code>GOMEMLIMIT</code> khoảng 80–85% container memory limit (thủ công qua env hoặc thư viện <code>KimMachineGun/automemlimit</code>).</li>
+<li>Đồng bộ <code>GOMAXPROCS</code> với CPU quota của container (Go 1.25+ tự nhận biết cgroup limit; với bản cũ dùng <code>automaxprocs</code>).</li>
+<li>Theo dõi trên dashboard các metric từ <code>runtime/metrics</code>: tỷ lệ GC CPU %, tần suất GC/phút, <code>live:bytes</code> và <code>p99 pause/assist</code>.</li>
+<li>Chạy test đột biến tải (spike test) để kiểm chứng tiến trình chạm ngưỡng <code>GOMEMLIMIT</code> mà không bị OOMKill và hồi phục mượt.</li>
+</ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-08-consumer-groups
+article_slug: articles/kafka/consumer-groups
+title: "Consumer Group và parallelism Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: nhieu-group
+    prompt: "Email, search indexing, and analytics services all need every event published to order-events while scaling their own workers independently. How should Kafka consumer groups be structured?"
+    prompt_vi: "Ba dịch vụ email, search indexing và analytics đều cần nhận đầy đủ mọi sự kiện trên topic order-events nhưng muốn tự scale worker và giữ tiến độ đọc độc lập. Cần tổ chức Kafka consumer group như thế nào?"
+    options:
+      - "Place all three services inside one shared consumer group so Kafka broadcasts every partition to each instance"
+      - "Have the Order API duplicate order-events into three separate topics so services can read without consumer groups"
+      - "Disable consumer groups across all services and assign every worker pod statically to partition 0"
+      - "Assign each service its own consumer group ID for independent fan-out and offsets while scaling workers per group"
+    options_vi:
+      - "Đặt cả ba dịch vụ vào chung một consumer group để Kafka phát tán toàn bộ partition tới từng instance"
+      - "Để Order API nhân bản order-events thành ba topic riêng nhằm giúp các dịch vụ đọc không cần consumer group"
+      - "Tắt hoàn toàn consumer group trên cả ba dịch vụ và gán tĩnh mọi worker pod vào đọc partition 0"
+      - "Cấp cho mỗi dịch vụ một consumer group ID riêng để fan-out và giữ offset độc lập, đồng thời tự scale worker theo nhóm"
+    correct_index: 3
+    explanation: "Inside a single consumer group, partitions are split among competing instances for work sharing. Across different consumer groups, Kafka provides independent fan-out where each group tracks its own offsets and processing pace."
+    explanation_vi: "Bên trong cùng một consumer group, các partition được chia cho các worker cạnh tranh nhau xử lý; còn giữa các consumer group khác nhau, Kafka tạo fan-out độc lập với checkpoint offset và tốc độ tiêu thụ riêng."
+  - id: q2
+    section_anchor: consumer-nhieu-hon-partition
+    prompt: "During a traffic surge on a 12-partition topic, an operator scales a classic Kafka consumer group from 12 pods to 20 pods, yet total consumption rate does not increase at all. Why?"
+    prompt_vi: "Trong đợt tăng tải trên topic có 12 partition, kỹ sư vận hành scale một Kafka consumer group cổ điển từ 12 pod lên 20 pod nhưng tốc độ tiêu thụ tổng không hề tăng. Vì sao?"
+    options:
+      - "Classic group assignment gives each partition to at most one consumer, leaving the 8 extra pods idle with no partitions"
+      - "Kafka throttles any consumer group exceeding 12 members unless the topic's replication.factor is also raised to 20"
+      - "Exceeding 12 pods flips the group into Pub/Sub broadcast mode, causing duplicate work rather than higher throughput"
+      - "The group coordinator delays assigning partitions to newly added pods for 24 hours to prevent rebalance churn"
+    options_vi:
+      - "Cơ chế gán partition cổ điển chỉ giao mỗi partition cho tối đa một consumer, khiến 8 pod dư ngồi không hoàn toàn"
+      - "Kafka tự động bóp băng thông mọi consumer group quá 12 thành viên trừ khi replication.factor cũng tăng lên 20"
+      - "Vượt quá 12 pod sẽ chuyển group sang chế độ phát tán Pub/Sub làm xử lý trùng thay vì tăng thông lượng"
+      - "Group coordinator trì hoãn gán partition cho các pod mới thêm trong 24 giờ để tránh xáo trộn rebalance"
+    correct_index: 0
+    explanation: "In a classic Kafka consumer group, partition count sets the hard upper bound on consumer-instance parallelism. Scaling instances past the partition count leaves excess instances idle (acting only as warm standbys)."
+    explanation_vi: "Trong consumer group cổ điển, số partition đặt trần cứng cho độ song song theo consumer instance. Scale số pod vượt quá số partition sẽ khiến các pod dư ngồi không (chỉ đóng vai trò dự phòng nóng)."
+  - id: q3
+    section_anchor: capacity
+    prompt: "A consumer group is lagging on a 24-partition topic while running 8 pods, and its handler writes heavily to a PostgreSQL primary already at 92% CPU. What is the right capacity diagnosis before scaling to 24 pods?"
+    prompt_vi: "Một consumer group đang tụt lag trên topic 24 partition khi chạy 8 pod, và handler ghi dày đặc xuống PostgreSQL primary hiện đã đạt 92% CPU. Đánh giá capacity nào đúng trước khi scale lên 24 pod?"
+    options:
+      - "Scaling to 24 pods will triple throughput reliably because 16 partitions are still available for horizontal sharing"
+      - "Expanding the topic from 24 to 48 partitions first will reduce PostgreSQL CPU contention automatically"
+      - "Adding consumers only helps when both partition headroom and downstream capacity exist; tripling load will worsen lag"
+      - "Cloning the deployment under a second consumer group ID will double effective write throughput to PostgreSQL"
+    options_vi:
+      - "Scale lên 24 pod chắc chắn nhân ba thông lượng vì vẫn còn 16 partition chưa được tách ra xử lý riêng"
+      - "Tăng topic từ 24 lên 48 partition trước sẽ tự động giảm tranh chấp CPU trên PostgreSQL primary"
+      - "Tăng consumer chỉ hiệu quả khi còn cả dư địa partition lẫn sức chịu tải downstream; nhân ba tải sẽ làm lag nặng hơn"
+      - "Nhân bản deployment dưới một consumer group ID thứ hai sẽ tăng gấp đôi thông lượng ghi vào PostgreSQL"
+    correct_index: 2
+    explanation: "Partition topology is only one ceiling; downstream databases and external APIs are the other. When downstream saturation drives slow processing, optimize DB writes/batching or scale the downstream before adding more consumer concurrency."
+    explanation_vi: "Số partition chỉ là một giới hạn; năng lực chịu tải của downstream là giới hạn thứ hai. Khi database đã bão hòa, tăng thêm consumer sẽ làm nghẽn lock/CPU nặng hơn; cần tối ưu ghi/batching hoặc mở rộng downstream trước."

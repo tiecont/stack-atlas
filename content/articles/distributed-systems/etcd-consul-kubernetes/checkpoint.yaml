@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-11-etcd-consul-kubernetes
+article_slug: articles/distributed-systems/etcd-consul-kubernetes
+title: "etcd, Consul và Kubernetes Coordination Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cach-etcd-consul-k8s-ung-dung-consensus"
+    prompt: "How does Kubernetes keep `kube-apiserver` completely stateless while still preventing two controllers from overwriting each other's Pod/Deployment updates and ensuring only one `kube-scheduler` is active?"
+    prompt_vi: "Kubernetes giữ `kube-apiserver` hoàn toàn stateless nhưng vẫn ngăn hai controller ghi đè cập nhật Pod/Deployment của nhau và đảm bảo chỉ có đúng một `kube-scheduler` hoạt động bằng cách nào?"
+    options:
+      - "By running SWIM/Serf Gossip directly among `kube-apiserver` instances to lock Pods in RAM before writing to disk"
+      - "By backing `resourceVersion` with etcd `ModRevision` for CAS (`Txn`) and electing single-active controllers via etcd `Lease` objects"
+      - "By pinning every Deployment mutation onto a single ZooKeeper ephemeral znode using one-shot watches"
+      - "By routing all controller updates through a local blocking query cache on each worker node without touching etcd"
+    options_vi:
+      - "Chạy giao thức SWIM/Serf Gossip trực tiếp giữa các `kube-apiserver` để khóa Pod trên RAM trước khi ghi đĩa"
+      - "Ánh xạ `resourceVersion` sang `ModRevision` của etcd để chạy CAS (`Txn`) và bầu controller duy nhất qua `Lease` trên etcd"
+      - "Ghim mọi cập nhật Deployment vào một ephemeral znode trên ZooKeeper sử dụng cơ chế one-shot watch"
+      - "Định tuyến toàn bộ cập nhật controller qua bộ đệm blocking query cục bộ trên worker node mà không đụng tới etcd"
+    correct_index: 1
+    explanation: "etcd's Raft WAL + `bbolt` MVCC provides monotonic `Revision` counters, `Txn` CAS (`CreateRevision`/`ModRevision`), `coordination.k8s.io/v1 Lease`, and ordered gRPC Watch streams—letting `kube-apiserver` stay stateless while backing `resourceVersion` optimistic concurrency and `kube-scheduler`/`kube-controller-manager` leader election."
+    explanation_vi: "Raft WAL kết hợp MVCC `bbolt` của etcd cung cấp bộ đếm `Revision` đơn điệu, giao dịch CAS `Txn` (`CreateRevision`/`ModRevision`), `coordination.k8s.io/v1 Lease` và gRPC Watch theo thứ tự—giúp `kube-apiserver` stateless mà vẫn thực thi an toàn `resourceVersion` và bầu cử cho `kube-scheduler`/`kube-controller-manager`."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A production Kubernetes cluster suddenly rejects ALL write operations (`kubectl apply`, Pod scheduling, Lease renewals) with an etcd `NOSPACE` alarm, and earlier in the week `kube-apiserver` intermittently returned `504 / context deadline exceeded` during heavy backup I/O on the same EBS volume. What caused these two etcd control-plane incidents?"
+    prompt_vi: "Một cụm Kubernetes production đột ngột từ chối TOÀN BỘ thao tác ghi (`kubectl apply`, lập lịch Pod, gia hạn Lease) kèm cảnh báo `NOSPACE` từ etcd, và trước đó trong tuần `kube-apiserver` liên tục trả lỗi `504 / context deadline exceeded` khi có tác vụ backup I/O chạy chung trên cùng ổ EBS. Nguyên nhân của hai sự cố control-plane này là gì?"
+    options:
+      - "Missing compaction/defrag hit `quota-backend-bytes` (`NOSPACE`), while shared EBS pushed `wal_fsync` p99 > 10–25ms causing leader churn"
+      - "Too many Informers used Shared Watch Cache with `resourceVersion=\"0\"`, disabling Raft leader election on etcd"
+      - "Running only 3 etcd nodes instead of 9 caused `bbolt` to overflow its 64-bit `CreateRevision` counter"
+      - "Running `etcdctl snapshot save` to external object storage automatically triggered etcd's `NOSPACE` write lock"
+    options_vi:
+      - "Thiếu compaction/defrag làm chạm trần `quota-backend-bytes` (`NOSPACE`), còn EBS chia sẻ đẩy `wal_fsync` p99 > 10–25ms gây đảo leader"
+      - "Quá nhiều Informer dùng Shared Watch Cache kèm `resourceVersion=\"0\"` đã tắt cơ chế bầu cử leader Raft của etcd"
+      - "Chạy cụm etcd chỉ có 3 node thay vì 9 node khiến `bbolt` bị tràn bộ đếm số nguyên 64-bit `CreateRevision`"
+      - "Chạy sao lưu `etcdctl snapshot save` ra object storage bên ngoài tự động kích hoạt khóa ghi `NOSPACE` của etcd"
+    correct_index: 0
+    explanation: "etcd requires dedicated NVMe storage with `fdatasync` p99 < 10ms (verified via `fio`) so `etcd_disk_wal_fsync_duration_seconds` spikes don't drop heartbeats and trigger leader flapping, plus strict DB size hygiene (auto-compaction/defrag, DB <= 8GB, alerting on `etcd_mvcc_db_total_size_in_bytes`) to avoid hitting `quota-backend-bytes` (`NOSPACE`)."
+    explanation_vi: "etcd đòi hỏi ổ NVMe riêng đạt `fdatasync` p99 < 10ms (đo bằng `fio`) để đỉnh `etcd_disk_wal_fsync_duration_seconds` không làm mất heartbeat và đảo leader, cùng cơ chế kiểm soát dung lượng DB (auto-compaction/defrag, DB <= 8GB, cảnh báo `etcd_mvcc_db_total_size_in_bytes`) để không chạm trần `quota-backend-bytes` (`NOSPACE`)."
+  - id: q3
+    section_anchor: "so-sanh-etcd-consul-zookeeper"
+    prompt: "How does HashiCorp Consul scale distributed health checks across thousands of worker nodes without overwhelming its Raft consensus log, and why shouldn't an etcd or Consul Server quorum be stretched across WAN regions with RTT > 50ms?"
+    prompt_vi: "HashiCorp Consul mở rộng kiểm tra sức khỏe phân tán cho hàng nghìn node mà không làm ngập Raft log bằng kiến trúc nào, và vì sao không nên kéo giãn cụm Server chạy Raft của etcd/Consul xuyên vùng WAN có RTT > 50ms?"
+    options:
+      - "Consul promotes all thousands of nodes into Raft voters to share health checks; WAN RTT > 50ms affects only blocking reads"
+      - "Consul offloads all health checks to ZooKeeper ephemeral znodes in RAM; WAN RTT > 50ms halts `bbolt` compaction"
+      - "Consul separates 3–5 Raft Servers from thousands of SWIM Gossip Agents; WAN RTT > 50ms forces every write to wait cross-region and flap"
+      - "Consul disables Raft completely in multi-DC setups and replaces it with ZooKeeper-style one-shot watches across agents"
+    options_vi:
+      - "Consul đưa toàn bộ hàng nghìn node thành Raft voter để chia tải health check; WAN RTT > 50ms chỉ làm chậm blocking read"
+      - "Consul chuyển toàn bộ health check sang ephemeral znode trong RAM của ZooKeeper; WAN RTT > 50ms làm treo compaction của `bbolt`"
+      - "Consul tách 3–5 Server Raft khỏi hàng nghìn Agent SWIM Gossip; WAN RTT > 50ms ép mọi lệnh ghi chờ RTT liên vùng và dễ flapping"
+      - "Consul tắt hẳn Raft ở mô hình đa DC và thay bằng one-shot watch kiểu ZooKeeper trên mọi agent"
+    correct_index: 2
+    explanation: "Raft consensus quorums stay small (3–5 nodes) with low peer RTT because every write needs a quorum round-trip. Consul offloads massive fleet membership/health checks to SWIM/Serf Gossip agents while keeping Raft strictly on 3–5 local servers."
+    explanation_vi: "Cụm Raft phải giữ gọn 3–5 node với RTT thấp giữa các peer vì mọi lệnh ghi đều cần vòng xác nhận quorum. Consul tách tải kiểm tra sức khỏe hàng nghìn node sang SWIM/Serf Gossip agent và chỉ chạy Raft trên 3–5 server."

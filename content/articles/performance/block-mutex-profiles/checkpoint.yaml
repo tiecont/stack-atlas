@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-06-block-mutex-profiles
+article_slug: articles/performance/block-mutex-profiles
+title: "Block và Mutex Profiling Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "How do Go's Block profile (/debug/pprof/block) and Mutex profile (/debug/pprof/mutex) provide symmetric views of off-CPU synchronization contention, and why do both show empty data until explicitly configured?"
+    prompt_vi: "Block profile (/debug/pprof/block) và Mutex profile (/debug/pprof/mutex) trong Go mang lại hai góc nhìn đối xứng nào về tranh chấp đồng bộ hóa off-CPU, và vì sao cả hai đều trống rỗng nếu chưa cấu hình tường minh?"
+    options:
+      - "Both are disabled by default (rate 0) to avoid hook overhead; once sampled via SetBlockProfileRate and SetMutexProfileFraction, Block records the waiting victim's stack (channel/select/Mutex.Lock/Cond.Wait) while Mutex records the lock holder's stack at Unlock()"
+      - "Both are always enabled at 100 Hz like CPU profiling; Block records time.Sleep and network poll waits while Mutex records heap allocations"
+      - "Block profile records the holder's Unlock() stack while Mutex profile records every channel send and select statement"
+      - "Both require compiling the binary with -race enabled, and Mutex profile only triggers when a deadlock panics the process"
+    options_vi:
+      - "Cả hai mặc định bị tắt (giá trị 0) để tránh overhead; khi bật lấy mẫu qua SetBlockProfileRate và SetMutexProfileFraction, Block ghi stack của bên nạn nhân đang chờ (channel/select/Mutex.Lock/Cond.Wait) còn Mutex ghi stack của bên thủ phạm giữ khóa tại lúc gọi Unlock()"
+      - "Cả hai luôn bật sẵn ở tần số 100 Hz giống CPU profile; Block ghi thời gian time.Sleep và network poll còn Mutex ghi cấp phát heap"
+      - "Block profile ghi stack tại điểm Unlock() của bên giữ khóa còn Mutex profile ghi lại mọi thao tác gửi channel và câu lệnh select"
+      - "Cả hai đòi hỏi biên dịch binary kèm cờ -race, và Mutex profile chỉ kích hoạt khi xảy ra deadlock làm panic tiến trình"
+    correct_index: 0
+    explanation: "Block and Mutex profiles instrument synchronization primitives so Go disables them by default. Enabling light sampling (e.g., SetMutexProfileFraction(5), SetBlockProfileRate(100_000)) pairs victim wait stacks (Block) with culprit lock-holding stacks at Unlock() (Mutex)."
+    explanation_vi: "Block và Mutex profile chèn điểm đo trực tiếp vào các primitive đồng bộ hóa nên Go tắt mặc định. Bật lấy mẫu thưa (ví dụ SetMutexProfileFraction(5), SetBlockProfileRate(100_000)) ghép stack của nạn nhân ngồi chờ (Block) với stack thủ phạm giữ khóa lúc Unlock() (Mutex)."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "A production Go service uses only 30% CPU while p99 latency spikes to 400ms under concurrency. /debug/pprof/mutex?seconds=30 shows low -contentions count but huge -delay on a cache mutex. What code bug does low contentions + huge delay point to, and what profiling mistake must you avoid while investigating?"
+    prompt_vi: "Một dịch vụ Go trên production chỉ dùng 30% CPU nhưng p99 vọt lên 400ms khi tải đồng thời tăng. Ảnh chụp /debug/pprof/mutex?seconds=30 cho thấy số -contentions ít nhưng tổng -delay rất lớn tại một cache mutex. Cặp dấu hiệu contentions ít + delay lớn chỉ ra lỗi mã nào, và sai lầm nào khi bật profiler cần tránh trên production?"
+    options:
+      - "It indicates excessive short atomic increments; enable runtime.SetBlockProfileRate(1) in production to capture every nanosecond event"
+      - "It indicates the mutex is completely uncontended and the bottleneck is CPU-bound JSON parsing inside the CPU profile"
+      - "It indicates a long critical section holding sync.Mutex across slow I/O (DB, Redis, or HTTP—fix by removing I/O from the lock and using singleflight.Group); never set runtime.SetBlockProfileRate(1) in production because recording every nanosecond block adds heavy scheduler overhead"
+      - "It indicates time.Sleep inside a goroutine without any lock; raise GOMAXPROCS to eliminate the mutex delay"
+    options_vi:
+      - "Nó chỉ ra có quá nhiều lệnh tăng atomic siêu ngắn; cần đặt runtime.SetBlockProfileRate(1) trên production để bắt mọi sự kiện ở mức nano giây"
+      - "Nó chỉ ra mutex hoàn toàn không bị tranh chấp và nút thắt thực ra là phân tích JSON ngốn CPU trong CPU profile"
+      - "Nó chỉ ra nhánh mã đang giữ sync.Mutex quá lâu xuyên qua thao tác I/O chậm (DB, Redis hoặc HTTP—cần đưa I/O ra ngoài khóa và dùng singleflight.Group); đồng thời tuyệt đối không đặt runtime.SetBlockProfileRate(1) trên production vì ghi mọi pha block mức nano giây gây overhead lớn cho scheduler"
+      - "Nó chỉ ra có lệnh time.Sleep bên ngoài khóa; chỉ cần tăng GOMAXPROCS là hết độ trễ mutex"
+    correct_index: 2
+    explanation: "Few contentions paired with massive total delay means a lock holder is keeping the lock held for long durations (typically performing DB/Redis/HTTP I/O inside Lock/Unlock). Using SetBlockProfileRate(1) in production records every tiny synchronization pause and severely degrades performance."
+    explanation_vi: "Số lần va chạm ít nhưng tổng thời gian chờ lớn là dấu hiệu điển hình của việc ôm khóa quá lâu (thường gọi I/O DB/Redis/HTTP giữa Lock và Unlock). Đặt SetBlockProfileRate(1) trên production sẽ ghi mọi pha block nhỏ nhất và làm chậm nghiêm trọng dịch vụ."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "After moving all I/O out of a global route-table lock, you still observe heavy contention on an ultra-read-heavy map accessed across 32 CPU cores with rare updates. Why can atomic.Pointer copy-on-write outperform sync.RWMutex here?"
+    prompt_vi: "Sau khi đã đưa toàn bộ I/O ra khỏi khóa của bảng định tuyến toàn cục, bạn vẫn thấy tranh chấp đáng kể trên một map đọc cực dày qua 32 nhân CPU với rất ít lần cập nhật. Vì sao mô hình copy-on-write bằng atomic.Pointer có thể vượt trội hơn sync.RWMutex trong kịch bản này?"
+    options:
+      - "Because sync.RWMutex serializes all concurrent readers one at a time just like sync.Mutex"
+      - "Because atomic.Pointer automatically shards a single Go map into 256 independent buckets without copying"
+      - "Because sync.RWMutex blocks readers permanently whenever SetMutexProfileFraction(5) is enabled"
+      - "Because sync.RWMutex still mutates a shared reader counter on every RLock/RUnlock, causing CPU cache-line contention across many cores, whereas atomic.Pointer lets readers load an immutable snapshot with zero lock counter writes"
+    options_vi:
+      - "Vì sync.RWMutex bắt buộc mọi reader chạy tuần tự từng người một giống hệt sync.Mutex"
+      - "Vì atomic.Pointer tự động chia một map Go thành 256 shard độc lập mà không cần sao chép"
+      - "Vì sync.RWMutex chặn đứng các reader vĩnh viễn mỗi khi bật SetMutexProfileFraction(5)"
+      - "Vì sync.RWMutex vẫn cập nhật bộ đếm reader dùng chung ở mỗi lần RLock/RUnlock gây tranh chấp cache-line giữa nhiều nhân CPU, còn atomic.Pointer cho phép reader đọc bản chụp bất biến mà không ghi vào bộ đếm khóa nào"
+    correct_index: 3
+    explanation: "On high-core-count machines with extreme read rates and rare writes, RWMutex's atomic reader-count increments bounce the lock's cache line between cores. Swapping immutable map snapshots via atomic.Pointer eliminates reader-side cache-line contention entirely."
+    explanation_vi: "Trên máy nhiều nhân có mật độ đọc cực cao và ghi rất ít, bộ đếm reader của RWMutex gây xung đột cache-line liên tục giữa các nhân. Dùng atomic.Pointer trỏ tới bản chụp map bất biến (copy-on-write) loại bỏ hoàn toàn tranh chấp ghi ở phía reader."

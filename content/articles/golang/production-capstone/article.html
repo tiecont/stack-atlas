@@ -1,1 +1,174 @@
-<section id="scenario"><h2>Scenario</h2><p>Một HTTP API dùng PostgreSQL + Kafka worker và chạy trên Kubernetes.</p></section><section id="checklist"><h2>Checklist</h2><ul><li>validated config</li><li>version metadata</li><li>minimal image</li><li>non-root</li><li>graceful shutdown</li><li>readiness/liveness</li><li>migration strategy</li><li>resource sizing</li><li>observability</li><li>CI/CD artifact promotion</li></ul></section><section id="definition-of-done"><h2>Definition of done</h2><div class="callout ">Phải mô tả đầy đủ lifecycle từ commit đến shutdown và cách hệ thống rollback khi deployment mới lỗi.</div></section>
+<p class="lead">Tất cả kỹ thuật từ config validation, reproducible build, container hardening, resource sizing cho tới migration và graceful drain chỉ thực sự có ý nghĩa khi gắn kết thành một hệ thống thống nhất. Bài Capstone này đóng gói trọn vẹn kiến trúc triển khai và vận hành một <strong>Go HTTP API kết hợp PostgreSQL và Kafka Worker trên Kubernetes</strong>, đi đủ vòng đời từ <code>git push</code> đến zero-downtime rollout, drain và rollback an toàn.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc tổng thể Go Production Capstone gồm CI/CD immutable digest, Pod distroless, HTTP API, Kafka worker, PostgreSQL và luồng SIGTERM drain">
+<defs>
+<marker id="cp-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="cp-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="cp-arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+<marker id="cp-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Capstone Architecture: Production Go Service (HTTP + Postgres + Kafka on K8s)</text>
+<rect x="16" y="34" width="608" height="32" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>
+<text x="320" y="54" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">CI/CD: test -race + govulncheck -&gt; Signed @sha256 -&gt; Expand-Contract SQL -&gt; Rolling Update (PDB)</text>
+<rect x="16" y="76" width="414" height="72" rx="9" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.8"/>
+<text x="223" y="92" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">K8s Pod (Distroless Non-Root | GOMAXPROCS=2 | GOMEMLIMIT=85%)</text>
+<rect x="26" y="100" width="126" height="38" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.3"/>
+<text x="89" y="116" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Public HTTP :8080</text>
+<text x="89" y="130" text-anchor="middle" fill="#475569" font-size="8">API + /readyz + Flags</text>
+<rect x="160" y="100" width="128" height="38" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.3"/>
+<text x="224" y="116" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Kafka Worker Pool</text>
+<text x="224" y="130" text-anchor="middle" fill="#475569" font-size="8">Idempotent + DLQ</text>
+<rect x="296" y="100" width="124" height="38" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.3"/>
+<text x="358" y="116" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">Admin :6060 (Local)</text>
+<text x="358" y="130" text-anchor="middle" fill="#475569" font-size="8">/metrics + pprof</text>
+<line x1="430" y1="98" x2="478" y2="94" stroke="#0284c7" stroke-width="1.6" marker-end="url(#cp-arr-sky)"/>
+<line x1="430" y1="126" x2="478" y2="132" stroke="#9333ea" stroke-width="1.6" marker-end="url(#cp-arr-purple)"/>
+<rect x="484" y="76" width="140" height="32" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.4"/>
+<text x="554" y="96" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">PostgreSQL (DML Pool)</text>
+<rect x="484" y="116" width="140" height="32" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.4"/>
+<text x="554" y="136" text-anchor="middle" fill="#7e22ce" font-size="9" font-weight="700">Kafka Broker + DLQ</text>
+<rect x="16" y="158" width="608" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>
+<text x="320" y="176" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">SIGTERM: /readyz 503 -&gt; Wait 5s -&gt; Drain HTTP &amp; Worker (15s) -&gt; Close DB &amp; OTel -&gt; Rollback @sha256</text>
+</svg>
+<figcaption>Kiến trúc tổng thể kết nối toàn bộ chuỗi vòng đời từ CI/CD bất biến, vận hành trong biên giới cgroups cho tới trình tự drain đồng bộ giữa HTTP API, Kafka worker và PostgreSQL.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="kich-ban-va-vong-doi-end-to-end">Kịch bản hệ thống và Luồng End-to-End từ Commit đến Rollback</h2>
+<p>Xét dịch vụ <strong>orders-service</strong> gồm một HTTP API nhận đơn hàng, lưu vào PostgreSQL qua Outbox/DML pool, và một Kafka worker xử lý sự kiện bất đồng bộ, chạy trên Kubernetes. Luồng phát hành hoàn chỉnh diễn ra theo 5 chặng liên hoàn: (1) CI chạy <code>go test -race</code> và <code>govulncheck</code>, đóng gói <strong>single static binary</strong> nhúng commit SHA vào image <code>distroless/static:nonroot</code>, quét CVE và ký <code>cosign</code> để tạo mã băm bất biến <code>@sha256</code>; (2) Pre-deploy Job chạy Expand-Contract migration với <code>lock_timeout</code> ngắn và advisory lock để schema tương thích cả vN lẫn vN+1.</p>
+<p>(3) Kubernetes thực hiện rolling update với <code>maxUnavailable: 0</code>, <code>PDB</code>, <code>GOMAXPROCS</code> và <code>GOMEMLIMIT</code> ở 85%; pod mới kiểm định config fail-fast, bật tính năng mới ở mức 5% qua feature flag rồi mới mở <code>/readyz</code>; (4) Pod cũ nhận <code>SIGTERM</code>, chuyển <code>/readyz</code> sang <code>503</code>, chờ 5s rút endpoint, sau đó <strong>drain song song cả HTTP server lẫn Kafka worker</strong> trước khi đóng kết nối PostgreSQL; (5) Nếu tỷ lệ lỗi tăng trên bản mới, đội vận hành tắt ngay feature flag kill switch trong 5 giây hoặc thực hiện <code>kubectl rollout undo</code> về <code>@sha256</code> cũ mà không làm hỏng dữ liệu hay mất message.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="ma-tran-tich-hop-capstone">Ma trận kiểm chứng các trụ cột Production Capstone</h2>
+<table>
+<thead>
+<tr><th>Trụ cột Production</th><th>Giải pháp tích hợp trong <code>orders-service</code></th><th>Tín hiệu xác minh (Verification)</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Build &amp; Supply Chain</strong></td><td><code>CGO_ENABLED=0 -trimpath</code>, Distroless non-root, Cosign <code>@sha256</code></td><td><code>go version -m</code> khớp commit; admission controller pass chữ ký</td></tr>
+<tr><td><strong>Runtime &amp; Resilience</strong></td><td><code>GOMAXPROCS</code> khớp quota, <code>GOMEMLIMIT=85%</code>, DB pool giới hạn</td><td>CPU throttle &lt; 5%, 0 OOMKill dưới bài load test spike</td></tr>
+<tr><td><strong>Zero-Downtime Delivery</strong></td><td>Expand-Contract SQL, <code>maxUnavailable: 0</code>, <code>PDB</code>, feature flag</td><td>0 lỗi 5xx khi chạy <code>k6</code> song song <code>rollout restart</code></td></tr>
+<tr><td><strong>Diagnostics &amp; Recovery</strong></td><td>JSON <code>slog</code>, OTel, <code>pprof</code> trên <code>127.0.0.1:6060</code>, DLQ replay</td><td>Lấy được CPU/heap profile qua port-forward; rollback &lt; 3 phút</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="capstone-coordinator-go">Composition Root điều phối đồng bộ HTTP, Worker và Diagnostics</h2>
+<p>Điểm mấu chốt của hệ thống kết hợp nhiều thành phần là <strong>trình tự đóng ngược pha</strong>: chỉ được gọi <code>db.Close()</code> và <code>tracer.Shutdown()</code> sau khi cả <code>httpSrv.Shutdown()</code> lẫn <code>workerGroup.Wait()</code> đã kết thúc sạch sẽ:</p>
+<pre><code class="language-go">package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type AppDeps struct {
+	Logger    *slog.Logger
+	PublicSrv *http.Server
+	AdminSrv  *http.Server
+	StartWork func(pollCtx context.Context, drain time.Duration) error
+	MarkDrain func()
+	CloseDB   func(context.Context) error
+	FlushOTel func(context.Context) error
+}
+
+func runService(d AppDeps) error {
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	workerPollCtx, stopWorkerPoll := context.WithCancel(context.Background())
+	defer stopWorkerPoll()
+
+	errCh := make(chan error, 3)
+	var workersWG sync.WaitGroup
+
+	go func() {
+		if err := d.PublicSrv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			errCh &lt;- err
+		}
+	}()
+	go func() {
+		if err := d.AdminSrv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			errCh &lt;- err
+		}
+	}()
+
+	workersWG.Add(1)
+	go func() {
+		defer workersWG.Done()
+		if err := d.StartWork(workerPollCtx, 15*time.Second); err != nil {
+			errCh &lt;- err
+		}
+	}()
+
+	select {
+	case err := &lt;-errCh:
+		stopWorkerPoll()
+		return err
+	case &lt;-sigCtx.Done():
+		d.Logger.Info("shutdown initiated: marking not-ready and stopping worker poll")
+		d.MarkDrain()
+		stopWorkerPoll() // Ngừng nhận Kafka message mới ngay lập tức
+
+		// Chờ Load Balancer rút EndpointSlice cho HTTP traffic.
+		time.Sleep(5 * time.Second)
+
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancelDrain()
+
+		var drainWG sync.WaitGroup
+		drainWG.Add(2)
+		go func() {
+			defer drainWG.Done()
+			if err := d.PublicSrv.Shutdown(drainCtx); err != nil {
+				d.Logger.Error("public http drain failed", "err", err)
+			}
+		}()
+		go func() {
+			defer drainWG.Done()
+			workersWG.Wait() // Chờ in-flight Kafka jobs commit offset xong
+		}()
+		drainWG.Wait()
+
+		// Chỉ đóng outbound dependencies sau khi toàn bộ in-flight traffic đã dừng hẳn.
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelCleanup()
+		_ = d.AdminSrv.Shutdown(cleanupCtx)
+		return errors.Join(d.CloseDB(cleanupCtx), d.FlushOTel(cleanupCtx))
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes liên tầng thường gặp khi Ship hệ thống</h2>
+<ul>
+<li><strong>Đóng DB pool bằng <code>defer db.Close()</code> quá sớm:</strong> Nếu hàm <code>main</code> thoát hoặc đóng DB trước khi goroutine Kafka worker hoàn tất in-flight batch, worker sẽ ghi thất bại nửa chừng và đẩy hàng loạt tin hợp lệ vào retry/DLQ.</li>
+<li><strong>Chạy chung HTTP API và heavy Kafka worker trong cùng Pod ở tải cao:</strong> Một đợt dồn lag Kafka có thể đốt hết CPU/heap của container, kéo sập luôn độ trễ p99 của HTTP API; khi tải tăng, hãy đóng gói cùng một binary nhưng chạy hai Deployment độc lập (<code>--mode=api</code> và <code>--mode=worker</code>) để scale riêng biệt.</li>
+<li><strong>Breaking migration chặn đứng kế hoạch Rollback:</strong> Deployment mới lỗi ở production nhưng bước migrate vừa drop cột cũ khiến việc <code>rollout undo</code> về digest trước đó chỉ tạo ra CrashLoopBackOff liên tục.</li>
+<li><strong>Chưa từng diễn tập Game-Day Rollback:</strong> Đội ngũ có đầy đủ biểu đồ và YAML trên giấy nhưng chưa bao giờ chạy thử tình huống lỗi giả lập nên lúng túng thứ tự xử lý (kill switch -&gt; rollback digest -&gt; kiểm tra DLQ).</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Definition of Done:</strong> Một Go service chỉ thực sự đạt chuẩn ship production khi bạn có thể giải thích rành mạch và chạy kiểm chứng thành công toàn bộ vòng đời: từ commit qua CI ký số <code>@sha256</code>, chạy migration tương thích ngược, chịu tải lúc rolling restart không rớt request, lấy được <code>pprof</code> nội bộ, và rollback sạch sẽ trong vòng vài phút khi phát sinh sự cố.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-capstone">Checklist hoàn thiện Production Go Capstone</h2>
+<ul class="checklist">
+<li>Cấu hình có schema chặt, kiểm định fail-fast khi khởi động, tách biệt secrets và tự động redact khỏi JSON logs.</li>
+<li>Reproducible static build (<code>-trimpath</code>, nhúng commit SHA) chạy trên image tối giản non-root, read-only rootfs.</li>
+<li>Định cỡ <code>GOMAXPROCS</code>, <code>GOMEMLIMIT</code> (~85%) và connection pool phù hợp biên giới cgroup + giới hạn HPA.</li>
+<li>Triển khai đủ <code>/startupz</code>, <code>/readyz</code>, <code>/livez</code> (không kiểm tra dependency ngoài trong liveness) và <code>PodDisruptionBudget</code>.</li>
+<li>Áp dụng Expand-Contract migration job độc lập, feature flags tách deploy khỏi release và worker có idempotency + DLQ.</li>
+<li>Cô lập <code>/metrics</code> và <code>pprof</code> trên cổng admin nội bộ; promote duy nhất một <code>@sha256</code> digest qua staging đến prod kèm quy trình rollback đã diễn tập.</li>
+</ul>
+</section>

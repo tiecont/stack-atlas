@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-07-readiness-liveness
+article_slug: articles/kubernetes/readiness-liveness
+title: "Readiness, Liveness và Startup Probes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "probe-semantics"
+    prompt: "What core question governs livenessProbe (/healthz), and how does Kubelet's reaction differ when readinessProbe (/readyz) fails versus when livenessProbe fails?"
+    prompt_vi: "Câu hỏi cốt lõi nào định nghĩa livenessProbe (/healthz), và phản ứng của Kubelet khác nhau ra sao khi readinessProbe (/readyz) thất bại so với khi livenessProbe thất bại?"
+    options:
+      - "Both probes restart the container immediately upon failure; livenessProbe merely polls on a longer periodSeconds"
+      - "readinessProbe sends SIGKILL to hung containers, while livenessProbe temporarily removes the Pod IP from EndpointSlice"
+      - "livenessProbe verifies whether downstream databases and partner APIs respond within latency SLOs"
+      - "livenessProbe asks \"Will restarting this container fix the problem?\" (pure in-process check -> triggers SIGTERM/SIGKILL restart), whereas readinessProbe keeps the process alive for in-flight requests and only removes the Pod IP from EndpointSlice"
+    options_vi:
+      - "Cả hai probe đều lập tức khởi động lại container khi fail; livenessProbe chỉ khác ở chỗ kiểm tra với periodSeconds dài hơn"
+      - "readinessProbe gửi SIGKILL tới container bị treo, còn livenessProbe tạm thời gỡ IP Pod khỏi EndpointSlice"
+      - "livenessProbe dùng để kiểm tra xem database và API đối tác bên ngoài có đáp ứng SLO độ trễ hay không"
+      - "livenessProbe chỉ trả lời \"Khởi động lại container có giải quyết được vấn đề không?\" (kiểm tra thuần nội tại process -> fail sẽ bị Kubelet gửi SIGTERM/SIGKILL restart), còn readinessProbe giữ process sống xử lý nốt in-flight request và chỉ gỡ IP Pod khỏi EndpointSlice"
+    correct_index: 3
+    explanation: "Readiness gates Service traffic via EndpointSlice without killing the process; Liveness is strictly a last resort for local deadlocks and must never restart Pods over external issues."
+    explanation_vi: "Readiness điều khiển luồng traffic qua EndpointSlice mà không giết tiến trình; Liveness là biện pháp cuối cùng cho deadlock cục bộ và tuyệt đối không được restart Pod vì sự cố bên ngoài."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A 3-second PostgreSQL hiccup cascades into a 15-minute total outage with all 20 Go API Pods trapped in CrashLoopBackOff; elsewhere, a soft recommendation service fails and 100% of API Pods vanish from EndpointSlice returning global 503s. What caused both?"
+    prompt_vi: "Sự cố chậm PostgreSQL 3 giây biến thành outage 15 phút với cả 20 Pod Go API rơi vào CrashLoopBackOff; ở dịch vụ khác, một service phụ gợi ý bị lỗi khiến 100% Pod API biến mất khỏi EndpointSlice gây 503 toàn hệ thống. Nguyên nhân là gì?"
+    options:
+      - "Using native httpGet probes with timeoutSeconds: 3 instead of exec probes running shell curl"
+      - "Calling db.Ping() in livenessProbe made Kubelet kill all 20 healthy Pods simultaneously (creating a reconnect storm crushing PostgreSQL), and checking a soft/global dependency in readinessProbe pulled all Pods from EndpointSlice instead of degrading gracefully"
+      - "Adding a startupProbe for a slow-warming Go service prevented Kubelet from restarting deadlocked Pods"
+      - "Checking an atomic.Bool shuttingDown flag inside /readyz triggered an immediate SIGKILL restart storm"
+    options_vi:
+      - "Dùng probe httpGet nguyên bản với timeoutSeconds: 3 thay vì dùng exec chạy shell gọi curl"
+      - "Gọi db.Ping() trong livenessProbe khiến Kubelet giết đồng loạt cả 20 Pod khỏe (tạo bão mở lại connection pool đánh gục PostgreSQL), và kiểm tra dependency mềm/toàn cục trong readinessProbe làm gỡ 100% Pod khỏi EndpointSlice thay vì graceful degradation"
+      - "Thêm startupProbe cho ứng dụng khởi động chậm đã ngăn Kubelet khởi động lại các Pod bị deadlock"
+      - "Kiểm tra cờ atomic.Bool shuttingDown trong /readyz đã kích hoạt cơn bão gửi SIGKILL ngay lập tức"
+    correct_index: 1
+    explanation: "Never check external dependencies in livenessProbe (restarting healthy Pods amplifies outages into restart storms), and avoid checking soft or globally failed dependencies in readinessProbe so Pods can still return fallbacks."
+    explanation_vi: "Tuyệt đối không gọi dependency bên ngoài trong livenessProbe vì giết đồng loạt Pod sẽ tạo Restart Storm; ngay cả trong readinessProbe cũng không kiểm tra dependency mềm hay lỗi toàn cục để dịch vụ vẫn trả fallback thân thiện."
+  - id: q3
+    section_anchor: "probe-manifest-code"
+    prompt: "For a 100-replica Go service whose boot warm-up varies between 8 and 20 seconds, which probe setup minimizes node CPU overhead and prevents false-positive restarts?"
+    prompt_vi: "Với một dịch vụ Go chạy 100 replica có thời gian khởi động warm-up biến thiên 8–20 giây, cấu hình probe nào giảm chi phí CPU trên node và tránh báo lỗi giả?"
+    options:
+      - "Use exec probes running sh -c \"curl localhost:8080/healthz\" every 1s with timeoutSeconds: 1 and hardcoded initialDelaySeconds: 60"
+      - "Point both livenessProbe and readinessProbe to a single /health endpoint executing SELECT COUNT(*) FROM orders"
+      - "Use lightweight native httpGet (or grpc) probes instead of exec forks, add a startupProbe to pause liveness/readiness until warm-up completes, separate /healthz from /readyz, and set timeoutSeconds >= 2 and failureThreshold >= 2"
+      - "Disable readinessProbe altogether and use livenessProbe with failureThreshold: 1 for rapid replacement"
+    options_vi:
+      - "Dùng exec probe gọi sh -c \"curl localhost:8080/healthz\" mỗi 1 giây với timeoutSeconds: 1 và đặt cứng initialDelaySeconds: 60"
+      - "Trỏ chung cả livenessProbe và readinessProbe vào cùng endpoint /health có chạy câu lệnh SELECT COUNT(*) FROM orders"
+      - "Dùng probe httpGet (hoặc grpc native) nhẹ thay cho exec gây fork liên tục, gắn startupProbe hoãn liveness/readiness tới khi warm-up xong, tách riêng /healthz với /readyz cùng timeoutSeconds >= 2 và failureThreshold >= 2"
+      - "Tắt hoàn toàn readinessProbe và chỉ dùng livenessProbe với failureThreshold: 1 để thay thế Pod tức thì"
+    correct_index: 2
+    explanation: "exec probes fork hundreds of processes per second across 100 Pods; native httpGet/grpc probes + startupProbe + timeoutSeconds >= 2 + failureThreshold >= 2 keep node overhead low and tolerate brief GC pauses cleanly."
+    explanation_vi: "exec probe tạo hàng trăm tiến trình fork tốn CPU trên 100 Pod; dùng httpGet/grpc native kết hợp startupProbe, timeoutSeconds >= 2 và failureThreshold >= 2 giữ chi phí thấp và chịu được GC pause ngắn."

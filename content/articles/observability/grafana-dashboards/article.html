@@ -1,4 +1,126 @@
-<section id="m-t-dashboard-service"><h2>Một dashboard service</h2><ul><li>traffic</li><li>error rate</li><li>p50/p95/p99</li><li>CPU/memory</li><li>DB pool</li><li>queue lag</li><li>dependency errors</li></ul></section><section id="drill-down"><h2>Drill-down</h2><div class="diagram"><pre>Overview
-  -&gt; service
-     -&gt; endpoint
-        -&gt; trace/log</pre></div></section><section id="c-nh-b-o"><h2>Cảnh báo</h2><p>Dashboard không thay thế alert. Người vận hành không thể nhìn màn hình 24/7.</p></section>
+<p class="lead">Một dashboard chứa 60 biểu đồ rực rỡ màu sắc nhưng cần 20 giây để tải và không trả lời được câu hỏi “dịch vụ đang hỏng ở đâu?” là gánh nặng vận hành chứ không phải công cụ cứu hộ. <strong>Dashboard cho production</strong> phải được thiết kế theo luồng điều tra từ tổng quan xuống chi tiết để rút ngắn thời gian khoanh vùng sự cố xuống vài chục giây.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Phân tầng điều tra Drill-down của Dashboard Production từ Overview tới Service, Endpoint và nhảy sang Trace/Log">
+    <defs>
+      <marker id="arr-gd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="24" width="134" height="68" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="83" y="45" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">1. Overview</text>
+    <text x="83" y="62" text-anchor="middle" fill="#0369a1" font-size="10">SLO Burn &amp; Fleet</text>
+    <text x="83" y="77" text-anchor="middle" fill="#0369a1" font-size="9">Which service?</text>
+    <rect x="176" y="24" width="136" height="68" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="244" y="45" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">2. Service View</text>
+    <text x="244" y="62" text-anchor="middle" fill="#115e59" font-size="10">RED + Deps + USE</text>
+    <text x="244" y="77" text-anchor="middle" fill="#0f766e" font-size="9">Deploy annotations</text>
+    <rect x="338" y="24" width="136" height="68" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="406" y="45" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">3. Endpoint / Pod</text>
+    <text x="406" y="62" text-anchor="middle" fill="#78350f" font-size="10">Filter $route, $pod</text>
+    <text x="406" y="77" text-anchor="middle" fill="#78350f" font-size="9">DB Pool &amp; Lag</text>
+    <rect x="500" y="24" width="124" height="68" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="562" y="45" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">4. Trace / Log</text>
+    <text x="562" y="62" text-anchor="middle" fill="#5b21b6" font-size="10">Click Exemplar</text>
+    <text x="562" y="77" text-anchor="middle" fill="#5b21b6" font-size="9">Exact root cause</text>
+    <line x1="150" y1="58" x2="174" y2="58" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-gd)"/>
+    <line x1="312" y1="58" x2="336" y2="58" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-gd)"/>
+    <line x1="474" y1="58" x2="498" y2="58" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-gd)"/>
+    <rect x="16" y="118" width="608" height="64" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+    <text x="320" y="139" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Bố cục 4 hàng chuẩn của Service Dashboard (Top-to-Bottom Triage)</text>
+    <text x="320" y="158" text-anchor="middle" fill="#15803d" font-size="10">Row 1: SLO &amp; RED  |  Row 2: Downstream Deps  |  Row 3: DB Pool, Queue &amp; Runtime USE  |  Row 4: Business KPI</text>
+  </svg>
+  <figcaption>Dashboard phải dẫn dắt kỹ sư trực theo thứ tự nhân quả: từ ảnh hưởng người dùng (SLO/RED), kiểm tra mốc deploy và phụ thuộc, tới điểm bão hòa tài nguyên rồi nhảy thẳng sang Trace/Log.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Nguyên tắc thiết kế Dashboard theo tư duy điều tra sự cố</h2>
+  <p>Khi cảnh báo nổ lúc nửa đêm, bộ não con người bị áp lực thời gian rất lớn. Một dashboard tốt tuân theo mô hình <strong>Drill-down có cấu trúc</strong> và trả lời đúng 4 câu hỏi theo thứ tự từ trên xuống dưới: (1) Người dùng có đang bị ảnh hưởng không và nặng đến mức nào? (2) Sự cố có trùng khớp với một lần deploy hay thay đổi cấu hình vừa diễn ra không? (3) Nguyên nhân nằm trong chính service, ở downstream dependency hay ở tài nguyên (DB pool, CPU throttle, Kafka lag)? (4) Tôi bấm vào đâu để xem ngay trace và log lỗi cụ thể?</p>
+  <p>Để dashboard luôn tải dưới 2 giây ngay cả trong cơn bão traffic, các truy vấn nặng cộng gộp hàng nghìn series (như p99 toàn cụm trong 24 giờ) cần được tính trước bằng <strong>Prometheus Recording Rules</strong>. Ngoài ra, hãy quản lý dashboard dưới dạng mã nguồn (<strong>Dashboard-as-Code</strong> trong Git qua Terraform/Jsonnet/Grafana provisioning) thay vì chỉnh tay trực tiếp trên UI để có review và lịch sử thay đổi.</p>
+</section>
+
+<section id="sec-structure">
+  <h2 id="dashboard-rows">Cấu trúc 4 hàng chuẩn cho một Go Service Dashboard</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Hàng (Row)</th>
+        <th>Biểu đồ bắt buộc</th>
+        <th>Câu hỏi vận hành trả lời</th>
+        <th>Thao tác tiếp theo</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Row 1: SLO &amp; RED</strong></td>
+        <td>Traffic (req/s), Error %, p50/p95/p99, Error Budget còn lại</td>
+        <td>Dịch vụ có đang vi phạm SLO hay tụt lưu lượng bất thường?</td>
+        <td>Bấm vào Exemplar tại đỉnh p99 để mở Trace</td>
+      </tr>
+      <tr>
+        <td><strong>Row 2: Dependencies</strong></td>
+        <td>Error rate &amp; p95 của từng DB, Redis, gRPC &amp; External API</td>
+        <td>Lỗi phát sinh nội bộ hay do đối tác / DB chậm?</td>
+        <td>Mở dashboard của downstream đang đỏ</td>
+      </tr>
+      <tr>
+        <td><strong>Row 3: USE &amp; Queue</strong></td>
+        <td>DB pool InUse/Wait, CPU throttle, RSS/Heap, Goroutines, Kafka lag</td>
+        <td>Tài nguyên nào đang bão hòa hoặc bị leak?</td>
+        <td>Scale replica, tối ưu query hoặc thu hồi pprof</td>
+      </tr>
+      <tr>
+        <td><strong>Row 4: Business</strong></td>
+        <td>Đơn hàng thành công/phút, thanh toán thất bại theo cổng</td>
+        <td>Tác động kinh doanh thật là gì dù HTTP vẫn trả 200?</td>
+        <td>Bật feature flag fallback hoặc thông báo stakeholder</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-recording-rules">
+  <h2 id="prometheus-recording-rules">Dùng Recording Rules giúp Dashboard tải nhanh và đồng nhất</h2>
+  <p>Thay vì để 10 kỹ sư mở cùng một dashboard Grafana đồng loạt chạy truy vấn <code>histogram_quantile</code> nặng nề lên TSDB trong lúc sự cố, hãy định nghĩa Prometheus Recording Rules tính sẵn mỗi 30 giây và tái sử dụng cho cả Dashboard lẫn Alert:</p>
+  <pre><code class="language-yaml">groups:
+  - name: service_red_recording
+    interval: 30s
+    rules:
+      - record: service:http_requests:rate5m
+        expr: sum by (service, route, status_class) (rate(http_requests_total[5m]))
+
+      - record: service:http_errors:ratio5m
+        expr: |
+          sum by (service, route) (service:http_requests:rate5m{status_class="5xx"})
+          / clamp_min(sum by (service, route) (service:http_requests:rate5m), 1e-9)
+
+      - record: service:http_duration_seconds:p99_5m
+        expr: |
+          histogram_quantile(0.99,
+            sum by (service, route, le) (rate(http_request_duration_seconds_bucket[5m]))
+          )</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Anti-pattern biến Dashboard thành nhiễu thị giác</h2>
+  <ul>
+    <li><strong>Dùng dashboard thay cho hệ thống Alerting:</strong> con người không thể dán mắt vào màn hình TV 24/7; mọi điều kiện cần hành động gấp phải được gắn alert tự động, còn dashboard là công cụ chẩn đoán sau khi nhận cảnh báo.</li>
+    <li><strong>Thiếu Deploy Annotations:</strong> không đánh dấu đường dọc thời điểm rollout phiên bản mới trên đồ thị khiến đội trực mất 20 phút điều tra mới phát hiện p99 tăng đúng ngay phút bản <code>v3.8.2</code> vừa lên production.</li>
+    <li><strong>Dùng trục tung tự co giãn gây ảo giác (hoặc dùng biểu đồ tròn vô ích):</strong> tỷ lệ lỗi nhảy từ 0.001% lên 0.003% trông như dựng đứng nếu không đặt ngưỡng chuẩn/SLO threshold line rõ ràng.</li>
+    <li><strong>Nhồi hàng trăm chuỗi pod vào một biểu đồ duy nhất:</strong> vẽ đường CPU của 120 pod trên cùng một panel làm đồ thị thành “bát mì rối”; hãy vẽ <code>max</code>, <code>p95</code>, <code>median</code> hoặc lọc top-5 pod cao nhất bằng <code>topk(5, ...)</code>.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Mọi Alert phải đính kèm đường link trực tiếp tới đúng Dashboard và Runbook</strong>Khi cảnh báo kêu, kỹ sư trực không nên phải tự tìm tên dashboard rồi gõ lại bộ lọc. Truyền thẳng tham số <code>?var-service=...&amp;var-route=...&amp;from=...</code> trong annotation của alert để mở ra đúng khung thời gian sự cố chỉ với một cú nhấp chuột.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist xây dựng Production Dashboard</h2>
+  <ul class="checklist">
+    <li>Sắp xếp 4 hàng rõ ràng: SLO/RED trên cùng, tiếp theo là Dependencies, USE/Runtime và Business KPI.</li>
+    <li>Thêm biến lọc động (<code>$env</code>, <code>$service</code>, <code>$route</code>) và đường kẻ dọc Deploy Annotations từ CI/CD.</li>
+    <li>Gắn đường ngưỡng mục tiêu (SLO target line) và liên kết trực tiếp (data link / exemplar) sang Trace và Log viewer.</li>
+    <li>Đưa các truy vấn nặng vào Prometheus Recording Rules để dashboard tải dưới 2 giây ngay cả ở khung 24h–7d.</li>
+    <li>Quản lý định nghĩa dashboard bằng code trong Git và xóa bỏ các panel không ai dùng trong các buổi review sự cố.</li>
+  </ul>
+</section>

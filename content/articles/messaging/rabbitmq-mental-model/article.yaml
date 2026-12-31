@@ -6,16 +6,24 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-08-backpressure-consumer-lag
+related:
+- season-08-messaging-10-nats-mental-model
+- season-08-messaging-11-message-schema-observability
+exercises:
+- go-worker-pool
+checkpoint_id: articles/messaging/rabbitmq-mental-model
 status: published
 url: /articles/messaging/rabbitmq-mental-model/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/09-rabbitmq-mental-model.html
+created_at: '2025-08-18'
+updated_at: '2026-11-18'
 schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-16-elasticsearch-capstone
+article_slug: articles/elasticsearch/elasticsearch-capstone
+title: "Capstone: Search Service cho Marketplace Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: architecture-decisions
+    prompt: "In the 20M-product Marketplace Search Capstone (~40GB primary dataset, 3,000 QPS across 3 AZs), why is number_of_shards: 3 with number_of_replicas: 2 chosen along with an Outbox -> Kafka -> Go Bulk Indexer pipeline?"
+    prompt_vi: "Trong bài Capstone Marketplace Search 20 triệu sản phẩm (~40GB dữ liệu primary, 3,000 QPS trên 3 AZ), vì sao chọn number_of_shards: 3 với number_of_replicas: 2 kết hợp pipeline Outbox -> Kafka -> Go Bulk Indexer?"
+    options:
+      - "3 primary shards are the hard maximum allowed by Lucene, and Kafka eliminates the need for external versioning during replays"
+      - "2 replicas triple write throughput on PostgreSQL while Outbox synchronously forces ?refresh=true on every product edit"
+      - "3 primary shards keep each shard around ~13GB (inside the 10–50GB search sweet spot), 2 replicas yield 9 total shards across 3 AZs for 3,000 QPS read scaling and full 1-AZ failover, and Outbox + Kafka partitioned by product_id ensures durable, ordered, rebuildable sync from PostgreSQL"
+      - "Splitting 40GB across 30 primary shards of 1.3GB each would have violated BKD Tree range limits"
+    options_vi:
+      - "3 primary shard là giới hạn cứng tối đa của Lucene, còn Kafka giúp không cần dùng external versioning khi replay"
+      - "2 replica giúp tăng gấp ba tốc độ ghi trên PostgreSQL còn Outbox ép gọi đồng bộ ?refresh=true trên mỗi lần sửa sản phẩm"
+      - "3 primary shard giữ mỗi shard khoảng ~13GB (vùng tối ưu 10–50GB cho search), 2 replica tạo tổng 9 shard trải đều 3 AZ gánh tải 3,000 QPS và chịu mất 1 AZ, còn Outbox + Kafka partition theo product_id đảm bảo đồng bộ bền vững, đúng thứ tự và rebuild được từ PostgreSQL"
+      - "Chia 40GB thành 30 primary shard 1.3GB sẽ vi phạm giới hạn truy vấn khoảng của BKD Tree"
+    correct_index: 2
+    explanation: "At ~40GB primary size, 3 shards (~13GB each) avoid oversharding while maximizing per-shard speed; 2 replicas across 3 AZs survive a full AZ outage and serve 3,000 QPS; Outbox + Kafka partitioned by product_id keeps PostgreSQL as the authoritative source of truth."
+    explanation_vi: "Với ~40GB dữ liệu gốc, 3 shard (~13GB/shard) nằm gọn trong vùng tối ưu tránh oversharding; 2 replica trải trên 3 AZ giúp chịu lỗi mất hẳn 1 AZ và chia tải 3,000 QPS; Outbox + Kafka phân vùng theo product_id giữ PostgreSQL làm nguồn chân lý chuẩn."
+  - id: q2
+    section_anchor: failure-recovery
+    prompt: "During a Flash Sale, search results lag 3 seconds behind stock updates, and later Elasticsearch experiences a severe outage. How does the Marketplace Capstone architecture protect checkout accuracy and keep the storefront selling?"
+    prompt_vi: "Trong đợt Flash Sale, kết quả tìm kiếm trễ 3 giây so với tồn kho thực tế, và sau đó cụm Elasticsearch gặp sự cố nặng. Kiến trúc Capstone bảo vệ tính chính xác lúc thanh toán và giữ sàn tiếp tục bán hàng bằng cách nào?"
+    options:
+      - "Switch all Flash Sale updates to ?refresh=wait_for in Elasticsearch and fail over 100% of 3,000 QPS search queries to PostgreSQL LIKE '%keyword%'"
+      - "Checkout reads real-time stock/price directly from PostgreSQL/Redis (accepting 2–5s NRT lag only on browse/search), while the Search API trips its circuit breaker and serves Redis-cached results for the top 5,000 popular queries (~60% of traffic)"
+      - "Block checkout whenever Elasticsearch reports YELLOW status until every replica finishes syncing"
+      - "Disable the nightly reconciliation job during Flash Sales so product counts never differ between DB and ES"
+    options_vi:
+      - "Chuyển mọi cập nhật Flash Sale sang ?refresh=wait_for trên ES và đẩy toàn bộ 3,000 QPS tìm kiếm sang PostgreSQL chạy LIKE '%keyword%'"
+      - "Bước checkout luôn đọc giá/tồn kho tức thời trực tiếp từ PostgreSQL/Redis (chỉ chấp nhận trễ NRT 2–5 giây ở trang search), còn khi ES hỏng Search API mở circuit breaker và phục vụ kết quả cache trên Redis cho top 5,000 từ khóa phổ biến (~60% traffic)"
+      - "Chặn toàn bộ luồng checkout bất cứ khi nào Elasticsearch báo YELLOW cho đến khi replica đồng bộ xong"
+      - "Tắt job đối soát hàng đêm trong đợt Flash Sale để số lượng sản phẩm giữa DB và ES không bị phát hiện lệch"
+    correct_index: 1
+    explanation: "Decoupling latency-critical inventory checks (PostgreSQL/Redis) from near-real-time search avoids forcing destructive ES refreshes. On ES degradation, failing over to Redis top-query cache preserves most storefront traffic without crushing PostgreSQL with full-text LIKE scans."
+    explanation_vi: "Tách bước kiểm tra tồn kho tức thời (PostgreSQL/Redis) khỏi trang tìm kiếm NRT giúp không phải ép refresh ES liên tục. Khi ES sập, circuit breaker chuyển sang trả cache Redis cho nhóm từ khóa nóng nhất giúp sàn vẫn bán hàng mà không đánh sập PostgreSQL bằng câu lệnh LIKE."
+  - id: q3
+    section_anchor: component-matrix
+    prompt: "How does the Marketplace Search Capstone detect silent index drift over time and validate that a ranking or analyzer change did not regress search quality before shipping?"
+    prompt_vi: "Kiến trúc Capstone Marketplace Search phát hiện sai lệch dữ liệu ngầm (silent drift) theo thời gian và kiểm chứng thay đổi ranking/analyzer không làm tụt chất lượng tìm kiếm trước khi release bằng cách nào?"
+    options:
+      - "Delete and rebuild the entire 20M-product index from scratch every midnight without aliases"
+      - "Rely solely on Elasticsearch GREEN health status and manual checks of 2–3 sample queries"
+      - "Query the PostgreSQL Primary synchronously on every search request to verify checksums inline"
+      - "Run a lightweight nightly Reconciliation Job comparing category counts/checksums between a PostgreSQL Read Replica and Elasticsearch to emit repair events, and evaluate NDCG@10 automatically against a Golden Query Set plus k6 load testing"
+    options_vi:
+      - "Xóa trắng và nạp lại toàn bộ 20 triệu sản phẩm mỗi nửa đêm mà không cần dùng alias"
+      - "Chỉ dựa vào trạng thái GREEN của Elasticsearch và kiểm tra thủ công 2–3 từ khóa mẫu"
+      - "Truy vấn đồng bộ lên PostgreSQL Primary ở mỗi request tìm kiếm để kiểm tra checksum trực tiếp"
+      - "Chạy một Reconciliation Job nhẹ hàng đêm so sánh số lượng và checksum theo danh mục giữa PostgreSQL Read Replica và Elasticsearch để tự đẩy event sửa lỗi, kết hợp đo NDCG@10 tự động trên Golden Query Set và load test k6"
+    correct_index: 3
+    explanation: "Even with Outbox and idempotent consumers, bugs or manual DB edits can introduce silent drift; a nightly read-replica checksum reconciliation job self-heals discrepancies, while Golden Query Set NDCG@10 + k6 benchmarking verify both relevance and p99 capacity objectively."
+    explanation_vi: "Ngay cả khi có Outbox và consumer idempotent, lỗi ứng dụng hoặc sửa tay DB vẫn có thể gây lệch ngầm; job đối soát checksum hàng đêm từ Read Replica tự phát hiện và vá lệch, còn bộ Golden Query Set đo NDCG@10 và load test k6 đảm bảo khách quan cả độ liên quan lẫn hiệu năng p99."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-08-stampede-singleflight
+article_slug: articles/redis/stampede-singleflight
+title: "Cache Stampede và Singleflight Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-singleflight-mental-model
+    prompt: "A flash-sale campaign key serving 4,000 RPS (with a 250 ms PostgreSQL origin query) expires. How does golang.org/x/sync/singleflight protect a Go pod from the resulting Cache Stampede?"
+    prompt_vi: "Một hot key flash-sale chịu 4.000 RPS (truy vấn gốc PostgreSQL mất 250 ms) vừa hết TTL. Gói golang.org/x/sync/singleflight bảo vệ một pod Go khỏi Cache Stampede bằng cơ chế nào?"
+    options:
+      - "Acquires a global distributed lock across Redis Cluster automatically so only one Kubernetes pod ever queries PostgreSQL."
+      - "Tracks in-flight calls per key so one leader goroutine loads Postgres and updates Redis while concurrent misses share its result."
+      - "Immediately rejects the other 199 concurrent goroutines with HTTP 429 Too Many Requests instead of waiting on the leader."
+      - "Extends the key's Redis TTL automatically on the server prior to expiry without ever running the PostgreSQL loader again."
+    options_vi:
+      - "Tự động lấy một distributed lock toàn cục trên Redis Cluster để chỉ duy nhất một pod Kubernetes truy vấn PostgreSQL."
+      - "Theo dõi lời gọi đang bay theo khóa: đúng một leader đọc Postgres và cập nhật Redis, còn các miss đồng thời nhận chung kết quả."
+      - "Lập tức từ chối 199 goroutine đồng thời đến sau bằng HTTP 429 Too Many Requests thay vì chờ kết quả từ leader."
+      - "Tự động gia hạn TTL trên server Redis trước khi hết hạn mà không bao giờ cần chạy lại truy vấn gốc trên PostgreSQL."
+    correct_index: 1
+    explanation: "Without request coalescing, 4,000 RPS × 0.25 s fires ~1,000 duplicate DB queries during a 250 ms miss window. singleflight collapses all simultaneous misses for a key inside one Go process into 1 DB query."
+    explanation_vi: "Thiếu request coalescing, 4.000 RPS × 0,25 s sẽ đổ ~1.000 câu SQL giống hệt nhau xuống DB trong đúng 250 ms hết hạn. singleflight gom mọi miss đồng thời của cùng khóa trong một pod Go về 1 truy vấn duy nhất."
+  - id: q2
+    section_anchor: 3-go-example
+    prompt: "A service wraps cache misses in singleflight.Do(key, fn), passes the first caller's r.Context() into repo.LoadCampaign, and returns a *Campaign pointer. Mobile disconnects cancel 300 healthy callers at once, and callers crash with a data race. How do you fix both?"
+    prompt_vi: "Một service bọc miss bằng singleflight.Do(key, fn), truyền thẳng r.Context() của caller đầu vào repo.LoadCampaign và trả con trỏ *Campaign. Khách di động rớt mạng kéo 300 request khỏe mạnh lỗi context.Canceled cùng lúc, đồng thời nổ data race. Cách sửa cả hai là gì?"
+    options:
+      - "Use DoChan + select on each caller's ctx.Done(), run the DB load with context.WithoutCancel(ctx) plus a hard timeout, and return an immutable value/copy."
+      - "Strip all timeouts from the DB query and wrap every read/write of *Campaign fields in a global sync.Mutex across HTTP handlers."
+      - "Call sf.Forget(key) on the very first line of the leader callback so every caller runs its own independent PostgreSQL query."
+      - "Replace singleflight with plain Redis SET NX without timeouts so caller context cancellations are ignored permanently."
+    options_vi:
+      - "Dùng DoChan + select trên ctx.Done() của từng caller, chạy nạp DB với context.WithoutCancel(ctx) kèm timeout cứng, và trả về kiểu giá trị bất biến hoặc bản sao."
+      - "Bỏ toàn bộ timeout của truy vấn DB và bọc mọi thao tác đọc/ghi field của *Campaign bằng một sync.Mutex toàn cục ở tầng HTTP."
+      - "Gọi sf.Forget(key) ngay dòng đầu tiên của hàm leader để mỗi caller tự chạy một truy vấn PostgreSQL độc lập."
+      - "Thay singleflight bằng lệnh Redis SET NX không đặt timeout để bỏ qua hoàn toàn mọi tín hiệu hủy context của caller."
+    correct_index: 0
+    explanation: "Passing caller #1's context into singleflight.Do links all 300 waiting callers to one client's disconnect, and sharing a mutable pointer/slice causes Go data races. DoChan + WithoutCancel(hard timeout) + value/defensive copy eliminates both bugs."
+    explanation_vi: "Truyền thẳng ctx của caller đầu vào singleflight.Do khiến 300 caller chờ chung chết theo một client rớt mạng, còn trả con trỏ dùng chung gây data race. DoChan + WithoutCancel có timeout cứng + trả về value/bản sao xử lý triệt để cả hai."
+  - id: q3
+    section_anchor: 4-distributed-stampede
+    prompt: "With 40 Kubernetes pods running singleflight, one heavy report key expiring can still trigger 40 simultaneous PostgreSQL queries (one per pod). Which cluster-wide techniques eliminate this N-pod expiry spike?"
+    prompt_vi: "Với 40 pod Kubernetes đều chạy singleflight, một khóa báo cáo nặng hết hạn vẫn có thể bắn 40 câu SQL đồng thời (1 câu mỗi pod). Kỹ thuật toàn cụm nào triệt tiêu đỉnh tải N-pod này?"
+    options:
+      - "Scale the Kubernetes Deployment down from 40 pods to 1 pod so process-local singleflight coalesces 100% of traffic."
+      - "Set the Redis hard TTL to 0 (infinite) so the report key never expires and never needs refreshing after boot."
+      - "Remove the double-check Redis read inside the singleflight leader so all 40 pods always query PostgreSQL concurrently."
+      - "Soft TTL (Stale-While-Revalidate: serve stale while 1 pod holds SET NX lock to refresh async) or Probabilistic Early Expiration (XFetch)."
+    options_vi:
+      - "Hạ số replica Kubernetes từ 40 xuống còn 1 pod duy nhất để singleflight nội bộ gom được 100% lưu lượng."
+      - "Đặt hard TTL trên Redis bằng 0 (vô hạn) để khóa báo cáo không bao giờ hết hạn hay phải nạp lại sau khi boot."
+      - "Bỏ bước double-check Redis bên trong singleflight leader để cả 40 pod luôn truy vấn PostgreSQL song song."
+      - "Soft TTL (Stale-While-Revalidate: trả stale tức thì trong khi 1 pod giữ khóa SET NX nạp nền) hoặc Probabilistic Early Expiration (XFetch)."
+    correct_index: 3
+    explanation: "Process-local singleflight bounds stampedes to ≤ N pods, which can still hurt heavy SQL. Soft TTL (Stale-While-Revalidate) serves < 1 ms stale hits while 1 pod refreshes asynchronously, and XFetch probabilistically refreshes before hard expiry."
+    explanation_vi: "singleflight trong từng pod chỉ hạ đỉnh tải xuống ≤ N pod, vẫn có thể nặng với SQL tổng hợp phức tạp. Soft TTL (Stale-While-Revalidate) trả stale dưới 1 ms trong khi 1 pod làm mới nền, còn XFetch chủ động làm mới sớm theo xác suất."

@@ -1,7 +1,134 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>Client -&gt; Payment API
-            |
-      Idempotency Store
-            |
-          Ledger
-            |
-      Payment Provider</pre></div></section><section id="hard-parts"><h2>Hard parts</h2><ul><li>double charge</li><li>provider timeout ambiguity</li><li>webhook duplication</li><li>reconciliation</li><li>refunds</li></ul></section><section id="invariant"><h2>Invariant</h2><div class="callout ">Money movement cần audit trail và business invariant rõ hơn mọi tối ưu throughput.</div></section>
+<p class="lead">Hệ thống thanh toán (500–2,000 TPS) có thứ tự ưu tiên hoàn toàn ngược lại với mạng xã hội: tính chính xác tuyệt đối, chống thu tiền hai lần (zero double-charge) và khả năng kiểm toán từng xu quan trọng hơn mọi tối ưu throughput. Mọi mạng lưới, cổng thanh toán (PSP) và webhook đều có thể timeout hoặc gửi trùng, nên kiến trúc phải dựa trên idempotency bền vững, double-entry ledger bất biến và đối soát tự động.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Payment system architecture with idempotency store, double-entry ledger, external PSP gateway, webhook handler, and reconciliation">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Payment Flow: Idempotency, Ledger &amp; Reconciliation</text>
+    <rect x="14" y="56" width="88" height="52" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="58" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Checkout</text>
+    <text x="58" y="94" text-anchor="middle" fill="#334155" font-size="8">Idempotency-Key</text>
+    <line x1="102" y1="82" x2="128" y2="82" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="130" y="44" width="124" height="76" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="192" y="65" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment API</text>
+    <text x="192" y="81" text-anchor="middle" fill="#334155" font-size="8">State Machine</text>
+    <text x="192" y="96" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">No DB lock during</text>
+    <text x="192" y="108" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">external PSP call</text>
+    <line x1="254" y1="68" x2="290" y2="56" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="292" y="36" width="152" height="52" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="368" y="56" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">PostgreSQL (ACID)</text>
+    <text x="368" y="71" text-anchor="middle" fill="#334155" font-size="8">Idempotency + Double Ledger</text>
+    <line x1="254" y1="98" x2="290" y2="114" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="292" y="98" width="152" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="368" y="117" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">PSP Gateway</text>
+    <text x="368" y="132" text-anchor="middle" fill="#334155" font-size="8">Stripe / Adyen (Same Key)</text>
+    <line x1="444" y1="121" x2="484" y2="121" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="486" y="98" width="136" height="46" rx="8" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="554" y="117" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Webhook Handler</text>
+    <text x="554" y="132" text-anchor="middle" fill="#334155" font-size="8">HMAC + Deduplicate</text>
+    <path d="M554 98 L554 62 L446 62" fill="none" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <rect x="14" y="152" width="608" height="32" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="318" y="172" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Daily T+1 Reconciliation: Internal Ledger vs PSP Settlement File -&gt; Alert &amp; Auto-Heal</text>
+  </svg>
+  <figcaption>Mọi giao dịch khóa idempotency trước khi gọi PSP (không giữ DB transaction qua mạng), ghi sổ kép bất biến và đối soát T+1 với tệp quyết toán PSP.</figcaption>
+</figure>
+
+<section id="sec-architecture-ledger">
+  <h2 id="kien-truc-idempotency-state-machine-va-so-cai-kep">Kiến trúc idempotency, state machine và sổ cái kép</h2>
+  <p>Một lệnh thanh toán tuân theo máy trạng thái đơn điệu: <code>CREATED → AUTHORIZING → CAPTURED | FAILED | PENDING_UNKNOWN → REFUNDED</code>. Khi nhận request từ checkout, Payment API bắt buộc yêu cầu <code>Idempotency-Key</code> duy nhất theo đơn hàng, chèn bản ghi trạng thái <code>AUTHORIZING</code> và <strong>commit transaction PostgreSQL ngay lập tức</strong> trước khi thực hiện lệnh gọi HTTP ra cổng thanh toán (PSP) kèm chính khóa idempotency đó. Tuyệt đối không giữ DB transaction mở trong lúc chờ PSP (vốn có thể kéo dài 3–30 giây), tránh cạn kiệt connection pool toàn hệ thống.</p>
+  <p>Ở tầng kế toán, thay vì ghi đè trực tiếp cột <code>balance = balance - 100</code>, hệ thống sử dụng <strong>Double-Entry Ledger</strong> chỉ cho phép thêm mới (append-only) và lưu tiền bằng số nguyên đơn vị nhỏ nhất (<code>BIGINT</code> cent hoặc VND, tuyệt đối cấm số thực <code>FLOAT</code>). Mỗi giao dịch sinh ít nhất một cặp bút toán đối ứng có tổng <code>SUM(debit) == SUM(credit)</code> trong cùng một <code>journal_id</code>; hoàn tiền (refund) hoặc hủy giao dịch là bút toán đảo ngược mới, giữ nguyên vẹn dấu vết kiểm toán (audit trail) 100%.</p>
+</section>
+
+<section id="sec-timeout-tradeoffs">
+  <h2 id="xu-ly-trang-thai-mo-ho-khi-psp-timeout">Xử lý trạng thái mơ hồ khi PSP timeout</h2>
+  <p>Điểm khó nhất của thanh toán là <em>provider timeout ambiguity</em>: lệnh gọi mạng tới PSP bị timeout sau 15 giây, ta không biết thẻ khách đã bị trừ tiền hay chưa.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược khi PSP timeout</th>
+        <th>Nguy cơ thu tiền 2 lần</th>
+        <th>Trải nghiệm người dùng</th>
+        <th>Độ phức tạp xử lý</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Tạo lệnh mới &amp; retry ngay</strong></td>
+        <td>Rất cao (chắc chắn double-charge)</td>
+        <td>Nhanh nhưng sai nghiệp vụ nghiêm trọng</td>
+        <td>Không chấp nhận được trong tài chính</td>
+      </tr>
+      <tr>
+        <td><strong>Đánh dấu <code>FAILED</code> ngay lập tức</strong></td>
+        <td>Có (khách bấm trả lại trong khi PSP đã trừ)</td>
+        <td>Khách bị trừ tiền hai lần, khiếu nại</td>
+        <td>Tốn chi phí hoàn tiền thủ công sau đối soát</td>
+      </tr>
+      <tr>
+        <td><strong>Giữ <code>PENDING</code> + Poll/Webhook + Same Key</strong></td>
+        <td>Bằng 0 nếu PSP hỗ trợ idempotency key</td>
+        <td>Hiển thị "Đang xác nhận" trong vài giây</td>
+        <td>Chuẩn production, cần worker truy vấn trạng thái</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-schema">
+  <h2 id="schema-idempotency-va-double-entry-ledger">Schema Idempotency và Double-Entry Ledger</h2>
+  <p>Ràng buộc khóa duy nhất và ràng buộc số tiền dương ngay tại PostgreSQL tạo tuyến phòng thủ cuối cùng chống bug ở tầng ứng dụng.</p>
+  <pre><code class="language-sql">CREATE TABLE payment_intents (
+    id              UUID PRIMARY KEY,
+    merchant_id     BIGINT NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+    amount_minor    BIGINT NOT NULL CHECK (amount_minor &gt; 0),
+    currency        CHAR(3) NOT NULL,
+    status          VARCHAR(24) NOT NULL, -- CREATED|AUTHORIZING|CAPTURED|FAILED|REFUNDED
+    psp_ref         VARCHAR(128),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (merchant_id, idempotency_key)
+);
+
+CREATE TABLE ledger_entries (
+    id              BIGSERIAL PRIMARY KEY,
+    journal_id      UUID NOT NULL,
+    payment_id      UUID NOT NULL REFERENCES payment_intents(id),
+    account_id      VARCHAR(64) NOT NULL, -- e.g. 'psp_clearing:usd', 'merchant:42'
+    direction       VARCHAR(6) NOT NULL CHECK (direction IN ('DEBIT', 'CREDIT')),
+    amount_minor    BIGINT NOT NULL CHECK (amount_minor &gt; 0),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="su-co-thanh-toan-nghiem-trong-va-phong-ve">Sự cố thanh toán nghiêm trọng và phòng vệ</h2>
+  <ul>
+    <li><strong>Webhook gửi lặp hoặc đến ngược thứ tự:</strong> PSP có thể gửi sự kiện <code>refunded</code> trước <code>captured</code> hoặc gửi lặp 5 lần khi mạng chập chờn; bắt buộc xác thực chữ ký HMAC, chống replay bằng timestamp, lưu <code>psp_event_id</code> unique và chỉ cho phép chuyển trạng thái hợp lệ theo state machine.</li>
+    <li><strong>Tái sử dụng Idempotency-Key cho payload khác:</strong> Client lỗi gửi cùng key nhưng đổi số tiền từ 100k sang 200k; lưu hash của request payload cùng idempotency record và trả lỗi <code>422 Conflict</code> ngay nếu tham số không khớp.</li>
+    <li><strong>Sai lệch giữa sổ nội bộ và tiền thực tế từ ngân hàng:</strong> Không hệ thống phân tán nào tránh khỏi 100% sự cố biên (ví dụ chargeback, phí chuyển đổi ngoại tệ, webhook bị rơi); bắt buộc chạy job <strong>Reconciliation T+1</strong> đối chiếu từng dòng giữa <code>ledger_entries</code> và tệp quyết toán (settlement report) từ PSP, tự động cảnh báo mọi sai lệch &gt; 0.</li>
+    <li><strong>Double refund khi hai nhân viên bấm hoàn tiền cùng lúc:</strong> Phải kiểm tra tổng số tiền đã hoàn cộng số hoàn mới không vượt quá <code>amount_minor</code> gốc bên trong khóa hàng <code>SELECT ... FOR UPDATE</code> trên <code>payment_intents</code>.</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Bất biến vàng của dòng tiền</strong>
+  Trong mọi hệ thống xử lý tiền bạc, audit trail bất biến (double-entry ledger) và các business invariant rõ ràng luôn quan trọng hơn mọi tối ưu throughput hay độ trễ vài mili-giây.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Mọi lệnh thanh toán và hoàn tiền bắt buộc có <code>Idempotency-Key</code> bền vững, kiểm tra khớp payload và chuyển tiếp key sang PSP.</li>
+    <li>Số tiền luôn biểu diễn bằng số nguyên đơn vị nhỏ nhất (<code>BIGINT</code>) kèm mã tiền tệ ISO-4217; tuyệt đối không dùng số thực.</li>
+    <li>Sổ cái tuân thủ double-entry append-only (<code>SUM(debit) == SUM(credit)</code>); không bao giờ <code>UPDATE</code> hoặc <code>DELETE</code> bút toán cũ.</li>
+    <li>Không giữ DB transaction mở xuyên qua cuộc gọi mạng ra PSP; xử lý timeout bằng trạng thái <code>PENDING</code> + async status polling.</li>
+    <li>Đã có pipeline đối soát tự động (Reconciliation) hàng ngày giữa sổ nội bộ và báo cáo quyết toán của mọi PSP.</li>
+  </ul>
+</section>

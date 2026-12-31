@@ -1,12 +1,73 @@
-<h2 id="s1">1. Timeout là một phần của reliability</h2><p class="lead">Không có timeout nghĩa là bạn chấp nhận chờ vô hạn. Trong distributed systems, đó gần như luôn là một assumption nguy hiểm.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Latency budget">
+<h2 id="s1">1. Timeout là tuyến phòng thủ bắt buộc của reliability</h2>
+<p class="lead">Không đặt timeout nghĩa là bạn ngầm chấp nhận một goroutine, một TCP socket và một kết nối database có thể bị giữ vô thời hạn khi dependency bên kia bị treo nửa chừng (gray failure).</p>
+<p>Trong hệ thống phân tán, nguy hiểm nhất không phải lỗi chết hẳn mà là <em>gray failure</em> — dependency nhận TCP nhưng treo im hàng phút. Không có timeout ở từng lớp, goroutine và socket sẽ tích tụ cho tới khi service cạn tài nguyên.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Latency budget">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Latency budget</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Request 2s</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Service call 800ms</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">DB 300ms</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Mỗi tầng cần ngân sách để còn thời gian trả lỗi hợp lý.</text></svg><figcaption>Mỗi tầng cần ngân sách để còn thời gian trả lỗi hợp lý.</figcaption></figure><h2 id="s2">2. HTTP client phải có timeout</h2><pre><span class="code-label">Go</span><code>client := &amp;http.Client{
-    Timeout: 2 * time.Second,
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Mỗi tầng cần ngân sách để còn thời gian trả lỗi hợp lý.</text></svg><figcaption>Mỗi tầng cần ngân sách để còn thời gian trả lỗi hợp lý.</figcaption></figure>
+
+<h2 id="s2">2. Cấu hình HTTP Client và Server đầy đủ theo từng pha</h2>
+<p><code>http.DefaultClient</code> và <code>http.Server</code> mặc định có <strong>timeout bằng 0 (vô hạn)</strong>. Trong production, hãy đặt timeout riêng theo từng pha mạng trên <code>http.Transport</code> kết hợp <code>context.WithTimeout</code> cho toàn bộ request gồm cả bước đọc <code>resp.Body</code>.</p>
+<pre><span class="code-label">go</span><code class="language-go">var outboundClient = &amp;http.Client{
+    Transport: &amp;http.Transport{
+        DialContext: (&amp;net.Dialer{
+            Timeout:   500 * time.Millisecond,
+            KeepAlive: 30 * time.Second,
+        }).DialContext,
+        TLSHandshakeTimeout:   500 * time.Millisecond,
+        ResponseHeaderTimeout: 1200 * time.Millisecond,
+        IdleConnTimeout:       90 * time.Second,
+        MaxIdleConnsPerHost:   64,
+    },
 }
-resp, err := client.Do(req)</code></pre><h2 id="s3">3. Database cũng nhận context</h2><pre><span class="code-label">Go</span><code>ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+
+func fetchQuote(parent context.Context, url string) ([]byte, error) {
+    ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
+    defer cancel()
+
+    req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+    if err != nil {
+        return nil, err
+    }
+    resp, err := outboundClient.Do(req)
+    if err != nil {
+        return nil, err
+    }
+    defer resp.Body.Close()
+    return io.ReadAll(io.LimitReader(resp.Body, 4&lt;&lt;20))
+}</code></pre>
+
+<h2 id="s3">3. Truyền Context Timeout xuống Database và tầng lưu trữ</h2>
+<p>Luôn gọi các phương thức có hậu tố <code>Context</code> như <code>db.QueryContext</code>, <code>db.ExecContext</code> hoặc <code>redis.Get(ctx, key)</code>. Khi deadline cạn, driver sẽ gửi gói hủy truy vấn (nếu giao thức DB hỗ trợ) và trả kết nối sạch về pool thay vì giữ lock bảng hay chiếm slot kết nối vô ích.</p>
+<pre><span class="code-label">go</span><code class="language-go">qCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 defer cancel()
-rows, err := db.QueryContext(ctx, query)</code></pre><h2 id="s4">4. Layered timeout</h2><p>Timeout con nên nhỏ hơn deadline cha. Nếu request có budget 2s, đừng cấp 3s cho database rồi 3s cho API khác.</p><h2 id="s5">5. Timer trong loop</h2><p>Trong hot loop, tạo <code>time.After</code> liên tục có thể tạo nhiều timer allocation. Với code performance-sensitive, cân nhắc <code>time.NewTimer</code> và reset đúng cách.</p>
+rows, err := db.QueryContext(qCtx, "SELECT id, amount FROM orders WHERE user_id = $1", uid)</code></pre>
+
+<h2 id="s4">4. Layered Timeout và ngân sách độ trễ (Deadline Propagation)</h2>
+<p>Go tự động lấy mốc nhỏ hơn giữa deadline của context cha và timeout mới khi bạn gọi <code>context.WithTimeout(parent, d)</code>. Nhờ đó, bạn nên đặt timeout cho từng phụ thuộc nhỏ hơn ngân sách tổng (ví dụ request 2s -> RPC 800ms -> DB 300ms) để còn dư khoảng thời gian cho retry có kiểm soát, fallback từ cache hoặc ghi log và đóng gói HTTP response sạch sẽ.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Loại Timeout</th><th>Phạm vi bảo vệ</th><th>Bao gồm đọc Body?</th><th>Vai trò chính</th></tr></thead>
+<tbody>
+<tr><td><code>Transport.DialContext</code> / <code>TLS</code></td><td>Thiết lập kết nối TCP + TLS</td><td>Không</td><td>Cắt nhanh khi mạng/DNS đứt hoặc firewall drop</td></tr>
+<tr><td><code>Transport.ResponseHeaderTimeout</code></td><td>Từ lúc gửi xong request tới header đầu</td><td>Không</td><td>Phát hiện upstream bị treo xử lý nhưng vẫn giữ kết nối</td></tr>
+<tr><td><code>context.WithTimeout(ctx, d)</code></td><td>Toàn vòng đời lời gọi + stream body</td><td>Có</td><td>Ngân sách tổng xuyên suốt call graph theo từng request</td></tr>
+<tr><td><code>http.Server.ReadHeaderTimeout</code></td><td>Thời gian client gửi HTTP headers</td><td>Không</td><td>Chống tấn công Slowloris làm cạn goroutine server</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Tái sử dụng <code>time.NewTimer</code> trong hot loop</h2>
+<p>Bên trong vòng lặp xử lý hàng chục nghìn thông điệp mỗi giây, tạo <code>time.After</code> liên tục sẽ sinh áp lực heap đáng kể. Hãy cấp phát một <code>time.NewTimer</code> ngoài vòng lặp, gọi <code>Stop()</code> khi kết thúc (từ Go 1.23 trở đi, <code>Reset</code> và <code>Stop</code> đã đảm bảo không cần tự drain kênh <code>timer.C</code> thủ công và timer không còn tham chiếu sẽ được GC thu hồi tự động).</p>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Dùng <code>http.DefaultClient</code> không timeout:</strong> Dependency bị treo giữ hàng nghìn goroutine mãi tại <code>persistConn.roundTrip</code>. Luôn khởi tạo client/server tùy chỉnh và bật linter <code>noctx</code>.</li>
+<li><strong>Retry storm do timeout quá ngắn:</strong> Đặt timeout thấp hơn P99 kèm retry tức thì sẽ nhân nhiều lần tải lên DB đang yếu. Định timeout theo P99 thực tế, kiểm tra <code>ctx.Deadline()</code> và dùng backoff + jitter.</li>
+<li><strong>Bỏ sót timeout lúc đọc stream:</strong> <code>client.Do</code> trả <code>err == nil</code> sau header nhưng <code>io.ReadAll</code> hoặc <code>rows.Err()</code> vẫn có thể trả <code>context.DeadlineExceeded</code>. Kiểm tra bằng <code>errors.Is</code> để trả đúng HTTP 504.</li>
+</ul>
+</section>

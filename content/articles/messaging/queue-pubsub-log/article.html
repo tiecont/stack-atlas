@@ -1,1 +1,87 @@
-<p class="lead">RabbitMQ, NATS và Kafka thường bị đưa vào cùng một bảng so sánh dù mental model khác nhau. Hãy bắt đầu từ semantics của message flow thay vì product name.</p><h2 id="1-work-queue">1. Work queue</h2><p>Một job thường được một worker trong consumer group xử lý. Mục tiêu là phân phối work.</p><h2 id="2-pub-sub">2. Pub/Sub</h2><p>Một event có thể được nhiều subscribers độc lập nhận để thực hiện các reactions khác nhau.</p><h2 id="3-durable-log">3. Durable log</h2><p>Message được append theo thứ tự trong partition và consumers theo dõi offset. Replay trở thành feature quan trọng.</p><h2 id="4-m-t-event-nhi-u-use-cases">4. Một event nhiều use cases</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Một event fan-out"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một event fan-out</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">OrderCreated</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Email</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Search</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Analytics</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Fraud</text></svg><figcaption>Mỗi consumer có lifecycle và failure độc lập.</figcaption></figure><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Queue tối ưu work distribution.</li><li>Pub/Sub tối ưu fan-out.</li><li>Log thêm replay/offset semantics.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Chọn queue/pubsub/log cho image resize jobs, audit events và realtime notification fan-out.</div>
+<p class="lead">RabbitMQ, NATS và Kafka thường bị đặt chung một bảng so sánh dù mô hình tư duy nền tảng khác hẳn nhau. Hãy bắt đầu từ semantics của luồng thông điệp thay vì tên sản phẩm: phân phối job, phát tán sự kiện hay nhật ký có thể replay.</p>
+
+<h2 id="1-work-queue">1. Work queue</h2>
+<p>Work queue vận hành theo mô hình <strong>competing consumers</strong>: nhiều worker cùng kéo từ một hàng đợi nhưng mỗi job chỉ giao cho đúng một worker hoàn tất. Sau <code>ACK</code>, message bị xóa khỏi queue. Mục tiêu là cân bằng tải cho tác vụ nặng như resize ảnh, xuất PDF hay gửi email.</p>
+
+<h2 id="2-pub-sub">2. Pub/Sub</h2>
+<p>Pub/Sub tối ưu cho <strong>fan-out độc lập</strong>: một event phát ra được nhiều subscriber tự chủ nhận bản sao để kích hoạt hành động riêng. Trong Pub/Sub không lưu trữ (Core NATS, Redis Pub/Sub), subscriber đang restart sẽ bỏ lỡ hoàn toàn sự kiện trong lúc offline.</p>
+
+<h2 id="3-durable-log">3. Durable log</h2>
+<p>Durable log (Kafka, NATS JetStream Stream) ghi append-only theo thứ tự trên đĩa với con trỏ offset. Message tồn tại theo retention policy thay vì bị xóa sau khi đọc. Nhờ đó <strong>replay</strong> trở thành năng lực cốt lõi: service mới triển khai có thể đọc lại lịch sử để dựng read-model mà producer không cần gửi lại.</p>
+
+<h2 id="4-m-t-event-nhi-u-use-cases">4. Một event nhiều use cases</h2>
+<p>Thực tế production thường kết hợp cả ba: một sự kiện <code>OrderCreated</code> duy nhất phát tán sang nhóm Email (competing workers), Search (cập nhật index) và Fraud/Analytics (durable log cần replay khi đổi mô hình).</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Một event fan-out"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một event fan-out</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">OrderCreated</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Email</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Search</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Analytics</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Fraud</text></svg><figcaption>Mỗi consumer group có tốc độ, trạng thái offset và failure domain độc lập.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">type ConsumerSpec struct {
+	Group, Mode, DeliverPolicy string
+	MaxInFlight                int
+}
+
+var specs = []ConsumerSpec{
+	{Group: "email-workers", Mode: "work_queue", DeliverPolicy: "new_only", MaxInFlight: 64},
+	{Group: "ws-broadcast", Mode: "pubsub", DeliverPolicy: "new_only", MaxInFlight: 512},
+	{Group: "fraud-backfill", Mode: "durable_log", DeliverPolicy: "from_timestamp", MaxInFlight: 128},
+}
+
+func supportsReplay(s ConsumerSpec) bool {
+	return s.Mode == "durable_log" &amp;&amp; s.DeliverPolicy == "from_timestamp"
+}</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Tiêu chí</th>
+      <th>Work Queue</th>
+      <th>Ephemeral Pub/Sub</th>
+      <th>Durable Log</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Người nhận 1 message</td>
+      <td>1 worker trong pool</td>
+      <td>Mọi subscriber online</td>
+      <td>1 worker mỗi consumer group</td>
+    </tr>
+    <tr>
+      <td>Sau khi ACK</td>
+      <td>Xóa khỏi queue</td>
+      <td>Không lưu trữ</td>
+      <td>Giữ tới hết retention</td>
+    </tr>
+    <tr>
+      <td>Khả năng replay</td>
+      <td>Không</td>
+      <td>Không</td>
+      <td>Có theo offset/timestamp</td>
+    </tr>
+    <tr>
+      <td>Use case điển hình</td>
+      <td>Email, PDF, resize ảnh</td>
+      <td>Presence, cache signal</td>
+      <td>Audit log, CDC, projection</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Dùng Ephemeral Pub/Sub cho sự kiện thanh toán</h3>
+  <p><strong>Nguyên nhân:</strong> Dùng Redis Pub/Sub bắn <code>PaymentSucceeded</code>; khi Billing restart 15 giây, hàng trăm hóa đơn mất dấu vĩnh viễn. <strong>Khắc phục:</strong> Chuyển nghiệp vụ quan trọng sang durable queue/log có persistent ACK. <strong>Tín hiệu giám sát:</strong> <code>broker_slow_consumer_drops_total</code> và <code>billing_reconcile_missing_total</code>.</p>
+
+  <h3>5.2. Hai service cùng tiêu thụ chung một Work Queue</h3>
+  <p><strong>Nguyên nhân:</strong> Analytics nối thẳng vào queue <code>orders.created</code> của Email khiến hai dịch vụ tranh ăn mất 50% dữ liệu của nhau. <strong>Khắc phục:</strong> Mỗi bounded context sở hữu queue hoặc consumer group riêng gắn vào exchange/topic nguồn. <strong>Tín hiệu giám sát:</strong> <code>queue_distinct_client_apps</code> và <code>downstream_missing_events_total</code>.</p>
+
+  <h3>5.3. Replay durable log làm nổ side effect bên ngoài</h3>
+  <p><strong>Nguyên nhân:</strong> Reset offset 24 giờ để dựng bảng thống kê nhưng pipeline dùng chung lại gửi trùng SMS xác nhận cho khách cũ. <strong>Khắc phục:</strong> Tách projection replay-safe khỏi notification worker và chặn bằng idempotency/age guard. <strong>Tín hiệu giám sát:</strong> <code>consumer_offset_reset_total</code> và <code>sms_outbound_rate</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí chọn mô hình messaging trước khi triển khai</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Chọn Durable Log ngay từ đầu nếu hệ thống cần audit, backfill dữ liệu hoặc dựng lại read-model.</li>
+    <li>Cấp queue riêng hoặc consumer group riêng cho từng service downstream — không dùng chung một work queue.</li>
+    <li>Giới hạn Ephemeral Pub/Sub cho dữ liệu chấp nhận mất khi restart như presence hoặc làm mới cache có TTL.</li>
+    <li>Tách luồng side effect không thể hoàn tác (SMS, email, thu tiền) khỏi luồng projection cho phép replay.</li>
+  </ul>

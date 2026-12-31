@@ -1,15 +1,36 @@
 'use client';
 
 import { useEffect, useSyncExternalStore } from 'react';
+import { useLocale } from '@/features/i18n/locale-provider';
+import { THEME_COOKIE_NAME } from '@/features/i18n/server';
 
 export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'stack-atlas-theme';
 const THEME_EVENT = 'stack-atlas:theme-change';
+const COOKIE_MAX_AGE_SECONDS = 31_536_000;
 
 export function resolvePreferredTheme(stored: string | null, prefersDark: boolean): ThemeMode {
   if (stored === 'dark' || stored === 'light') return stored;
   return prefersDark ? 'dark' : 'light';
+}
+
+function readThemeCookie(): ThemeMode | null {
+  if (typeof document === 'undefined') return null;
+  for (const part of document.cookie.split(';')) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === THEME_COOKIE_NAME) {
+      const value = decodeURIComponent(rest.join('=')).trim().toLowerCase();
+      if (value === 'dark' || value === 'light') return value;
+    }
+  }
+  return null;
+}
+
+function writeThemeCookie(theme: ThemeMode): void {
+  if (typeof document === 'undefined') return;
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${THEME_COOKIE_NAME}=${theme}; Path=/; Max-Age=${COOKIE_MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
 }
 
 function readSnapshot(): ThemeMode {
@@ -29,20 +50,24 @@ function applyTheme(theme: ThemeMode): void {
 
 export function ThemeToggle() {
   const theme = useSyncExternalStore(subscribeTheme, readSnapshot, () => 'light');
+  const { t } = useLocale();
   const isDark = theme === 'dark';
 
   useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(STORAGE_KEY);
-    } catch {
-      stored = null;
+    let stored: string | null = readThemeCookie();
+    if (!stored) {
+      try {
+        stored = window.localStorage.getItem(STORAGE_KEY);
+      } catch {
+        stored = null;
+      }
     }
 
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     applyTheme(resolvePreferredTheme(stored, media.matches));
 
     const handleSystemChange = (event: MediaQueryListEvent) => {
+      if (readThemeCookie()) return;
       try {
         if (window.localStorage.getItem(STORAGE_KEY)) return;
       } catch {
@@ -58,6 +83,7 @@ export function ThemeToggle() {
   function toggleTheme() {
     const next: ThemeMode = isDark ? 'light' : 'dark';
     applyTheme(next);
+    writeThemeCookie(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
     } catch {
@@ -71,7 +97,7 @@ export function ThemeToggle() {
       type="button"
       data-theme-toggle
       aria-pressed={isDark}
-      aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+      aria-label={isDark ? t('theme.switchToLight') : t('theme.switchToDark')}
       onClick={toggleTheme}
     >
       <span className="theme-toggle-icon" aria-hidden="true">
@@ -100,7 +126,7 @@ export function ThemeToggle() {
           </svg>
         )}
       </span>
-      <span>{isDark ? 'Light mode' : 'Dark mode'}</span>
+      <span>{isDark ? t('theme.light') : t('theme.dark')}</span>
     </button>
   );
 }

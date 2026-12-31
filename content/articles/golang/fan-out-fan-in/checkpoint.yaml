@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-12-fan-out-fan-in
+article_slug: articles/golang/fan-out-fan-in
+title: "Fan-out / Fan-in Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "How do the fan-out and fan-in stages work together in a concurrent Go processing topology?"
+    prompt_vi: "Hai pha fan-out và fan-in phối hợp với nhau như thế nào trong kiến trúc xử lý đồng thời của Go?"
+    options:
+      - "Fan-out sends an identical copy of each job to all workers, while fan-in deduplicates identical results"
+      - "Fan-out splits one job stream across parallel workers; fan-in merges their outputs into one channel"
+      - "Fan-out expands a single goroutine onto multiple OS threads, while fan-in pins them to GOMAXPROCS=1"
+      - "Fan-out spools incoming events to local disk during bursts, while fan-in replays them sequentially"
+    options_vi:
+      - "Fan-out gửi bản sao y hệt của từng job tới mọi worker, còn fan-in loại trùng các kết quả giống nhau"
+      - "Fan-out chia một nguồn việc cho nhiều worker song song; fan-in gom các luồng kết quả về một channel chung"
+      - "Fan-out tách một goroutine ra nhiều OS thread, còn fan-in gộp chúng về lại GOMAXPROCS=1"
+      - "Fan-out ghi đệm sự kiện xuống đĩa khi tải tăng vọt, còn fan-in phát lại tuần tự khi tải giảm"
+    correct_index: 1
+    explanation: "Fan-out scales consumption by having N workers pull from one input stream concurrently, and fan-in consolidates their partial result streams back into a single output channel."
+    explanation_vi: "Fan-out phân tán một nguồn công việc cho nhiều worker xử lý song song, rồi fan-in hợp nhất các kết quả từ nhiều worker về thành một stream duy nhất."
+  - id: q2
+    section_anchor: s5
+    prompt: "In a fan-out/fan-in handler, the consumer exits early after a timeout while workers still execute results <- out on an unbuffered channel without checking ctx.Done(). Over hours, memory climbs until OOMKill. Why?"
+    prompt_vi: "Trong một handler fan-out/fan-in, consumer thoát sớm sau timeout trong khi các worker vẫn chạy results <- out trên unbuffered channel mà không kiểm tra ctx.Done(). Sau vài giờ, RAM tăng tới OOMKill. Vì sao?"
+    options:
+      - "Closing the input jobs channel automatically wakes workers stuck on results <-, pointing to a router leak"
+      - "Go's fan-in merge goroutine keeps re-allocating the jobs channel whenever any worker finishes late"
+      - "Abandoned workers block forever trying to send into results, leaking goroutines and pinned heap memory"
+      - "Unbuffered result channels disable garbage collection scans for every struct previously sent through them"
+    options_vi:
+      - "Đóng channel jobs đầu vào tự giải phóng worker kẹt ở results <- nên rò rỉ chắc chắn ở HTTP router"
+      - "Goroutine merge fan-in của Go liên tục cấp phát lại channel jobs mỗi khi có worker hoàn thành trễ"
+      - "Các worker bị bỏ rơi kẹt mãi ở lệnh gửi vào results, gây rò rỉ goroutine cùng bộ nhớ heap bị giữ lại"
+      - "Channel kết quả không có buffer sẽ vô hiệu hóa quét GC cho mọi struct từng đi qua nó"
+    correct_index: 2
+    explanation: "Cancellation must propagate end-to-end across fan-out and fan-in: wrapping worker sends/receives in select with ctx.Done() prevents workers from blocking forever when the consumer stops reading."
+    explanation_vi: "Cancellation phải đi xuyên toàn bộ fan-out/fan-in: bọc lệnh gửi/nhận của worker trong select với ctx.Done() để không làm treo vĩnh viễn goroutine khi consumer đã ngừng đọc."
+  - id: q3
+    section_anchor: s4
+    prompt: "A financial processor fans out events across 8 workers and merges results via fan-in, but downstream auditing requires exact input ordering. What must the design handle?"
+    prompt_vi: "Một bộ xử lý tài chính fan-out sự kiện qua 8 worker rồi gom bằng fan-in, nhưng hệ thống kiểm toán sau đó yêu cầu giữ đúng thứ tự đầu vào. Thiết kế cần xử lý điểm nào?"
+    options:
+      - "Parallel workers finish out of order; attach sequence numbers and reorder (or write indexed slots)"
+      - "Go guarantees strict FIFO ordering in fan-in whenever all workers share one unbuffered results channel"
+      - "Setting GOMAXPROCS equal to the 8 workers ensures events always complete in exact submission order"
+      - "Adding an 8-slot buffer to results automatically sorts outputs according to job creation timestamp"
+    options_vi:
+      - "Worker song song xong khác thứ tự; cần gắn số thứ tự để reorder lại hoặc ghi vào slot theo chỉ số"
+      - "Go đảm bảo thứ tự FIFO tuyệt đối trong fan-in miễn là mọi worker ghi vào cùng một unbuffered channel"
+      - "Đặt GOMAXPROCS bằng đúng 8 worker sẽ đảm bảo mọi sự kiện hoàn thành đúng thứ tự nộp vào"
+      - "Thêm buffer 8 phần tử cho channel results sẽ tự động sắp xếp đầu ra theo thời điểm tạo job"
+    correct_index: 0
+    explanation: "Fan-out/fan-in never guarantees output ordering automatically because worker latencies vary; explicit sequence numbers with a reorder stage (or pre-allocated index slots) are required when business logic depends on order."
+    explanation_vi: "Fan-out/fan-in không tự động bảo toàn thứ tự vì thời gian xử lý mỗi worker khác nhau; nếu nghiệp vụ cần đúng thứ tự thì phải dùng sequence number kèm bước reorder hoặc ghi vào slice theo chỉ số."

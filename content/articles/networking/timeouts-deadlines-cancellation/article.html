@@ -1,23 +1,40 @@
-<p class="lead">Distributed system không có timeout thì một dependency chậm có thể giữ goroutine, connection và request vô thời hạn. Nhưng timeout quá ngắn hoặc retry thiếu kiểm soát cũng tạo lỗi giả và retry storm.</p>
+<p class="lead">Hệ thống phân tán thiếu timeout sẽ biến một dependency chạy chậm thành thảm họa cạn kiệt goroutine, connection pool và RAM trên toàn chuỗi dịch vụ. Nhưng đặt timeout quá gắt hoặc retry mù quáng không gắn ngân sách thời gian lại tự tạo lỗi dây chuyền và retry storm.</p>
 <figure class="figure"><svg viewBox="0 0 900 300"><text x="450" y="34" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Deadline budget đi xuyên call graph</text>
         <rect x="55" y="105" width="175" height="70" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><text x="142" y="145" text-anchor="middle" font-weight="800">Client 800ms</text>
         <rect x="290" y="105" width="175" height="70" rx="18" fill="#f3e8ff" stroke="#d8b4fe"/><text x="377" y="145" text-anchor="middle" font-weight="800">API</text>
         <rect x="525" y="105" width="140" height="70" rx="18" fill="#dcfce7" stroke="#86efac"/><text x="595" y="145" text-anchor="middle" font-weight="800">DB</text>
         <rect x="705" y="105" width="140" height="70" rx="18" fill="#fef3c7" stroke="#fcd34d"/><text x="775" y="145" text-anchor="middle" font-weight="800">Remote</text>
-        <path d="M230 140 L290 140" stroke="#38bdf8" stroke-width="5"/><path d="M465 140 L525 140" stroke="#38bdf8" stroke-width="5"/><path d="M665 140 L705 140" stroke="#38bdf8" stroke-width="5"/><text x="450" y="235" text-anchor="middle" fill="#475569">Mỗi dependency phải tôn trọng thời gian còn lại, không tự tạo timeout dài hơn request cha.</text></svg><figcaption>Timeout nên là budget có quan hệ cha–con, không phải mỗi tầng tự chọn một con số tùy ý.</figcaption></figure>
-<h2 id="layers">1. Có nhiều loại timeout</h2>
-<ul><li>Dial/connect timeout.</li><li>TLS handshake timeout.</li><li>Response header timeout.</li><li>Whole-request timeout.</li><li>Server read/write/idle timeout.</li><li>Business deadline từ request context.</li></ul>
-<h2 id="context">2. Request deadline bằng context</h2>
-<pre><span class="code-label">go</span><code>ctx, cancel := context.WithTimeout(r.Context(), 800*time.Millisecond)
-defer cancel()
+        <path d="M230 140 L290 140" stroke="#38bdf8" stroke-width="5"/><path d="M465 140 L525 140" stroke="#38bdf8" stroke-width="5"/><path d="M665 140 L705 140" stroke="#38bdf8" stroke-width="5"/><text x="450" y="235" text-anchor="middle" fill="#475569">Mỗi dependency phải tôn trọng thời gian còn lại, không tự tạo timeout dài hơn request cha.</text></svg><figcaption>Deadline là ngân sách thời gian giảm dần xuyên suốt call graph (deadline propagation), không phải con số cố định độc lập ở mỗi hop.</figcaption></figure>
+<h2 id="layers">1. Phân biệt rõ các lớp Timeout trong mạng</h2>
+<ul><li><strong>Dial/Connect timeout:</strong> Giới hạn thời gian phân giải DNS và bắt tay TCP 3 bước (thường rất ngắn, <code>500ms–2s</code>).</li><li><strong>TLS handshake timeout:</strong> Chặn kết nối treo trong quá trình thương lượng khóa/chứng chỉ (<code>2s–5s</code>).</li><li><strong>Response header timeout:</strong> Thời gian tối đa chờ server trả về byte header đầu tiên (TTFB) sau khi đã gửi request xong.</li><li><strong>Whole-request / Context deadline:</strong> Tổng thời gian cho phép của một operation nghiệp vụ, bao gồm cả retry và đọc body.</li><li><strong>Server Read/Write/Idle timeout:</strong> Bảo vệ tài nguyên phía nhận khỏi client gửi chậm hoặc giữ kết nối rỗi vô thời hạn.</li><li><strong>Deadline propagation xuyên service:</strong> Trong gRPC, header <code>grpc-timeout</code> tự động truyền thời gian còn lại sang hop kế tiếp; trong HTTP, có thể chuẩn hóa qua header deadline hoặc context timeout nhất quán.</li></ul>
+<h2 id="context">2. Request deadline và phân biệt nguyên nhân bằng WithTimeoutCause</h2>
+<p>Từ Go 1.21+, <code>context.WithTimeoutCause</code> cho phép gắn nguyên nhân rõ ràng vào cancellation để log và metrics phân biệt được request bị hủy do client tự ngắt kết nối (<code>context.Canceled</code>) hay do quá ngân sách thời gian của chính mình (<code>context.DeadlineExceeded</code>):</p>
+<pre><span class="code-label">go</span><code class="language-go">var errUpstreamBudget = errors.New("upstream inventory budget exceeded")
 
-req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-if err != nil { return err }
-resp, err := client.Do(req)</code></pre>
-<p>Nếu client hủy request, context cha có thể cancel các dependency phía dưới thay vì để chúng tiếp tục làm việc vô ích.</p>
-<h2 id="conn">3. net.Conn deadline khác context</h2>
-<p>Deadline trên connection tác động trực tiếp tới I/O của connection. Context là lifecycle abstraction được các API cấp cao tôn trọng. Hai cơ chế liên quan nhưng không đồng nhất.</p>
-<div class="callout warn"><strong>Anti-pattern</strong>Không đặt timeout 30s ở API, rồi dependency A 30s, dependency B 30s. Request cha chỉ có một budget. Child work nên biết thời gian còn lại.</div>
-<h2 id="retry">4. Timeout và retry phải thiết kế cùng nhau</h2>
-<p>Nếu timeout 1 giây rồi retry 3 lần, worst-case có thể vượt latency SLO đáng kể. Retry cũng cần xét idempotency và error class, không phải lỗi nào cũng retry.</p>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/context" target="_blank" rel="noreferrer">context package</a></li><li><a href="https://pkg.go.dev/net#Dialer" target="_blank" rel="noreferrer">net.Dialer</a></li><li><a href="https://pkg.go.dev/net/http#Transport" target="_blank" rel="noreferrer">http.Transport</a></li></ul></section>
+func fetchInventory(parent context.Context, client *http.Client, sku string) ([]byte, error) {
+    // Luôn derive từ parent để không vượt quá deadline còn lại của request cha
+    ctx, cancel := context.WithTimeoutCause(parent, 800*time.Millisecond, errUpstreamBudget)
+    defer cancel()
+
+    req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://inv.internal/v1/"+sku, nil)
+    if err != nil {
+        return nil, err
+    }
+    resp, err := client.Do(req)
+    if err != nil {
+        if errors.Is(context.Cause(ctx), errUpstreamBudget) {
+            return nil, fmt.Errorf("inventory timeout: %w", err)
+        }
+        return nil, err
+    }
+    defer resp.Body.Close()
+    return io.ReadAll(io.LimitReader(resp.Body, 512&lt;&lt;10))
+}</code></pre>
+<p>Khi người dùng đóng trình duyệt hoặc gateway phía trước hết hạn, <code>r.Context()</code> của Go server tự động cancel, lập tức lan truyền lệnh hủy xuống driver PostgreSQL (gửi <code>CancelRequest</code>) và các outbound HTTP/gRPC call thay vì để chúng tiếp tục đốt CPU/DB vô ích.</p>
+<h2 id="conn">3. So sánh net.Conn deadline, http.Client.Timeout và context.Context</h2>
+<table><thead><tr><th>Cơ chế</th><th>Phạm vi tác động</th><th>Hành vi khi hết hạn</th><th>Khi nào ưu tiên dùng</th></tr></thead><tbody><tr><td><code>context.WithTimeout</code></td><td>Xuyên suốt call graph (HTTP, gRPC, SQL, Redis)</td><td>Hủy đồng bộ toàn bộ cây con, trả <code>context.DeadlineExceeded</code></td><td>Mặc định cho mọi business request và deadline propagation</td></tr><tr><td><code>http.Transport</code> phase timeouts</td><td>Từng pha mạng (Dial, TLS, Header)</td><td>Đóng socket hỏng nhanh hơn deadline tổng để kịp failover</td><td>Luôn đặt trên <code>Transport</code> làm lưới an toàn hạ tầng</td></tr><tr><td><code>http.Client.Timeout</code></td><td>Toàn bộ 1 vòng <code>Do()</code> gồm redirect &amp; đọc body</td><td>Hủy request nếu caller quên đặt deadline trong context</td><td>Đặt mức trần dự phòng (fallback ceiling)</td></tr><tr><td><code>net.Conn.SetDeadline</code></td><td>Trực tiếp vào syscall Read/Write trên 1 socket</td><td>Trả <code>net.Error</code> với <code>Timeout() == true</code>; giữ hiệu lực tới khi reset</td><td>Custom TCP/UDP protocol hoặc streaming bằng <code>ResponseController</code></td></tr></tbody></table>
+<div class="callout warn"><strong>Anti-pattern kinh điển</strong>Đừng đặt timeout 30s ở API Gateway, rồi 30s ở Service A, rồi 30s ở Service B kèm 3 lần retry. Khi Service B chậm, Gateway đã trả <code>504</code> sau 30s nhưng Service A và B vẫn âm thầm chạy thêm 60 giây công việc rác!</div>
+<h2 id="retry">4. Timeout, Retry và Jittered Backoff phải đi thành một bộ</h2>
+<p>Đặt timeout ngắn hơn độ trễ thực tế (p99) kết hợp retry không giới hạn là công thức chắc chắn tạo ra <strong>retry storm</strong>: khi downstream bắt đầu suy yếu, 3x retry nhân gấp 4 lần tải đổ vào đúng lúc nó yếu nhất. Luôn áp dụng bốn nguyên tắc: (1) chỉ retry lỗi tạm thời (<code>502/503/504</code>, connect error) và chỉ với operation <strong>idempotent</strong>; (2) dùng <em>exponential backoff + full jitter</em> để tránh đàn ong đồng loạt đánh lại; (3) kiểm tra thời gian còn lại <code>time.Until(deadline)</code> trước mỗi lần thử lại; (4) gắn <strong>retry budget</strong> (ví dụ tổng lượng retry không vượt quá 10–20% tổng lưu lượng).</p>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Quên gọi <code>defer cancel()</code> trên <code>context.WithTimeout</code>:</strong> Timer nội bộ và tham chiếu vào cây context cha bị giữ lại cho tới tận khi hết hạn (đặc biệt nguy hiểm nếu timeout dài nhiều phút hoặc nằm trong vòng lặp), gây rò rỉ bộ nhớ và tăng tải timer heap của Go runtime. <em>Chẩn đoán:</em> công cụ <code>go vet</code> (<code>lostcancel</code> analyzer) báo lỗi ngay lúc build. <em>Khắc phục:</em> luôn viết <code>defer cancel()</code> ngay dòng kế tiếp sau <code>WithTimeout</code>/<code>WithCancel</code>.</li><li><strong>Tách đứt cây Context bằng <code>context.Background()</code> ở giữa handler:</strong> Khi chuyển sang goroutine bất đồng bộ hoặc gọi một thư viện cũ không truyền <code>r.Context()</code>, truy vấn DB chậm tiếp tục giữ connection trong pool ngay cả khi client đã hủy request từ lâu. <em>Chẩn đoán:</em> biểu đồ DB active queries tăng đột biến dù HTTP RPS không đổi. <em>Khắc phục:</em> truyền <code>r.Context()</code> xuống mọi tầng I/O; nếu cần giữ tác vụ nền chạy nốt sau response (ví dụ ghi audit log bất đồng bộ), dùng <code>context.WithoutCancel(r.Context())</code> kết hợp một timeout ngắn tường minh.</li><li><strong>Đặt per-attempt timeout lớn hơn hoặc bằng tổng deadline:</strong> Nếu tổng budget là 1s và lần gọi đầu cũng được cấp 1s, hệ thống không còn một mili-giây nào cho lần thử lại thứ hai khi gặp gói TCP rớt đơn lẻ. <em>Khắc phục:</em> chia ngân sách rõ ràng (ví dụ connect 200ms, attempt 1 tối đa 450ms, jittered backoff 50ms, attempt 2 dùng phần còn lại).</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/context" target="_blank" rel="noreferrer">context package</a></li><li><a href="https://pkg.go.dev/net#Dialer" target="_blank" rel="noreferrer">net.Dialer</a></li><li><a href="https://pkg.go.dev/net/http#Transport" target="_blank" rel="noreferrer">http.Transport</a></li></ul></section>

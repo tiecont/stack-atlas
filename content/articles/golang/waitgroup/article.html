@@ -1,10 +1,17 @@
-<h2 id="s1">1. Tại sao không dùng Sleep để chờ?</h2><p class="lead">Sleep đoán thời gian. WaitGroup diễn đạt đúng ý định: chờ một nhóm công việc hoàn thành.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Chờ một nhóm goroutine">
+<h2 id="s1">1. Tại sao không dùng Sleep để chờ?</h2>
+<p class="lead"><code>time.Sleep</code> chỉ đoán mò thời gian hoàn thành — quá ngắn sẽ trả kết quả thiếu hoặc gây data race, quá dài sẽ lãng phí latency. <code>sync.WaitGroup</code> biểu đạt chính xác mối quan hệ đồng bộ: chặn goroutine hiện tại cho tới khi đúng N công việc báo xong.</p>
+<p>Về mặt Go Memory Model, mỗi lời gọi <code>wg.Done()</code> tạo cạnh <em>happens-before</em> với thời điểm <code>wg.Wait()</code> kết thúc. Điều này có nghĩa mọi dữ liệu các worker goroutine ghi xuống bộ nhớ trước khi gọi <code>Done()</code> đều chắc chắn nhìn thấy an toàn ở caller sau dòng <code>wg.Wait()</code> mà không cần thêm mutex phụ, miễn là mỗi worker ghi vào ô nhớ tách biệt nhau.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Chờ một nhóm goroutine">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Chờ một nhóm goroutine</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">main</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">WaitGroup</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">workers</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">main tiếp tục khi counter của WaitGroup về 0.</text></svg><figcaption>main tiếp tục khi counter của WaitGroup về 0.</figcaption></figure><h2 id="s2">2. Ba thao tác: Add, Done, Wait</h2><pre><span class="code-label">Go</span><code>var wg sync.WaitGroup
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">main tiếp tục khi counter của WaitGroup về 0.</text></svg><figcaption>main tiếp tục khi counter của WaitGroup về 0.</figcaption></figure>
+
+<h2 id="s2">2. Ba thao tác cốt lõi: Add, Done và Wait</h2>
+<p>Cấu trúc tối giản nhất gồm <code>wg.Add(delta)</code> để đăng ký số goroutine sắp chạy, <code>defer wg.Done()</code> ở dòng đầu tiên trong mỗi worker để giảm bộ đếm kể cả khi return sớm hoặc panic, và <code>wg.Wait()</code> ở phía điều phối.</p>
+<pre><span class="code-label">go</span><code class="language-go">var wg sync.WaitGroup
 
 wg.Add(1)
 go func() {
@@ -12,12 +19,51 @@ go func() {
     work()
 }()
 
-wg.Wait()</code></pre><h2 id="s3">3. Chờ nhiều goroutine</h2><pre><span class="code-label">Go</span><code>for _, item := range items {
-    item := item
-    wg.Add(1)
-    go func() {
-        defer wg.Done()
-        process(item)
-    }()
-}
-wg.Wait()</code></pre><h2 id="s4">4. Sai lầm phổ biến</h2><p>Hãy gọi <code>Add</code> trước khi goroutine bắt đầu để tránh race giữa <code>Add</code> và <code>Wait</code>. Và luôn đảm bảo mỗi <code>Add(1)</code> có đúng một <code>Done()</code>.</p><h2 id="s5">5. WaitGroup không truyền lỗi</h2><div class="callout"><strong>Quan trọng</strong>WaitGroup chỉ chờ. Nếu concurrent tasks có thể lỗi và bạn muốn cancel các task còn lại, hãy xem <code>errgroup</code> ở bài Error Propagation.</div>
+wg.Wait()</code></pre>
+
+<h2 id="s3">3. Gom kết quả an toàn từ nhiều goroutine</h2>
+<p>Khi cần xử lý một batch cố định và thu về kết quả tương ứng từng phần tử, kỹ thuật phổ biến trong production là cấp phát trước slice <code>results</code> có độ dài bằng <code>len(items)</code>. Mỗi goroutine chỉ ghi vào đúng chỉ số <code>i</code> của riêng mình, nên không xảy ra data race trên slice mà vẫn giữ nguyên thứ tự đầu vào sau khi <code>wg.Wait()</code> trả về.</p>
+<pre><span class="code-label">go</span><code class="language-go">func enrichAll(ctx context.Context, ids []string) []Profile {
+    results := make([]Profile, len(ids))
+    sem := make(chan struct{}, 16) // giới hạn concurrency
+    var wg sync.WaitGroup
+
+    for i, id := range ids {
+        wg.Add(1)
+        sem &lt;- struct{}{}
+        go func(idx int, userID string) {
+            defer wg.Done()
+            defer func() { &lt;-sem }()
+            results[idx] = fetchProfile(ctx, userID)
+        }(i, id)
+    }
+
+    wg.Wait()
+    return results
+}</code></pre>
+
+<h2 id="s4">4. Những nguyên tắc kỷ luật khi dùng WaitGroup</h2>
+<p>Luôn gọi <code>wg.Add(1)</code> trên goroutine cha <em>trước</em> từ khóa <code>go</code> để loại trừ race giữa <code>Add</code> và <code>Wait</code>. Không bao giờ truyền <code>sync.WaitGroup</code> theo giá trị (by value) vào hàm con — luôn truyền con trỏ <code>*sync.WaitGroup</code>. Ngoài ra, tránh tái sử dụng cùng một biến <code>WaitGroup</code> cho đợt <code>Add</code> mới trước khi lời gọi <code>Wait()</code> trước đó hoàn tất hẳn.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Công cụ đồng bộ</th><th>Hỗ trợ trả lỗi</th><th>Hỗ trợ cancel sibling</th><th>Giới hạn concurrency</th></tr></thead>
+<tbody>
+<tr><td><code>sync.WaitGroup</code></td><td>Không (tự gom qua slice/channel)</td><td>Không</td><td>Không (phải ghép semaphore)</td></tr>
+<tr><td><code>errgroup.Group</code></td><td>Có (giữ lỗi đầu tiên)</td><td>Có qua <code>WithContext</code></td><td>Có qua <code>g.SetLimit(n)</code></td></tr>
+<tr><td>Channel collect</td><td>Tự đóng gói struct <code>{val, err}</code></td><td>Ghép <code>select</code> với <code>ctx.Done()</code></td><td>Tự thiết kế worker pool</td></tr>
+<tr><td><code>time.Sleep</code></td><td>Không</td><td>Không</td><td>Không — chỉ dùng mô phỏng</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. WaitGroup không truyền lỗi và không có timeout</h2>
+<div class="callout"><strong>Quan trọng</strong><code>sync.WaitGroup</code> chỉ giải quyết đúng một bài toán: chờ toàn bộ công việc hoàn thành. Nếu một task lỗi cần hủy ngay các task còn lại, hãy chuyển sang <code>golang.org/x/sync/errgroup</code>. Nếu cần đóng output channel khi mọi worker xong, hãy đặt <code>wg.Wait(); close(out)</code> trong một goroutine điều phối riêng.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Gọi <code>wg.Add(1)</code> bên trong goroutine con:</strong> Scheduler có thể chạy tới <code>wg.Wait()</code> trước khi goroutine con kịp gọi <code>Add(1)</code>, khiến hàm cha return sớm khi worker chưa chạy hoặc gây panic <code>sync: WaitGroup is reused before previous Wait has returned</code>. Luôn gọi <code>Add</code> đồng bộ trước lệnh <code>go</code>.</li>
+<li><strong>Truyền <code>WaitGroup</code> theo giá trị:</strong> Hàm <code>func worker(wg sync.WaitGroup)</code> nhận bản sao nội bộ nên <code>wg.Done()</code> không hề trừ bộ đếm ở hàm gọi, dẫn tới treo vĩnh viễn tại <code>wg.Wait()</code>. Bật <code>go vet ./...</code> trên CI để phát hiện cảnh báo <code>copylocks</code> ngay lúc build.</li>
+<li><strong>Treo vô thời hạn khi thiếu <code>Done()</code> hoặc worker bị block:</strong> Nếu một nhánh return sớm quên gọi <code>Done()</code> hoặc một worker bị treo ở I/O không có timeout, <code>wg.Wait()</code> sẽ khóa cứng luồng shutdown. Chẩn đoán qua <code>/debug/pprof/goroutine?debug=2</code> để tìm các stack đang dừng tại <code>sync.(*WaitGroup).Wait</code> và đối chiếu với goroutine con còn sống.</li>
+</ul>
+</section>

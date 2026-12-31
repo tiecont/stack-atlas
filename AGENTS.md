@@ -101,7 +101,7 @@ remote writes inside build, test, or dev commands.
 
 ### NEXT-001 — Follow the installed framework version
 
-The repository pins Next.js `16.3.6`, React `19.3.0`, and Node.js 24. Before
+The repository pins Next.js `16.5.1`, React `19.3.0`, and Node.js 24. Before
 using or changing a Next API, read the matching guide under
 `node_modules/next/dist/docs/01-app/`. For server/client boundaries, route
 handlers, authentication, caching, environment variables, metadata, and
@@ -167,8 +167,8 @@ create generated HTML pages, or render arbitrary authored tags/attributes.
 The API owns the persisted Content Document V1 contract. Web MUST mirror it
 independently and MUST NOT import contract source from the API repository. Each
 block uses `{ id, type, version: 1, props }` and the supported types are
-`rich_text`, `heading`, `code`, `callout`, `image`, `table`, `divider`, and
-`related_content`. Paragraphs, lists, and inline formatting live inside
+`rich_text`, `heading`, `code`, `callout`, `image`, `table`, `divider`,
+`related_content`, and `diagram`. Paragraphs, lists, and inline formatting live inside
 `rich_text.props.nodes`. Keep the canonical JSON fixture semantically identical
 to the API fixture and run it through the renderer tests. Learner article
 routes and admin preview both use this renderer; Git catalog reads are limited

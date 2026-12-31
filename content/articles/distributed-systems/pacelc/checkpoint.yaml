@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-06-pacelc
+article_slug: articles/distributed-systems/pacelc
+title: "PACELC: khi không partition thì vẫn có trade-off Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "p-a-c-else-l-c"
+    prompt: "What critical blind spot of the CAP theorem does Daniel Abadi's PACELC theorem expose for everyday production architecture?"
+    prompt_vi: "Định lý PACELC của Daniel Abadi chỉ ra điểm mù cốt lõi nào của định lý CAP đối với kiến trúc hệ thống production ngày thường?"
+    options:
+      - "That CAP only applies to single-node SQL databases and never applies to Raft or Paxos clusters"
+      - "That once a network partition heals, consistency and latency can both be maximized simultaneously without trade-offs"
+      - "That availability can always be achieved without replication as long as fiber-optic links stay healthy"
+      - "That CAP only describes rare network partition events (P -> A/C), whereas Else (E) during the 99.9% healthy operating time a system still trades off Latency (L) vs Consistency (C) because synchronous replication adds physical RTT on the critical path"
+    options_vi:
+      - "CAP chỉ áp dụng cho cơ sở dữ liệu SQL đơn node và không bao giờ áp dụng cho cụm Raft hay Paxos"
+      - "Một khi chia cắt mạng hồi phục, cả tính nhất quán lẫn độ trễ đều có thể tối ưu tối đa cùng lúc mà không cần đánh đổi"
+      - "Tính sẵn sàng luôn đạt được mà không cần nhân bản dữ liệu miễn là tuyến cáp quang hoạt động ổn định"
+      - "CAP chỉ mô tả tình huống hiếm khi mạng bị chia cắt (P -> A/C), còn trong 99,9% thời gian mạng khỏe mạnh (Else - E), hệ thống vẫn liên tục đánh đổi giữa Latency (L) và Consistency (C) vì đồng bộ hóa thêm vòng lặp RTT vật lý lên critical path"
+    correct_index: 3
+    explanation: "PACELC states: if Partition (P), trade off Availability vs Consistency; Else (E), when running normally, trade off Latency vs Consistency. Physical speed-of-light RTT (e.g., ~70ms Singapore–Tokyo, 220–250ms Singapore–US-East) sets an unavoidable latency floor whenever remote coordination sits on the write critical path."
+    explanation_vi: "PACELC khẳng định: nếu có Partition (P) thì chọn Availability hay Consistency; ngược lại (Else - E) khi mạng bình thường vẫn phải đánh đổi Latency lấy Consistency. Độ trễ RTT vật lý (như ~70ms Singapore–Tokyo, 220–250ms Singapore–US-East) đặt ra ngưỡng sàn không thể phá vỡ nếu đồng bộ từ xa nằm trên critical path."
+  - id: q2
+    section_anchor: "cross-region-write"
+    prompt: "A Singapore API configured with synchronous cross-region replication to Tokyo (E-C) suddenly returns mass HTTP 503 errors during a WAN jitter event where RTT jumps from 70ms to 600ms, with PostgreSQL showing surging `db_wait_event = SyncRep`. Why did the API collapse and how should you fix the architecture?"
+    prompt_vi: "Một API tại Singapore cấu hình đồng bộ ghi xuyên vùng sang Tokyo (E-C) đột ngột trả lỗi HTTP 503 hàng loạt khi đường WAN jitter khiến RTT nhảy từ 70ms lên 600ms, kèm biểu đồ PostgreSQL tăng vọt `db_wait_event = SyncRep`. Vì sao API sụp đổ và nên khắc phục kiến trúc ra sao?"
+    options:
+      - "WAN jitter triggered automatic database failover to Tokyo, which deleted the Singapore connection pool; fix by enabling PA/EL sloppy quorum"
+      - "PostgreSQL rejected all read queries while SyncRep was active; fix by moving all transactions to `synchronous_commit = off` globally"
+      - "Each transaction held a DB connection ~8x longer waiting on remote SyncRep ACK, exhausting the connection pool; fix by keeping synchronous quorum inside intra-region AZs (<2ms RTT) and using async replication for cross-region DR unless strict legal RPO=0 demands otherwise"
+      - "The Tokyo standby ran out of WAL disk space during the jitter; fix by adding 15 sequential cross-region validation queries per request"
+    options_vi:
+      - "WAN jitter kích hoạt failover tự động sang Tokyo làm xóa sạch connection pool tại Singapore; khắc phục bằng cách bật PA/EL sloppy quorum"
+      - "PostgreSQL chặn toàn bộ truy vấn đọc khi SyncRep hoạt động; khắc phục bằng cách đặt `synchronous_commit = off` cho toàn cụm"
+      - "Mỗi giao dịch giữ kết nối DB lâu gấp ~8 lần để chờ SyncRep ACK từ xa gây cạn kiệt connection pool; khắc phục bằng cách đặt quorum đồng bộ trong các AZ cùng region (RTT <2ms) và dùng replication bất đồng bộ cho DR xuyên vùng trừ khi luật bắt buộc RPO=0"
+      - "Standby ở Tokyo đầy ổ đĩa WAL trong lúc jitter; khắc phục bằng cách thêm 15 truy vấn xác nhận tuần tự xuyên vùng cho mỗi request"
+    correct_index: 2
+    explanation: "Holding DB connections across 600ms WAN round-trips multiplies active concurrency by ~8x and saturates the connection pool (503s). Placing synchronous standbys across AZs within the same region (1–2ms RTT) preserves durability without tying connection pools to cross-region WAN jitter."
+    explanation_vi: "Giữ kết nối DB suốt 600ms vòng mạng WAN làm số kết nối bận tăng gấp ~8 lần và làm cạn connection pool (gây 503). Đặt standby đồng bộ giữa các AZ trong cùng region (RTT 1–2ms) vẫn đảm bảo độ bền mà không ràng buộc connection pool vào biến động WAN xuyên vùng."
+  - id: q3
+    section_anchor: "design-question"
+    prompt: "A single PostgreSQL cluster handles both financial wallet debits and high-volume `VIEW_ITEM` user audit telemetry. Applying PACELC pragmatically, how should you configure replication semantics?"
+    prompt_vi: "Một cụm PostgreSQL phục vụ cả giao dịch trừ tiền ví tài chính lẫn ghi telemetry `VIEW_ITEM` tần suất cao. Áp dụng PACELC một cách thực dụng, bạn nên cấu hình ngữ nghĩa đồng bộ như thế nào?"
+    options:
+      - "Tune E-C vs E-L per transaction using `SET LOCAL synchronous_commit`: use `'remote_apply'` for financial wallet updates and `'local'` for audit/telemetry writes on the same cluster"
+      - "Force every query in the cluster to `PC/EC` with cross-continent synchronous quorum so audit events never lag"
+      - "Set the entire cluster to `PA/EL` local-only commits so wallet debits never incur intra-region standby latency"
+      - "Run 15 sequential cross-region queries inside the wallet endpoint to verify durability before returning HTTP 200"
+    options_vi:
+      - "Tinh chỉnh E-C hay E-L theo từng loại giao dịch bằng `SET LOCAL synchronous_commit`: dùng `'remote_apply'` cho trừ tiền ví tài chính và dùng `'local'` cho ghi nhật ký audit/telemetry ngay trên cùng một cụm"
+      - "Ép toàn bộ truy vấn trên cụm chạy `PC/EC` với quorum đồng bộ xuyên lục địa để sự kiện audit không bao giờ bị trễ"
+      - "Đặt cả cụm sang `PA/EL` chỉ commit cục bộ để lệnh trừ ví không bao giờ chịu độ trễ standby cùng region"
+      - "Chạy 15 truy vấn kiểm tra tuần tự xuyên vùng ngay trong endpoint trừ ví để xác minh độ bền trước khi trả HTTP 200"
+    correct_index: 0
+    explanation: "Rather than treating E-L vs E-C as an all-or-nothing cluster dogma, asking whether each specific transaction needs remote coordination on the critical path lets you apply `SET LOCAL synchronous_commit = 'remote_apply'` for wallet transfers and `'local'` for non-critical telemetry."
+    explanation_vi: "Thay vì áp cứng E-L hay E-C cho cả hệ thống, đặt câu hỏi theo từng giao dịch cho phép bạn dùng `SET LOCAL synchronous_commit = 'remote_apply'` cho giao dịch ví tài chính và `'local'` cho sự kiện telemetry không tối trọng."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-auth-sessions-rbac
+article_slug: articles/nestjs/nestjs-auth-sessions-rbac
+title: "Xác thực và Phân quyền NestJS: Session, JWT Rotation và RBAC Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: session-vs-jwt-architecture
+    prompt: "Why should a NestJS API store only the SHA-256 hash of an opaque session token (rather than the raw cookie token) in PostgreSQL or Redis?"
+    prompt_vi: "Tại sao một NestJS API chỉ nên lưu bản băm SHA-256 của opaque session token (thay vì lưu token gốc trong cookie) vào PostgreSQL hoặc Redis?"
+    options:
+      - "Because PostgreSQL VARCHAR columns cannot index base64url strings"
+      - "So that an attacker who leaks a database backup or read-only replica still cannot hijack active user sessions by replaying stored tokens"
+      - "Because SHA-256 makes the session stateless without requiring database lookups"
+      - "Because browsers reject cookies unless the server stores their SHA-256 digest"
+    options_vi:
+      - "Vì cột VARCHAR của PostgreSQL không thể đánh chỉ mục chuỗi base64url"
+      - "Để ngay cả khi kẻ tấn công đánh cắp được bản sao lưu DB hoặc read replica, chúng vẫn không thể tái sử dụng token để chiếm phiên người dùng đang hoạt động"
+      - "Vì SHA-256 biến phiên làm việc thành stateless mà không cần tra cứu database"
+      - "Vì trình duyệt từ chối cookie nếu máy chủ không lưu mã băm SHA-256 của nó"
+    correct_index: 1
+    explanation: "Hashing high-entropy random session tokens with SHA-256 before storage ensures leaked database rows cannot be presented directly as valid session cookies."
+    explanation_vi: "Băm session token ngẫu nhiên entropy cao bằng SHA-256 trước khi lưu đảm bảo dữ liệu rò rỉ từ database không thể đem gửi trực tiếp như cookie phiên hợp lệ."
+  - id: q2
+    section_anchor: jwt-rotation-reuse-detection
+    prompt: "Under JWT Refresh Token Rotation with Reuse Detection, what must the server do when it receives a refresh token whose status is already ROTATED?"
+    prompt_vi: "Trong cơ chế JWT Refresh Token Rotation kèm Reuse Detection, máy chủ phải hành động thế nào khi nhận được một refresh token đã ở trạng thái ROTATED?"
+    options:
+      - "Re-issue the same access token without modifying the refresh token family"
+      - "Silently ignore the request and extend the rotated token's TTL"
+      - "Downgrade the user's session to read-only guest permissions"
+      - "Treat it as probable token theft, revoke the entire token family immediately, emit a security alert, and force re-authentication"
+    options_vi:
+      - "Cấp lại cùng access token đó mà không tác động tới chuỗi refresh token"
+      - "Bỏ qua im lặng và gia hạn thêm TTL cho token đã xoay"
+      - "Hạ quyền phiên người dùng xuống chế độ khách chỉ đọc"
+      - "Coi đây là dấu hiệu token bị đánh cắp, thu hồi ngay toàn bộ token family đó, phát cảnh báo bảo mật và buộc đăng nhập lại"
+    correct_index: 3
+    explanation: "Replaying an already-rotated refresh token indicates either the thief or the legitimate client is presenting a stale token after compromise; revoking the whole family cuts off attacker access immediately."
+    explanation_vi: "Gửi lại refresh token đã được xoay cho thấy kẻ tấn công hoặc client hợp pháp đang dùng lại token cũ sau khi bị lộ; thu hồi cả token family lập tức cắt đứt quyền truy cập của kẻ tấn công."
+  - id: q3
+    section_anchor: guards-rbac-implementation
+    prompt: "What makes the PermissionGuard design fail-closed when checking @RequirePermissions() metadata via Reflector?"
+    prompt_vi: "Điều gì tạo nên tính chất fail-closed cho PermissionGuard khi kiểm tra metadata @RequirePermissions() qua Reflector?"
+    options:
+      - "Allowing the request whenever no permission decorator is attached to the route"
+      - "Falling back to checking req.body.role when req.principal is undefined"
+      - "Throwing ForbiddenException whenever the required permissions metadata is missing or empty, so unprotected routes are denied by default"
+      - "Moving permission checks into Express middleware before Authentication runs"
+    options_vi:
+      - "Cho phép request đi qua mỗi khi route không gắn decorator phân quyền"
+      - "Quay sang kiểm tra req.body.role khi req.principal chưa được gán"
+      - "Ném ForbiddenException mỗi khi metadata quyền bắt buộc bị thiếu hoặc rỗng, khiến mọi route chưa khai báo quyền bị từ chối mặc định"
+      - "Chuyển bước kiểm tra quyền vào Express middleware chạy trước bước xác thực"
+    correct_index: 2
+    explanation: "A fail-closed PermissionGuard denies access by default when permission metadata is absent or empty, preventing accidental exposure if a developer forgets to annotate a new handler."
+    explanation_vi: "PermissionGuard thiết kế fail-closed mặc định từ chối khi metadata quyền bị thiếu hoặc rỗng, ngăn lộ endpoint nếu lập trình viên quên gắn decorator quyền cho handler mới."

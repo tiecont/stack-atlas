@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-14-api-from-1k-to-10m
+article_slug: articles/system-design/api-from-1k-to-10m
+title: "API từ 1k lên 10M RPS Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "lo-trinh-tien-hoa-kien-truc-tu-1k-den-10m-rps"
+    prompt: "What core architectural principle enables scaling an API from 1k to 10M RPS without requiring a database that executes 10M queries/sec?"
+    prompt_vi: "Nguyên lý kiến trúc cốt lõi nào giúp mở rộng API từ 1k lên 10M RPS mà không cần cơ sở dữ liệu chịu được 10 triệu truy vấn/giây?"
+    options:
+      - "Vertically scale one primary PostgreSQL server with NVMe RAID while letting 80–100% of API requests hit the database directly"
+      - "Introduce horizontal database sharding, Kafka, and Anycast Edge immediately at 1k RPS so the architecture never changes as traffic grows"
+      - "Funnel traffic through Anycast Edge/CDN (~90% absorbed) and regional L1/Redis + singleflight (~90% of remainder) so < 1% reaches sharded DB/Kafka"
+      - "Remove secondary indexes and spread full-table reads across 100 synchronous PostgreSQL read replicas behind a single load balancer"
+    options_vi:
+      - "Mở rộng dọc một cụm primary PostgreSQL với ổ NVMe tốc độ cao trong khi vẫn để 80–100% request API truy vấn thẳng xuống cơ sở dữ liệu"
+      - "Áp dụng ngay DB sharding, Kafka và Anycast Edge ngay từ ngưỡng 1k RPS để kiến trúc không phải thay đổi khi tải tăng"
+      - "Xây phễu nhiều lớp: Anycast Edge/CDN hấp thụ ~90%, cache nội vùng L1/Redis + singleflight hấp thụ ~90% phần còn lại để dưới 1% chạm DB phân mảnh và Kafka"
+      - "Xóa bỏ index phụ và trải đều truy vấn quét toàn bảng lên 100 read replica đồng bộ đứng sau một load balancer duy nhất"
+    correct_index: 2
+    explanation: "Scaling to 10M RPS relies on staged absorption layers (1k–10k: PgBouncer + indexes; 10k–100k: CDN + Redis + replicas + Kafka; 100k–1M: sharding + L1/singleflight + cells; 1M–10M: Anycast multi-region + load shedding) so < 1% hits the DB."
+    explanation_vi: "Mở rộng lên 10M RPS dựa trên phễu giảm tải theo từng bậc 10x (PgBouncer → CDN/Redis/Kafka → sharding/L1/singleflight/cell → Anycast multi-region/load shedding) để trên 99% lưu lượng được hấp thụ trước khi tới database."
+  - id: q2
+    section_anchor: "cac-mien-loi-nguy-hiem-o-quy-mo-hang-trieu-rps"
+    prompt: "A hot cache key expires sending 50,000 simultaneous queries to the DB, while a 20% error hiccup triggers 3x retries across clients and services (4x load), causing a total outage. What stops both?"
+    prompt_vi: "Một khóa cache nóng hết hạn TTL khiến 50,000 request xuyên thẳng xuống DB, còn lỗi chập chờn 20% kích hoạt retry 3 lần ở cả client lẫn microservice (tải vọt 4x) làm sập toàn hệ thống. Giải pháp là gì?"
+    options:
+      - "Use singleflight + ±15% TTL jitter + CDN stale-while-revalidate for stampedes, and enforce a <= 10% retry budget with jittered backoff without stacked retries"
+      - "Remove TTLs from Redis so popular keys never expire, and configure every microservice hop to retry 5 times immediately with zero backoff"
+      - "Raise PostgreSQL max_connections to 50,000 to absorb cache misses directly, and omit Retry-After headers on 503 responses to speed recovery"
+      - "Turn off L1 local caches during traffic spikes and increase HTTP client timeouts to 60 seconds so retries wait quietly in goroutines"
+    options_vi:
+      - "Chặn stampede bằng singleflight + TTL jitter ±15% + CDN stale-while-revalidate, và chặn retry storm bằng retry budget <= 10%, backoff có jitter và cấm retry chồng nhiều tầng"
+      - "Gỡ bỏ hoàn toàn TTL trên Redis để khóa nóng không bao giờ hết hạn, và cấu hình mọi tầng microservice retry ngay lập tức 5 lần không cần chờ"
+      - "Tăng max_connections của PostgreSQL lên 50,000 để gánh trực tiếp cache miss, và bỏ header Retry-After trên mã 503 để hồi phục nhanh hơn"
+      - "Tắt L1 local cache khi tải tăng vọt và kéo dài timeout HTTP client lên 60 giây để các lượt retry xếp hàng chờ trong goroutine"
+    correct_index: 0
+    explanation: "Singleflight collapses 50,000 concurrent misses into 1 DB query while TTL jitter and stale-while-revalidate avoid synchronized expiry. Capping retries at <= 10% total traffic with jittered exponential backoff and forbidding nested retries halts retry storms."
+    explanation_vi: "Singleflight gom 50,000 cache miss thành đúng 1 goroutine đọc DB, còn TTL jitter và stale-while-revalidate chống hết hạn đồng loạt. Retry budget <= 10%, backoff có jitter và không retry chồng tầng chặn đứng bão thử lại."
+  - id: q3
+    section_anchor: "co-che-priority-load-shedding-trong-go"
+    prompt: "How does Go's atomic LoadShedder preserve login/checkout SLOs under extreme overload, and how should an API isolate a hanging optional recommendation service?"
+    prompt_vi: "LoadShedder dùng atomic trong Go bảo toàn SLO cho luồng đăng nhập/thanh toán lúc quá tải ra sao, và API nên cô lập dịch vụ gợi ý sản phẩm bị treo bằng cách nào?"
+    options:
+      - "Buffer all incoming traffic in an unbounded Go channel until load drops, share one global HTTP pool across dependencies, and wait indefinitely for recommendations"
+      - "Shed low-priority traffic past softLimit (~70%) and non-critical traffic past hardLimit (~95%) with 503 Retry-After, using bulkheads + strict deadlines + degraded empty responses for optional services"
+      - "Return 200 OK with cached checkout responses past hardLimit, remove deadlines on optional RPCs, and restart pods whenever inflight crosses softLimit"
+      - "Drop critical login and payment traffic first because those handlers consume more CPU than low-priority browse requests, and retry hanging recommendations 3 times"
+    options_vi:
+      - "Đệm toàn bộ request vào Go channel không giới hạn chờ tải hạ, dùng chung một HTTP pool cho mọi phụ thuộc và chờ vô hạn dịch vụ gợi ý"
+      - "Xả sớm traffic độ ưu tiên low vượt softLimit (~70%) và non-critical vượt hardLimit (~95%) bằng mã 503 Retry-After, đồng thời áp bulkhead + deadline propagation chặt + degraded response rỗng cho dịch vụ phụ"
+      - "Trả 200 OK bằng dữ liệu checkout cũ khi vượt hardLimit, bỏ deadline cho RPC phụ và khởi động lại pod ngay khi inflight vượt softLimit"
+      - "Từ chối luồng đăng nhập và thanh toán critical trước vì tốn nhiều CPU hơn luồng duyệt xem, và tự động retry 3 lần khi dịch vụ gợi ý bị treo"
+    correct_index: 1
+    explanation: "Priority load shedding rejects low/non-critical requests early with 503 Retry-After so critical flows stay at 100% SLO. Bulkheads, tight deadline propagation, and degraded empty responses keep an optional dependency hang from exhausting homepage pools."
+    explanation_vi: "Priority load shedding trả sớm 503 Retry-After cho traffic ưu tiên thấp để bảo vệ 100% SLO của luồng critical. Bulkhead, deadline propagation và degraded response rỗng ngăn dịch vụ phụ bị treo làm cạn pool của trang chủ."

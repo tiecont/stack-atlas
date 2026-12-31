@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-02-timeouts
+article_slug: articles/reliability/timeouts
+title: "Timeout: giới hạn thời gian chờ Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: timeout-layers
+    prompt: "Why is an unbounded outbound HTTP call (such as Go's http.DefaultClient or http.Get without a context deadline) a ticking time bomb during a downstream TCP blackhole?"
+    prompt_vi: "Vì sao một lời gọi HTTP outbound không có timeout (như dùng http.DefaultClient hay http.Get không truyền context deadline) là quả bom hẹn giờ khi downstream gặp TCP blackhole?"
+    options:
+      - "http.DefaultClient defaults to a 10ms timeout, which triggers an immediate retry storm on normal networks"
+      - "Go's garbage collector forcibly kills goroutines blocked in network I/O after 30 seconds"
+      - "When packets silently disappear with no TCP RST/FIN, http.DefaultClient has Timeout: 0 (infinite), so every incoming request leaks a blocked goroutine, socket FD, and upstream DB/worker slot until the service collapses"
+      - "TCP blackholes automatically trigger PostgreSQL statement_timeout on the calling API server"
+    options_vi:
+      - "http.DefaultClient mặc định timeout 10ms, lập tức gây ra bão retry ngay cả trên đường mạng bình thường"
+      - "Garbage collector của Go sẽ tự động ép hủy các goroutine bị treo I/O mạng sau 30 giây"
+      - "Khi gói tin biến mất im lặng không có TCP RST/FIN, http.DefaultClient có Timeout: 0 (vô hạn), khiến mỗi request rò rỉ một goroutine bị treo, file descriptor và slot tài nguyên cho đến khi dịch vụ sập dây chuyền"
+      - "TCP blackhole tự động kích hoạt PostgreSQL statement_timeout trên máy chủ API đang gọi"
+    correct_index: 2
+    explanation: "Go's default http.Client sets no timeout at all. Against a silent network drop (half-open/blackhole), calls block indefinitely, accumulating goroutines and exhausting file descriptors and connection pools."
+    explanation_vi: "http.DefaultClient của Go không đặt timeout (bằng 0). Khi mạng rớt gói im lặng (half-open/blackhole), lời gọi treo vô hạn làm tích tụ goroutine, cạn file descriptor và khóa chết connection pool."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An API Gateway enforces a 3-second request timeout, but the Go API behind it configures a 10-second downstream call timeout without propagating the incoming deadline. What happens when impatient users repeatedly hit refresh during a slowdown?"
+    prompt_vi: "API Gateway cắt request ở 3 giây, nhưng Go API phía sau đặt timeout gọi downstream tới 10 giây mà không kế thừa deadline còn lại. Điều gì xảy ra khi người dùng liên tục bấm F5 lúc hệ thống chậm?"
+    options:
+      - "The API Gateway automatically extends its 3-second timeout to 10 seconds to match the downstream Go service"
+      - "The Go runtime detects the 504 at the Gateway and pauses all incoming traffic until the 10-second calls finish"
+      - "Longer inner timeouts always improve goodput because they prevent queries from ever being canceled"
+      - "Each refresh spawns another zombie backend workflow that keeps burning DB/downstream capacity for 7 wasted seconds after the Gateway has already returned 504 to the user"
+    options_vi:
+      - "API Gateway tự động nới timeout từ 3 giây lên 10 giây để khớp với dịch vụ Go bên dưới"
+      - "Go runtime tự phát hiện lỗi 504 ở Gateway và tạm dừng nhận request mới cho tới khi các cuộc gọi 10 giây xong"
+      - "Timeout tầng trong dài hơn luôn làm tăng goodput vì ngăn truy vấn bị hủy giữa chừng"
+      - "Mỗi cú F5 lại tạo thêm một luồng chạy ngầm (zombie work) tiếp tục đốt tài nguyên DB và downstream suốt 7 giây vô ích sau khi Gateway đã cắt trả 504 cho người dùng"
+    correct_index: 3
+    explanation: "Downstream timeouts must always be strictly bounded by the remaining upstream deadline (deadline propagation). Inverted timeouts (inner > outer) generate orphaned zombie work that amplifies overload."
+    explanation_vi: "Timeout tầng dưới phải luôn nhỏ hơn hoặc kế thừa trực tiếp từ deadline còn lại của tầng trên (deadline propagation). Đặt timeout ngược (trong > ngoài) sinh ra lượng lớn zombie work làm tình trạng quá tải nặng thêm."
+  - id: q3
+    section_anchor: timeout-matrix
+    prompt: "Why does raising a global http.Server.WriteTimeout break Server-Sent Events (SSE) / streaming endpoints if kept tight, and why is blindly increasing DB timeouts from 2s to 30s during a latency incident usually destructive?"
+    prompt_vi: "Vì sao đặt http.Server.WriteTimeout chặt trên toàn server làm gãy các endpoint Streaming/SSE, và vì sao vội vã tăng timeout từ 2s lên 30s khi p99 đang tăng thường khiến hệ thống chết nhanh hơn?"
+    options:
+      - "WriteTimeout only limits TCP handshake time, and raising timeouts to 30s automatically frees idle PostgreSQL locks"
+      - "WriteTimeout covers the entire read+process+write duration (use http.ResponseController.SetWriteDeadline per stream instead); raising timeouts 15x during an incident holds scarce connection-pool slots 15x longer, accelerating total pool exhaustion"
+      - "SSE requires WriteTimeout=1ms, and a 30s timeout is always safer because it guarantees zero timeout errors"
+      - "http.ResponseController disables TLS encryption, while statement_timeout in PostgreSQL overrides all HTTP headers"
+    options_vi:
+      - "WriteTimeout chỉ giới hạn thời gian bắt tay TCP, còn tăng timeout lên 30s tự động giải phóng các lock đang chờ trên PostgreSQL"
+      - "WriteTimeout bao trùm toàn bộ thời gian đọc+xử lý+ghi response (với streaming cần dùng http.ResponseController.SetWriteDeadline riêng); tăng timeout lên gấp 15 lần lúc sự cố giữ chân slot trong connection pool lâu gấp 15 lần, làm sập pool nhanh hơn"
+      - "SSE yêu cầu WriteTimeout=1ms, còn timeout 30s luôn an toàn hơn vì đảm bảo không bao giờ báo lỗi timeout"
+      - "http.ResponseController làm tắt mã hóa TLS, còn statement_timeout trong PostgreSQL ghi đè toàn bộ HTTP header"
+    correct_index: 1
+    explanation: "Global WriteTimeout kills long-lived streaming responses unless overridden per-handler via ResponseController. And during saturation, Little's Law (L = lambda * W) means inflating timeout W by 15x multiplies in-flight held connections by 15x, collapsing the pool faster."
+    explanation_vi: "WriteTimeout toàn cục sẽ ngắt các luồng streaming dài trừ khi điều chỉnh cục bộ bằng ResponseController. Còn khi hệ thống đang nghẽn, theo định luật Little, kéo dài timeout lên 15 lần làm số kết nối bị giam tăng gấp 15 lần và đánh sập pool nhanh hơn."

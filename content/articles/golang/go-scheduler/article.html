@@ -1,7 +1,56 @@
-<h2 id="s1">1. Scheduler làm gì?</h2><p class="lead">Bạn tạo goroutine; Go runtime quyết định khi nào nó được chạy, trên thread nào và khi block thì ai được chạy tiếp.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Go Scheduler">
+<h2 id="s1">1. Go Scheduler làm gì?</h2>
+<p class="lead">Go runtime sử dụng bộ lập lịch M:N ở không gian người dùng (user-space) để ghép hàng chục nghìn goroutine lên một số ít OS thread, giúp chuyển ngữ cảnh chỉ tốn vài chục nanosecond thay vì hàng microsecond ở tầng kernel.</p>
+<p>Khi goroutine chờ mạng hay channel, scheduler cất trạng thái của nó và chuyển ngay sang goroutine sẵn sàng khác mà không khóa OS thread, cho phép phục vụ hàng trăm nghìn kết nối chỉ với ngăn xếp khởi đầu 2KB.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Go Scheduler">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Go Scheduler</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Runnable G</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Scheduler</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">OS Threads</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Runtime multiplex nhiều goroutine lên ít OS thread hơn.</text></svg><figcaption>Runtime multiplex nhiều goroutine lên ít OS thread hơn.</figcaption></figure><h2 id="s2">2. Goroutine có nhiều trạng thái</h2><p>Một goroutine có thể runnable, running, waiting trên channel/timer/network, hoặc dead. Scheduler chỉ đưa goroutine runnable lên CPU.</p><h2 id="s3">3. Preemption</h2><p>Runtime có thể preempt goroutine chạy lâu để các goroutine khác có cơ hội chạy. Bạn không nên dựa vào một thứ tự schedule cụ thể để code đúng.</p><h2 id="s4">4. Blocking syscall và network poller</h2><p>Khi goroutine block ở network I/O, runtime có thể dùng network poller và schedule goroutine khác. Một OS thread block không nhất thiết làm toàn bộ process đứng lại.</p><h2 id="s5">5. Tại sao backend engineer cần biết?</h2><p>Để hiểu vì sao goroutine rất rẻ nhưng không miễn phí, vì sao blocking và syscalls ảnh hưởng throughput, và tại sao profiling scheduler/GC đôi khi cần thiết khi latency cao.</p>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Runtime multiplex nhiều goroutine lên ít OS thread hơn.</text></svg><figcaption>Runtime multiplex nhiều goroutine lên ít OS thread hơn.</figcaption></figure>
+
+<h2 id="s2">2. Vòng đời trạng thái của Goroutine</h2>
+<p>Tại mọi thời điểm, mỗi goroutine nằm ở một trong các trạng thái chính: <code>_Grunnable</code> (đang nằm trong hàng đợi chờ CPU), <code>_Grunning</code> (đang thực thi mã Go trên một OS thread), <code>_Gwaiting</code> (đang ngủ chờ channel, mutex, timer hoặc network I/O), <code>_Gsyscall</code> (đang thực thi lời gọi hệ điều hành hoặc cgo), hoặc <code>_Gdead</code> (đã thoát và được đưa vào pool tái sử dụng).</p>
+
+<h2 id="s3">3. Preemption bất đồng bộ (Asynchronous Preemption)</h2>
+<p>Từ Go 1.14, luồng nền <code>sysmon</code> gửi tín hiệu bất đồng bộ (<code>SIGURG</code> trên Unix) ngắt goroutine chiếm CPU quá ~<strong>10ms</strong> để nhường lượt và tránh kẹt GC stop-the-world. Dù vậy, không bao giờ viết code phụ thuộc thứ tự schedule.</p>
+
+<h2 id="s4">4. Phân biệt Netpoller với Blocking Syscall và CGO</h2>
+<p>Thao tác TCP/HTTP đi qua <strong>network poller</strong> (<code>epoll</code>/<code>kqueue</code>) nên goroutine chỉ park ở <code>_Gwaiting</code> mà không giữ OS thread. Ngược lại, file I/O đĩa chậm hoặc <code>cgo</code> khóa chặt OS thread thật trong kernel, buộc runtime tạo thêm thread mới.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Loại thao tác chặn</th><th>Tác động lên OS Thread (M)</th><th>Chi phí chuyển ngữ cảnh</th><th>Khả năng mở rộng</th></tr></thead>
+<tbody>
+<tr><td>Network I/O (HTTP/gRPC/DB TCP)</td><td>Không giữ M (chuyển sang Netpoller)</td><td>Rất thấp (user-space park)</td><td>Hàng trăm nghìn kết nối / process</td></tr>
+<tr><td>Channel / Mutex / Timer</td><td>Không giữ M (vào wait queue)</td><td>Rất thấp</td><td>Rất cao (tránh contention nóng)</td></tr>
+<tr><td>Blocking File Syscall (NFS/disk)</td><td>Giữ M trong kernel; tách P sang M khác</td><td>Trung bình (có thể spawn thêm M)</td><td>Hữu hạn theo giới hạn thread OS</td></tr>
+<tr><td>CGO call sang thư viện C</td><td>Giữ M và không bị Go preempt</td><td>Cao (chuyển stack sang g0/C)</td><td>Thấp; dễ bùng nổ OS thread nếu gọi ồ ạt</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Quan sát Scheduler trực tiếp bằng <code>schedtrace</code> và <code>runtime/metrics</code></h2>
+<p>Khi CPU chưa chạm 100% nhưng tail latency (P99) vẫn tăng vọt, kỹ sư backend cần đo <em>scheduler latency</em> — thời gian một goroutine sẵn sàng phải nằm chờ trước khi được cấp CPU. Go cung cấp sẵn biến môi trường <code>GODEBUG=schedtrace=1000</code> để in thống kê từng giây và gói <code>runtime/metrics</code> để xuất histogram ngay trong production.</p>
+<pre><span class="code-label">go</span><code class="language-go">func readSchedLatencySample() {
+    samples := []metrics.Sample{
+        {Name: "/sched/latencies:seconds"},
+        {Name: "/sched/goroutines:goroutines"},
+    }
+    metrics.Read(samples)
+    hist := samples[0].Value.Float64Histogram()
+    log.Printf("goroutines=%d latency_buckets=%d",
+        samples[1].Value.Uint64(), len(hist.Counts))
+}</code></pre>
+<pre><span class="code-label">bash</span><code class="language-bash"># Theo dõi hàng đợi runnable và số OS thread mỗi 1 giây
+GODEBUG=schedtrace=1000 ./bin/api-server
+# Ví dụ dòng output:
+# SCHED 5012ms: gomaxprocs=4 idleprocs=0 threads=18 spinningthreads=0 runqueue=12 [3 4 2 3]</code></pre>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Lệch <code>GOMAXPROCS</code> trong Kubernetes gây CFS Throttling:</strong> Pod giới hạn <code>limits.cpu: 2</code> nhưng chạy <code>GOMAXPROCS=64</code> khiến Linux CFS bóp CPU liên tục, đẩy P99 tăng 5–10x. Dùng Go tự nhận diện cgroup hoặc <code>automaxprocs</code>, và theo dõi <code>container_cpu_cfs_throttled_periods_total</code>.</li>
+<li><strong>Bùng nổ OS thread vì cgo/disk syscall:</strong> Gọi cgo hoặc đọc NFS đồng loạt dễ vượt ngưỡng 10.000 của <code>debug.SetMaxThreads</code> gây crash <code>thread exhaustion</code>. Chặn concurrency bằng semaphore nhỏ.</li>
+<li><strong>Tắc hàng đợi runnable dưới tải CPU + GC:</strong> Nếu <code>runqueue</code> trong <code>schedtrace</code> hoặc <code>/sched/latencies:seconds</code> tăng cao, chạy <code>go tool trace</code> để tìm điểm nghẽn CPU hay GC assist.</li>
+</ul>
+</section>

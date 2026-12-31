@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Map cần hash key và tìm vị trí lưu value trong hash table implementation. Exact bucket/layout có thể thay đổi giữa các Go release, nên hãy học invariants: key phải comparable, lookup expected-fast, iteration order không phải contract, mutation concurrent cần synchronization.</p><p>Performance của map phụ thuộc cả key type, size, hashing cost và memory locality.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go map là hash table tích hợp với lookup trung bình O(1) cho mọi key comparable. Trước Go 1.24, runtime dùng mảng bucket 8 slot kèm <code>tophash</code>, overflow bucket và <strong>incremental evacuation</strong> khi load factor vượt 6.5. Từ Go 1.24+, runtime dùng <strong>Swiss Table</strong> (open addressing, nhóm 8 slot có control byte và extendible hashing) giúp cải thiện cache locality và giảm gai latency lúc growth.</p><p>Hợp đồng ngôn ngữ vẫn bất biến: thứ tự <code>range</code> ngẫu nhiên, không lấy được <code>&amp;m[k]</code> vì growth có thể dời vùng nhớ, và ghi đồng thời thiếu lock làm crash tiến trình.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,15 +6,49 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Hash key</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Bucket/table</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Lookup</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>type Key struct {
-    TenantID uint64
-    UserID   uint64
-}
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">// Composite key không pointer: 0 alloc ghép key và tận dụng span noscan
+type TenantUserKey struct{ TenantID, UserID uint64 }
+type Quota struct{ Remaining, ResetUnix int64 }
 
-cache := make(map[Key]User)
-cache[Key{1, 42}] = user</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Composite comparable struct thường là key tốt hơn việc nối string nếu domain phù hợp, vì tránh format/parse và giữ type safety. Nhưng đừng micro-optimize nếu profile không cho thấy map/key hashing nóng.</p><p>Deleting entry làm key/value không còn reachable qua map, nhưng runtime memory management và table capacity không nhất thiết lập tức trả memory về OS.</p><pre><span class="code-label">Example</span><code>delete(cache, key)
-// removes logical entry; do not assume immediate RSS drop</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>In-memory caches, dedupe tables và routing metadata thường dùng map. Nếu cardinality không bounded, vấn đề lớn nhất không phải lookup speed mà là memory growth và eviction policy.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Tin vào một bài blog mô tả bucket internals cũ như contract vĩnh viễn.</li><li>Map key là string format phức tạp chỉ vì tiện.</li><li>Cache map không giới hạn trong service lâu sống.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Học semantics ổn định trước implementation detail.</li><li>Key design ảnh hưởng correctness và cost.</li><li>Map production cần ownership + lifecycle + cardinality control.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+// Pre-sizing giảm số lần rehash/evacuation
+quotas := make(map[TenantUserKey]Quota, 10_000)
+quotas[TenantUserKey{TenantID: 7, UserID: 42}] = Quota{Remaining: 100}</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Hai đặc tính quan trọng nhất của map là <strong>chi phí GC scan</strong> và <strong>không tự thu nhỏ (no-shrink)</strong>. Khi key và value đều không chứa pointer, vùng nhớ bảng được đánh dấu <code>noscan</code> nên GC bỏ qua hoàn toàn; ngược lại <code>map[string]*User</code> buộc GC quét cả hai lớp pointer mỗi chu kỳ.</p><p><code>delete(m, k)</code> và <code>clear(m)</code> chỉ xóa logical entry để GC reclaim object con, nhưng <strong>không giải phóng mảng table/bucket đã cấp phát</strong>. Sau đợt spike lớn, cần rebuild sang map mới nếu muốn thu hồi RAM bảng hash.</p><pre><span class="code-label">go</span><code class="language-go">func compactMap[K comparable, V any](old map[K]V) map[K]V {
+    fresh := make(map[K]V, len(old))
+    maps.Copy(fresh, old)
+    return fresh
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Chiến lược map</th>
+      <th>Alloc &amp; Hash</th>
+      <th>GC mark</th>
+      <th>Khi nào dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>map[string]*Obj</code></td>
+      <td>Tốn alloc nếu ghép string</td>
+      <td>Cao (scan key + value)</td>
+      <td>Bảng nhỏ, key string từ protocol</td>
+    </tr>
+    <tr>
+      <td><code>map[StructKey]Val</code></td>
+      <td>Nhanh, 0 alloc tạo key</td>
+      <td>Gần như 0 (<code>noscan</code>)</td>
+      <td>Cache/index triệu entry trên hot path</td>
+    </tr>
+    <tr>
+      <td><code>delete</code> vs Rebuild</td>
+      <td>Rebuild tốn 1 lần copy</td>
+      <td>Rebuild trả bảng cũ</td>
+      <td>Rebuild khi <code>len(m)</code> giảm sâu sau spike</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong cache, dedupe table và routing metadata, pre-sizing <code>make(map[K]V, hint)</code> cắt đáng kể allocation lúc nạp dữ liệu. Rủi ro lớn hơn tốc độ lookup là <strong>unbounded cardinality</strong>: map nhận key từ input người dùng cần giới hạn cứng (LRU/SIEVE) và khóa <code>sync.RWMutex</code> hoặc sharded lock.</p><div class="callout"><strong>Production note:</strong> Đừng phụ thuộc layout bucket cũ; hãy giữ ba nguyên tắc đúng với cả classic map lẫn Swiss Table: pre-size hợp lý, hạn chế pointer trong map lớn và kiểm soát đỉnh cardinality.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Gọi <code>delete</code> rồi kỳ vọng RSS lập tức giảm dù bảng hash không shrink.</li><li>Dùng <code>fmt.Sprintf</code> nối string làm key trong hot loop thay vì struct comparable.</li><li>Đọc/ghi map đồng thời không sync và tưởng <code>recover()</code> bắt được crash.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Swiss Table tối ưu hiệu năng nhưng hợp đồng ngôn ngữ không đổi.</li><li>Map không chứa pointer giảm mạnh chi phí GC mark ở quy mô lớn.</li><li>Muốn trả RAM sau đợt phình map, cần rebuild sang map mới thay vì chỉ <code>delete</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>High-water-mark memory bloat:</strong> Map session phình lên 4 triệu entry; sau khi <code>delete</code> gần hết, bảng hash vẫn giữ hơn 1 GiB RAM mãi mãi. <em>Chẩn đoán:</em> <code>pprof -inuse_space</code> chỉ vào <code>runtime.mapassign</code> dù <code>len(m)</code> nhỏ. <em>Khắc phục:</em> rebuild map mới khi <code>len(m)</code> tụt sâu dưới ngưỡng.</li><li><strong><code>fatal error: concurrent map read and map write</code>:</strong> Hai goroutine đọc/ghi thiếu lock khiến runtime abort tức thì, <code>recover()</code> không cứu được. <em>Chẩn đoán:</em> <code>go test -race ./...</code>. <em>Khắc phục:</em> dùng <code>sync.RWMutex</code>, <code>atomic.Pointer</code> (copy-on-write) hoặc <code>sync.Map</code>.</li><li><strong>GC mark spike vì map triệu pointer:</strong> <code>map[string]*Session</code> khiến pha mark kéo dài hàng trăm ms. <em>Chẩn đoán:</em> <code>GODEBUG=gctrace=1</code> và <code>pprof -inuse_objects</code>. <em>Khắc phục:</em> chuyển sang key/value phẳng không pointer.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

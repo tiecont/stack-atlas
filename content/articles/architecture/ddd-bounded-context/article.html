@@ -1,3 +1,123 @@
-<section id="v-d"><h2>Ví dụ</h2><div class="diagram"><pre>Identity Context: User = account + credentials
-Billing Context : Customer = payer + invoices
-Hiring Context  : Candidate = applicant profile</pre></div></section><section id="tactical-patterns"><h2>Tactical patterns</h2><ul><li>Entity</li><li>Value Object</li><li>Aggregate</li><li>Repository</li><li>Domain Service</li></ul></section><section id="strategic-value"><h2>Strategic value</h2><p>Điểm mạnh lớn nhất của DDD thường là boundary và ubiquitous language, không phải số lượng class/pattern.</p></section>
+<p class="lead">Trong <strong>Domain-Driven Design (DDD)</strong>, một khái niệm nghiệp vụ chỉ mang ý nghĩa chính xác bên trong một <strong>Bounded Context</strong> cụ thể. Giá trị lớn nhất của DDD nằm ở thiết kế ranh giới chiến lược và ngôn ngữ chung (Ubiquitous Language), chứ không phải số lượng class hay pattern chiến thuật.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Ba Bounded Context tách biệt Identity, Billing và Hiring kết nối qua Anti-Corruption Layer">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Bounded Contexts: Cùng con người, ba mô hình khác nhau</text>
+<rect x="16" y="42" width="174" height="114" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="103" y="60" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">Identity Context</text>
+<rect x="30" y="72" width="146" height="70" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="103" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">User</text>
+<text x="103" y="109" text-anchor="middle" fill="#475569" font-size="9">AccountID, Email</text>
+<text x="103" y="125" text-anchor="middle" fill="#475569" font-size="9">PasswordHash, MFA</text>
+<line x1="190" y1="98" x2="228" y2="98" stroke="#9333ea" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-purple)"/>
+<rect x="234" y="42" width="174" height="114" rx="10" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="321" y="60" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Billing Context</text>
+<rect x="248" y="72" width="146" height="70" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="321" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Customer (via ACL)</text>
+<text x="321" y="109" text-anchor="middle" fill="#475569" font-size="9">PayerID, TaxCode</text>
+<text x="321" y="125" text-anchor="middle" fill="#475569" font-size="9">Invoices, Balance</text>
+<line x1="408" y1="98" x2="444" y2="98" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-teal)"/>
+<rect x="450" y="42" width="174" height="114" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="537" y="60" text-anchor="middle" fill="#b45309" font-size="11" font-weight="700">Hiring Context</text>
+<rect x="464" y="72" width="146" height="70" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1"/>
+<text x="537" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Candidate</text>
+<text x="537" y="109" text-anchor="middle" fill="#475569" font-size="9">ResumeURL, Skills</text>
+<text x="537" y="125" text-anchor="middle" fill="#475569" font-size="9">Applications, Stage</text>
+<text x="320" y="180" text-anchor="middle" fill="#475569" font-size="9" font-weight="600">Mỗi context sở hữu mô hình gọn riêng và dịch contract ngoài biên bằng Anti-Corruption Layer</text>
+</svg>
+<figcaption>Thay vì ép một struct User khổng lồ chứa cả mật khẩu, hóa đơn và CV, mỗi Bounded Context mô hình hóa đúng thuộc tính thuộc phạm vi của nó.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="strategic-vs-tactical-ddd">Strategic DDD quan trọng hơn Tactical Patterns</h2>
+<p>Cố xây một canonical model duy nhất cho toàn công ty là nguyên nhân phổ biến tạo ra bảng <code>users</code> có 80 cột pha trộn mật khẩu, địa chỉ xuất hóa đơn và kỹ năng ứng viên. <strong>Bounded Context</strong> cắt đứt sự phình to đó: trong <code>Identity</code> đó là <code>User</code> (account, credentials); trong <code>Billing</code> đó là <code>Customer</code> (payer, invoices); còn trong <code>Hiring</code> đó là <code>Candidate</code> (hồ sơ ứng tuyển).</p>
+<p>Khi ranh giới ngữ cảnh đã rõ, các tactical pattern như <strong>Entity</strong> (có định danh bền vững), <strong>Value Object</strong> (bất biến theo giá trị như <code>Money</code>), <strong>Aggregate</strong>, <strong>Repository</strong> và <strong>Domain Service</strong> mới thực sự phát huy tác dụng. Giữa các context, hãy dùng <strong>Anti-Corruption Layer (ACL)</strong> để dịch payload từ hệ thống bên ngoài sang ngôn ngữ sạch của domain mình.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-mo-hinh-ddd">So sánh Canonical Model dùng chung và Bounded Context</h2>
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Shared Canonical Model</th><th>Bounded Context + ACL</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Mức độ coupling</strong></td><td>Rất cao; mọi team tranh chấp cùng một struct</td><td>Thấp; mỗi team tiến hóa model độc lập</td></tr>
+<tr><td><strong>Ngôn ngữ nghiệp vụ</strong></td><td>Mơ hồ; một trường mang nhiều nghĩa ẩn</td><td>Sắc nét; bám sát ngôn ngữ chuyên gia miền</td></tr>
+<tr><td><strong>Chi phí ban đầu</strong></td><td>Thấp; ít code mapping qua lại</td><td>Trung bình; cần lớp dịch ACL ở biên giao tiếp</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-acl-go">Value Object và Anti-Corruption Layer trong Go</h2>
+<p>Billing Context bảo vệ mô hình của mình khỏi thay đổi từ Identity bằng một hàm dịch ACL gọn và Value Object <code>Money</code> bất biến:</p>
+<pre><code class="language-go">package billing
+
+import "errors"
+
+// Value Object bất biến: tự enforce đơn vị tiền tệ hợp lệ.
+type Money struct {
+	Cents    int64
+	Currency string
+}
+
+func NewMoney(cents int64, currency string) (Money, error) {
+	if cents &lt; 0 || len(currency) != 3 {
+		return Money{}, errors.New("invalid money value")
+	}
+	return Money{Cents: cents, Currency: currency}, nil
+}
+
+// Payload thô nhận từ Identity Context bên ngoài.
+type IdentityAccountEvent struct {
+	AccountID string
+	Email     string
+	Country   string
+}
+
+type Customer struct {
+	PayerID    string
+	BillingRef string
+	Currency   string
+}
+
+// TranslateAccount là Anti-Corruption Layer tách ngôn ngữ Billing khỏi Identity.
+func TranslateAccount(ev IdentityAccountEvent) Customer {
+	curr := "USD"
+	if ev.Country == "VN" {
+		curr = "VND"
+	}
+	return Customer{
+		PayerID:    ev.AccountID,
+		BillingRef: ev.Email,
+		Currency:   curr,
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes và Anti-patterns</h2>
+<ul>
+<li><strong>DDD chỉ còn hình thức (Cargo-cult Tactical DDD):</strong> Tạo đủ thư mục <code>entities/</code>, <code>valueobjects/</code>, <code>services/</code> nhưng business rule vẫn nằm rải rác và không phân ranh giới context.</li>
+<li><strong>Chia sẻ chung package <code>common/models</code>:</strong> Cho phép mọi module import trực tiếp struct entity của nhau làm mất hoàn toàn lợi ích cô lập của Bounded Context.</li>
+<li><strong>Vẽ ranh giới sai thực tế tổ chức:</strong> Tách một context chặt chẽ cho hai team cùng sửa liên tục gây xung đột PR và vòng lặp giao tiếp kéo dài.</li>
+<li><strong>Anemic Domain Model:</strong> Biến Entity thành struct chỉ có getter/setter còn toàn bộ invariant bị ném vào tầng controller hoặc SQL trigger.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Điểm cốt lõi của DDD:</strong> Hãy bắt đầu từ Strategic Design — thống nhất Ubiquitous Language với product/business và vẽ đúng Context Map. Tactical patterns chỉ đáng đầu tư sâu vào Core Domain nơi tạo lợi thế cạnh tranh thật sự.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist áp dụng DDD và Bounded Context</h2>
+<ul class="checklist">
+<li>Lập Context Map chỉ rõ quan hệ giữa các miền (Upstream/Downstream, Published Language hay ACL).</li>
+<li>Thống nhất từ điển thuật ngữ nghiệp vụ giữa kỹ sư và product; đặt tên type và API khớp đúng thuật ngữ đó.</li>
+<li>Không chia sẻ struct entity nội bộ giữa hai bounded context; giao tiếp qua contract DTO hoặc event riêng.</li>
+<li>Dùng Value Object bất biến cho các khái niệm có rule xác thực như <code>Money</code>, <code>Email</code>, <code>DateRange</code>.</li>
+</ul>
+</section>

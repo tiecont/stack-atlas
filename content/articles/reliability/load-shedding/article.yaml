@@ -6,16 +6,24 @@ domain: reliability
 category: reliability
 tags:
 - reliability
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: reliability-engineering
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-reliability-sre
+- path_id: security-observability-engineer
+  module_id: reliability-resilience
+prerequisites:
+- season-11-reliability-engineering-06-rate-limiting
+related:
+- season-11-reliability-engineering-08-backpressure
+- season-11-reliability-engineering-09-retry-budget-idempotency
+checkpoint_id: articles/reliability/load-shedding
 status: published
 url: /articles/reliability/load-shedding/
 authors:
 - tiecont
 legacy_urls:
 - /season-11-reliability-engineering/07-load-shedding.html
+created_at: '2025-12-28'
+updated_at: '2026-10-03'
 schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-04-key-design-ttl
+article_slug: articles/redis/key-design-ttl
+title: "Key Design, TTL và Expiration Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-ttl-l-freshness-budget
+    prompt: "Why does Redis avoid creating an individual OS timer per expiring key, and how does it actually reclaim expired keys?"
+    prompt_vi: "Vì sao Redis không đặt bộ hẹn giờ riêng cho từng khóa có TTL, và thực tế Redis dọn dẹp các khóa hết hạn bằng cơ chế nào?"
+    options:
+      - "Per-key timers waste RAM; Redis combines Passive (delete on access) with Active Expiration (10×/s sampling 20 keys up to 25% CPU)."
+      - "Redis linearly scans 100% of all keys once every second on a dedicated multi-threaded background reaper pool."
+      - "Redis only removes expired keys when a client calls GET; unread expired keys stay in RAM permanently until restart."
+      - "Redis delegates TTL expiration to the Go client driver, which tracks deadlines locally and transmits explicit DEL commands."
+    options_vi:
+      - "Timer từng khóa tốn RAM; Redis ghép Passive (xóa khi đọc) với Active Expiration (10 lần/giây lấy mẫu 20 khóa, tối đa 25% CPU)."
+      - "Redis quét tuyến tính 100% toàn bộ khóa mỗi giây một lần trên một pool luồng nền đa luồng chuyên biệt."
+      - "Redis chỉ xóa khóa quá hạn khi client gọi GET; khóa hết hạn không ai đọc sẽ nằm chết trên RAM cho tới khi restart."
+      - "Redis ủy quyền theo dõi hết hạn TTL cho driver Go, nơi tự đếm giờ cục bộ và gửi lệnh DEL tường minh về server."
+    correct_index: 0
+    explanation: "Passive expiration ensures expired keys are never returned on read, while active probabilistic sampling (hz, default 10×/s, capped at 25% event-loop CPU) reclaims unread expired keys without per-key timer memory overhead."
+    explanation_vi: "Passive expiration ngăn trả về khóa đã quá hạn khi đọc, còn active expiration lấy mẫu xác suất (theo hz mặc định 10 lần/giây, giới hạn 25% CPU) thu hồi các khóa quá hạn không có người đọc mà không tốn bộ nhớ timer."
+  - id: q2
+    section_anchor: 3-jitter-expiration
+    prompt: "A nightly warmer loads 500,000 keys with the exact same EXPIREAT timestamp (00:00:00 UTC) and zero jitter. At midnight, Redis latency spikes with rising expired_time_cap_reached_count AND PostgreSQL gets slammed by misses. Why did BOTH tiers degrade?"
+    prompt_vi: "Một job làm ấm ban đêm nạp 500.000 khóa cùng mốc EXPIREAT đúng 00:00:00 UTC không có jitter. Đúng nửa đêm, độ trễ Redis vọt cao kèm expired_time_cap_reached_count tăng VÀ PostgreSQL hứng bão miss. Vì sao CẢ hai tầng đều suy giảm?"
+    options:
+      - "EXPIREAT is ignored inside Go Pipelines, leaving all 500,000 keys immortal with TTL = -1 until volatile-lru fails."
+      - "Redis active expiration holds exclusive row locks on PostgreSQL while purging expired entries from memory."
+      - "Mass expiry hits Redis's 25% active-expiry CPU cap while triggering synchronized DB reloads; adding 10–20% TTL jitter flattens both."
+      - "Using Go's math/rand/v2 causes lock contention inside Redis whenever different keys carry staggered TTL values."
+    options_vi:
+      - "EXPIREAT bị bỏ qua khi chạy trong Go Pipeline, để lại toàn bộ 500.000 khóa bất tử TTL = -1 tới khi volatile-lru báo lỗi."
+      - "Vòng lặp active expiration của Redis giữ khóa độc quyền trên PostgreSQL trong suốt lúc dọn khóa hết hạn khỏi RAM."
+      - "Hết hạn đồng loạt chạm trần 25% CPU active expiration của Redis đồng thời gây bão reload DB; thêm 10–20% TTL jitter làm phẳng cả hai."
+      - "Dùng math/rand/v2 của Go gây tranh chấp khóa bên trong Redis mỗi khi các khóa mang giá trị TTL lệch nhau."
+    correct_index: 2
+    explanation: "Zero-jitter bulk expiry hurts both tiers: Redis hits its 25% active-expiration CPU ceiling (expired_time_cap_reached_count) stalling commands, while PostgreSQL absorbs a synchronized reload flood. Adding 10–20% random jitter smooths expiration across time."
+    explanation_vi: "Hết hạn đồng loạt không jitter đánh sập cả hai tầng: Redis chạm trần 25% CPU của active expiration (expired_time_cap_reached_count) làm khựng lệnh, còn PostgreSQL gánh sóng miss dồn dập. Rải 10–20% jitter ngẫu nhiên hóa giải cả hai."
+  - id: q3
+    section_anchor: 1-namespace-key
+    prompt: "Which combination of key-naming and TTL practices prevents immortal keys (OOM under volatile-lru) and single-shard hotspots on Redis Cluster?"
+    prompt_vi: "Bộ quy ước đặt tên khóa và TTL nào ngăn đồng thời lỗi khóa bất tử (OOM dưới volatile-lru) và lệch tải vào một shard trên Redis Cluster?"
+    options:
+      - "Prefix all keys with {prod}: to colocate every service on one Redis Cluster slot, and omit EX on SET since Redis retains prior TTLs."
+      - "Standardize every key's TTL at 5 minutes—including negative cache sentinels—and strip schema versions from key names to save RAM."
+      - "Embed verbose 200-byte JSON paths in every key name and rely on volatile-lru to evict immortal keys with TTL = -1."
+      - "Use <svc>:<entity>:<ver>:<id>, require positive TTL/KEEPTTL via wrapper (stopping SET wiping TTL to -1), and keep {...} tags high-cardinality."
+    options_vi:
+      - "Gắn tiền tố {prod}: cho mọi khóa để gom toàn bộ service vào một slot Cluster, và bỏ EX ở lệnh SET vì Redis tự giữ TTL cũ."
+      - "Đặt đồng loạt TTL 5 phút cho mọi khóa—kể cả negative cache—và bỏ phiên bản schema khỏi tên khóa để tiết kiệm RAM."
+      - "Nhúng đường dẫn JSON dài 200 byte vào từng tên khóa và dựa vào volatile-lru để đuổi các khóa bất tử có TTL = -1."
+      - "Dùng <svc>:<entity>:<ver>:<id>, ép TTL dương/KEEPTTL qua wrapper (tránh SET mất TTL thành -1), và chỉ gắn tag {...} cardinality cao."
+    correct_index: 3
+    explanation: "Plain Redis SET without EX or KEEPTTL strips the existing TTL (TTL = -1, which volatile-lru cannot evict -> OOM), and broad hash tags like {prod} pin 100% of keys onto one Cluster slot. Structured namespaces, mandatory TTL wrappers, and high-cardinality tags prevent both."
+    explanation_vi: "Lệnh SET thiếu EX/KEEPTTL sẽ xóa TTL cũ thành -1 (volatile-lru không đuổi được -> lỗi OOM), còn hash tag rộng như {prod} dồn 100% khóa vào duy nhất 1 slot Cluster. Namespace chuẩn, wrapper ép TTL dương và hash tag cardinality cao chặn cả hai bẫy."

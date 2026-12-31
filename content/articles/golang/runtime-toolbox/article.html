@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Runtime diagnostics của Go gồm profiling, execution trace, runtime metrics và các chế độ debug. Không có một tool duy nhất trả lời mọi câu hỏi. `pprof` tốt cho hot spots; execution trace tốt để thấy scheduling, blocking, syscalls và GC theo timeline.</p><p>`GODEBUG` có nhiều knobs/trace option, nhưng chúng là diagnostic/runtime controls có thể evolve theo release. Kiểm tra tài liệu version hiện tại trước khi dùng production.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><code>pprof</code> gom thống kê nên mạnh ở tìm điểm nóng, nhưng không chỉ ra vì sao một request cụ thể bị trễ 400 ms vào đúng giây thứ 12. Runtime toolbox ghép bốn lớp: <strong><code>runtime/metrics</code></strong> (liên tục không STW), <strong><code>pprof</code></strong> (hot spot), <strong><code>go tool trace</code> &amp; Flight Recorder</strong> (timeline microsecond của scheduler, syscall, lock và GC), và <strong><code>GODEBUG</code></strong>.</p><p>Kết nối metrics, profile và timeline thực thi giúp bạn nhìn rõ hành vi scheduler — bước đệm trực tiếp vào Season 03 về Go Concurrency.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,13 +6,61 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Metrics</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Profile / Trace</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Root cause</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>go test -trace trace.out ./...
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">bash</span><code class="language-bash"># Thu execution trace ngắn 5s từ admin listener và mở timeline
+curl -s &quot;http://127.0.0.1:6060/debug/pprof/trace?seconds=5&quot; &gt; trace.out
 go tool trace trace.out
 
-GODEBUG=gctrace=1 ./app
-GODEBUG=schedtrace=1000 ./app</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Execution trace giúp thấy chương trình bị serialize ở đâu, goroutine block do sync/network/syscall, GC cycle và scheduler behavior. Runtime metrics cung cấp signal liên tục tốt hơn việc bật trace dài.</p><p>Đây là cầu nối sang Season 03: một khi bạn thấy goroutine và scheduler trên timeline, concurrency không còn là abstraction mơ hồ.</p><pre><span class="code-label">Example</span><code># Mental flow
-Symptom -&gt; metrics -&gt; hypothesis -&gt; targeted profile/trace -&gt; change -&gt; re-measure</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Runbook production nên map symptom → metric → profile/trace. Ví dụ p99 tăng nhưng CPU thấp: kiểm tra downstream latency, goroutine blocking, connection pool, mutex contention trước khi scale CPU.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Bật trace nặng quá lâu trên production mà không đánh giá overhead.</li><li>Dùng GODEBUG từ blog cũ mà không check release docs.</li><li>Thu hàng GB diagnostics nhưng không có hypothesis.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Diagnostics là quy trình điều tra, không phải collection tool ngẫu nhiên.</li><li>Phân biệt CPU hot spot, memory retention và blocking/scheduling issue.</li><li>Season 03 sẽ dùng mental model này để học goroutine, channel và scheduler.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+# Theo dõi trực tiếp GC, scheduler (1000ms) và scavenger trả RAM
+GODEBUG=gctrace=1,schedtrace=1000,scavtrace=1 ./api-server</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p><strong>Execution trace</strong> hiển thị từng <code>P</code> chạy goroutine nào, chờ network poller, syscall, mutex hay GC assist với overhead ~1–2% CPU từ Go 1.22+. Để bắt các gai p99 hiếm, <strong>Flight Recorder</strong> (<code>trace.NewFlightRecorder</code> từ Go 1.25+) ghi vòng nhẹ trong RAM và chỉ dump vài giây cuối ngay khi gặp request chậm.</p><p>Với giám sát 24/7, đọc từ <strong><code>runtime/metrics</code></strong> (như <code>/sched/latencies:seconds</code> đo thời gian chờ run queue). Cờ <code>GODEBUG</code> (<code>gctrace</code>, <code>schedtrace</code>, <code>scavtrace</code>) rất nhanh khi debug nhưng format có thể đổi theo bản Go.</p><pre><span class="code-label">go</span><code class="language-go">fr := trace.NewFlightRecorder(trace.FlightRecorderConfig{
+    MinAge: 5 * time.Second, MaxBytes: 10 &lt;&lt; 20,
+})
+_ = fr.Start()
+defer fr.Stop()
+
+if latency &gt; 500*time.Millisecond &amp;&amp; fr.Enabled() {
+    if f, err := os.Create(&quot;/var/log/app/spike.trace&quot;); err == nil {
+        _, _ = fr.WriteTo(f)
+        _ = f.Close()
+    }
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Công cụ</th>
+      <th>Chiều quan sát</th>
+      <th>Overhead</th>
+      <th>Trả lời tốt nhất</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>runtime/metrics</code></td>
+      <td>Chuỗi thời gian 24/7</td>
+      <td>Cực thấp, không STW</td>
+      <td>Run-queue latency, live heap, GC CPU</td>
+    </tr>
+    <tr>
+      <td><code>go tool pprof</code></td>
+      <td>Cộng dồn theo call stack</td>
+      <td>Thấp (sampling)</td>
+      <td>Hàm tốn CPU, giữ RAM hoặc alloc nhiều</td>
+    </tr>
+    <tr>
+      <td><code>trace</code> / Flight Recorder</td>
+      <td>Timeline microsecond</td>
+      <td>~1–2% CPU</td>
+      <td>Vì sao request X bị serialize hay GC assist</td>
+    </tr>
+    <tr>
+      <td><code>GODEBUG</code></td>
+      <td>Log runtime trên stderr</td>
+      <td>Thấp (I/O log)</td>
+      <td>Nhìn nhanh nhịp GC, <code>runqueue</code>, scavenger</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Runbook chuẩn đi theo chuỗi: <strong>Triệu chứng &rarr; <code>runtime/metrics</code> &rarr; Giả thuyết &rarr; Profile/Trace &rarr; Sửa &rarr; Đo lại</strong>. Khi p99 tăng mà CPU thấp, kiểm tra <code>/sched/latencies:seconds</code> rồi chụp trace 3 giây để thấy nghẽn ở lock, pool hay cgo syscall trước khi scale CPU.</p><div class="callout"><strong>Production note:</strong> Thay <code>runtime.ReadMemStats</code> trong exporter Prometheus bằng <code>runtime/metrics.Read</code> để bỏ micro-STW định kỳ và lấy thêm histogram run-queue latency.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Thu trace hàng phút trên prod high-QPS tạo file nhiều GB.</li><li>Dùng cờ <code>GODEBUG</code> từ blog cũ không kiểm tra tài liệu phiên bản Go hiện tại.</li><li>Thu thập hàng loạt profile/trace khi chưa có giả thuyết rõ ràng.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li><code>runtime/metrics</code> để cảnh báo, <code>pprof</code> tìm điểm nóng, <code>trace</code>/Flight Recorder thấy nhân quả theo thời gian.</li><li>Tách bạch CPU hot spot, memory retention và scheduling/blocking.</li><li>Season 03 sẽ dùng chính timeline này để làm chủ goroutine và concurrency.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Scheduler starvation vì lệch <code>GOMAXPROCS</code> với CPU quota:</strong> Đặt <code>GOMAXPROCS=32</code> trên pod 2 vCPU làm Linux CFS throttle luồng OS và đẩy p99 hàng trăm ms. <em>Chẩn đoán:</em> <code>GODEBUG=schedtrace=1000</code> thấy <code>runqueue</code> dài và <code>/sched/latencies:seconds</code> lệch đuôi cao. <em>Khắc phục:</em> dùng container-aware <code>GOMAXPROCS</code> (Go 1.25+) khớp CPU limit.</li><li><strong>File trace phình hàng GB:</strong> Chạy <code>trace?seconds=60</code> giữa giờ cao điểm tạo file khổng lồ nghẽn admin port. <em>Chẩn đoán:</em> kích thước tăng mạnh theo QPS và syscall. <em>Khắc phục:</em> thu 1–5 giây hoặc dùng Flight Recorder chặn <code>MaxBytes</code>.</li><li><strong>Micro-STW định kỳ vì <code>runtime.ReadMemStats</code>:</strong> Scrape mỗi 5 giây trên heap lớn gây gai latency đều đặn. <em>Chẩn đoán:</em> <code>go tool trace</code> thấy STW lặp đúng chu kỳ scrape. <em>Khắc phục:</em> chuyển sang <code>runtime/metrics.Read</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

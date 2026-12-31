@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-03-service-discovery
+article_slug: articles/kubernetes/service-discovery
+title: "Service và DNS Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "service-mechanics"
+    prompt: "How do CoreDNS, EndpointSlice Controller, and the node dataplane (kube-proxy iptables/IPVS or eBPF/Cilium) cooperate for a ClusterIP Service?"
+    prompt_vi: "CoreDNS, EndpointSlice Controller và dataplane trên node (kube-proxy iptables/IPVS hoặc eBPF/Cilium) phối hợp ra sao cho một ClusterIP Service?"
+    options:
+      - "CoreDNS executes Readiness Probes directly and returns a different Pod IP on each HTTP/2 request for a ClusterIP Service"
+      - "EndpointSlice Controller tracks only Ready=True Pod IPs matching the selector, CoreDNS resolves <svc>.<ns>.svc.cluster.local to the stable ClusterIP Virtual IP, and the node dataplane programs kernel L4 DNAT rules per TCP/UDP connection"
+      - "kube-proxy terminates HTTP/2 TLS on every worker node and balances individual gRPC calls across both Ready and NotReady Pods"
+      - "ClusterIP Services provision a Cloud NLB automatically and map static ports 30000–32767 across every worker node"
+    options_vi:
+      - "CoreDNS trực tiếp chạy Readiness Probe và trả về một địa chỉ IP Pod khác nhau cho mỗi HTTP/2 request vào ClusterIP Service"
+      - "EndpointSlice Controller chỉ đưa các Pod IP khớp selector và có Ready=True vào danh sách, CoreDNS phân giải <svc>.<ns>.svc.cluster.local sang Virtual IP ổn định (ClusterIP), còn dataplane trên node lập trình quy tắc DNAT tầng L4 theo từng kết nối TCP/UDP"
+      - "kube-proxy giải mã HTTP/2 TLS trên mỗi worker node và chia tải từng cuộc gọi gRPC sang cả Pod Ready lẫn NotReady"
+      - "ClusterIP Service tự cấp phát Cloud NLB bên ngoài và mở dải cổng tĩnh 30000–32767 trên toàn bộ các worker node"
+    correct_index: 1
+    explanation: "Services insulate clients from changing Pod IPs via a stable DNS name and Virtual IP, while EndpointSlices and kube-proxy/eBPF perform kernel-level L4 DNAT strictly to Ready backend Pods."
+    explanation_vi: "Service tách biệt client khỏi Pod IP thay đổi liên tục qua tên CoreDNS và Virtual IP ổn định, trong khi EndpointSlice cùng kube-proxy/eBPF thực hiện DNAT tầng L4 ở kernel chỉ tới các Pod đạt Ready."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go service calling api.stripe.com floods CoreDNS with 5x expected DNS queries and UDP timeouts, while an internal gRPC service behind ClusterIP routes 0% traffic to newly scaled Pods. What caused both incidents?"
+    prompt_vi: "Một dịch vụ Go gọi api.stripe.com gây bão DNS gấp 5 lần lượng truy vấn lên CoreDNS kèm UDP timeout, còn dịch vụ gRPC nội bộ qua ClusterIP chuyển 0% traffic sang các Pod mới scale-out. Nguyên nhân của cả hai sự cố là gì?"
+    options:
+      - "Default Pod /etc/resolv.conf sets ndots:5 so api.stripe.com (2 dots) tries 4 internal search domains first (fix with trailing dot api.stripe.com., ndots:2, and NodeLocal DNSCache), while ClusterIP balances only L4 TCP setup, pinning HTTP/2 gRPC to old Pods (fix via Headless + L7 LB/mesh)"
+      - "CoreDNS rate-limits external domains that include a trailing dot, and Headless Services pin all gRPC traffic to one Pod IP"
+      - "Explicitly naming Service ports http and grpc prevents EndpointSlice Controller from registering newly scaled Pods"
+      - "Enabling NodeLocal DNSCache multiplies every external lookup by 5 search paths and breaks iptables DNAT"
+    options_vi:
+      - "Mặc định /etc/resolv.conf đặt ndots:5 khiến api.stripe.com (2 dấu chấm) phải thử qua 4 search domain nội bộ trước (khắc phục bằng dấu chấm cuối api.stripe.com., ndots:2 và NodeLocal DNSCache), còn ClusterIP chỉ chia tải L4 lúc mở TCP nên ghim HTTP/2 gRPC vào Pod cũ (dùng Headless + L7 LB/mesh)"
+      - "CoreDNS giới hạn tốc độ các tên miền ngoài có dấu chấm ở cuối, còn Headless Service ghim toàn bộ gRPC vào một Pod IP"
+      - "Đặt tên tường minh cho port (http, grpc) ngăn EndpointSlice Controller cập nhật các Pod mới được scale-out"
+      - "Bật NodeLocal DNSCache làm nhân 5 lần lượng truy vấn tên miền ngoài và làm hỏng quy tắc DNAT của iptables"
+    correct_index: 0
+    explanation: "ndots:5 amplifies external DNS traffic 5x and aggravates conntrack UDP races (mitigate via FQDN trailing dots, ndots:2, and NodeLocal DNSCache), while HTTP/2/gRPC requires L7 balancing via Headless DNS + client round_robin or Service Mesh."
+    explanation_vi: "ndots:5 khuếch đại lưu lượng DNS ngoài gấp 5 lần và dễ gây race conntrack UDP (khắc phục bằng dấu chấm cuối, ndots:2 và NodeLocal DNSCache), còn gRPC/HTTP/2 đòi hỏi cân bằng tải L7 qua Headless + round_robin hoặc Service Mesh."
+  - id: q3
+    section_anchor: "service-types"
+    prompt: "How should you pick between ClusterIP, Headless (clusterIP: None), LoadBalancer, and NodePort Services in production?"
+    prompt_vi: "Bạn nên chọn giữa ClusterIP, Headless (clusterIP: None), LoadBalancer và NodePort như thế nào trong môi trường production?"
+    options:
+      - "Create one Cloud LoadBalancer Service per internal microservice and expose external APIs directly via NodePort 30000–32767"
+      - "Use ClusterIP for PostgreSQL/Kafka StatefulSets and gRPC client-side LB, and Headless exclusively for public Ingress gateways"
+      - "Use ClusterIP for internal HTTP/1.1 services, Headless (clusterIP: None returning all Pod IPs) for StatefulSets and client-side L7 gRPC balancing, LoadBalancer strictly for Edge Ingress/Gateway Controllers, and reserve NodePort for local/debug"
+      - "Use Headless Services whenever you want CoreDNS to hide Pod IPs behind a single Virtual IP"
+    options_vi:
+      - "Cấp phát riêng một Cloud LoadBalancer Service cho từng microservice nội bộ và mở API công khai trực tiếp qua NodePort 30000–32767"
+      - "Dùng ClusterIP cho StatefulSet (PostgreSQL/Kafka) và client-side LB của gRPC, còn dùng Headless riêng cho public Ingress"
+      - "Dùng ClusterIP cho HTTP/1.1 nội bộ, Headless (clusterIP: None trả danh sách Pod IP) cho StatefulSet và gRPC L7 phía client, LoadBalancer chỉ cho Edge Ingress/Gateway Controller và hạn chế NodePort cho local/debug"
+      - "Dùng Headless Service bất cứ khi nào muốn CoreDNS ẩn danh sách IP từng Pod sau duy nhất một Virtual IP"
+    correct_index: 2
+    explanation: "Match Service types to protocol and architecture: ClusterIP for internal HTTP/1.1, Headless when clients need individual Pod IPs (StatefulSets, gRPC L7 clients), shared Gateway LoadBalancer for external ingress, and explicit port names for Gateway API/NetworkPolicy."
+    explanation_vi: "Chọn đúng loại Service: ClusterIP cho HTTP/1.1 nội bộ, Headless khi cần IP trực tiếp từng Pod (StatefulSet, gRPC L7), LoadBalancer dùng chung cho Edge Ingress/Gateway và đặt tên port rõ ràng để tương thích Gateway API/NetworkPolicy."

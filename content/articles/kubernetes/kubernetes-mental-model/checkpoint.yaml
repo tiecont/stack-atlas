@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-01-kubernetes-mental-model
+article_slug: articles/kubernetes/kubernetes-mental-model
+title: "Vì sao Kubernetes tồn tại? Từ container đến desired state Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "boundaries"
+    prompt: "What boundary separates what Kubernetes control loops provide from what remains the responsibility of your Go application and cluster/provider?"
+    prompt_vi: "Ranh giới nào phân tách những gì control loop của Kubernetes cung cấp với phần vẫn thuộc trách nhiệm của ứng dụng Go và hạ tầng cluster/provider?"
+    options:
+      - "Kubernetes automatically handles SIGTERM draining and payment idempotency once you deploy replicas: 3"
+      - "Applying any NetworkPolicy or LoadBalancer manifest produces identical enforcement across kind, bare metal, and cloud"
+      - "Containers solve multi-node scheduling and self-healing, while Kubernetes only packages binaries and dependencies"
+      - "Kubernetes provides declarative API contracts and control loops for placement, self-healing, rollouts, and discovery; apps still own SIGTERM draining, probes, and idempotency, while CNI/CSI/providers determine dataplane enforcement"
+    options_vi:
+      - "Kubernetes tự động xử lý drain request khi nhận SIGTERM và chống trùng thanh toán chỉ cần khai báo replicas: 3"
+      - "Áp dụng bất kỳ manifest NetworkPolicy hay LoadBalancer nào cũng cho hành vi thực thi giống hệt trên kind, bare metal và cloud"
+      - "Container giải quyết bài toán lập lịch đa máy và tự phục hồi, còn Kubernetes chỉ đóng gói binary và thư viện"
+      - "Kubernetes cung cấp API contract và control loop cho placement, tự thay thế replica, rollout và discovery; ứng dụng vẫn sở hữu SIGTERM drain, thiết kế probe và idempotency, còn CNI/CSI/provider quyết định thực thi dataplane"
+    correct_index: 3
+    explanation: "Separating Kubernetes API contracts from cluster implementation (CNI/CSI/dataplane) and application design (SIGTERM draining, idempotency, proper probes) prevents costly production assumptions."
+    explanation_vi: "Phân định rõ giữa Kubernetes API contract, cluster implementation (CNI/CSI/dataplane) và thiết kế ứng dụng (xử lý SIGTERM, idempotency, thiết kế probe) giúp đội ngũ tránh những kỳ vọng sai lệch nguy hiểm."
+  - id: q2
+    section_anchor: "boundaries"
+    prompt: "An engineer applies a strict NetworkPolicy on a cluster using a basic non-enforcing CNI (such as default kindnet). kubectl apply succeeds, yet cross-namespace Pod traffic still passes freely. Why?"
+    prompt_vi: "Một kỹ sư áp dụng NetworkPolicy chặt trên cụm dùng CNI cơ bản không thực thi policy (như kindnet mặc định). Lệnh kubectl apply báo thành công nhưng lưu lượng xuyên namespace vẫn thông suốt. Vì sao?"
+    options:
+      - "kubectl apply only validates and stores the NetworkPolicy API object; packet filtering works only when the cluster's CNI supports policy enforcement, so you must test real connectivity between Pods"
+      - "NetworkPolicy objects remain inactive until kube-apiserver and kube-scheduler are restarted"
+      - "NetworkPolicy cannot filter traffic unless terminationGracePeriodSeconds is set to 30 on every Pod"
+      - "NetworkPolicy applies only to StatefulSets and ignores Pods created by Deployments by default"
+    options_vi:
+      - "kubectl apply chỉ xác thực và lưu object NetworkPolicy vào API; việc chặn gói tin chỉ có hiệu lực khi CNI của cluster hỗ trợ enforcement nên phải kiểm chứng trực tiếp bằng pod test"
+      - "Các object NetworkPolicy chỉ có hiệu lực sau khi khởi động lại kube-apiserver và kube-scheduler"
+      - "NetworkPolicy không thể lọc lưu lượng mạng nếu các Pod thiếu khai báo terminationGracePeriodSeconds bằng 30"
+      - "NetworkPolicy chỉ áp dụng cho StatefulSet và mặc định bỏ qua các Pod được tạo từ Deployment"
+    correct_index: 0
+    explanation: "API acceptance proves only that etcd persisted the manifest—never treat NetworkPolicy as an active security control until you verify your cluster's CNI enforces it."
+    explanation_vi: "Việc API server chấp nhận manifest chỉ chứng tỏ object đã lưu vào etcd—tuyệt đối không coi NetworkPolicy là lớp kiểm soát bảo mật cho tới khi xác minh CNI của cluster thực sự thực thi chặn gói tin."
+  - id: q3
+    section_anchor: "desired-state"
+    prompt: "When kubectl apply -f deployment.yaml exits with status 0, how should you interpret the state of your deployment?"
+    prompt_vi: "Khi lệnh kubectl apply -f deployment.yaml kết thúc với mã 0, bạn nên diễn giải trạng thái hệ thống như thế nào?"
+    options:
+      - "Kubernetes finished running a synchronous deploy script across all nodes and every replica is serving live traffic"
+      - "kube-apiserver accepted and stored your declarative intent, while independent controllers must asynchronously converge state—which can still stall on CPU, images, volumes, or admission policies"
+      - "Managed Kubernetes verified your Go business logic and configured automatic database backup schedules"
+      - "The Deployment already terminated old Pods without waiting for new Pods to pass Readiness Probes"
+    options_vi:
+      - "Kubernetes đã chạy xong kịch bản deploy đồng bộ trên toàn bộ node và mọi replica đã sẵn sàng phục vụ traffic"
+      - "kube-apiserver mới chỉ tiếp nhận và lưu intent khai báo, còn nhiều control loop độc lập phải hội tụ bất đồng bộ và vẫn có thể kẹt do thiếu CPU, lỗi image, volume hoặc admission policy"
+      - "Managed Kubernetes đã xác minh logic nghiệp vụ Go và cấu hình tự động lịch sao lưu cơ sở dữ liệu"
+      - "Deployment đã lập tức chấm dứt các Pod cũ mà không chờ Pod mới vượt qua Readiness Probe"
+    correct_index: 1
+    explanation: "Kubernetes does not execute a one-shot deployment script: apply records desired state in the API, and you must observe convergence through Pod status, Readiness, Events, and endpoints."
+    explanation_vi: "Kubernetes không chạy một script deploy duy nhất: apply chỉ lưu trạng thái mong muốn lên API, còn việc hệ thống thực sự hội tụ và phục vụ traffic phải kiểm chứng qua Pod status, Readiness, Events và endpoints."

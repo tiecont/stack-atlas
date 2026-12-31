@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-13-ci-cd-artifact
+article_slug: articles/golang/ci-cd-artifact
+title: "CI/CD và Artifact Promotion Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: build-once-promote
+    prompt: "What is the core supply-chain workflow behind 'Build once, sign once, promote immutable digest' for a production Go service?"
+    prompt_vi: "Quy trình chuỗi cung ứng cốt lõi đằng sau nguyên tắc 'Build once, sign once, promote immutable digest' cho một Go service production là gì?"
+    options:
+      - "Build a debug-tagged image for staging with --build-arg ENV=staging, then rebuild a fresh production image with --build-arg ENV=prod"
+      - "Skip govulncheck when Trivy runs because Trivy analyzes Go call graphs to ignore unreachable vulnerable functions in go.mod"
+      - "Re-tag the same :production mutable tag in the registry after staging passes so Kubernetes nodes auto-refresh binaries without manifest edits"
+      - "Gate with vet/test -race/govulncheck, build and sign ONE OCI image (Trivy + SBOM + cosign), then promote that exact @sha256 to staging and prod"
+    options_vi:
+      - "Build một image gắn tag debug cho staging với --build-arg ENV=staging, sau khi QA duyệt thì build lại image mới cho production với ENV=prod"
+      - "Bỏ qua govulncheck khi đã chạy Trivy vì Trivy tự phân tích call graph của Go để loại bỏ các hàm lỗ hổng không được gọi tới trong go.mod"
+      - "Gắn đè lại cùng mutable tag :production trên registry sau khi staging pass để các node Kubernetes tự làm mới binary mà không sửa manifest"
+      - "Kiểm định bằng vet/test -race/govulncheck, build và ký đúng MỘT OCI image (Trivy + SBOM + cosign), rồi promote cùng @sha256 qua staging và prod"
+    correct_index: 3
+    explanation: "Building once and promoting the exact signed @sha256 digest guarantees bit-for-bit parity between staging and production (varying only runtime ConfigMap/Secret), lets admission controllers (Kyverno/OPA) verify cosign signatures, and keeps govulncheck focused on actually reachable vulnerabilities."
+    explanation_vi: "Build một lần và promote đúng mã băm @sha256 đã ký đảm bảo staging và production chạy cùng một binary giống hệt từng byte (chỉ khác ConfigMap/Secret lúc chạy), cho phép Admission Controller xác minh cosign, còn govulncheck giảm báo động giả nhờ phân tích call graph."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A production Deployment references `orders-api:main` (a mutable tag), and CI disabled `-race` to save 40 seconds per build. Two days after release, an HPA scale-out triggers mixed behavior across replicas and peak load crashes pods with `fatal error: concurrent map read and map write`. Why?"
+    prompt_vi: "Một Deployment trên production trỏ tới mutable tag `orders-api:main`, đồng thời CI đã tắt cờ `-race` để tiết kiệm 40 giây mỗi lần build. Hai ngày sau phát hành, một đợt HPA scale-out khiến các replica chạy hành vi lệch nhau và tải cao điểm làm pod crash với lỗi `fatal error: concurrent map read and map write`. Vì sao?"
+    options:
+      - "Mutable tags disable Kubernetes PodDisruptionBudgets, causing HPA to terminate running pods mid-request during traffic spikes"
+      - "Disabling `-race` compiles Go binaries without sync.Mutex enforcement, turning every standard map access into a runtime panic"
+      - "HPA pulled an overwritten :main image (running two binaries inside one Deployment), and skipping -race let a data race ship to prod"
+      - "HPA scale-out automatically runs `docker build` on the new worker node whenever the image reference lacks a semantic version tag"
+    options_vi:
+      - "Mutable tag vô hiệu hóa PodDisruptionBudget của Kubernetes khiến HPA tự ý terminate các pod đang xử lý request lúc tải tăng"
+      - "Tắt cờ `-race` khiến trình biên dịch Go bỏ qua cơ chế khóa của sync.Mutex và làm mọi truy cập map chuẩn đều panic ở runtime"
+      - "HPA kéo bản image :main mới bị ghi đè (khiến một Deployment chạy hai binary khác nhau), còn bỏ -race để lọt data race lên prod"
+      - "HPA scale-out tự động chạy lại `docker build` trên worker node mới mỗi khi đường dẫn image thiếu semantic version tag"
+    correct_index: 2
+    explanation: "Mutable tags (:latest, :main, :v1) break immutability whenever new pushes overwrite the tag before a node pulls for scale-out or reschedule. Pinning immutable @sha256 digests prevents silent drift, and keeping `go test -race` as a mandatory CI gate catches concurrent map races before release."
+    explanation_vi: "Mutable tag (:latest, :main, :v1) phá vỡ tính bất biến khi bản đẩy mới ghi đè tag trước lúc node mới kéo image khi scale-out. Ghim @sha256 bất biến ngăn lệch phiên bản ngầm, còn giữ `go test -race` làm cổng bắt buộc trên CI giúp bắt data race trước khi phát hành."
+  - id: q3
+    section_anchor: so-sanh-promote-vs-rebuild
+    prompt: "Why does promoting an immutable @sha256 artifact dramatically improve both incident rollback speed and supply-chain auditability compared to rebuilding per environment?"
+    prompt_vi: "Vì sao promote artifact bất biến theo @sha256 cải thiện vượt trội cả tốc độ rollback sự cố lẫn khả năng kiểm toán chuỗi cung ứng so với việc rebuild riêng cho từng môi trường?"
+    options:
+      - "Rollback switches to a prior verified @sha256 in seconds without a 15-min CI rebuild, and every pod traces 1-to-1 to commit, SBOM, and signature"
+      - "Rebuilding per environment is disallowed by Docker Hub and OCI registries whenever a Go binary is compiled with CGO_ENABLED=0"
+      - "Immutable @sha256 digests automatically embed staging and production database credentials inside separate encrypted image layers"
+      - "Promoting @sha256 skips the need for staging smoke tests and database migration compatibility gates before rolling to production"
+    options_vi:
+      - "Rollback chuyển về @sha256 cũ đã xác minh trong vài giây mà không chờ 15 phút rebuild CI, và mọi pod truy vết 1-1 về commit, SBOM và chữ ký"
+      - "Docker Hub và các OCI registry cấm rebuild riêng theo môi trường bất cứ khi nào binary Go biên dịch với CGO_ENABLED=0"
+      - "Mã băm @sha256 bất biến tự động nhúng sẵn thông tin đăng nhập DB của staging và production vào các layer mã hóa riêng biệt"
+      - "Promote @sha256 giúp bỏ qua bước smoke test trên staging và cổng kiểm tra tương thích database migration trước khi lên production"
+    correct_index: 0
+    explanation: "Rebuilding for production invalidates staging test parity (base layers or deps can shift), generates a different hash that breaks audit trails, and slows incident recovery. Supply-chain discipline keeps all environment differences strictly in runtime config, never `--build-arg ENV=prod`."
+    explanation_vi: "Rebuild lại cho production làm mất tính đồng nhất với thứ đã test ở staging, sinh mã băm khác gây khó đối soát audit và kéo dài thời gian khôi phục sự cố. Kỷ luật chuỗi cung ứng giữ 100% khác biệt môi trường ở runtime config chứ không bao giờ dùng `--build-arg ENV=prod`."

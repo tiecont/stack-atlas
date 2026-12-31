@@ -1,1 +1,91 @@
-<p class="lead">Trong distributed system, producer, broker, consumer và database đều có thể fail ở các thời điểm khác nhau. Vì vậy duplicate delivery thường là điều phải thiết kế cho, không phải edge case.</p><h2 id="1-at-most-once">1. At-most-once</h2><p>Message có thể mất nhưng không retry để tạo duplicate. Phù hợp một số telemetry best-effort.</p><h2 id="2-at-least-once">2. At-least-once</h2><p>Message được retry cho tới khi acknowledged; consumer phải chịu duplicate.</p><h2 id="3-exactly-once-scope">3. Exactly-once scope</h2><p>Một broker có thể cung cấp exactly-once semantics trong phạm vi protocol/transaction cụ thể, nhưng side effect bên ngoài như email hoặc third-party API vẫn cần semantics riêng.</p><h2 id="4-timeline-failure">4. Timeline failure</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Ack ambiguity"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Ack ambiguity</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consume</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB commit</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Crash</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">No ACK</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Redelivery</text></svg><figcaption>DB đã commit nhưng ACK chưa tới broker → message có thể được giao lại.</figcaption></figure><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Duplicate là normal trong at-least-once.</li><li>Exactly-once phải hỏi: exactly once ở phạm vi nào?</li><li>Consumer side effects cần idempotency.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Phân tích consumer charge-payment nếu process crash sau DB commit nhưng trước ACK.</div>
+<p class="lead">Trong hệ thống phân tán, mạng có thể đứt gói, broker có thể failover và consumer có thể OOMKilled ngay sau khi ghi DB. Vì vậy duplicate delivery là điều kiện bình thường phải thiết kế sẵn, không phải ngoại lệ hiếm gặp.</p>
+
+<h2 id="1-at-most-once">1. At-most-once</h2>
+<p>Consumer auto-ack ngay lúc nhận và producer không retry khi timeout. Cách này cho độ trễ thấp nhất và không bao giờ chạy trùng, nhưng chỉ cần pod crash giữa chừng thì message mất vĩnh viễn. Chỉ dùng cho telemetry, heartbeat hoặc bộ đếm best-effort.</p>
+
+<h2 id="2-at-least-once">2. At-least-once</h2>
+<p>Chuẩn mực thực tế của backend production: producer bật publisher confirms (<code>acks=all</code>) và retry khi mất xác nhận; consumer tắt auto-ack và chỉ <code>ACK</code> sau khi DB commit xong. Đánh đổi là mọi consumer phải xử lý an toàn khi nhận lại cùng một message nhiều lần.</p>
+
+<h2 id="3-exactly-once-scope">3. Exactly-once scope</h2>
+<p>Khi broker tuyên bố "exactly-once", hãy hỏi ngay <em>trong phạm vi nào?</em> Kafka Transactions đảm bảo nguyên tử <strong>read-process-write</strong> nội bộ giữa các topic Kafka, nhưng không thể tham gia 2-phase commit với PostgreSQL, cổng thanh toán hay SMTP. Thực chiến luôn xây <strong>effectively-once</strong> theo công thức: <code>At-least-once + Idempotent consumer</code>.</p>
+
+<h2 id="4-timeline-failure">4. Timeline failure</h2>
+<p>Ranh giới nguy hiểm nhất nằm giữa lệnh <code>COMMIT</code> database và lệnh gửi <code>ACK</code> về broker. Chỉ cần mất điện node hoặc đứt TCP trong khoảng 1 ms đó, broker hết <code>AckWait</code> sẽ giao lại message cho worker khác dù DB đã ghi thành công.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Ack ambiguity"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Ack ambiguity</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consume</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB commit</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Crash</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">No ACK</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Redelivery</text></svg><figcaption>DB đã commit nhưng ACK chưa tới broker nên message buộc phải giao lại.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">// Chỉ ACK sau khi DB commit; timeout nhỏ hơn AckWait để tránh chạy chồng
+func handleDelivery(ctx context.Context, db *sql.DB, msg BrokerMessage) error {
+	workCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	if err := applyOrderIdempotently(workCtx, db, msg.EventID, msg.Body); err != nil {
+		if isPermanentError(err) {
+			return msg.RejectToDLQ(err.Error())
+		}
+		return msg.NakWithDelay(5 * time.Second)
+	}
+	return msg.Ack()
+}</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Semantics</th>
+      <th>Rủi ro mất</th>
+      <th>Rủi ro trùng</th>
+      <th>Chi phí</th>
+      <th>Phạm vi đảm bảo</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>At-most-once</td>
+      <td>Có khi crash</td>
+      <td>Không</td>
+      <td>Thấp nhất</td>
+      <td>Telemetry, metrics</td>
+    </tr>
+    <tr>
+      <td>At-least-once</td>
+      <td>Rất thấp</td>
+      <td>Có khi lỗi mạng</td>
+      <td>Trung bình</td>
+      <td>Mặc định cho hầu hết queue</td>
+    </tr>
+    <tr>
+      <td>Broker EOS</td>
+      <td>Rất thấp</td>
+      <td>Không trong broker</td>
+      <td>Cao, thêm latency</td>
+      <td>Nội bộ topic-to-topic</td>
+    </tr>
+    <tr>
+      <td>Effectively-once</td>
+      <td>Rất thấp</td>
+      <td>Chặn ở DB/API</td>
+      <td>Trung bình - cao</td>
+      <td>End-to-end với DB &amp; gateway</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Quên tắt auto-ack làm mất dữ liệu lúc deploy</h3>
+  <p><strong>Nguyên nhân:</strong> SDK bật <code>autoAck=true</code> đẩy 200 message vào RAM worker rồi xóa ngay trên broker; khi pod nhận SIGTERM, toàn bộ message chưa xử lý biến mất. <strong>Khắc phục:</strong> Tắt auto-ack, đặt prefetch nhỏ và chờ graceful shutdown xả hết in-flight. <strong>Tín hiệu giám sát:</strong> <code>worker_inflight_aborted_total</code> và <code>order_reconciliation_drift</code>.</p>
+
+  <h3>5.2. Xử lý vượt AckWait gây redelivery song song</h3>
+  <p><strong>Nguyên nhân:</strong> Job báo cáo mất 45s nhưng <code>AckWait</code> đặt 30s khiến broker giao tiếp bản sao cho worker thứ hai chạy chồng chéo. <strong>Khắc phục:</strong> Đặt <code>context.WithTimeout</code> nhỏ hơn <code>AckWait</code> hoặc gửi <code>InProgress</code> định kỳ. <strong>Tín hiệu giám sát:</strong> <code>broker_redelivered_total</code> và <code>handler_duration_p99_seconds</code>.</p>
+
+  <h3>5.3. Tin vào Broker EOS khi gọi cổng thanh toán ngoài</h3>
+  <p><strong>Nguyên nhân:</strong> Bật Kafka EOS nhưng timeout HTTP sau khi Stripe đã trừ tiền khiến lần retry trừ tiền lần hai. <strong>Khắc phục:</strong> Truyền <code>Idempotency-Key</code> cố định theo mã đơn tới đối tác. <strong>Tín hiệu giám sát:</strong> <code>payment_gateway_timeout_total</code> và <code>duplicate_charge_alerts</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí đảm bảo delivery contract trên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Bật publisher confirms ở phía gửi và tắt hoàn toàn auto-ack ở phía nhận cho mọi luồng dữ liệu quan trọng.</li>
+    <li>Đảm bảo timeout xử lý trong code luôn ngắn hơn <code>AckWait</code> / <code>consumer_timeout</code> của broker.</li>
+    <li>Diễn tập kill đột ngột (<code>SIGKILL</code>) giữa bước <code>COMMIT</code> DB và bước <code>ACK</code> để kiểm chứng không lặp side effect.</li>
+    <li>Không dùng Broker EOS thay cho idempotency khi tích hợp với database ngoài hoặc third-party API.</li>
+  </ul>

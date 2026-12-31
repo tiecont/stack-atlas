@@ -1,0 +1,96 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer, 60);
+  background: rgba(9, 16, 20, 0.5);
+  display: flex;
+}
+
+.backdropRight {
+  justify-content: flex-end;
+}
+
+.backdropLeft {
+  justify-content: flex-start;
+}
+
+.backdropBottom {
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-overlay);
+}
+
+.panelRight {
+  width: min(100vw, 560px);
+  height: 100vh;
+  border-right: 0;
+}
+
+.panelLeft {
+  width: min(100vw, 420px);
+  height: 100vh;
+  border-left: 0;
+}
+
+.panelBottom {
+  width: min(100vw, 880px);
+  max-height: 75vh;
+  border-radius: var(--radius-md, 16px) var(--radius-md, 16px) 0 0;
+  border-bottom: 0;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 750;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.closeButton {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs, 6px);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.body {
+  padding: 18px 20px;
+  overflow-y: auto;
+}
+
+.footer {
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}

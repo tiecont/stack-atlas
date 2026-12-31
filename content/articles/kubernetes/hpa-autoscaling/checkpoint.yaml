@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-09-hpa-autoscaling
+article_slug: articles/kubernetes/hpa-autoscaling
+title: "Horizontal Pod Autoscaling Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "hpa-mechanics"
+    prompt: "How does the HPA controller calculate desiredReplicas for CPU targets, and why does HPA report unknown and stop scaling when resources.requests.cpu is missing?"
+    prompt_vi: "HPA controller tính desiredReplicas theo mục tiêu CPU như thế nào, và vì sao HPA báo unknown rồi ngừng scale khi thiếu resources.requests.cpu?"
+    options:
+      - "Every 15s HPA computes ceil(currentReplicas * (currentMetric / targetMetric)) with 10% tolerance, dividing observed CPU by resources.requests.cpu—without requests.cpu, utilization percentage is undefined"
+      - "HPA divides Pod CPU usage by the worker Node's total physical cores, so omitting limits.cpu triggers unknown"
+      - "HPA calculates replicas solely from GOMAXPROCS metrics in Prometheus and ignores Kubernetes Pod resource fields"
+      - "HPA evaluates floor(currentMetric - targetMetric) and requires resources.requests.memory to derive CPU percentages"
+    options_vi:
+      - "Mỗi 15 giây HPA tính ceil(currentReplicas * (currentMetric / targetMetric)) với dung sai 10%, lấy CPU thực chia cho resources.requests.cpu—thiếu requests.cpu khiến tỷ lệ phần trăm không xác định"
+      - "HPA chia CPU của Pod cho tổng số nhân vật lý trên worker Node nên thiếu limits.cpu sẽ báo unknown"
+      - "HPA chỉ tính số replica dựa trên chỉ số GOMAXPROCS từ Prometheus và bỏ qua trường tài nguyên trên Pod"
+      - "HPA dùng công thức floor(currentMetric - targetMetric) và bắt buộc phải có resources.requests.memory để tính phần trăm CPU"
+    correct_index: 0
+    explanation: "Every container in an HPA-managed Deployment must declare accurate resources.requests.cpu so HPA has a valid denominator for CPU utilization every 15 seconds."
+    explanation_vi: "Mọi container trong Deployment có HPA bắt buộc phải khai báo chính xác resources.requests.cpu để HPA có mẫu số tính tỷ lệ phần trăm sử dụng CPU định kỳ mỗi 15 giây."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a traffic spike, HPA scales a Go API from 4 to 30 Pods and crashes PostgreSQL; meanwhile an I/O-bound Go API hits 5s P99 latency at 25% CPU, and ArgoCD keeps snapping replicas back to 3. What caused all three?"
+    prompt_vi: "Khi lưu lượng tăng vọt, HPA scale Go API từ 4 lên 30 Pod làm treo cứng PostgreSQL; ở dịch vụ khác, Go API thiên về I/O có p99 latency 5 giây ở mức 25% CPU, còn ArgoCD liên tục kéo replicas về 3. Nguyên nhân gốc là gì?"
+    options:
+      - "Setting behavior.scaleDown.stabilizationWindowSeconds: 300 stopped Pods from closing idle PostgreSQL connections"
+      - "Deploying a KEDA ScaledObject for Kafka lag caused ArgoCD to delete the Deployment's HPA object"
+      - "Go's garbage collector caps CPU usage at 25% whenever MaxOpenConns is configured above 10"
+      - "30 Pods x MaxOpenConns (25) blew past PostgreSQL max_connections (cap maxReplicas * pool_size or use PgBouncer), CPU is blind to I/O bottlenecks, and static spec.replicas in GitOps fights HPA"
+    options_vi:
+      - "Đặt behavior.scaleDown.stabilizationWindowSeconds: 300 ngăn các Pod đóng kết nối PostgreSQL nhàn rỗi"
+      - "Dùng KEDA ScaledObject cho Kafka lag khiến ArgoCD tự động xóa đối tượng HPA của Deployment"
+      - "Bộ thu gom rác Go tự động khóa trần CPU ở 25% khi cấu hình MaxOpenConns lớn hơn 10"
+      - "30 Pod x MaxOpenConns (25) tạo 750 kết nối vượt max_connections của PostgreSQL (cần khống chế maxReplicas * pool_size hoặc PgBouncer), CPU mù với nghẽn I/O, còn spec.replicas tĩnh trong GitOps đánh nhau với HPA"
+    correct_index: 3
+    explanation: "Autoscaling amplifies downstream database traffic and takes 30–120s to react: always size maxReplicas against DB connection limits, scale I/O-bound services on RPS/latency instead of CPU, and omit or ignore spec.replicas in ArgoCD/Helm."
+    explanation_vi: "Autoscaling khuếch đại lưu lượng xuống DB và có độ trễ 30–120 giây: luôn khống chế maxReplicas theo ngân sách kết nối DB, dùng metric RPS/latency cho dịch vụ I/O-bound và bỏ hoặc ignoreDifferences trường spec.replicas trong GitOps."
+  - id: q3
+    section_anchor: "signal-tradeoffs"
+    prompt: "Why is Memory utilization rarely a good primary HPA signal for Go services, and how should Kafka workers and HPA scale-down behavior be configured?"
+    prompt_vi: "Vì sao Memory hiếm khi là tín hiệu HPA chính tốt cho dịch vụ Go, và nên cấu hình scale Kafka worker cùng hành vi scale-down của HPA như thế nào?"
+    options:
+      - "Because Go never frees heap memory unless GOMEMLIMIT is deleted, and Kafka workers should set maxReplicas to 3x partition count"
+      - "Because Go GC caches heap memory so scaling out does not drop old Pods' RSS; scale Kafka workers via KEDA on consumer_group_lag with maxReplicas <= partition_count, and set HPA scaleDown.stabilizationWindowSeconds >= 300 to stop flapping"
+      - "Because HPA v2 cannot read memory metrics from metrics-server, and stabilizationWindowSeconds: 0 prevents thrashing"
+      - "Because HPA reacts in under 1 second to 10x traffic bursts, replacing Edge rate limiting and scheduled pre-scaling"
+    options_vi:
+      - "Vì Go không bao giờ trả heap nếu chưa xóa GOMEMLIMIT, còn Kafka worker nên đặt maxReplicas gấp 3 lần số partition"
+      - "Vì Go GC giữ bộ nhớ cache trên heap nên scale-out không tự làm giảm RSS Pod cũ; Kafka worker nên scale bằng KEDA theo consumer_group_lag với maxReplicas <= số partition, còn HPA v2 đặt scaleDown.stabilizationWindowSeconds >= 300 để chống flapping"
+      - "Vì HPA v2 không lấy được chỉ số bộ nhớ từ metrics-server, và đặt stabilizationWindowSeconds: 0 sẽ loại bỏ răng cưa"
+      - "Vì HPA phản ứng dưới 1 giây trước đột biến tải 10x nên thay thế hoàn toàn rate limiting ở Edge và pre-scaling"
+    correct_index: 1
+    explanation: "Scaling on Go RSS keeps replica counts artificially inflated, exceeding Kafka partition count creates idle workers, and a >= 300s scale-down stabilization window stops flapping (while sudden flash sales still need pre-scaling and Edge rate limiting)."
+    explanation_vi: "Scale theo RSS Go dễ kẹt số Pod cao, đặt maxReplicas vượt số partition Kafka chỉ sinh worker nhàn rỗi, còn cửa sổ scaleDown >= 300 giây giúp thu hẹp mượt tránh flapping (và sự kiện flash sale vẫn cần pre-scaling cùng load shedding)."

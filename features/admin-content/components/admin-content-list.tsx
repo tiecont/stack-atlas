@@ -26,12 +26,26 @@ export function AdminContentList() {
   }>();
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [canCreate, setCanCreate] = useState(true);
   const requestKey = `${status}:${refreshKey}`;
   const currentResult = result?.key === requestKey ? result : undefined;
   const items = currentResult?.items ?? EMPTY_ITEMS;
   const nextCursor = currentResult?.nextCursor ?? null;
   const error = currentResult?.error ?? null;
   const loading = currentResult === undefined;
+
+  useEffect(() => {
+    let active = true;
+    void service.getAccountPermissions().then((perms) => {
+      if (!active || !perms) return;
+      setCanCreate(
+        perms.includes('*') || perms.includes('admin:*') || perms.includes('content:create'),
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -91,9 +105,11 @@ export function AdminContentList() {
           <h1>Content</h1>
           <p>Manage structured content, immutable revisions, and publication records.</p>
         </div>
-        <Link className={styles.primaryLink} href="/admin/content/new/">
-          New content
-        </Link>
+        {canCreate && (
+          <Link className={styles.primaryLink} href="/admin/content/new/">
+            New content
+          </Link>
+        )}
       </header>
 
       <div className={styles.toolbar}>

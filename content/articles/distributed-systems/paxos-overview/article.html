@@ -1,1 +1,128 @@
-<section id="roles"><h2>Roles</h2><ul><li>proposer</li><li>acceptor</li><li>learner</li></ul></section><section id="core-idea"><h2>Core idea</h2><p>Quorum overlap và monotonically increasing proposal numbers giúp tránh hai value khác nhau cùng được chosen.</p></section><section id="why-still-learn"><h2>Why still learn</h2><p>Paxos là nền tảng lịch sử cho nhiều consensus designs và giúp hiểu vì sao Raft ra đời để dễ reasoning hơn.</p></section>
+<p class="lead"><strong>Paxos</strong> (Leslie Lamport) là nền tảng lý thuyết của gần như mọi giao thức đồng thuận hiện đại. Thay vì cần một leader cố định từ trước, Single-Decree Paxos dùng <strong>hai pha bỏ phiếu qua quorum</strong> và <strong>Proposal Number tăng đơn điệu</strong> để đảm bảo một khi giá trị đã được chọn (chosen), mọi đề xuất tương lai buộc phải khám phá và giữ nguyên giá trị đó.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ hai pha Prepare/Promise và Accept/Accepted của Single-Decree Paxos bảo toàn giá trị V1 đã được chấp nhận trước đó">
+<defs>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Single-Decree Paxos: Phase 1 (Prepare/Promise) &amp; Phase 2 (Accept)</text>
+<rect x="18" y="42" width="112" height="114" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="74" y="64" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">Proposer P2</text>
+<text x="74" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Proposal n = 5</text>
+<text x="74" y="98" text-anchor="middle" fill="#475569" font-size="8">Muốn ghi V2</text>
+<rect x="28" y="110" width="92" height="36" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="74" y="125" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">Thấy (n_a=3, V1)</text>
+<text x="74" y="138" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">=&gt; Phải dùng V1!</text>
+<rect x="302" y="42" width="160" height="114" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="382" y="62" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Acceptors (Quorum 2/3)</text>
+<rect x="316" y="72" width="132" height="22" rx="4" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="382" y="87" text-anchor="middle" fill="#0f172a" font-size="9">A1: promised=5, (3, V1)</text>
+<rect x="316" y="99" width="132" height="22" rx="4" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="382" y="114" text-anchor="middle" fill="#0f172a" font-size="9">A2: promised=5, none</text>
+<rect x="316" y="126" width="132" height="22" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text x="382" y="141" text-anchor="middle" fill="#64748b" font-size="9">A3: offline / slow</text>
+<line x1="130" y1="62" x2="296" y2="62" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="213" y="55" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">1a. Prepare(n=5)</text>
+<line x1="296" y1="86" x2="130" y2="86" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+<text x="213" y="79" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">1b. Promise(5, max=(3,V1))</text>
+<line x1="130" y1="114" x2="296" y2="114" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<text x="213" y="107" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">2a. Accept(n=5, val=V1)</text>
+<line x1="296" y1="138" x2="130" y2="138" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<text x="213" y="131" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">2b. Accepted(5, V1)</text>
+<line x1="462" y1="100" x2="508" y2="100" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<rect x="514" y="66" width="108" height="68" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="568" y="90" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Learner</text>
+<text x="568" y="108" text-anchor="middle" fill="#6b21a8" font-size="9" font-weight="700">Chosen = V1</text>
+<text x="568" y="122" text-anchor="middle" fill="#475569" font-size="8">Apply to RSM</text>
+<rect x="18" y="166" width="604" height="22" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="181" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">Quy tắc vàng Paxos: Nếu quorum Promise trả về giá trị cũ, Proposer BẮT BUỘC đề xuất giá trị có n_a cao nhất</text>
+</svg>
+<figcaption>Phase 1 vừa chặn các đề xuất cũ hơn n, vừa phát hiện giá trị đã được chấp nhận trước đó để Phase 2 bảo toàn tuyệt đối tính nhất quán.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="hai-pha-paxos-va-multi-paxos">Ba vai trò, Quy tắc Phase 2 và bước chuyển sang Multi-Paxos</h2>
+<p>Paxos chia hệ thống thành ba vai trò logic (thường cùng chạy trên mỗi node vật lý): <strong>Proposer</strong> (đề xuất giá trị), <strong>Acceptor</strong> (bỏ phiếu và lưu trạng thái bền vững trên đĩa), và <strong>Learner</strong> (tiếp nhận giá trị đã đạt đa số để apply). Mỗi đề xuất mang một <strong>Proposal Number <code>n</code> duy nhất toàn cục</strong> (ví dụ ghép <code>(round &lt;&lt; 8) | nodeID</code>).</p>
+<p>Cốt lõi tạo nên Safety nằm ở sự kết hợp giữa giao nhau quorum và hai pha: ở <strong>Phase 1 (Prepare/Promise)</strong>, Proposer gửi <code>Prepare(n)</code>; Acceptor hứa không bao giờ chấp nhận đề xuất nào có số nhỏ hơn <code>n</code> (<code>promisedN = n</code>) và trả về cặp <code>(acceptedN, acceptedVal)</code> mới nhất mà nó từng chấp nhận (nếu có). Ở <strong>Phase 2 (Accept/Accepted)</strong>, nếu đa số Acceptor trả về Promise và có bất kỳ Acceptor nào báo đã nhận giá trị cũ, <strong>Proposer bắt buộc phải lấy giá trị gắn với <code>acceptedN</code> cao nhất</strong> thay vì giá trị riêng của mình — nhờ giao nhau quorum, mọi giá trị đã từng đạt đa số trước đó chắc chắn bị phát hiện và bảo toàn.</p>
+<p>Vì Basic Paxos tốn 2 RTT cho mỗi giá trị và dễ rơi vào <em>dueling proposers</em> (hai proposer liên tục đè <code>Prepare</code> của nhau gây livelock), các hệ thống thực tế như <strong>Google Chubby</strong> và <strong>Spanner</strong> dùng <strong>Multi-Paxos</strong>: bầu một Proposer ổn định làm leader chạy Phase 1 đúng một lần cho cả chuỗi log slot, rút trạng thái bình thường xuống chỉ còn <strong>1 RTT (Phase 2)</strong>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-paxos-multi-paxos-raft">So sánh Basic Paxos, Multi-Paxos và Raft</h2>
+<table>
+<thead>
+<tr><th>Giao thức</th><th>Độ trễ Commit chuẩn</th><th>Thứ tự Log</th><th>Rõ ràng về Membership &amp; Compaction</th><th>Hệ thống thực tế</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Basic Paxos (Synod)</strong></td><td>2 RTT (Phase 1 + Phase 2)</td><td>Đơn giá trị (1 slot)</td><td>Không định nghĩa sẵn</td><td>Cassandra LWT (CAS đơn lẻ)</td></tr>
+<tr><td><strong>Multi-Paxos</strong></td><td>1 RTT (bỏ qua Phase 1)</td><td>Cho phép commit song song có lỗ hổng</td><td>Để ngỏ nhiều chi tiết cài đặt</td><td>Google Spanner, Chubby, Ceph</td></tr>
+<tr><td><strong>Raft</strong></td><td>1 RTT qua Strong Leader</td><td>Tuần tự chặt, không lỗ hổng</td><td>Đặc tả trọn vẹn từ đầu</td><td>etcd, Consul, CockroachDB, TiKV</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="acceptor-paxos-trong-go">State Machine của Paxos Acceptor trong Go</h2>
+<p>Logic của một Acceptor cực kỳ gọn nhưng đòi hỏi mọi cập nhật lên <code>promisedN</code>, <code>acceptedN</code> và <code>acceptedVal</code> đều phải <code>fsync</code> bền vững trước khi trả lời:</p>
+<pre><code class="language-go">package paxos
+
+type Promise struct {
+	OK          bool
+	AcceptedN   uint64
+	AcceptedVal string
+	HasAccepted bool
+}
+
+type Acceptor struct {
+	promisedN   uint64
+	acceptedN   uint64
+	acceptedVal string
+	hasAccepted bool
+}
+
+func (a *Acceptor) HandlePrepare(n uint64) Promise {
+	if n &lt;= a.promisedN {
+		return Promise{OK: false}
+	}
+	a.promisedN = n
+	a.mustPersist() // fsync promisedN trước khi gửi Promise
+	return Promise{
+		OK: true, AcceptedN: a.acceptedN,
+		AcceptedVal: a.acceptedVal, HasAccepted: a.hasAccepted,
+	}
+}
+
+func (a *Acceptor) HandleAccept(n uint64, val string) bool {
+	if n &lt; a.promisedN {
+		return false
+	}
+	a.promisedN, a.acceptedN, a.acceptedVal, a.hasAccepted = n, n, val, true
+	a.mustPersist() // fsync trạng thái đã accept trước khi trả lời Accepted
+	return true
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes kinh điển khi triển khai Paxos</h2>
+<ul>
+<li><strong>Dueling Proposers Livelock:</strong> Proposer A gửi <code>Prepare(3)</code>, ngay trước khi <code>Accept(3)</code> đến thì Proposer B gửi <code>Prepare(4)</code> chặn A; A lại tăng lên <code>Prepare(5)</code> chặn B lặp vô hạn. Khắc phục bằng randomized backoff hoặc Multi-Paxos leader ổn định.</li>
+<li><strong>Chọn sai giá trị ở Phase 2:</strong> Lấy giá trị đầu tiên thay vì giá trị ứng với <code>acceptedN</code> cao nhất trong quorum Promise sẽ cho phép ghi đè giá trị đã được chosen ở vòng trước.</li>
+<li><strong>Trùng Proposal Number giữa hai Proposer:</strong> Hai node cùng dùng <code>n = 5</code> để đề xuất hai giá trị khác nhau sẽ phá hủy hoàn toàn tính duy nhất của Phase 2; bắt buộc nhúng <code>serverID</code> vào các bit thấp của <code>n</code>.</li>
+<li><strong>Lỗ hổng kỹ thuật khi tự chế Multi-Paxos:</strong> Bản đặc tả gốc để ngỏ cách xử lý log gap, compaction và membership change — đây chính là lý do Raft ra đời với thiết kế liên tục dễ suy luận hơn.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Vì sao vẫn nên hiểu sâu Paxos dù production hay dùng Raft?</strong> Raft thực chất là một biến thể có ràng buộc mạnh của Multi-Paxos: hiểu nguyên lý giao nhau quorum và quy tắc giữ giá trị có <code>acceptedN</code> cao nhất giúp bạn dễ dàng phân tích Google Spanner, Cassandra LWT và các biến thể đồng thuận phân tán hiện đại.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-paxos">Checklist nắm vững Paxos và Multi-Paxos</h2>
+<ul class="checklist">
+<li>Đảm bảo mọi Proposal Number là duy nhất toàn cục và tăng nghiêm ngặt bằng công thức <code>(round &lt;&lt; bits) | nodeID</code>.</li>
+<li>Kiểm chứng quy tắc Proposer luôn chọn giá trị có <code>acceptedN</code> cao nhất từ tập Promise trước khi gửi Phase 2.</li>
+<li>Persist và <code>fsync</code> cả <code>promisedN</code> lẫn <code>(acceptedN, acceptedVal)</code> tại Acceptor trước khi phản hồi mạng.</li>
+<li>Áp dụng cơ chế bầu leader ổn định (Multi-Paxos) hoặc random backoff để triệt tiêu dueling proposers.</li>
+</ul>
+</section>

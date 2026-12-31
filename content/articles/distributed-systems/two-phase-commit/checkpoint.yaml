@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-09-two-phase-commit
+article_slug: articles/distributed-systems/two-phase-commit
+title: "2PC và Vì sao Microservices thường tránh nó Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "two-phase-mechanics"
+    prompt: "Why is classic Two-Phase Commit (2PC) classified as a Blocking Protocol, and what happens to Participant A if the Coordinator crashes right after Participant A votes `YES` in Phase 1?"
+    prompt_vi: "Vì sao Two-Phase Commit (2PC) cổ điển bị xếp vào nhóm Blocking Protocol, và điều gì xảy ra với Participant A nếu Coordinator bị crash ngay sau khi Participant A bỏ phiếu `YES` ở Pha 1?"
+    options:
+      - "Participant A automatically rolls back after 5 seconds and releases all row locks cleanly without risk of divergence"
+      - "Participant A asks Participant B directly to override the Coordinator and immediately commits without waiting"
+      - "Once Participant A acquires row locks, fsyncs WAL, and votes `YES`, it surrenders unilateral autonomy; if the Coordinator crashes before Phase 2, A enters an `In-Doubt` state—unable to safely commit (B might have voted `NO`) or abort (Coordinator might have committed and told B)—so A must hold its row locks indefinitely until the Coordinator recovers"
+      - "Phase 1 does not acquire any database locks; blocking only happens during Phase 2 if a read query runs concurrently"
+    options_vi:
+      - "Participant A tự động rollback sau 5 giây và giải phóng toàn bộ khóa hàng gọn gàng mà không lo sai lệch"
+      - "Participant A hỏi trực tiếp Participant B để bỏ qua Coordinator rồi tự commit ngay lập tức"
+      - "Một khi Participant A đã lấy row locks, fsync WAL và trả `YES`, nó từ bỏ quyền tự quyết; nếu Coordinator crash trước Pha 2, A rơi vào trạng thái `In-Doubt` — không thể tự commit (lỡ B trả `NO`) cũng không thể tự rollback (lỡ Coordinator đã quyết Commit và gửi cho B) — nên buộc phải giữ chặt khóa hàng vô thời hạn tới khi Coordinator hồi phục"
+      - "Pha 1 không lấy bất kỳ khóa nào trên database; việc blocking chỉ xảy ra ở Pha 2 nếu có truy vấn đọc chạy song song"
+    correct_index: 2
+    explanation: "Voting `YES` in Phase 1 is a durable promise (WAL-fsynced with row locks held) that the participant can definitely commit. Until Phase 2 (`COMMIT` or `ABORT`) arrives from the Coordinator, an `In-Doubt` participant cannot guess the global outcome without breaking atomicity, blocking every conflicting query on those locked rows."
+    explanation_vi: "Bỏ phiếu `YES` ở Pha 1 là cam kết bền vững (đã fsync WAL và giữ row locks) rằng participant chắc chắn commit được. Khi Coordinator chết trước khi phát Pha 2 (`COMMIT`/`ABORT`), participant rơi vào trạng thái `In-Doubt` không thể tự đoán phán quyết mà không phá vỡ tính nguyên tử, làm kẹt mọi truy vấn đụng tới các hàng đang bị khóa."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An application using PostgreSQL `PREPARE TRANSACTION` crashes before sending Phase 2, leaving an orphaned entry in `pg_prepared_xacts`. Beyond locking the specific rows modified in `accounts`, what database-wide catastrophe can this single orphan trigger—and what happens to SLO availability when 2PC couples 5 microservices each at 99.9% SLO?"
+    prompt_vi: "Một ứng dụng dùng `PREPARE TRANSACTION` trên PostgreSQL bị crash trước khi gửi Pha 2, bỏ quên một dòng mồ côi trong `pg_prepared_xacts`. Ngoài việc khóa các dòng cụ thể trên bảng `accounts`, thảm họa toàn cục nào trên database mà một dòng mồ côi này có thể gây ra — và độ sẵn sàng SLO thay đổi thế nào khi 2PC trói buộc 5 microservice đều đạt 99,9% SLO?"
+    options:
+      - "It forces PostgreSQL into read-only mode immediately after 10 seconds, and coupling 5 services improves total availability to 99.999%"
+      - "It only affects the `accounts` table with zero impact on autovacuum, and total availability stays at the minimum single service SLO (99.9%)"
+      - "It deletes uncommitted WAL segments causing data loss, and total availability drops only if all 5 microservices fail simultaneously"
+      - "The orphaned prepared transaction pins the global database `xmin` horizon, preventing autovacuum from reclaiming dead tuples across EVERY table and risking Transaction ID Wraparound; meanwhile, synchronous 2PC creates multiplicative outage risk, dropping combined availability to `0.999^5 = 99.5%` (5x the downtime)"
+    options_vi:
+      - "Nó ép toàn bộ PostgreSQL sang chế độ chỉ đọc ngay sau 10 giây, còn trói buộc 5 service giúp tăng độ sẵn sàng tổng lên 99,999%"
+      - "Nó chỉ ảnh hưởng riêng bảng `accounts` chứ không tác động tới autovacuum, còn độ sẵn sàng tổng giữ nguyên bằng SLO nhỏ nhất là 99,9%"
+      - "Nó xóa sạch các phân đoạn WAL chưa commit gây mất dữ liệu, và độ sẵn sàng tổng chỉ giảm khi cả 5 microservice cùng sập một lúc"
+      - "Prepared transaction bị bỏ quên ghim chặt mốc `xmin` của toàn database, chặn autovacuum dọn dead tuples trên MỌI bảng khác và dẫn tới nguy cơ Transaction ID Wraparound; đồng thời 2PC đồng bộ gây sụp đổ sẵn sàng theo tích số, tụt độ sẵn sàng tổng xuống còn `0.999^5 = 99,5%` (lượng downtime cao gấp 5 lần)"
+    correct_index: 3
+    explanation: "An unresolved `pg_prepared_xacts` entry holds back PostgreSQL's `xmin`, causing system-wide bloat and eventual Transaction ID Wraparound even on unrelated tables. Meanwhile, requiring 5 synchronous participants online simultaneously multiplies downtime: `0.999^5 ≈ 99.5%`."
+    explanation_vi: "Một bản ghi `pg_prepared_xacts` bị treo ghim mốc `xmin` của cả PostgreSQL, làm phình bảng hàng loạt trên mọi bảng không liên quan và gây nguy cơ Transaction ID Wraparound. Đồng thời, đòi hỏi 5 service cùng online đồng bộ làm độ sẵn sàng tụt theo tích số: `0.999^5 ≈ 99,5%`."
+  - id: q3
+    section_anchor: "2pc-tradeoffs"
+    prompt: "Why do microservice architectures almost universally avoid XA/2PC (preferring single-DB consolidation or Outbox + Saga), while distributed NewSQL databases like Google Spanner and CockroachDB use 2PC internally?"
+    prompt_vi: "Vì sao kiến trúc microservice hầu như luôn tránh xa XA/2PC (ưu tiên gom về cùng DB hoặc dùng Outbox + Saga), trong khi các NewSQL phân tán như Google Spanner và CockroachDB vẫn dùng 2PC ở bên trong?"
+    options:
+      - "Microservice XA relies on fragile single-node app coordinators, couples heterogeneous external services that lack XA (Stripe, Redis, Elasticsearch, REST APIs), and pays `2x RTT + 2x fsync` lock duration across services; inside Spanner/CockroachDB, both Coordinator and Participants are replicated via Raft/Paxos groups (eliminating coordinator SPOF) within one unified high-speed storage engine"
+      - "Spanner and CockroachDB run 2PC without Phase 1 locking or WAL fsync, whereas microservices must always enable `max_prepared_transactions = 1000` on PostgreSQL"
+      - "XA/2PC only supports Java applications, whereas Outbox + Saga guarantees strict cross-service isolation without semantic locks"
+      - "CockroachDB uses 2PC exclusively across external payment gateways like Stripe, whereas microservices cannot use Raft"
+    options_vi:
+      - "XA xuyên microservice phụ thuộc app coordinator đơn lẻ dễ crash treo khóa, không tích hợp được với hệ thống ngoài không hỗ trợ XA (Stripe, Redis, Elasticsearch, REST API) và kéo dài giữ khóa tới `2x RTT + 2x fsync`; trong khi ở Spanner/CockroachDB, cả Coordinator lẫn Participant đều được nhân bản bằng nhóm Raft/Paxos (loại bỏ SPOF) trên cùng một engine tốc độ cao"
+      - "Spanner và CockroachDB chạy 2PC mà không cần giữ khóa Pha 1 hay fsync WAL, còn microservice luôn phải đặt `max_prepared_transactions = 1000` trên PostgreSQL"
+      - "XA/2PC chỉ hỗ trợ ứng dụng Java, còn Outbox + Saga đảm bảo tính cô lập xuyên service mà không cần semantic lock"
+      - "CockroachDB chỉ dùng 2PC với các cổng thanh toán bên ngoài như Stripe, còn microservice không thể dùng Raft"
+    correct_index: 0
+    explanation: "NewSQL engines remove 2PC's single-point-of-failure coordinator by replicating coordinator and shard participants on Raft/Paxos inside one homogeneous engine. Across independent microservices and third-party APIs (which don't implement XA), keep `max_prepared_transactions = 0` on standard PostgreSQL and favor same-DB ACID boundaries or Outbox + Saga."
+    explanation_vi: "NewSQL khắc phục điểm yếu SPOF của 2PC bằng cách nhân bản cả coordinator lẫn shard participant trên Raft/Paxos bên trong cùng một engine thống nhất. Xuyên ranh giới microservice và dịch vụ bên ngoài (không có XA), hãy giữ `max_prepared_transactions = 0` trên PostgreSQL thường và ưu tiên gom dữ liệu ACID về cùng DB hoặc dùng Outbox + Saga."

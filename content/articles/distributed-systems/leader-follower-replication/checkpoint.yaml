@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-07-leader-follower-replication
+article_slug: articles/distributed-systems/leader-follower-replication
+title: "Leader–Follower Replication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "write-path"
+    prompt: "Why does Leader–Follower replication avoid write–write conflicts across nodes while still enabling read scaling?"
+    prompt_vi: "Vì sao mô hình Leader–Follower tránh được xung đột ghi đồng thời (write–write conflict) giữa các node nhưng vẫn mở rộng được năng lực đọc?"
+    options:
+      - "Because every write is serialized through a single Leader that appends to an ordered log (WAL/binlog), while Followers replicate that log to serve read traffic and provide redundancy"
+      - "Because each Follower independently orders writes using client wall-clock timestamps and merges them via LWW"
+      - "Because clients write directly to W out of N replicas in parallel and resolve conflicts during quorum reads"
+      - "Because Followers lock the Leader's write path synchronously during every read query"
+    options_vi:
+      - "Vì mọi lệnh ghi đều được tuần tự hóa qua một Leader duy nhất vào nhật ký có thứ tự (WAL/binlog), còn các Follower sao chép nhật ký đó để chia tải đọc và dự phòng"
+      - "Vì mỗi Follower tự sắp xếp lệnh ghi theo timestamp đồng hồ tường của client rồi gộp bằng cơ chế LWW"
+      - "Vì client ghi song song trực tiếp tới W trên N replica và phân giải xung đột trong quá trình đọc quorum"
+      - "Vì các Follower khóa đồng bộ đường ghi của Leader trong suốt mỗi truy vấn đọc"
+    correct_index: 0
+    explanation: "Funneling all mutations through a single Leader establishes one authoritative write order in the WAL/binlog, eliminating concurrent write conflicts while allowing Followers to replicate the stream for redundancy and horizontal read scaling."
+    explanation_vi: "Đưa toàn bộ thao tác ghi qua một Leader duy nhất tạo ra một thứ tự ghi chuẩn xác trong WAL/binlog, loại bỏ xung đột ghi đồng thời trong khi các Follower nhân bản luồng log để dự phòng và mở rộng tải đọc."
+  - id: q2
+    section_anchor: "replication-lag"
+    prompt: "A long-running analytical report executes on a PostgreSQL read replica, pushing its replication lag past the router's 2-second threshold. Suddenly the primary hits 100% CPU and every remaining replica lags even further behind. What mechanism explains this cascading read-pool collapse?"
+    prompt_vi: "Một truy vấn báo cáo chạy lâu trên read replica PostgreSQL khiến replication lag vượt ngưỡng 2 giây của router. Đột ngột CPU của primary chạm 100% và mọi replica còn lại càng tụt hậu nặng hơn. Cơ chế nào giải thích hiệu ứng sụp đổ dây chuyền này?"
+    options:
+      - "The lagging replica automatically promoted itself to a second primary and caused a WAL timeline split"
+      - "PostgreSQL switched from streaming replication to full synchronous replication across all standbys"
+      - "The read router evicted the lagging replica and fell back all read traffic onto the primary, saturating primary CPU so WAL generation slowed and dragged down the other replicas"
+      - "pg_stat_replication locked the WAL sender processes while computing replay_lag_bytes"
+    options_vi:
+      - "Replica bị lag tự động thăng cấp thành primary thứ hai gây phân nhánh timeline WAL"
+      - "PostgreSQL tự chuyển từ streaming replication sang đồng bộ toàn bộ trên mọi standby"
+      - "Router đọc loại bỏ replica bị lag và dồn toàn bộ traffic đọc sang primary, làm CPU primary bão hòa, khiến việc sinh WAL chậm lại và kéo các replica khác lag theo"
+      - "Bảng pg_stat_replication khóa các tiến trình WAL sender khi tính toán cột replay_lag_bytes"
+    correct_index: 2
+    explanation: "When a lagging replica is dropped from the read pool and read traffic falls back onto a primary without headroom, primary CPU saturates, worsening WAL/replication delays across the remaining standbys. Isolating OLAP queries onto a dedicated replica and capping max_standby_streaming_delay prevents this cascade."
+    explanation_vi: "Khi replica bị lag bị đẩy khỏi read pool và lưu lượng đọc đổ dồn về primary thiếu headroom, CPU primary quá tải khiến độ trễ replication trên các standby còn lại càng nặng thêm. Cần tách riêng replica cho OLAP và đặt giới hạn max_standby_streaming_delay."
+  - id: q3
+    section_anchor: "failover"
+    prompt: "After an automatic failover in PostgreSQL managed by Patroni/etcd, the old primary recovers from a network partition and attempts to rejoin the cluster. Which sequence of operational safeguards prevents a zombie primary from causing timeline divergence?"
+    prompt_vi: "Sau khi failover tự động trên PostgreSQL do Patroni/etcd quản lý, primary cũ phục hồi sau chia cắt mạng và cố gắng gia nhập lại cụm. Chuỗi biện pháp vận hành nào ngăn zombie primary gây rẽ nhánh timeline?"
+    options:
+      - "Switch all standbys to full synchronous replication permanently so the old primary cannot lag"
+      - "Allow existing client TCP connections on the old primary to finish draining writes before restarting it"
+      - "Delete the old primary's WAL directory manually and immediately route OLTP reads back to it"
+      - "Fence the old leader via etcd lease demotion to read-only, sever old client connections at the proxy (PgBouncer/HAProxy), and reconcile its diverged timeline with pg_rewind before rejoining"
+    options_vi:
+      - "Chuyển vĩnh viễn toàn bộ standby sang chế độ đồng bộ hoàn toàn để primary cũ không bao giờ lag"
+      - "Cho phép các kết nối TCP cũ trên primary cũ xử lý nốt các lệnh ghi trước khi khởi động lại nó"
+      - "Xóa thủ công thư mục WAL của primary cũ rồi lập tức định tuyến lại truy vấn đọc OLTP vào nó"
+      - "Cô lập leader cũ bằng cơ chế Patroni tự demote sang read-only khi mất etcd lease, cắt kết nối cũ tại proxy (PgBouncer/HAProxy) và chạy pg_rewind đồng bộ lại timeline trước khi tái gia nhập"
+    correct_index: 3
+    explanation: "A recovering old leader may still have open client connections and uncommitted/diverged local WAL. Safe recovery combines etcd lease fencing (demoting to read-only), proxy connection termination (PgBouncer/HAProxy), and pg_rewind to realign it with the new primary's timeline."
+    explanation_vi: "Leader cũ khi hồi phục vẫn có thể giữ các kết nối client cũ và nhánh WAL đã phân kỳ. Quy trình an toàn kết hợp fencing qua etcd lease (hạ xuống read-only), cắt kết nối ở proxy (PgBouncer/HAProxy) và chạy pg_rewind để khớp lại timeline với primary mới."

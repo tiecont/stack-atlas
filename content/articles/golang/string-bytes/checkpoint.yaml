@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-07-string-bytes
+article_slug: articles/golang/string-bytes
+title: "String và []byte Internals Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "Given 's := \"Xin chào 👋\"', what do 'len(s)', 's[i]', and 'for idx, r := range s' actually operate on in Go?"
+    prompt_vi: "Với 's := \"Xin chào 👋\"', các thao tác 'len(s)', 's[i]' và 'for idx, r := range s' thực chất làm việc trên đơn vị nào trong Go?"
+    options:
+      - "len(s) counts visible characters, s[i] returns the i-th rune, and Go rejects non-UTF-8 byte sequences at string assignment"
+      - "Both len(s) and for-range iterate raw bytes identically unless the caller converts the string into []rune beforehand"
+      - "Strings are immutable bytes: len(s) counts bytes and s[i] gets a raw byte, while for-range decodes UTF-8 runes and byte offsets"
+      - "s[i] returns a 4-byte int32 rune, while utf8.RuneCountInString(s) reports the underlying UTF-16 code-unit length"
+    options_vi:
+      - "len(s) đếm số ký tự hiển thị, s[i] trả về rune thứ i, và Go tự từ chối chuỗi byte không hợp lệ UTF-8 ngay lúc gán"
+      - "Cả len(s) lẫn for-range đều duyệt byte thô giống nhau trừ khi người gọi chuyển đổi string sang []rune trước đó"
+      - "String là chuỗi byte bất biến: len(s) đếm byte và s[i] lấy byte thô, còn for-range giải mã UTF-8 thành rune cùng vị trí byte"
+      - "s[i] trả về rune kiểu int32 4 byte, còn utf8.RuneCountInString(s) trả về số đơn vị mã UTF-16 nền"
+    correct_index: 2
+    explanation: "Go strings hold arbitrary immutable bytes (commonly UTF-8, though not enforced). Multi-byte Vietnamese characters ('à') and emoji ('👋') occupy 2–4 bytes each, so len(s) > utf8.RuneCountInString(s) and byte indexing differs from rune iteration."
+    explanation_vi: "String trong Go lưu dãy byte bất biến bất kỳ (thường là UTF-8 nhưng không bắt buộc). Ký tự tiếng Việt có dấu ('à') hay emoji ('👋') chiếm 2–4 byte, nên len(s) lớn hơn utf8.RuneCountInString(s) và truy cập theo byte khác hẳn duyệt theo rune."
+  - id: q2
+    section_anchor: s5
+    prompt: "A profile service truncates Vietnamese display names to 20 units using 'name[:20]' and builds CSV lines with 'out += field' inside a 10,000-row loop. Production users see garbled replacement characters and GC CPU spikes. Why?"
+    prompt_vi: "Một profile service cắt ngắn tên hiển thị tiếng Việt còn 20 đơn vị bằng 'name[:20]' và nối dòng CSV bằng 'out += field' trong vòng lặp 10.000 hàng. Người dùng production thấy ký tự bị vỡ mã và CPU GC tăng vọt. Vì sao?"
+    options:
+      - "String slicing mutates the shared backing byte array in place, corrupting other concurrent HTTP responses reading that name"
+      - "Byte-slicing name[:20] can bisect a multi-byte UTF-8 rune, and repeated '+=' allocates quadratically instead of using strings.Builder"
+      - "'+=' triggers heap panics because Go strings are capped at 4 KiB unless converted into a mutable []byte slice first"
+      - "name[:20] slices by runes, but Vietnamese diacritics shift offsets by 1 byte because Go strings end with a null byte"
+    options_vi:
+      - "Cắt string sửa trực tiếp mảng byte nền dùng chung, làm hỏng dữ liệu của các HTTP response khác đang đọc đồng thời"
+      - "Cắt byte name[:20] có thể chặt đôi một rune UTF-8 nhiều byte, còn '+=' lặp lại cấp phát theo bậc hai thay vì dùng strings.Builder"
+      - "Toán tử '+=' gây lỗi bộ nhớ vì string trong Go giới hạn tối đa 4 KiB trừ khi chuyển sang []byte có thể sửa đổi trước"
+      - "name[:20] cắt theo rune, nhưng dấu tiếng Việt làm lệch chỉ số 1 byte vì string trong Go kết thúc bằng byte null"
+    correct_index: 1
+    explanation: "Slicing a string operates on byte offsets and can bisect multi-byte UTF-8 sequences; truncate on rune/grapheme boundaries instead. Because strings are immutable, looping 'out += part' allocates O(N^2) total bytes—use strings.Builder (with Grow when size is known)."
+    explanation_vi: "Cắt chuỗi bằng chỉ số làm việc theo byte nên dễ cắt đôi ký tự UTF-8 nhiều byte; cần cắt theo ranh giới rune/grapheme. Vì string bất biến, nối 'out += part' trong vòng lặp cấp phát O(N^2) byte—hãy dùng strings.Builder (kèm Grow nếu ước lượng được kích thước)."
+  - id: q3
+    section_anchor: s4
+    prompt: "A hot log pipeline converts frequently between 'string' and '[]byte'. What is the right operational trade-off between standard conversions / 'strings.Builder' and 'unsafe' zero-copy conversions?"
+    prompt_vi: "Một log pipeline trên hot path chuyển đổi liên tục giữa 'string' và '[]byte'. Nguyên tắc đánh đổi vận hành đúng giữa các API chuẩn / 'strings.Builder' với kỹ thuật chuyển đổi zero-copy dùng 'unsafe' là gì?"
+    options:
+      - "Adopt unsafe.String globally across Go services because Go 1.27 guarantees the runtime auto-copies any mutated backing slice"
+      - "string(b) never allocates on the heap in Go, so conversion overhead exists exclusively in the reverse []byte(s) direction"
+      - "Decode every incoming socket buffer immediately into []rune so downstream JSON and HTTP header parsers avoid conversions"
+      - "Prefer safe stdlib APIs (strings.Builder, bytes.Buffer) and profile first; unsafe zero-copy risks silent corruption if []byte mutates"
+    options_vi:
+      - "Áp dụng unsafe.String trên toàn service Go vì Go 1.27 đảm bảo runtime tự động copy nếu mảng []byte nền bị sửa"
+      - "string(b) không bao giờ cấp phát trên heap trong Go, nên chi phí chuyển đổi chỉ phát sinh ở chiều ngược []byte(s)"
+      - "Giải mã ngay mọi socket buffer đầu vào sang []rune để các bộ parse JSON và HTTP header phía sau không cần chuyển kiểu"
+      - "Ưu tiên API chuẩn an toàn (strings.Builder, bytes.Buffer) và đo profile trước; unsafe zero-copy dễ làm hỏng string nếu []byte bị sửa"
+    correct_index: 3
+    explanation: "If a []byte aliased by an unsafe string is later reused or mutated (e.g., in a sync.Pool buffer), map keys break and strings silently change beneath readers. Keep pipelines byte-native or use strings.Builder/bytes.Buffer, and reserve unsafe only for rigorously proven, lifetime-audited hot paths."
+    explanation_vi: "Nếu mảng []byte đứng sau một string tạo bằng unsafe bị tái sử dụng hoặc ghi đè (ví dụ buffer từ sync.Pool), map key sẽ hỏng và chuỗi âm thầm thay đổi dưới chân người đọc. Hãy xử lý trực tiếp bằng []byte hoặc strings.Builder/bytes.Buffer, chỉ cân nhắc unsafe khi đã đo đạc và kiểm soát tuyệt đối lifetime."

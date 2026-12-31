@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-07-authentication-authorization
+article_slug: articles/golang/authentication-authorization
+title: "Authentication và Authorization Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-a-principal-qua-context
+    prompt: "After validating a bearer token, session, or mTLS certificate at the authentication layer, what should be attached to the request context for downstream handlers and services?"
+    prompt_vi: "Sau khi xác minh bearer token, session hoặc chứng chỉ mTLS ở tầng authentication, thành phần nào nên được gắn vào request context để truyền cho handler và service phía sau?"
+    options:
+      - "A verified Principal value stored under an unexported struct key (type principalKey struct{}), rather than the raw token string"
+      - "The raw Authorization header string stored under the key \"token\" so each repository can re-parse claims independently"
+      - "A mutable pointer to the global session store so domain handlers can update token expiration times inline during writes"
+      - "An HTTP status code (401 or 403) precomputed by middleware so domain services never need to evaluate resource ownership"
+    options_vi:
+      - "Một giá trị Principal đã được xác thực lưu dưới khóa struct unexported (type principalKey struct{}), thay vì chuỗi token thô"
+      - "Chuỗi header Authorization thô lưu dưới khóa chuỗi \"token\" để mỗi repository tự phân tích lại claim độc lập"
+      - "Một con trỏ có thể thay đổi trỏ tới session store toàn cục để domain handler tự gia hạn thời gian hết hạn của token khi ghi"
+      - "Một mã trạng thái HTTP (401 hoặc 403) tính sẵn từ middleware để tầng domain service không bao giờ phải kiểm tra quyền sở hữu"
+    correct_index: 0
+    explanation: "Authentication verifies identity once and outputs a typed, validated Principal. Storing it in context.Context via an unexported struct key prevents cross-package key collisions and ensures downstream layers trust verified identity data."
+    explanation_vi: "Authentication xác minh danh tính một lần và trả ra Principal có kiểu dữ liệu đã được kiểm chứng. Lưu vào context.Context bằng kiểu struct key unexported giúp tránh xung đột khóa giữa các package và đảm bảo các tầng sau chỉ dùng dữ liệu định danh tin cậy."
+  - id: q2
+    section_anchor: 4-fail-closed
+    prompt: "During a transient outage of the identity/policy dependency, an authorization helper logs the error and allows the request to proceed so users are not disrupted. Why is this a critical production defect?"
+    prompt_vi: "Khi dịch vụ định danh/policy gặp sự cố tạm thời, một hàm kiểm tra phân quyền ghi log lỗi rồi vẫn cho request đi tiếp để tránh gián đoạn người dùng. Vì sao đây là lỗi nghiêm trọng trong production?"
+    options:
+      - "Allowing requests through during policy errors causes Go's context.WithValue to panic with a nil interface dereference at runtime"
+      - "Auth controls must fail closed: whenever policy or identity resolution fails, access must be denied by default to prevent security bypasses"
+      - "Returning 403 instead of 200 during an auth outage disables Kubernetes readiness probes across every pod in the cluster"
+      - "Failing open is unsafe only for GET endpoints, whereas POST and PUT handlers automatically reject requests missing a principal"
+    options_vi:
+      - "Cho request đi tiếp khi lỗi policy khiến hàm context.WithValue của Go panic do giải tham chiếu interface nil ở runtime"
+      - "Cơ chế bảo mật bắt buộc fail closed: khi xác thực hoặc đánh giá policy lỗi, mặc định phải từ chối truy cập để tránh lỗ hổng vượt quyền"
+      - "Trả về 403 thay vì 200 trong lúc lỗi auth sẽ vô hiệu hóa readiness probe của Kubernetes trên mọi pod trong toàn cụm"
+      - "Fail open chỉ nguy hiểm với endpoint GET, còn handler POST và PUT tự động từ chối các request thiếu principal"
+    correct_index: 1
+    explanation: "Fail-closed design is a non-negotiable security invariant: whenever credentials cannot be verified or a policy cannot be resolved, the system must deny the request rather than silently granting unauthorized access."
+    explanation_vi: "Nguyên tắc fail-closed là bất biến bảo mật bắt buộc: bất cứ khi nào không thể xác minh thông tin đăng nhập hoặc không đánh giá được policy, hệ thống phải từ chối request thay vì âm thầm cấp quyền trái phép."
+  - id: q3
+    section_anchor: 2-authorization
+    prompt: "Consider a hiring API where a candidate may edit only their own application and an employer may view only applications for their own jobs. How should authentication, authorization, and HTTP error status codes be structured?"
+    prompt_vi: "Xét một API tuyển dụng trong đó ứng viên chỉ được sửa đơn ứng tuyển của chính mình còn nhà tuyển dụng chỉ được xem đơn thuộc vị trí họ đăng. Nên tách authentication, authorization và mã lỗi HTTP như thế nào?"
+    options:
+      - "Query the applications and jobs tables inside one global HTTP middleware and return 401 for every permission mismatch"
+      - "Return 403 for missing or expired bearer tokens and 401 when an authenticated candidate tries to edit another user's application"
+      - "Encode every editable application ID inside the JWT payload at login so authorization checks never read current database ownership"
+      - "Verify identity at the auth boundary (401 if unauthenticated) and enforce resource ownership in service/domain logic (403 if forbidden)"
+    options_vi:
+      - "Truy vấn trực tiếp bảng applications và jobs ngay trong một global HTTP middleware và trả 401 cho mọi lỗi thiếu quyền"
+      - "Trả 403 cho bearer token thiếu hoặc hết hạn và trả 401 khi ứng viên đã đăng nhập cố sửa đơn ứng tuyển của người khác"
+      - "Nhúng toàn bộ ID đơn ứng tuyển được phép sửa vào payload JWT lúc đăng nhập để phân quyền không bao giờ đọc quyền sở hữu từ DB"
+      - "Xác minh danh tính ở tầng auth (trả 401 nếu chưa xác thực) và kiểm tra quyền sở hữu tài nguyên trong tầng service/domain (trả 403 nếu thiếu quyền)"
+    correct_index: 3
+    explanation: "Authentication ('who are you?' -> 401 on failure) is distinct from authorization ('can you perform this action on this resource?' -> 403 on failure). Resource-level policies depend on domain state and belong with domain/service logic rather than a bloated global middleware."
+    explanation_vi: "Authentication ('bạn là ai?' -> 401 khi thất bại) khác hoàn toàn với authorization ('bạn có quyền thao tác lên tài nguyên này không?' -> 403 khi thất bại). Quy tắc gắn với dữ liệu tài nguyên nên nằm ở tầng service/domain thay vì nhồi nhét vào middleware toàn cục."

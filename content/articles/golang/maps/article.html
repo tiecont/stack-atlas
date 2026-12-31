@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Map là cấu trúc key-value built-in của Go. Cú pháp đơn giản dễ khiến người mới bỏ qua semantics quan trọng: lookup một key không tồn tại vẫn trả zero value, iteration order không nên được dựa vào, và map thông thường không an toàn cho concurrent read/write không được đồng bộ.</p><p>Pattern `value, ok := m[key]` là cách phân biệt “không tồn tại” với “tồn tại nhưng value bằng zero”.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Map là hash table built-in với lookup kỳ vọng O(1). Đằng sau cú pháp gọn là ba đặc tính production bắt buộc phải nhớ: tra key không tồn tại vẫn trả zero value, thứ tự <code>for range</code> được runtime ngẫu nhiên hóa, và map không an toàn cho concurrent write.</p><p>Idiom comma-ok <code>v, ok := m[k]</code> là cách tường minh phân biệt “key vắng mặt” với “key tồn tại và mang zero value”.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,17 +6,57 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Key</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Map lookup</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Value / ok</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>counts := map[string]int{&quot;go&quot;: 3}
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">// Pre-size để giảm rehash khi biết gần đúng kích thước
+counts := make(map[string]int, 64)
+counts[&quot;go&quot;] = 3
 
-n, ok := counts[&quot;rust&quot;]
-if !ok {
-    fmt.Println(&quot;missing&quot;)
+if n, ok := counts[&quot;rust&quot;]; !ok {
+    fmt.Println(&quot;missing, zero:&quot;, n)
 }
+counts[&quot;rust&quot;]++
 
-counts[&quot;rust&quot;] = n + 1</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Nil map có thể đọc nhưng ghi vào sẽ panic. `make(map[K]V)` tạo map sẵn sàng để write. Key phải comparable; slice chẳng hạn không thể trực tiếp làm key.</p><p>Đừng dùng iteration order để tạo output deterministic. Nếu cần stable output, thu keys vào slice rồi sort.</p><pre><span class="code-label">Example</span><code>keys := make([]string, 0, len(m))
-for k := range m { keys = append(keys, k) }
-sort.Strings(keys)</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Map xuất hiện trong caches nhỏ, routing tables, aggregation và deduplication. Khi map trở thành shared mutable state của nhiều goroutine, bạn đã bước vào Season 03: mutex, ownership hoặc cấu trúc concurrent thích hợp.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Ghi vào nil map.</li><li>Không dùng `ok` khi zero value là dữ liệu hợp lệ.</li><li>Phụ thuộc vào thứ tự iteration.</li><li>Chia sẻ map giữa goroutine mà không synchronization.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Map lookup có “comma ok” để biểu diễn presence.</li><li>Nil map đọc được nhưng không ghi được.</li><li>Determinism và concurrency phải được thiết kế, không tự nhiên có.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+// Set 0-byte value và duyệt deterministic theo thứ tự sort
+seen := map[string]struct{}{&quot;req-1&quot;: {}}
+keys := slices.Sorted(maps.Keys(counts))
+_ = seen; _ = keys</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p><code>nil</code> map cho phép đọc, <code>len</code> và <code>delete</code>, nhưng ghi vào sẽ panic; luôn khởi tạo bằng <code>make(map[K]V, hint)</code> trước khi write. Key phải comparable (hỗ trợ <code>==</code>), nên slice và map không thể làm key, nhưng struct gồm các field comparable làm composite key rất sạch mà không cần nối string bằng <code>fmt.Sprintf</code>.</p><p>Giá trị trong map không addressable (vì bucket có thể di chuyển khi rehash): muốn sửa field của struct value, bạn phải đọc ra, sửa rồi gán lại toàn bộ entry hoặc lưu pointer <code>*Stats</code>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Cấu trúc</th>
+      <th>An toàn concurrent</th>
+      <th>Overhead RAM</th>
+      <th>Workload tối ưu</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>map[K]V</code> thường</td>
+      <td>Không (nếu có writer)</td>
+      <td>Thấp nhất</td>
+      <td>Local theo request hoặc bảng chỉ đọc sau init</td>
+    </tr>
+    <tr>
+      <td><code>map[K]V</code> + <code>sync.RWMutex</code></td>
+      <td>An toàn read/write</td>
+      <td>Thấp</td>
+      <td>Shared cache/registry đọc nhiều, ghi vừa</td>
+    </tr>
+    <tr>
+      <td><code>sync.Map</code></td>
+      <td>Lock-free read ổn định</td>
+      <td>Cao (2 bảng + boxing)</td>
+      <td>Key ghi một lần đọc rất nhiều trên nhiều core</td>
+    </tr>
+    <tr>
+      <td><code>map[K]struct{}</code></td>
+      <td>Như map thường</td>
+      <td>0 byte cho value</td>
+      <td>Set deduplication, kiểm tra membership</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Map được dùng rộng rãi cho lookup table, deduplication và aggregation. Nếu map chỉ nạp một lần lúc startup rồi chỉ đọc, mọi goroutine đọc song song không cần khóa. Khi có đồng thời goroutine ghi, bạn phải bọc bằng <code>sync.RWMutex</code>, sharded map, hoặc immutable snapshot swap bằng <code>atomic.Pointer</code>.</p><div class="callout"><strong>Production note:</strong> Với set lớn, ưu tiên <code>map[K]struct{}</code> thay vì <code>map[K]bool</code> để tiết kiệm bộ nhớ value và thể hiện rõ semantics tập hợp cho đồng đội.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Ghi vào <code>nil</code> map do quên gọi <code>make</code> trong constructor.</li><li>Bỏ qua <code>ok</code> khi zero value (<code>0</code>, <code>false</code>) có ý nghĩa nghiệp vụ.</li><li>Dựa vào thứ tự <code>for range</code> gây flaky test hoặc sai chữ ký HMAC.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Pre-size <code>make(map[K]V, n)</code> giúp giảm cấp phát bucket lặp lại.</li><li>Determinism, concurrency safety và eviction đều phải được thiết kế chủ động.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Sập toàn bộ process vì <code>fatal error: concurrent map read and map write</code>:</strong> Đây là fatal runtime throw, <em>không thể</em> <code>recover()</code> nên một request lỗi đánh sập cả pod. <em>Chẩn đoán:</em> chạy <code>go test -race ./...</code> trên CI. <em>Khắc phục:</em> bảo vệ bằng <code>sync.RWMutex</code> hoặc <code>atomic.Pointer</code> snapshot.</li><li><strong>RSS không giảm sau khi <code>delete</code> hàng triệu key:</strong> <code>delete</code> và <code>clear</code> chỉ giải phóng slot để tái sử dụng chứ không thu nhỏ mảng bucket, làm RAM kẹt ở đỉnh sau traffic spike. <em>Chẩn đoán:</em> so sánh <code>pprof</code> heap <code>inuse_space</code> với <code>len(m)</code>. <em>Khắc phục:</em> định kỳ rebuild sang map mới hoặc dùng bounded LRU cache.</li><li><strong>Lost update khi khóa tách rời read và write:</strong> Hai goroutine cùng đọc-tăng-ghi mà nhả lock giữa chừng làm mất bộ đếm. <em>Khắc phục:</em> giữ write lock trọn chu trình read-modify-write.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

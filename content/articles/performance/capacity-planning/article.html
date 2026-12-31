@@ -1,5 +1,139 @@
-<section id="v-d"><h2>Ví dụ</h2><div class="diagram"><pre>1 instance sustainable = 4k rps at target p99
-target = 100k rps
-raw = 25 instances
-at 60% target utilization -&gt; ~42 instances
-+ failure/headroom</pre></div></section><section id="headroom"><h2>Headroom</h2><ul><li>traffic burst</li><li>rolling deploy</li><li>AZ loss</li><li>dependency degradation</li><li>GC variation</li></ul></section><section id="cost"><h2>Cost</h2><p>Capacity plan phải cân bằng performance, resilience và cost thay vì chỉ chạy ở utilization cực thấp.</p></section>
+<p class="lead">Capacity Planning chuyển hóa số liệu benchmark và load test của một instance đơn lẻ thành kế hoạch số lượng replica, ngân sách CPU/RAM và khoảng đệm an toàn (headroom) cho production. Một kế hoạch tốt cân bằng giữa độ tin cậy khi sự cố xảy ra (AZ outage, deploy, spike) với chi phí hạ tầng thực tế.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Phép tính Capacity Planning từ tải mục tiêu 100k RPS qua năng lực bền vững 1 pod, target utilization 60% và headroom N+1 AZ">
+<defs>
+<marker id="arr-cap-p" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Quy trình tính toán Capacity &amp; Headroom (Ví dụ mục tiêu 100k RPS)</text>
+<rect x="18" y="46" width="132" height="86" rx="9" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="84" y="68" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1. Năng lực 1 Pod</text>
+<text x="84" y="88" text-anchor="middle" fill="#0369a1" font-size="9">Load test ở SLO p99:</text>
+<text x="84" y="104" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">4.000 RPS / pod</text>
+<text x="84" y="121" text-anchor="middle" fill="#475569" font-size="8">(tại knee point)</text>
+<rect x="176" y="46" width="132" height="86" rx="9" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="242" y="68" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2. Raw Instances</text>
+<text x="242" y="88" text-anchor="middle" fill="#5b21b6" font-size="9">100k / 4k =</text>
+<text x="242" y="104" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">25 pods (100%)</text>
+<text x="242" y="121" text-anchor="middle" fill="#b91c1c" font-size="8">Không có đệm lỗi!</text>
+<rect x="334" y="46" width="136" height="86" rx="9" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="402" y="68" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">3. Target Util 60%</text>
+<text x="402" y="88" text-anchor="middle" fill="#92400e" font-size="9">25 / 0.60 =</text>
+<text x="402" y="104" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">42 pods</text>
+<text x="402" y="121" text-anchor="middle" fill="#78350f" font-size="8">Đệm burst + GC + HPA</text>
+<rect x="496" y="46" width="126" height="86" rx="9" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="559" y="68" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">4. Multi-AZ (3 AZ)</text>
+<text x="559" y="88" text-anchor="middle" fill="#15803d" font-size="9">Mất 1 AZ còn 2/3:</text>
+<text x="559" y="104" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">min 45..48 pods</text>
+<text x="559" y="121" text-anchor="middle" fill="#14532d" font-size="8">Đủ chịu mất 1 AZ</text>
+<line x1="150" y1="89" x2="174" y2="89" stroke="#475569" stroke-width="2" marker-end="url(#arr-cap-p)"/>
+<line x1="308" y1="89" x2="332" y2="89" stroke="#475569" stroke-width="2" marker-end="url(#arr-cap-p)"/>
+<line x1="470" y1="89" x2="494" y2="89" stroke="#475569" stroke-width="2" marker-end="url(#arr-cap-p)"/>
+<rect x="18" y="148" width="604" height="36" rx="6" fill="#fee2e2" stroke="#fca5a5" stroke-width="1"/>
+<text x="320" y="164" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">Nhớ kiểm tra tầng Stateful (PostgreSQL, Redis, Kafka, NAT Gateway) — chúng KHÔNG scale tuyến tính như stateless pod!</text>
+<text x="320" y="178" text-anchor="middle" fill="#7f1d1d" font-size="9">Headroom = Burst đột biến + Rolling Deploy (maxUnavailable) + Mất 1 AZ + Độ trễ khởi động HPA/Node</text>
+</svg>
+<figcaption>Không bao giờ vận hành hệ thống sát 100% knee point: luôn cộng thêm vùng đệm cho utilization mục tiêu, rolling deploy và khả năng mất một Availability Zone.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Từ năng lực 1 instance tới mô hình Headroom toàn hệ thống</h2>
+<p>Bước đầu tiên của Capacity Planning là xác định <strong>sustainable throughput</strong> của một instance đơn lẻ thông qua load test: đó không phải RPS cực đại lúc máy gần chết, mà là mức RPS cao nhất mà pod vẫn giữ p99 dưới SLO (ví dụ p99 &lt; 80ms, error &lt; 0.1%). Từ con số đó, áp dụng công thức: <code>Base Replicas = ceil(Peak RPS / (Sustainable RPS × Target Utilization))</code>.</p>
+<p>Mức <strong>Target Utilization</strong> thường đặt ở 55–65% thay vì 90% vì bốn nguồn biến động vật lý luôn xảy ra ở production: (1) <em>Micro-burst</em> trong vài giây cao gấp 1.5–2 lần trung bình phút; (2) <em>Rolling deploy</em> và khởi tạo pod mới khiến tạm thời hụt 10–25% công suất; (3) <em>Mất một Availability Zone (N-1 AZ)</em> trên cụm 3 AZ làm mất ngay 33% tổng replica, yêu cầu 2 AZ còn lại vẫn gánh đủ tải đỉnh mà không vượt knee point; và (4) <em>HPA Scale Lag</em> (mất 60–180 giây để metric cập nhật, thêm node VM mới, kéo image và làm ấm connection pool).</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">Phân tích ranh giới mở rộng theo từng tầng hạ tầng</h2>
+<table>
+<thead>
+<tr>
+<th>Thành phần</th>
+<th>Tài nguyên chạm trần đầu tiên</th>
+<th>Đặc tính mở rộng &amp; Lưu ý</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Go Stateless API Pods</strong></td>
+<td>CPU cores, GC CPU%, mạng pod</td>
+<td>Scale ngang gần tuyến tính nếu L7 LB tốt và không dùng chung state cục bộ</td>
+</tr>
+<tr>
+<td><strong>PostgreSQL Primary</strong></td>
+<td>Write IOPS, CPU, <code>max_connections</code>, WAL sync</td>
+<td>Scale dọc là chính; đọc có thể tách Read Replica nhưng write cần sharding hoặc giảm chatty query</td>
+</tr>
+<tr>
+<td><strong>Redis Cache</strong></td>
+<td>RAM, single-thread CPU, băng thông mạng</td>
+<td>Cẩn thận hot key (1 key chiếm 1 shard) và hậu quả cache miss storm đánh thẳng xuống DB</td>
+</tr>
+<tr>
+<td><strong>Network / Ingress / NAT</strong></td>
+<td>Conntrack table, ephemeral ports, băng thông PPS</td>
+<td>Thường bị bỏ quên khi tăng pod nhanh; phải kiểm tra hạn mức cloud quota trước sự kiện lớn</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Cấu hình Kubernetes HPA + PodDisruptionBudget gắn với Capacity Plan</h2>
+<p>Hiện thực hóa tính toán headroom thành cấu hình Kubernetes rõ ràng: đặt <code>minReplicas</code> đảm bảo chịu được lưu lượng nền + mất 1 AZ, kết hợp <code>stabilizationWindowSeconds</code> chống dao động scale-down quá sớm:</p>
+<pre><code class="language-yaml">apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: order-api-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: order-api
+  minReplicas: 12 # Đủ tải nền + chịu mất 1/3 AZ ngay lập tức
+  maxReplicas: 48 # Đã đối chiếu: 48 × 15 DB conns = 720 &lt; PgBouncer limit
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60 # Chừa 40% headroom cho burst và scale lag
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 15
+      policies:
+        - type: Percent
+          value: 50
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Percent
+          value: 15
+          periodSeconds: 60
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Sai lầm phổ biến trong Capacity Planning</h2>
+<ul>
+<li><strong>Nhân tuyến tính tải pod mà quên tầng DB và đối tác ngoài:</strong> Tăng từ 10 lên 50 pod Go không giúp hệ thống chịu gấp 5 lần tải nếu PostgreSQL primary hoặc API thanh toán bên thứ ba chỉ chịu được 2.000 RPS — ngược lại còn đẩy tốc độ đánh sập DB nhanh gấp 5 lần.</li>
+<li><strong>Tính capacity dựa trên RPS trung bình ngày (Daily Average) thay vì Peak + Burst:</strong> Lưu lượng thực tế thường có đỉnh giờ cao điểm gấp 3–5 lần trung bình ngày, và các đợt flash sale có thể nhảy gấp 10 lần trong 2 phút.</li>
+<li><strong>Quên kiểm tra hành vi khi mất 1 AZ (<code>3 AZ -&gt; 2 AZ</code>):</strong> Nếu cụm chạy ở 75% tải mỗi AZ, khi 1 AZ gặp sự cố, tải trên 2 AZ còn lại lập tức vọt lên <code>75% × 1.5 = 112.5%</code> và gây sập toàn bộ cụm.</li>
+<li><strong>Đặt <code>minReplicas</code> quá thấp với kỳ vọng HPA cứu kịp mọi đợt spike:</strong> HPA cần thời gian thu thập metric, gọi Cluster Autoscaler xin thêm EC2/GCE node và khởi động pod; với đột biến tính bằng giây, bắt buộc phải dự phòng headroom sẵn hoặc bật pre-warming theo lịch.</li>
+</ul>
+<div class="callout"><strong>Cân bằng chi phí bằng Right-Sizing định kỳ</strong>Chạy ở mức utilization 10% là an toàn nhưng lãng phí 80% hóa đơn cloud. Hãy theo dõi phân vị p95 utilization trong 30 ngày, đối chiếu với yêu cầu chịu lỗi N-1 AZ và rà soát lại capacity plan sau mỗi quý hoặc sau mỗi đợt tối ưu hiệu năng lớn.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist lập kế hoạch Capacity Production</h2>
+<ul class="checklist">
+<li>Đo năng lực bền vững của 1 instance dưới tải đại diện tại đúng ngưỡng SLO p99 (không dùng cực đại lúc sụp đổ).</li>
+<li>Cộng đủ 4 lớp headroom: target utilization (55–65%), rolling deploy, chịu lỗi mất 1 AZ và thời gian trễ của HPA/node scale.</li>
+<li>Kiểm tra toàn bộ nút thắt stateful và quota: tổng DB connections ở <code>maxReplicas</code>, Redis RAM/hot key, NAT/conntrack và hạn mức đối tác.</li>
+<li>Gắn load shedding / rate limit ở biên để hệ thống từ chối tải vượt trần một cách có kiểm soát thay vì sụp đổ toàn bộ.</li>
+</ul>
+</section>

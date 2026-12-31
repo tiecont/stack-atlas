@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-12-messaging-capstone
+article_slug: articles/messaging/messaging-capstone
+title: "Capstone: Reliable Background Processing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-producer-checklist
+    prompt: "In the capstone production background-processing pipeline, which producer checklist holds true regardless of whether you choose RabbitMQ, NATS JetStream, or Kafka?"
+    prompt_vi: "Trong pipeline xử lý nền chuẩn production của bài capstone, bộ checklist phía producer nào luôn đúng bất kể bạn chọn RabbitMQ, NATS JetStream hay Kafka?"
+    options:
+      - "Regenerate message ID per retry, omit schema versions for agility, ignore publish errors, and assume DB + broker atomicity"
+      - "Publish fire-and-forget without confirms to keep API latency sub-millisecond, and let consumers infer schema versions"
+      - "Use a stable message ID, explicit schema/version, handled publish failures, and never assume DB commit + publish are atomic"
+      - "Write directly into the consumer's database tables whenever broker publish latency rises past 10 milliseconds"
+    options_vi:
+      - "Tạo mới message ID mỗi lần retry, bỏ version schema cho linh hoạt, bỏ qua lỗi publish và giả định DB + broker nguyên tử"
+      - "Publish fire-and-forget không chờ xác nhận để giữ API dưới 1 ms và để consumer tự suy đoán phiên bản schema"
+      - "Dùng message ID ổn định, schema/version rõ, xử lý publish failure và không giả định DB commit + broker publish atomic"
+      - "Ghi thẳng vào bảng database của consumer mỗi khi độ trễ publish tới broker vượt quá 10 mili-giây"
+    correct_index: 2
+    explanation: "Technology changes across RabbitMQ, NATS JetStream, and Kafka, but the producer invariants stay identical: immutable message IDs, clear schema versioning, handled publish errors, and explicit dual-write protection (e.g., Outbox)."
+    explanation_vi: "Dù dùng RabbitMQ, NATS JetStream hay Kafka, bốn nguyên tắc producer cốt lõi vẫn giữ nguyên: message ID bất biến, schema/version rõ ràng, xử lý publish failure và tuyệt đối không giả định ghi DB với publish broker tự động atomic."
+  - id: q2
+    section_anchor: 4-failure-drills
+    prompt: "A team tests its new notification worker on 10,000 happy-path messages with 100% success and plans to launch. Why does the capstone mandate five specific failure drills before production sign-off?"
+    prompt_vi: "Một đội kiểm thử notification worker mới với 10.000 message happy-path đạt 100% thành công rồi định đưa lên production. Vì sao bài capstone bắt buộc chạy năm kịch bản failure drill trước khi nghiệm thu?"
+    options:
+      - "Happy-path load tests cannot measure Go JSON serialization throughput accurately across worker goroutines"
+      - "Message brokers refuse to activate Dead Letter Queue routing until at least one manual crash drill is logged"
+      - "Force-killing consumers under load is required for brokers to auto-calibrate topic retention policies"
+      - "Drilling tx/ACK kills, slow DB, duplicates, poison messages, and rate spikes proves idempotency, retries, DLQ, and backpressure actually work"
+    options_vi:
+      - "Kiểm thử happy-path không thể đo chính xác thông lượng tuần tự hóa JSON của Go giữa các worker goroutine"
+      - "Message broker từ chối kích hoạt định tuyến Dead Letter Queue cho tới khi ghi nhận ít nhất một lần crash thủ công"
+      - "Kill cưỡng bức consumer dưới tải là bước bắt buộc để broker tự hiệu chỉnh chính sách retention của topic"
+      - "Diễn tập kill giữa tx/ACK, DB chậm, duplicate, poison message và quá tải mới chứng minh idempotency, retry, DLQ và backpressure chạy thật"
+    correct_index: 3
+    explanation: "Happy-path testing hides dual-write gaps, missing dedup constraints, unbounded concurrency, missing dependency timeouts, and broken DLQ routing. Exercising all five failure drills verifies real operational resilience before customer traffic hits."
+    explanation_vi: "Happy path luôn che giấu các lỗ hổng về dedup, timeout, retry vô hạn, poison message hay nghẽn backpressure. Chỉ khi diễn tập đủ 5 failure drills và quan sát trực tiếp hành vi hệ thống mới khẳng định được pipeline sẵn sàng cho production."
+  - id: q3
+    section_anchor: 3-consumer-checklist
+    prompt: "Why does the capstone consumer checklist treat idempotency, bounded concurrency, classified retries, dependency timeouts, and an operable DLQ as one cohesive baseline?"
+    prompt_vi: "Vì sao consumer checklist của capstone coi idempotency, bounded concurrency, retry có phân loại, timeout tới dependencies và DLQ vận hành được là một chuẩn thống nhất không thể tách rời?"
+    options:
+      - "Those five controls are specific to RabbitMQ AMQP plugins and become unnecessary once migrating to Kafka or JetStream"
+      - "Core failure modes are broker-agnostic: each control closes a distinct gap—duplicates, downstream saturation, error loops, and silent loss"
+      - "Configuring strict dependency timeouts replaces the need for consumer idempotency and bounded worker concurrency"
+      - "Writing a DLQ replay runbook automatically upgrades an at-most-once worker into a transactional messaging broker"
+    options_vi:
+      - "Năm chốt chặn đó chỉ dành riêng cho plugin AMQP của RabbitMQ và không còn cần thiết khi chuyển sang Kafka hay JetStream"
+      - "Các failure mode cốt lõi giống nhau ở mọi broker: mỗi chốt chặn bịt một lỗ hổng riêng — trùng lặp, quá tải downstream, vòng lặp lỗi và mất tin ngầm"
+      - "Đặt timeout chặt tới các dependency đã thay thế hoàn toàn nhu cầu làm idempotency và giới hạn worker concurrency"
+      - "Viết sẵn DLQ replay runbook tự động nâng cấp một worker at-most-once thành transactional messaging broker"
+    correct_index: 1
+    explanation: "Brokers differ in syntax and topology, yet production background pipelines share the same failure physics. Missing even one control—such as dependency timeouts or bounded concurrency—creates a gap that turns minor downstream hiccups into full outages."
+    explanation_vi: "Công nghệ broker có thể thay đổi nhưng các failure mode nền tảng vẫn y hệt nhau. Thiếu dù chỉ một chốt chặn (như timeout tới dependency hay giới hạn concurrency) cũng đủ biến một trục trặc nhỏ thành sự cố diện rộng."

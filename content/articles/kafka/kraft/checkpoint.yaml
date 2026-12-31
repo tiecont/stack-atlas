@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-16-kraft
+article_slug: articles/kafka/kraft
+title: "KRaft: metadata quorum và controller Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: metadata-plane
+    prompt: "In Kafka's KRaft architecture, what is the architectural boundary between the KRaft metadata quorum and the broker data plane?"
+    prompt_vi: "Trong kiến trúc KRaft của Kafka, ranh giới kiến trúc giữa KRaft metadata quorum và tầng dữ liệu (data plane) của broker là gì?"
+    options:
+      - "The Raft metadata quorum manages cluster metadata and controller leadership only, while data partitions stay on a separate data plane"
+      - "Every ProduceRequest flows through the KRaft controller quorum so Raft replicates all application event payloads directly"
+      - "KRaft replaces data partition follower fetching with Raft while keeping ZooKeeper solely to store consumer offsets"
+      - "Brokers cache topic metadata exclusively in volatile RAM with no replicated metadata log on disk"
+    options_vi:
+      - "Raft metadata quorum chỉ quản lý đồng thuận metadata và controller leadership, còn event data nằm ở data plane riêng"
+      - "Mọi ProduceRequest đều đi qua KRaft controller quorum để Raft sao chép trực tiếp toàn bộ payload sự kiện nghiệp vụ"
+      - "KRaft thay cơ chế follower fetch của data partition bằng Raft nhưng vẫn giữ ZooKeeper chỉ để lưu consumer offset"
+      - "Broker lưu metadata topic hoàn toàn trên RAM tạm thời mà không có metadata log được sao chép xuống đĩa"
+    correct_index: 0
+    explanation: "KRaft removes the external ZooKeeper dependency by embedding a Raft-based metadata quorum inside Kafka. Crucially, the controller quorum replicates metadata events—not the high-volume application data plane."
+    explanation_vi: "KRaft loại bỏ phụ thuộc ZooKeeper bên ngoài bằng tầng đồng thuận metadata dựa trên Raft. Điểm cốt lõi là controller quorum chỉ quản lý metadata của cụm chứ không gánh toàn bộ lưu lượng event data của các data partition."
+  - id: q2
+    section_anchor: controller-role
+    prompt: "During a network partition in a KRaft cluster, the controller quorum loses majority while existing data partition leaders remain reachable. How does this differ from a single data-partition leader crash?"
+    prompt_vi: "Trong sự cố chia cắt mạng trên cụm KRaft, controller quorum mất đa số trong khi các data partition leader hiện tại vẫn kết nối được. Sự cố này khác gì với việc chết một data-partition leader đơn lẻ?"
+    options:
+      - "Every broker immediately truncates its local event log segments until an external ZooKeeper ensemble reconnects"
+      - "All committed consumer offsets are erased across __consumer_offsets even though data brokers stay healthy"
+      - "Metadata changes (registrations, topic configs, new elections) stall, whereas a data leader crash only affects that partition until failover"
+      - "There is no difference because KRaft collocates controller leadership and all partition data leaders on one node"
+    options_vi:
+      - "Mọi broker lập tức cắt bỏ toàn bộ log segment dữ liệu cục bộ cho tới khi gắn lại cụm ZooKeeper bên ngoài"
+      - "Toàn bộ committed offset trên __consumer_offsets bị xóa sạch dù các data broker vẫn hoạt động bình thường"
+      - "Các thay đổi metadata (đăng ký broker, đổi topic, bầu leader mới) bị đứng, khác với chết data leader chỉ ảnh hưởng partition đó"
+      - "Không có khác biệt vì KRaft luôn gộp controller leader và toàn bộ data partition leader lên cùng một node"
+    correct_index: 2
+    explanation: "Controller failures impact the metadata/control plane (quorum elections, topic changes, partition leadership transitions), whereas data-partition leader failures impact data plane reads/writes for those specific partitions."
+    explanation_vi: "Lỗi ở controller tác động tới mặt phẳng metadata (bầu leadership, đăng ký broker, đổi cấu hình topic), còn lỗi ở data partition leader ảnh hưởng trực tiếp đường đọc/ghi dữ liệu của các partition đó cho tới khi controller bầu leader mới."
+  - id: q3
+    section_anchor: dedicated-vs-combined
+    prompt: "Why do large production KRaft clusters run dedicated controller nodes instead of combined broker+controller nodes, and what misconception about removing ZooKeeper must ops avoid?"
+    prompt_vi: "Vì sao cụm KRaft production lớn chạy node controller riêng thay vì combined broker+controller, và đội vận hành phải tránh ngộ nhận nào về việc bỏ ZooKeeper?"
+    options:
+      - "Combined mode is unsupported in Kafka 4.x even for labs, while dedicated controllers make Kafka stateless"
+      - "Dedicated controllers store all compacted topic payloads so data brokers require zero persistent local disk"
+      - "Removing ZooKeeper eliminates Raft quorum sizing, controller disk durability, and network stability requirements"
+      - "Dedicated controllers isolate metadata consensus from broker load/failures, and dropping ZooKeeper still requires quorum, disk, and network ops"
+    options_vi:
+      - "Chế độ combined không được hỗ trợ trên Kafka 4.x kể cả ở lab, còn controller riêng biến Kafka thành stateless"
+      - "Controller riêng lưu toàn bộ payload của compacted topic nên data broker không cần ổ đĩa bền vững cục bộ"
+      - "Bỏ ZooKeeper xóa bỏ hoàn toàn yêu cầu sizing quorum, độ bền đĩa controller và độ ổn định mạng"
+      - "Controller riêng cô lập đồng thuận metadata khỏi tải/lỗi broker, và bỏ ZooKeeper không làm mất yêu cầu vận hành quorum, đĩa và mạng"
+    correct_index: 3
+    explanation: "Isolating controller roles protects metadata consensus from noisy-neighbor broker load and simplifies failure domains. Dropping ZooKeeper removes one external system, but the KRaft quorum itself still demands odd-numbered sizing, reliable storage, and stable networking."
+    explanation_vi: "Tách riêng controller giúp bảo vệ tầng đồng thuận metadata khỏi tải nặng hoặc sự cố của data broker. Bỏ ZooKeeper giúp giảm một hệ thống phụ thuộc ngoài nhưng không xóa bỏ độ phức tạp vận hành: metadata quorum vẫn cần sizing chuẩn, đĩa bền vững và mạng ổn định."

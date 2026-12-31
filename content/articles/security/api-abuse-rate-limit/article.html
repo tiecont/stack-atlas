@@ -1,1 +1,141 @@
-<section id="abuse"><h2>Abuse</h2><ul><li>credential stuffing</li><li>brute force</li><li>scraping</li><li>expensive endpoint abuse</li><li>enumeration</li></ul></section><section id="controls"><h2>Controls</h2><ul><li>rate limit</li><li>quota</li><li>lockout/backoff có kiểm soát</li><li>audit log</li><li>anomaly detection</li></ul></section><section id="audit"><h2>Audit</h2><p>Audit log nên tập trung vào security/business events quan trọng và chống sửa đổi ngoài ý muốn.</p></section>
+<p class="lead">Một API có TLS, AuthN và AuthZ hoàn chỉnh vẫn có thể bị đánh gục bởi những <strong>hành vi hợp lệ về mặt cú pháp nhưng bị lạm dụng ở quy mô lớn</strong>: credential stuffing vào màn hình đăng nhập, quét dữ liệu bằng bot, gọi lặp lại endpoint báo cáo nặng gây cạn DB pool, hoặc dò mã OTP. Kiểm soát abuse và lưu audit log tin cậy là tuyến phòng thủ bắt buộc cho mọi API công khai.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc chống API abuse nhiều lớp gồm Edge Rate Limit, Per-Tenant Quota, Progressive Backoff và Audit Log chống sửa đổi">
+    <defs>
+      <marker id="arr-ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="28" width="114" height="54" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="73" y="50" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">API Traffic</text>
+    <text x="73" y="66" text-anchor="middle" fill="#0369a1" font-size="10">Users + Bots</text>
+    <rect x="158" y="28" width="132" height="54" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="224" y="50" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">L1: Edge Limit</text>
+    <text x="224" y="66" text-anchor="middle" fill="#78350f" font-size="10">IP / ASN / Burst</text>
+    <rect x="318" y="28" width="146" height="54" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="391" y="50" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">L2: App Quota</text>
+    <text x="391" y="66" text-anchor="middle" fill="#115e59" font-size="10">User/Tenant + Cost</text>
+    <rect x="492" y="28" width="132" height="54" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="558" y="50" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Go Handler</text>
+    <text x="558" y="66" text-anchor="middle" fill="#15803d" font-size="10">Business Logic</text>
+    <line x1="130" y1="55" x2="156" y2="55" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ab)"/>
+    <line x1="290" y1="55" x2="316" y2="55" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ab)"/>
+    <line x1="464" y1="55" x2="490" y2="55" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ab)"/>
+    <rect x="158" y="124" width="196" height="54" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="256" y="146" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">429 Too Many Requests</text>
+    <text x="256" y="162" text-anchor="middle" fill="#b91c1c" font-size="10">Retry-After + Backoff / Challenge</text>
+    <rect x="384" y="124" width="240" height="54" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="504" y="146" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Append-Only Audit Sink</text>
+    <text x="504" y="162" text-anchor="middle" fill="#5b21b6" font-size="10">Actor, Tenant, Action, Target, Outcome</text>
+    <line x1="224" y1="82" x2="224" y2="122" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ab)"/>
+    <path d="M 360 82 L 360 104 L 290 104 L 290 122" fill="none" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ab)"/>
+    <line x1="558" y1="82" x2="558" y2="122" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arr-ab)"/>
+    <path d="M 420 82 L 420 122" fill="none" stroke="#7c3aed" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ab)"/>
+  </svg>
+  <figcaption>Chống abuse cần nhiều khóa giới hạn khác nhau (IP, tài khoản, tenant, chi phí truy vấn) kết hợp audit sink ghi nhận bất biến mọi sự kiện bảo mật và nghiệp vụ nhạy cảm.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Thiết kế kiểm soát Abuse và Audit Log tin cậy</h2>
+  <p>Một rate limit duy nhất theo IP không bao giờ đủ. Ở mạng di động (CGNAT) hoặc văn phòng doanh nghiệp, hàng nghìn người dùng hợp lệ đi chung một IP; ngược lại, botnet credential stuffing dễ dàng xoay vòng hàng chục nghìn IP để thử mật khẩu trên cùng một tài khoản. Do đó, backend cần tách rõ nhiều chiều giới hạn: <strong>per-IP</strong> ở edge để cắt volumetric flood, <strong>per-account / per-email</strong> ở luồng login/OTP để chặn brute-force, và <strong>per-tenant + cost-based quota</strong> cho các endpoint tốn CPU/DB như export báo cáo hay tìm kiếm toàn văn.</p>
+  <p>Song hành với kiểm soát lưu lượng là <strong>Security Audit Log</strong>. Khác với debug log thông thường, audit log phục vụ điều tra sự cố và tuân thủ (compliance): nó phải ghi có cấu trúc 6 trường tối thiểu (<code>timestamp</code>, <code>actor</code>, <code>tenant_id</code>, <code>action</code>, <code>resource_id</code>, <code>outcome</code>), được đẩy ra kho lưu trữ chỉ ghi nối (append-only / WORM) tách biệt với quyền xóa của ứng dụng, và tuyệt đối không chứa mật khẩu hay raw token.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="abuse-controls-matrix">So sánh các cơ chế chống API Abuse</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế</th>
+        <th>Chặn hiệu quả nhất</th>
+        <th>Rủi ro ảnh hưởng user thật</th>
+        <th>Lưu ý triển khai</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Per-IP Rate Limit</strong></td>
+        <td>Volumetric flood, scraping thô</td>
+        <td>Cao với văn phòng / CGNAT nếu ngưỡng quá chặt</td>
+        <td>Đặt ngưỡng burst thoáng hơn cho IP chung, xử lý ở edge/proxy</td>
+      </tr>
+      <tr>
+        <td><strong>Per-Account / Per-Tenant</strong></td>
+        <td>Credential stuffing, OTP brute-force, noisy neighbor</td>
+        <td>Thấp (cô lập đúng chủ thể gây tải)</td>
+        <td>Dùng khóa kết hợp <code>(tenant, user, endpoint_group)</code> trong Redis</td>
+      </tr>
+      <tr>
+        <td><strong>Cost-Based Quota</strong></td>
+        <td>Expensive endpoint abuse (export, GraphQL sâu)</td>
+        <td>Thấp nếu minh bạch hạn mức theo gói cước</td>
+        <td>Trừ nhiều token hơn cho truy vấn nặng hoặc page size lớn</td>
+      </tr>
+      <tr>
+        <td><strong>Progressive Backoff</strong></td>
+        <td>Brute-force mật khẩu / OTP trên một tài khoản</td>
+        <td>Thấp hơn hard lockout (tránh bị kẻ xấu cố ý khóa nick)</td>
+        <td>Tăng độ trễ hoặc bật MFA/CAPTCHA thay vì khóa cứng vĩnh viễn</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-limit">
+  <h2 id="go-ratelimit-audit">Rate Limit đa chiều và ghi Audit Event trong Go</h2>
+  <p>Middleware phân tán gọi limiter dùng Redis (Token Bucket / Sliding Window), trả chuẩn HTTP <code>429 Too Many Requests</code> kèm header <code>Retry-After</code> và phát sự kiện audit bất cứ khi nào một ngưỡng nhạy cảm bị vượt hoặc thao tác quản trị được thực thi:</p>
+  <pre><code class="language-go">type AuditEvent struct {
+    At         time.Time `json:"at"`
+    ActorID    string    `json:"actor_id"`
+    TenantID   string    `json:"tenant_id"`
+    Action     string    `json:"action"`
+    ResourceID string    `json:"resource_id"`
+    Outcome    string    `json:"outcome"` // allow | deny | rate_limited
+    SourceIP   string    `json:"source_ip"`
+}
+
+func EnforceLimit(lim Limiter, audit AuditSink, action string, cost int, next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        key := rateLimitKey(r, action) // Kết hợp tenant_id/user_id hoặc client IP đã tin cậy
+        res, err := lim.AllowN(r.Context(), key, cost)
+        if err != nil {
+            http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+            return // Fail-closed cho endpoint nhạy cảm như login/OTP
+        }
+        if !res.Allowed {
+            audit.Emit(r.Context(), AuditEvent{
+                At: time.Now().UTC(), Action: action, Outcome: "rate_limited", SourceIP: trustedClientIP(r),
+            })
+            w.Header().Set("Retry-After", strconv.Itoa(int(res.RetryAfter.Seconds())))
+            http.Error(w, "too many requests", http.StatusTooManyRequests)
+            return
+        }
+        next.ServeHTTP(w, r)
+    })
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Bẫy thực chiến khi triển khai Rate Limit và Audit</h2>
+  <ul>
+    <li><strong>Lấy IP từ header <code>X-Forwarded-For</code> không tin cậy:</strong> attacker chỉ cần đổi giá trị <code>X-Forwarded-For</code> ngẫu nhiên ở mỗi request là vô hiệu hóa hoàn toàn rate limit theo IP.</li>
+    <li><strong>Hard lockout tạo lỗ hổng tự DoS tài khoản:</strong> khóa cứng tài khoản sau 5 lần sai mật khẩu cho phép kẻ xấu cố tình gửi 5 request sai tới danh sách email lãnh đạo/khách hàng VIP để làm tê liệt họ.</li>
+    <li><strong>Rate limit chỉ nằm trong RAM của từng pod:</strong> với 20 replica API phía sau load balancer, hạn mức 10 req/phút trong RAM thực tế bị nhân lên 200 req/phút; luồng nhạy cảm (login, OTP, payment) cần bộ đếm dùng chung như Redis.</li>
+    <li><strong>Audit log lưu chung DB ứng dụng có quyền <code>UPDATE/DELETE</code>:</strong> nếu attacker chiếm được quyền ứng dụng, chúng xóa sạch dấu vết truy cập; cần đẩy audit ra sink bất biến riêng.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Chú ý cân bằng Fail-Open và Fail-Closed khi Redis lỗi</strong>Với endpoint công khai ít nhạy cảm, tạm fail-open kèm fallback in-memory limiter giúp tránh downtime dây chuyền. Riêng với luồng login, reset password, xác thực OTP và phát hành API key, luôn áp dụng <code>fail-closed</code> hoặc fallback local limiter nghiêm ngặt.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist chống API Abuse và thiết lập Audit</h2>
+  <ul class="checklist">
+    <li>Xác định chính xác client IP từ hop proxy đáng tin cậy duy nhất; bỏ qua <code>X-Forwarded-For</code> giả mạo từ Internet.</li>
+    <li>Áp dụng giới hạn riêng chặt chẽ cho login, OTP, đăng ký, reset mật khẩu và các endpoint truy vấn tốn tài nguyên.</li>
+    <li>Dùng progressive backoff hoặc step-up challenge thay cho khóa cứng tài khoản vĩnh viễn.</li>
+    <li>Ghi audit log đầy đủ cho: đăng nhập thất bại hàng loạt, thay đổi role/quyền, tạo/thu hồi API key, xuất dữ liệu số lượng lớn và thao tác quản trị.</li>
+    <li>Đẩy audit log tới lưu trữ append-only tách biệt quyền ghi/xóa và đặt cảnh báo bất thường (anomaly alert).</li>
+  </ul>
+</section>

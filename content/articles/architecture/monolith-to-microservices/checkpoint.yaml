@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-01-monolith-to-microservices
+article_slug: articles/architecture/monolith-to-microservices
+title: "Monolith, Modular Monolith và Microservices Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "khac-biet-code-local-vs-rpc"
+    prompt: "Why does ChargeOverNetwork in Go require an IdempotencyKey, a bounded context.WithTimeout, and special handling for net.Error timeouts ('payment status unknown: schedule reconciliation') compared to an in-process billing.Charge() call?"
+    prompt_vi: "Vì sao hàm ChargeOverNetwork trong Go bắt buộc phải có IdempotencyKey, context.WithTimeout chặt chẽ và nhánh xử lý riêng lỗi timeout mạng ('payment status unknown: schedule reconciliation') so với lời gọi nội bộ billing.Charge()?"
+    options:
+      - "Because unlike a nanosecond in-process call inside one SQL transaction, a network RPC timeout leaves the caller in an ambiguous state—the server may have already charged the user while the response was lost—requiring an IdempotencyKey for safe retries or reconciliation"
+      - "Because Go's net package automatically retries every timed-out TCP request three times unless IdempotencyKey is set"
+      - "Because local in-process function calls in a monolith never return business errors and therefore never need error checking"
+      - "Because DNS and TLS handshakes in Kubernetes corrupt request payloads unless signed with an IdempotencyKey"
+    options_vi:
+      - "Vì khác với lời gọi nội bộ vài chục nanosecond trong cùng một SQL transaction, lỗi timeout khi gọi mạng đẩy caller vào trạng thái bất định—server có thể đã trừ tiền thành công nhưng response bị rớt trên đường về—nên cần IdempotencyKey để đối soát hoặc retry an toàn"
+      - "Vì gói net của Go tự động retry mọi kết nối TCP bị timeout ba lần trừ khi có truyền IdempotencyKey"
+      - "Vì lời gọi hàm nội bộ trong monolith không bao giờ trả về lỗi nghiệp vụ nên không cần kiểm tra lỗi"
+      - "Vì quá trình bắt tay DNS và TLS trong Kubernetes sẽ làm hỏng payload nếu không ký bằng IdempotencyKey"
+    correct_index: 0
+    explanation: "Crossing the network boundary introduces serialization, DNS, TLS, queueing, and partial-failure ambiguity: a timeout does not mean the mutation did not happen, so idempotency keys and reconciliation are mandatory."
+    explanation_vi: "Bước qua ranh giới mạng đồng nghĩa đối mặt tuần tự hóa, DNS, TLS, hàng đợi và trạng thái bất định của partial failure: timeout không đồng nghĩa server chưa trừ tiền, nên idempotency key và đối soát là bắt buộc."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A 5-person startup cuts a messy early-stage monolith into 10 microservices; soon they spend half their time on Kubernetes/Helm/tracing, rewrite API contracts and move tables across DBs every few weeks, and suffer cascading goroutine leaks when one RPC stalls. What went wrong?"
+    prompt_vi: "Một startup 5 người cắt một monolith còn rối ở giai đoạn đầu thành 10 microservice; chẳng bao lâu họ tốn nửa thời gian cho Kubernetes/Helm/tracing, liên tục sửa contract API và chuyển bảng giữa các DB, đồng thời bị treo goroutine dây chuyền khi một RPC chậm. Chuyện gì đã xảy ra?"
+    options:
+      - "They failed to choose a big enough Kubernetes cluster to eliminate network latency between the 10 services"
+      - "They forgot to remove SQL transactions inside each microservice, which caused goroutines to leak"
+      - "They split too late after the domain had already stabilized, missing the chance to optimize early"
+      - "They extracted microservices prematurely while the domain was volatile, paid crushing 'Microservices Tax' with a small team, tried to fix messy code by splitting repos, and treated RPCs like local calls without timeouts, idempotency, or circuit breakers"
+    options_vi:
+      - "Họ không cấp cụm Kubernetes đủ lớn để triệt tiêu độ trễ mạng giữa 10 service"
+      - "Họ quên loại bỏ SQL transaction bên trong từng microservice khiến goroutine bị rò rỉ"
+      - "Họ tách quá muộn sau khi domain đã ổn định nên bỏ lỡ cơ hội tối ưu sớm"
+      - "Họ tách microservices quá sớm khi domain chưa ổn định, chịu 'Microservices Tax' đè nát team nhỏ, cố chữa code bẩn bằng cách cắt nhiều repo và gọi RPC như gọi hàm cục bộ mà thiếu timeout, idempotency hay circuit breaker"
+    correct_index: 3
+    explanation: "Splitting an unstable or messy monolith multiplies refactoring cost across repos and databases while overwhelming small teams with distributed ops and partial-failure hazards."
+    explanation_vi: "Tách một monolith còn rối hoặc domain chưa ổn định nhân gấp nhiều lần chi phí refactor qua các repo/DB, đồng thời nhấn chìm team nhỏ trong gánh nặng vận hành phân tán và rủi ro partial failure."
+  - id: q3
+    section_anchor: "checklist-van-hanh"
+    prompt: "Before approving a decision to extract a microservice from a Modular Monolith, which checklist criteria should be satisfied?"
+    prompt_vi: "Trước khi phê duyệt quyết định tách một microservice ra khỏi Modular Monolith, những tiêu chí checklist nào cần được xác nhận trước?"
+    options:
+      - "Confirm the team has fewer than 5 engineers so communication overhead during Kubernetes setup stays low"
+      - "Verify simpler monolith optimizations (caching, query tuning, async workers) are exhausted, prove a concrete driver (team release contention, distinct resource scaling, or fault/PCI isolation), have automated CI/CD/logging/tracing/on-call ready, and define clear data ownership and versioned API contracts"
+      - "Ensure all extracted services continue sharing the monolith's database tables for at least one year to preserve ACID transactions"
+      - "Prove that removing local function calls will make checkout latency faster by moving calls over HTTP/gRPC"
+    options_vi:
+      - "Xác nhận đội ngũ có dưới 5 kỹ sư để giảm chi phí giao tiếp trong lúc dựng hạ tầng Kubernetes"
+      - "Xác nhận đã tận dụng hết tối ưu đơn giản trong monolith (caching, tối ưu query, tách worker bất đồng bộ), chứng minh động lực rõ ràng (nghẽn release nhiều team, hồ sơ scale riêng hoặc cô lập lỗi/PCI), sẵn sàng CI/CD, logging/tracing/on-call và định rõ data ownership cùng contract API có versioning"
+      - "Đảm bảo toàn bộ service mới tách tiếp tục dùng chung bảng database của monolith ít nhất một năm để giữ ACID transaction"
+      - "Chứng minh việc bỏ lời gọi hàm nội bộ sang gọi qua HTTP/gRPC sẽ làm độ trễ checkout nhanh hơn"
+    correct_index: 1
+    explanation: "Microservices yield net value only after cheap monolith optimizations are exhausted, a genuine organizational, scaling, or isolation driver exists, and baseline platform observability and contract discipline are in place."
+    explanation_vi: "Microservices chỉ mang lại giá trị ròng khi đã làm hết tối ưu nhẹ trong monolith, có động lực thực tế về tổ chức/scale/cô lập lỗi, và đã chuẩn bị sẵn nền tảng CI/CD, observability cùng ranh giới dữ liệu/API."

@@ -1,23 +1,77 @@
-<h2 id="s1">1. Race Condition là gì?</h2><p class="lead">Race condition xuất hiện khi kết quả của chương trình phụ thuộc vào thứ tự hoặc timing mà nhiều goroutine truy cập cùng một state.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Hai goroutine cùng sửa một biến">
+<h2 id="s1">1. Race Condition là gì?</h2>
+<p class="lead">Race condition xuất hiện khi kết quả của chương trình phụ thuộc vào thứ tự hoặc timing không xác định giữa các goroutine cùng truy cập một vùng state chung.</p>
+<p>Kỹ sư Go cần tách bạch hai loại lỗi: <strong>data race</strong> (hai goroutine cùng truy cập một vùng nhớ, ít nhất một bên ghi, không có cạnh <em>happens-before</em> theo Go Memory Model) và <strong>logical race</strong> (mỗi thao tác đã có đồng bộ nhưng trình tự check-then-act vẫn phá invariant). Data race đặc biệt nguy hiểm vì compiler và CPU có thể reorder lệnh hoặc cache giá trị trên register.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Hai goroutine cùng sửa một biến">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Hai goroutine cùng sửa một biến</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Goroutine A</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Shared state</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Goroutine B</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Nếu cả hai đọc/ghi cùng lúc mà không đồng bộ, kết quả có thể không xác định.</text></svg><figcaption>Nếu cả hai đọc/ghi cùng lúc mà không đồng bộ, kết quả có thể không xác định.</figcaption></figure><pre><span class="code-label">Go</span><code>var counter int
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Nếu cả hai đọc/ghi cùng lúc mà không đồng bộ, kết quả có thể không xác định.</text></svg><figcaption>Nếu cả hai đọc/ghi cùng lúc mà không đồng bộ, kết quả có thể không xác định.</figcaption></figure>
+<pre><span class="code-label">go</span><code class="language-go">var counter int
 
 go func() { counter++ }()
-go func() { counter++ }()</code></pre><h2 id="s2">2. Một bug phụ thuộc timing</h2><p><code>counter++</code> trông như một bước, nhưng về mặt logic nó gồm đọc, tăng và ghi lại. Hai goroutine có thể cùng đọc giá trị cũ rồi ghi đè kết quả của nhau.</p><pre><span class="code-label">Timeline</span><code>A: read counter = 0
+go func() { counter++ }()</code></pre>
+
+<h2 id="s2">2. Một bug phụ thuộc timing và Go Memory Model</h2>
+<p><code>counter++</code> gồm ba bước CPU riêng biệt: load, cộng 1 và store. Hai goroutine cùng đọc giá trị 0 trước khi bên nào ghi 1 sẽ làm mất một lần tăng. Ghi interface hoặc slice nhiều word không đồng bộ còn có thể gây <em>torn read</em> dẫn tới con trỏ sai lệch.</p>
+<pre><span class="code-label">Timeline</span><code class="language-text">A: read counter = 0
 B: read counter = 0
 A: write 1
 B: write 1
 
-Expected: 2
-Possible: 1</code></pre><div class="warn callout"><strong>Điểm nguy hiểm</strong>Race thường biến mất khi bạn thêm log hoặc debug, vì chính việc debug làm timing thay đổi.</div><h2 id="s3">3. Dùng Go Race Detector</h2><p>Go có race detector tích hợp. Khi test hoặc chạy app, bật nó để tìm những vùng memory đang bị truy cập không an toàn.</p><pre><span class="code-label">Terminal</span><code>go test -race ./...
-go run -race ./cmd/server</code></pre><p>Race detector rất hữu ích trong CI, nhưng không thay thế thiết kế synchronization đúng.</p><h2 id="s4">4. Fix bằng synchronization hoặc ownership</h2><p>Có ba hướng quen thuộc: dùng mutex để bảo vệ critical section, dùng atomic cho cập nhật nhỏ, hoặc thay đổi ownership để chỉ một goroutine được phép sửa state và các goroutine khác gửi message.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Ba hướng giải quyết">
-    <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
+Expected: 2 | Observed: 1 (lost update)</code></pre>
+<div class="warn callout"><strong>Điểm nguy hiểm</strong>Race thường biến mất khi bạn thêm <code>fmt.Println</code> hoặc chạy debugger, vì thao tác I/O nội bộ có lock ngầm làm thay đổi timing và che giấu interleaving lỗi.</div>
+
+<h2 id="s3">3. Dùng Go Race Detector trong CI và Staging</h2>
+<p>Go tích hợp sẵn ThreadSanitizer qua cờ <code>-race</code>. Nó không báo false positive cho data race, nhưng chỉ kiểm tra được các nhánh thực sự chạy qua lúc test và tốn khoảng 2–10x CPU cùng 5–10x RAM.</p>
+<pre><span class="code-label">bash</span><code class="language-bash">go test -race -count=5 -shuffle=on ./...
+GORACE="halt_on_error=1" go run -race ./cmd/server</code></pre>
+<p>Hãy bật <code>-race</code> bắt buộc trên CI cùng stress test đồng thời, và cân nhắc chạy trên một canary pod tải thấp.</p>
+
+<h2 id="s4">4. Fix bằng synchronization hoặc ownership</h2>
+<p>Có ba hướng chuẩn để loại bỏ race: dùng <code>sync.Mutex</code> bảo vệ toàn bộ invariant nhiều trường, dùng <code>sync/atomic</code> cho biến đơn độc lập, hoặc chuyển sang mô hình single-owner goroutine giao tiếp qua channel để không còn chia sẻ bộ nhớ mutable.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Ba hướng giải quyết">
+    <defs><linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Ba hướng giải quyết</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Mutex / Atomic</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Shared state</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Single owner + Channel</text>
-    <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Không có một công cụ đúng cho mọi trường hợp; chọn theo semantics của state.</text></svg><figcaption>Không có một công cụ đúng cho mọi trường hợp; chọn theo semantics của state.</figcaption></figure><h2 id="s5">5. Điều cần nhớ</h2><div class="callout"><strong>Mental model</strong>Nếu nhiều goroutine cùng chạm vào một dữ liệu mutable, hãy dừng lại và hỏi: ai sở hữu nó, synchronization nằm ở đâu, và invariant nào cần được bảo vệ?</div>
+    <path d="M280 148 L345 148" stroke="url(#g2)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g2)" stroke-width="5"/>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Không có một công cụ đúng cho mọi trường hợp; chọn theo semantics của state.</text></svg><figcaption>Không có một công cụ đúng cho mọi trường hợp; chọn theo semantics của state.</figcaption></figure>
+<pre><span class="code-label">go</span><code class="language-go">type BalanceLedger struct {
+    mu      sync.Mutex
+    balance int64
+}
+
+func (l *BalanceLedger) Withdraw(amount int64) bool {
+    l.mu.Lock()
+    defer l.mu.Unlock()
+    if l.balance &lt; amount {
+        return false
+    }
+    l.balance -= amount
+    return true
+}</code></pre>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Chiến lược</th><th>Phạm vi bảo vệ</th><th>Bắt được logical race?</th><th>Khi nào chọn</th></tr></thead>
+<tbody>
+<tr><td><code>sync.Mutex</code></td><td>Critical section nhiều field</td><td>Có, nếu gom check + mutate trong cùng lock</td><td>Cache, ledger, state machine nội bộ</td></tr>
+<tr><td><code>sync/atomic</code></td><td>Một biến scalar hoặc pointer</td><td>Chỉ với thao tác CAS đơn biến</td><td>Counter, feature flag, immutable config swap</td></tr>
+<tr><td>Single owner + Channel</td><td>Toàn bộ state của actor</td><td>Có, mọi lệnh xử lý tuần tự</td><td>Connection manager, luồng event có thứ tự</td></tr>
+<tr><td>Immutability / Copy</td><td>Không còn shared mutable state</td><td>Tránh hoàn toàn ở phía reader</td><td>Request context, snapshot cấu hình read-only</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Điều cần nhớ</h2>
+<div class="callout"><strong>Mental model</strong>Mỗi khi nhiều goroutine cùng chạm vào một vùng dữ liệu mutable, hãy dừng lại và trả lời ba câu hỏi: ai sở hữu dữ liệu đó, cạnh <em>happens-before</em> nằm ở đâu, và invariant check-then-act nào phải giữ nguyên tử?</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Concurrent map crash không thể recover:</strong> Go runtime gọi <code>fatal error: concurrent map read and map write</code> làm sập toàn process mà <code>recover()</code> không bắt được; bọc map bằng <code>sync.RWMutex</code> hoặc trả bản clone.</li>
+<li><strong>Logical race vượt qua <code>-race</code>:</strong> Gọi <code>Get()</code> rồi <code>Set()</code> trên hai lock riêng không gây data race nhưng vẫn hỏng nghiệp vụ. Gom toàn bộ check-then-act vào cùng một critical section.</li>
+<li><strong>Test xanh giả trên CI:</strong> Test tuần tự không kích hoạt ThreadSanitizer. Viết test đa goroutine với <code>sync.WaitGroup</code> và chạy <code>go test -race -count=10</code>.</li>
+</ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-11-n-plus-one-batching
+article_slug: articles/postgresql/n-plus-one-batching
+title: "N+1 Query và Batching Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-batch-query
+    prompt: "When batch-loading companies for 100 jobs in Go + PostgreSQL, why is WHERE id = ANY($1::uuid[]) with one slice parameter preferred over dynamically generating IN ($1, $2, ..., $N)?"
+    prompt_vi: "Khi batch-load danh sách company cho 100 jobs trong Go + PostgreSQL, vì sao WHERE id = ANY($1::uuid[]) với một tham số mảng lại tốt hơn việc sinh động chuỗi IN ($1, $2, ..., $N)?"
+    options:
+      - "PostgreSQL cannot use B-tree primary-key indexes on IN (...) lists once the list exceeds ten parameterized values."
+      - "ANY($1) automatically deduplicates rows on the database server and stitches nested Go structs without building a map."
+      - "ANY($1) keeps one stable SQL fingerprint for pgx statement caching and pg_stat_statements while cutting 101 round-trips down to 2."
+      - "Variable-length IN (...) lists cannot use bind parameters in PostgreSQL and must be assembled via raw string concatenation."
+    options_vi:
+      - "PostgreSQL không thể dùng B-tree index khóa chính cho danh sách IN (...) khi số lượng tham số vượt quá mười phần tử."
+      - "ANY($1) tự động loại trùng trên server database và tự ghép các struct Go lồng nhau mà không cần bước map stitch."
+      - "ANY($1) giữ một SQL fingerprint ổn định cho statement cache của pgx và pg_stat_statements, đồng thời rút 101 round-trip xuống 2."
+      - "Danh sách IN (...) có độ dài thay đổi không dùng được bind parameter trong PostgreSQL nên buộc phải ghép chuỗi SQL thô."
+    correct_index: 2
+    explanation: "Generating variable-length IN ($1..$N) placeholders produces distinct SQL strings for every slice length, evicting pgx's prepared statement cache and fragmenting pg_stat_statements. Using = ANY($1::uuid[]) keeps a single clean fingerprint."
+    explanation_vi: "Sinh placeholder IN ($1..$N) theo chiều dài mảng tạo hàng nghìn query fingerprint khác nhau, đẩy bật statement cache của pgx và làm nhiễu pg_stat_statements. Dùng = ANY($1::uuid[]) giữ đúng một fingerprint ổn định."
+  - id: q2
+    section_anchor: 1-n-1-pattern
+    prompt: "A background export job eliminates an N+1 loop by passing 50,000 IDs into a single WHERE id = ANY($1::uuid[]) query. Suddenly PostgreSQL switches from Index Scan to Seq Scan and memory spikes. What is the cause and fix?"
+    prompt_vi: "Một background job export sửa N+1 bằng cách truyền thẳng 50.000 ID vào một lệnh WHERE id = ANY($1::uuid[]). Ngay lập tức PostgreSQL chuyển sang Seq Scan và ngốn RAM mạnh. Nguyên nhân và cách sửa là gì?"
+    options:
+      - "Revert to 50,000 sequential single-row queries inside one long transaction so PostgreSQL always picks an Index Scan."
+      - "An unbounded ANY($1) array bloats parameter buffers and pushes the planner to Seq Scan; deduplicate and chunk into 500–1,000 IDs per batch."
+      - "Replace ANY($1) with 50,000 explicit IN ($1..$50000) placeholders so PostgreSQL partitions the lookup automatically."
+      - "Disable enable_seqscan globally on the PostgreSQL cluster so oversized parameter arrays always stay on B-tree indexes."
+    options_vi:
+      - "Quay về chạy 50.000 truy vấn đơn dòng tuần tự trong cùng một transaction dài để ép PostgreSQL luôn chọn Index Scan."
+      - "Mảng ANY($1) không chặn trần làm phình bộ đệm tham số và đẩy planner sang Seq Scan; cần loại trùng và chia chunk 500–1.000 ID mỗi batch."
+      - "Thay ANY($1) bằng 50.000 placeholder IN ($1..$50000) tường minh để PostgreSQL tự chia nhỏ quá trình tra cứu."
+      - "Tắt enable_seqscan ở cấp toàn cụm PostgreSQL để các mảng tham số khổng lồ luôn buộc phải dùng B-tree index."
+    correct_index: 1
+    explanation: "Batching removes N+1 round-trips, but unbounded batches harm planning and memory. Deduplicating IDs and chunking into 500–1,000 elements per query (while tracking db_batch_ids_size) keeps index plans predictable."
+    explanation_vi: "Batching diệt N+1 round-trip nhưng batch không chặn trần lại phá hỏng plan và ngốn RAM. Loại trùng ID và chia chunk cố định 500–1.000 phần tử mỗi lần gọi (kèm metric db_batch_ids_size) giữ kế hoạch thực thi ổn định."
+  - id: q3
+    section_anchor: 3-join-kh-ng-ph-i-l-c-n-o-c-ng-t-t-nh-t
+    prompt: "A paginated endpoint returns 50 jobs, where each job has ~10 tags (1-N) and ~5 benefits (1-N). Why is fetching 50 jobs first and pipelining two ANY($1) queries via pgx.Batch better than one big LEFT JOIN across all three tables?"
+    prompt_vi: "Một endpoint phân trang trả 50 jobs, mỗi job có ~10 tags (1-N) và ~5 benefits (1-N). Vì sao lấy 50 jobs trước rồi pipeline hai câu ANY($1) qua pgx.Batch tốt hơn một câu LEFT JOIN lớn nối cả ba bảng?"
+    options:
+      - "Multi-1-N LEFT JOINs create a Cartesian product multiplying parent rows ~50× over the wire and distorting LIMIT 50; batched ANY($1) avoids duplication."
+      - "PostgreSQL forbids joining more than two tables with LEFT JOIN in the same SELECT query when LIMIT is present."
+      - "pgx.Batch runs every queued query in its own parallel Serializable transaction to maximize multi-core throughput."
+      - "SQL JOIN cannot use B-tree indexes on foreign keys, whereas ANY($1) scans foreign-key arrays directly in Go memory."
+    options_vi:
+      - "LEFT JOIN nhiều bảng 1-N tạo tích Đề-các nhân bản dữ liệu cha ~50× qua mạng và làm sai lệch LIMIT 50; tách batch ANY($1) tránh nhân bản."
+      - "PostgreSQL cấm nối nhiều hơn hai bảng bằng LEFT JOIN trong cùng câu SELECT khi có mệnh đề LIMIT."
+      - "pgx.Batch tự động chạy từng câu truy vấn xếp hàng trong một transaction Serializable song song riêng để tăng throughput."
+      - "SQL JOIN không dùng được B-tree index trên khóa ngoại, còn ANY($1) quét thẳng mảng khóa ngoại trong bộ nhớ Go."
+    correct_index: 0
+    explanation: "INNER/LEFT JOIN shines for 1-1 or N-1 relations (job -> company), but joining multiple 1-N child tables multiplies rows by M×K and breaks LIMIT semantics. Pipelining two ANY($1) queries in pgx.Batch keeps payloads lean in minimal RTTs."
+    explanation_vi: "JOIN gọn đẹp cho quan hệ 1-1 hoặc N-1 (job -> company), nhưng ghép nhiều bảng 1-N tạo tích Đề-các M×K và phá vỡ LIMIT. Tách hai truy vấn ANY($1) gửi chung qua pgx.Batch giữ payload gọn và tối thiểu RTT."

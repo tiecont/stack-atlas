@@ -1,18 +1,130 @@
-<section id="lifecycle"><h2>Lifecycle</h2><div class="diagram"><pre>Pod termination
-  |
-SIGTERM
-  |
-mark unready / traffic drains
-  |
-finish in-flight requests
-  |
-shutdown before grace period ends</pre></div></section><section id="go-server"><h2>Go server</h2><pre><code>ctx, stop := signal.NotifyContext(
-    context.Background(),
-    syscall.SIGTERM,
-)
-defer stop()
-&lt;-ctx.Done()
+<p class="lead">Lỗi <strong>502 Bad Gateway</strong> rải rác mỗi lần deploy trên Kubernetes hầu như luôn xuất phát từ một race condition kinh điển: <strong>SIGTERM được gửi tới container song song với việc EndpointSlice Controller gỡ IP Pod khỏi kube-proxy và Ingress</strong>.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Chuỗi thời gian Graceful Termination gồm Endpoint Removal, preStop hook, SIGTERM, drain in-flight requests và SIGKILL">
+    <defs>
+      <marker id="k8s-arr-7" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Zero-Drop Pod Termination Timeline (terminationGracePeriodSeconds: 45)</text>
+    <line x1="28" y1="98" x2="612" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-7)"/>
+    <circle cx="48" cy="98" r="6" fill="#0284c7"/>
+    <text x="48" y="84" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">t = 0s</text>
+    <rect x="20" y="114" width="136" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="88" y="135" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod Terminating</text>
+    <text x="88" y="151" text-anchor="middle" fill="#334155" font-size="9">Control plane gỡ IP</text>
+    <text x="88" y="164" text-anchor="middle" fill="#334155" font-size="9">khỏi EndpointSlice</text>
+    <rect x="172" y="42" width="144" height="44" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="244" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">preStop: sleep 5-10s</text>
+    <text x="244" y="76" text-anchor="middle" fill="#92400e" font-size="9">Đợi kube-proxy &amp; LB sync</text>
+    <circle cx="330" cy="98" r="6" fill="#d97706"/>
+    <text x="330" y="120" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">SIGTERM</text>
+    <rect x="352" y="42" width="160" height="44" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="432" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">server.Shutdown(25s)</text>
+    <text x="432" y="76" text-anchor="middle" fill="#166534" font-size="9">Xong in-flight + flush DB/Kafka</text>
+    <rect x="524" y="114" width="96" height="58" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="572" y="138" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">t = 45s</text>
+    <text x="572" y="156" text-anchor="middle" fill="#991b1b" font-size="9">SIGKILL cưỡng bức</text>
+    <circle cx="572" cy="98" r="6" fill="#dc2626"/>
+  </svg>
+  <figcaption>preStop delay (hoặc trì hoãn shutdown trong Go) tạo vùng đệm để iptables/eBPF/Ingress kịp dừng đẩy traffic mới trước khi socket đóng.</figcaption>
+</figure>
 
-shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-defer cancel()
-_ = server.Shutdown(shutdownCtx)</code></pre></section><section id="goal"><h2>Goal</h2><p>Không drop request chỉ vì rollout hoặc scale down.</p></section>
+<section id="termination-race">
+  <h2>1. Vì sao chỉ bắt <code>SIGTERM</code> trong Go vẫn rớt request?</h2>
+  <p>Khi một Pod bị đánh dấu xóa (do Rolling Update, HPA scale-down hoặc Node drain), Kubernetes kích hoạt <strong>hai luồng hoàn toàn song song và bất đồng bộ</strong>:</p>
+  <ol>
+    <li><strong>Luồng Network/Discovery:</strong> EndpointSlice Controller cập nhật Pod thành <code>serving=false, terminating=true</code>; sau đó <code>kube-proxy</code>, Cilium, Ingress Controller và Cloud Load Balancer trên toàn bộ node lần lượt đọc thay đổi và cập nhật bảng định tuyến (thường mất từ 1 đến 5 giây).</li>
+    <li><strong>Luồng Kubelet Container Lifecycle:</strong> Kubelet ngay lập tức chạy <code>preStop</code> hook (nếu có), sau đó gửi tín hiệu <code>SIGTERM</code> vào PID 1 của container.</li>
+  </ol>
+  <p>Nếu Go HTTP server lập tức gọi <code>server.Shutdown()</code> ngay mili-giây nhận được <code>SIGTERM</code>, listener sẽ đóng port trước khi Ingress/kube-proxy kịp xóa IP Pod khỏi danh sách định tuyến — kết quả là hàng loạt request mới đến trong 2–3 giây đầu bị dính lỗi <code>ECONNREFUSED</code> (502/503).</p>
+</section>
+
+<section id="grace-budget">
+  <h2>2. Phân bổ Ngân sách Thời gian Shutdown (<code>terminationGracePeriodSeconds</code>)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Giai đoạn</th>
+        <th>Thời lượng mẫu</th>
+        <th>Hành vi chính xác</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1. Propagation Delay</strong></td>
+        <td><code>5s – 10s</code></td>
+        <td>Trả <code>503</code> trên <code>/readyz</code> nhưng vẫn phục vụ traffic rơi rớt qua <code>preStop</code> hoặc sleep trong Go</td>
+      </tr>
+      <tr>
+        <td><strong>2. HTTP/gRPC Drain</strong></td>
+        <td><code>20s – 25s</code></td>
+        <td>Gọi <code>http.Server.Shutdown(ctx)</code> / <code>grpc.GracefulStop()</code> để hoàn tất các request đang xử lý dở</td>
+      </tr>
+      <tr>
+        <td><strong>3. Resource Flush</strong></td>
+        <td><code>5s</code></td>
+        <td>Flush OTel spans/metrics, commit Kafka offsets, đóng PostgreSQL &amp; Redis connection pools</td>
+      </tr>
+      <tr>
+        <td><strong>4. Safety Headroom</strong></td>
+        <td><code>5s</code></td>
+        <td>Chừa dự phòng trước khi Kubelet tung <code>SIGKILL</code> tại mốc <code>terminationGracePeriodSeconds: 45</code></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-graceful-code">
+  <h2>3. Mẫu Go Graceful Shutdown chuẩn Zero-Drop trên Kubernetes</h2>
+  <p>Cài đặt trực tiếp độ trễ propagation trong Go giúp giữ nguyên container tối giản (<code>distroless</code>/<code>scratch</code> không cần <code>/bin/sleep</code>) và đảm bảo PID 1 chính là binary Go (dùng JSON exec-form <code>ENTRYPOINT ["/app/server"]</code>, không dùng shell wrapper).</p>
+  <pre><code class="language-go">var isShuttingDown atomic.Bool
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	srv := &amp;http.Server{Addr: ":8080", Handler: buildRouter(&amp;isShuttingDown)}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("listen: %v", err)
+		}
+	}()
+
+	&lt;-ctx.Done()
+	// Bước 1: Đánh dấu unready ngay lập tức nhưng giữ listener mở 8s cho kube-proxy/LB đồng bộ
+	isShuttingDown.Store(true)
+	time.Sleep(8 * time.Second)
+
+	// Bước 2: Drain toàn bộ in-flight HTTP requests trong tối đa 25s
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("http shutdown error: %v", err)
+	}
+
+	// Bước 3: Flush OTel tracer &amp; đóng DB pool gọn gàng trước SIGKILL
+	closeDependencies()
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các lỗi phá hỏng Graceful Termination</h2>
+  <ul>
+    <li><strong>Dùng Shell Form trong Dockerfile (<code>CMD /app/server</code>):</strong> Shell <code>/bin/sh</code> chiếm PID 1 và không chuyển tiếp <code>SIGTERM</code> xuống binary Go, khiến container đứng yên tới hết 30s rồi bị <code>SIGKILL</code> giữa chừng mọi request!</li>
+    <li><strong>Tổng thời gian <code>preStop + Shutdown</code> lớn hơn <code>terminationGracePeriodSeconds</code>:</strong> Mặc định Kubernetes chỉ cho 30 giây bao gồm cả <code>preStop</code>. Nếu <code>preStop</code> ngủ 15s và Go drain 25s, Kubelet sẽ bắn <code>SIGKILL</code> ở giây thứ 30.</li>
+    <li><strong>Không truyền <code>BaseContext</code> hoặc quên dừng background worker/Kafka consumer:</strong> HTTP server đã đóng nhưng các goroutine chạy job nền hoặc Kafka worker vẫn tiếp tục xử lý mà không kịp commit offset.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Kiểm chứng bằng Load Test thật</strong>Cách duy nhất xác nhận zero-drop rollout là chạy k6/vegeta bắn đều 200 RPS liên tục vào Service trong khi chạy <code>kubectl rollout restart deployment/order-api</code> và kiểm tra tỷ lệ lỗi 5xx/connection reset phải bằng chính xác 0.00%.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Zero-Drop Graceful Termination</h2>
+  <ul class="checklist">
+    <li>Dockerfile dùng exec-form (<code>ENTRYPOINT ["/app/server"]</code>) để binary Go chạy trực tiếp ở PID 1 và nhận <code>SIGTERM</code>.</li>
+    <li>Có khoảng đệm 5–10 giây sau khi nhận <code>SIGTERM</code> (hoặc <code>preStop</code>) trước khi đóng listener để dataplane đồng bộ EndpointSlice.</li>
+    <li><code>terminationGracePeriodSeconds</code> lớn hơn tổng thời gian propagation delay + drain timeout + resource flush.</li>
+    <li>Đã diễn tập rollout liên tục dưới tải thực tế với 0 lỗi 502/503 hoặc reset kết nối.</li>
+  </ul>
+</section>

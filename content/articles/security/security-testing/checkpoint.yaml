@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-13-security-testing
+article_slug: articles/security/security-testing
+title: "Security Testing cho Go Backend Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why can SAST (gosec/Semgrep) and SCA (govulncheck) NOT replace abuse-case integration tests and Go native fuzzing (testing.F)?"
+    prompt_vi: "Vì sao công cụ SAST (gosec/Semgrep) và SCA (govulncheck) KHÔNG thể thay thế abuse-case integration test và Go native fuzzing (testing.F)?"
+    options:
+      - "gosec and govulncheck cannot run in Pull Request CI pipelines and only execute during annual external penetration tests"
+      - "SAST/SCA catch bad code patterns and reachable module CVEs, but are blind to business-logic AuthZ flaws (IDOR/BOLA, cross-tenant leaks) and parser crash/bypass edge cases found by fuzzing"
+      - "Go native fuzzing (testing.F) is used exclusively to inspect Ingress TLS headers and cookie flags rather than parsers"
+      - "govulncheck flags every version listed in go.mod without checking call-graph reachability, whereas integration tests inspect Go stdlib CVEs"
+    options_vi:
+      - "gosec và govulncheck không chạy được trên CI Pull Request mà chỉ chạy được trong đợt pentest bên ngoài mỗi năm"
+      - "SAST/SCA giỏi bắt mẫu mã lỗi và CVE reachable trong module, nhưng mù trước lỗ hổng logic phân quyền (IDOR/BOLA, rò rỉ chéo tenant) vốn cần abuse-case test và các lỗi panic/bypass parser do fuzzing tìm ra"
+      - "Go native fuzzing (testing.F) chỉ dùng để kiểm tra header TLS và cờ cookie trên Ingress chứ không dùng cho các hàm parser"
+      - "govulncheck chỉ đọc tên phiên bản trong go.mod mà không phân tích call-graph, còn integration test mới quét CVE của thư viện chuẩn Go"
+    correct_index: 1
+    explanation: "SAST/SCA spot dangerous patterns (InsecureSkipVerify, SQL concat) and reachable CVEs, but lack business context to find BOLA/IDOR or tenant isolation bugs. Abuse-case tests guard AuthZ invariants, while testing.F uncovers parser panics, OOMs, and bypasses."
+    explanation_vi: "SAST/SCA bắt tốt mẫu mã nguy hiểm (InsecureSkipVerify, nối SQL) và CVE reachable, nhưng mù trước lỗi logic nghiệp vụ/phân quyền (BOLA/IDOR, chéo tenant). Abuse-case test bảo vệ bất biến AuthZ, còn testing.F tìm panic, OOM và bypass trong parser."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go service has 90% unit test coverage, yet a refactored route shipped without its AuthZ middleware and a concurrent wallet TOCTOU double-spend reached production. Why did tests miss both?"
+    prompt_vi: "Một dịch vụ Go đạt 90% unit test coverage nhưng một route sau refactor bị thiếu AuthZ middleware và lỗi TOCTOU chi tiêu hai lần trên ví lọt ra production. Vì sao bộ test bỏ sót cả hai?"
+    options:
+      - "Running govulncheck with -trimpath disabled call-graph scanning on HTTP router middleware functions"
+      - "Committing fuzz crash inputs into testdata/fuzz slowed down CI and suppressed HTTP 403/404 status checks"
+      - "Tests only checked happy paths and mocked out middleware by calling handlers directly with fake Principals, while CI omitted go test -race under concurrent load"
+      - "Staging DAST scans ran before deployment instead of running automated attack scanners directly against live production databases"
+    options_vi:
+      - "Chạy govulncheck kèm cờ -trimpath đã vô hiệu hóa việc quét call-graph trên các hàm HTTP router middleware"
+      - "Commit crash input của fuzzer vào testdata/fuzz làm chậm CI và bỏ qua các bước kiểm tra mã trạng thái 403/404"
+      - "Test chỉ kiểm tra happy-path và mock bỏ qua middleware bằng cách gọi thẳng handler với Principal tự tạo, đồng thời CI bỏ qua cờ go test -race với truy cập đồng thời"
+      - "Quét DAST chỉ chạy trên môi trường staging trước khi phát hành thay vì bắn trực tiếp vào cơ sở dữ liệu production"
+    correct_index: 2
+    explanation: "Calling handlers directly with synthetic Principals skips router middleware wiring, happy-path tests miss 401/403/404 denial checks, and concurrent TOCTOU races in wallets, caches, or rate limiters surface only under go test -race."
+    explanation_vi: "Gọi thẳng handler với struct Principal tự tạo bỏ qua hoàn toàn tầng router khiến lỗi thiếu middleware không lộ ra; chỉ test happy-path bỏ sót 401/403/404; còn lỗi TOCTOU truy cập đồng thời chỉ phát hiện được khi chạy go test -race."
+  - id: q3
+    section_anchor: "go-security-test-code"
+    prompt: "Which CI testing rule ensures discovered vulnerabilities and Go fuzz crashes never silently regress in future pull requests?"
+    prompt_vi: "Quy tắc kiểm thử CI nào đảm bảo các lỗ hổng bảo mật từng phát hiện và các đầu vào crash từ Go fuzzing không bao giờ âm thầm tái xuất hiện ở các PR sau?"
+    options:
+      - "Delete files inside testdata/fuzz after fixing each panic to keep Git lean, and run fuzzers only once a year before audit"
+      - "Run aggressive DAST fuzzers directly against production endpoints on every PR while skipping local seed corpus checks"
+      - "Bypass httptest router wiring in cross-tenant tests and assert that foreign-tenant reads return HTTP 200 with an empty payload"
+      - "Write a reproducing regression test before every security patch, test cross-tenant denials (401/403/404) through the full router, and commit testdata/fuzz crash corpora to Git"
+    options_vi:
+      - "Xóa các tệp trong testdata/fuzz ngay sau khi vá panic để giữ Git gọn nhẹ và chỉ chạy fuzz mỗi năm một lần trước kỳ audit"
+      - "Cho DAST tự động quét mạnh trực tiếp vào endpoint production ở mọi PR và bỏ qua việc chạy seed corpus cục bộ"
+      - "Bỏ qua tầng router httptest trong test chéo tenant và khẳng định truy cập tenant khác trả 200 OK kèm payload rỗng"
+      - "Viết regression test tái hiện lỗi trước mỗi bản vá bảo mật, chạy test từ chối chéo tenant (401/403/404) qua đủ router + middleware, và commit crash corpus trong testdata/fuzz vào Git"
+    correct_index: 3
+    explanation: "Reproducing every bug before patching locks out regressions permanently. Full router + middleware cross-tenant tests (expecting 404 on foreign tenant reads) prove real enforcement, and committed testdata/fuzz files automatically replay on every PR."
+    explanation_vi: "Viết test tái hiện lỗi trước khi vá giúp lỗ hổng không bao giờ quay lại. Chạy test chéo tenant đi qua đủ router + middleware (khẳng định 401/403/404) kiểm chứng đúng cấu hình thật, còn commit testdata/fuzz biến crash thành regression test vĩnh viễn trên mọi PR."

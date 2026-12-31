@@ -6,16 +6,26 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-04-delivery-semantics
+related:
+- season-09-kafka-deep-dive-12-retry-dlq
+- season-08-messaging-06-idempotent-consumers
+- season-08-messaging-07-ordering-partitioning
+exercises:
+- go-retry-backoff
+- js-async-pool
+checkpoint_id: articles/messaging/ack-retry-dlq
 status: published
 url: /articles/messaging/ack-retry-dlq/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/05-ack-retry-dlq.html
+created_at: '2025-08-06'
+updated_at: '2026-10-21'
 schema_version: 1

@@ -1,14 +1,74 @@
-<h2 id="s1">1. Cancellation tiết kiệm tài nguyên</h2><p class="lead">Khi kết quả không còn cần thiết, tiếp tục compute, query DB hay gọi API chỉ tạo tải vô ích.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Cancel propagation">
+<h2 id="s1">1. Cancellation tiết kiệm tài nguyên và ngăn hiệu ứng thác đổ</h2>
+<p class="lead">Khi người dùng đóng trình duyệt, gateway đã trả 504 hoặc một nhánh song song đã thất bại, việc tiếp tục tính toán, giữ khóa database hay gọi API downstream chỉ đốt thêm CPU và kéo chậm những request hợp lệ khác.</p>
+<p>Trong đợt bão tải, dừng sớm công việc thừa giúp hệ thống phục hồi nhanh thay vì sa lầy vào hiệu ứng <em>metastable failure</em> bởi hàng nghìn tác vụ "thây ma" chạy trễ.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Cancel propagation">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Cancel propagation</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Client disconnect</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Context canceled</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Workers stop</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Cancellation nên lan theo dependency tree.</text></svg><figcaption>Cancellation nên lan theo dependency tree.</figcaption></figure><h2 id="s2">2. Lắng nghe ctx.Done()</h2><pre><span class="code-label">Go</span><code>for {
-    select {
-    case &lt;-ctx.Done():
-        return ctx.Err()
-    case job := &lt;-jobs:
-        process(job)
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Cancellation nên lan theo dependency tree.</text></svg><figcaption>Cancellation nên lan theo dependency tree.</figcaption></figure>
+
+<h2 id="s2">2. Lắng nghe <code>ctx.Done()</code> ở cả I/O lẫn vòng lặp CPU</h2>
+<p>Kênh <code>ctx.Done()</code> đóng ngay khi context hủy, đánh thức mọi <code>select</code> đang chờ. Với vòng lặp CPU nặng, kiểm tra <code>ctx.Err() != nil</code> định kỳ mỗi 1.024 phần tử để cân bằng độ nhạy và hiệu năng.</p>
+<pre><span class="code-label">go</span><code class="language-go">func runService(ctx context.Context, jobs &lt;-chan Job) error {
+    // Gắn root context với SIGINT / SIGTERM để shutdown sạch
+    ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+    defer stop()
+
+    for {
+        select {
+        case &lt;-ctx.Done():
+            return ctx.Err()
+        case job, ok := &lt;-jobs:
+            if !ok {
+                return nil
+            }
+            if err := processChunked(ctx, job); err != nil {
+                if errors.Is(err, context.Canceled) {
+                    return nil // dừng chủ động theo shutdown
+                }
+                return err
+            }
+        }
     }
-}</code></pre><h2 id="s3">3. Context tạo thành cây</h2><p>Cancel parent context sẽ cancel tất cả child context của nó. Đây là cách một request dừng cả những goroutine phụ thuộc.</p><h2 id="s4">4. Cleanup vẫn cần defer</h2><p>Cancellation không tự đóng file, release semaphore hay rollback state của bạn. Hãy dùng defer để cleanup resource local.</p><h2 id="s5">5. Cancellation là cooperative</h2><div class="callout note"><strong>Quan trọng</strong>Go không “kill” goroutine tùy ý. Goroutine phải tự quan sát tín hiệu cancellation và return ở điểm phù hợp.</div>
+}
+
+func processChunked(ctx context.Context, job Job) error {
+    for i, rec := range job.Records {
+        if i&amp;1023 == 0 &amp;&amp; ctx.Err() != nil {
+            return ctx.Err()
+        }
+        transform(rec)
+    }
+    return nil
+}</code></pre>
+
+<h2 id="s3">3. Tín hiệu hủy lan truyền theo cây và phân biệt nguyên nhân lỗi</h2>
+<p>Mọi goroutine con cần kế thừa context cha để một lệnh <code>cancel()</code> dừng cả cây phụ thuộc. Khi log và xuất metric, tách bạch <code>context.Canceled</code> (client đóng kết nối — HTTP 499, không bắn pager) với <code>context.DeadlineExceeded</code> (server chậm — HTTP 504, cần điều tra).</p>
+
+<h2 id="s4">4. Cleanup cục bộ vẫn cần <code>defer</code> và context dọn dẹp riêng</h2>
+<p>Hủy context không tự đóng file, trả semaphore, hay rollback bản ghi trạng thái ở database. Nếu bước dọn dẹp cuối cùng (ví dụ cập nhật trạng thái job thành <code>aborted</code> hoặc flush buffer) cần thực hiện lời gọi mạng, đừng truyền lại chính <code>ctx</code> đã bị hủy — thao tác dọn dẹp sẽ lỗi tức thì với <code>context.Canceled</code>. Hãy tạo một context ngắn hạn tách khỏi trạng thái hủy bằng <code>context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)</code>.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Cơ chế hủy</th><th>Áp dụng cho</th><th>Độ trễ phản hồi hủy</th><th>Lưu ý triển khai</th></tr></thead>
+<tbody>
+<tr><td><code>select</code> với <code>&lt;-ctx.Done()</code></td><td>Channel send/receive, worker loop</td><td>Tức thì</td><td>Kiểm tra ưu tiên <code>ctx.Done()</code> nếu hàng đợi luôn đầy</td></tr>
+<tr><td>Kiểm tra <code>ctx.Err()</code> định kỳ</td><td>Vòng lặp tính toán thuần CPU</td><td>Theo kích thước mỗi chunk</td><td>Cân bằng chu kỳ kiểm tra (ví dụ mỗi 1.024 bước)</td></tr>
+<tr><td><code>context.AfterFunc(ctx, fn)</code></td><td>Thư viện/socket không nhận <code>ctx</code></td><td>Tức thì</td><td>Luôn gọi <code>defer stop()</code> để giải phóng callback</td></tr>
+<tr><td><code>signal.NotifyContext</code></td><td>Graceful shutdown toàn tiến trình</td><td>Khi nhận <code>SIGTERM</code>/<code>SIGINT</code></td><td>Kết hợp timeout drain tổng để ép thoát nếu treo</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Cancellation trong Go là cooperative</h2>
+<div class="callout note"><strong>Quan trọng</strong>Go cố ý không cung cấp hàm giết cưỡng bức (force-kill) một goroutine từ bên ngoài, vì cắt ngang đột ngột sẽ bỏ lại mutex chưa mở khóa và cấu trúc dữ liệu bị hỏng nửa chừng. Mọi goroutine phải tự quan sát tín hiệu hủy và thoát có trật tự qua các điểm kiểm tra hợp tác.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Cleanup dùng chính context đã hủy:</strong> Ghi trạng thái <code>aborted</code> hay rollback qua <code>ctx</code> đã cancel sẽ lỗi tức thì, để lại bản ghi mồ côi. Bọc cleanup trong <code>context.WithoutCancel(ctx)</code> kèm timeout 1–3s.</li>
+<li><strong>Dùng <code>context.Background()</code> ở tầng repo:</strong> Cắt đứt cây hủy khiến query nặng chạy hàng chục giây sau khi client đã ngắt kết nối. Luôn nối thông <code>ctx</code> từ handler xuống driver.</li>
+<li><strong>Alert fatigue do log <code>context.Canceled</code> mức ERROR:</strong> Client di động mất mạng tạo hàng nghìn cancel hợp lệ; tách riêng sang <code>INFO/WARN</code> và chỉ cảnh báo trên <code>DeadlineExceeded</code>.</li>
+</ul>
+</section>

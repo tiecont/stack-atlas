@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-03-data-ownership
+article_slug: articles/architecture/data-ownership
+title: "Database per Service và Data Ownership Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "nguyen-tac-data-ownership"
+    prompt: "How should Database-per-Service ownership be technically enforced at the database layer, and how does HandlePaymentSettled safely sync payment data into Orders DB?"
+    prompt_vi: "Quyền sở hữu Database-per-Service cần được cưỡng chế kỹ thuật ở tầng database như thế nào, và hàm HandlePaymentSettled đồng bộ trạng thái thanh toán vào Orders DB an toàn ra sao?"
+    options:
+      - "Assign dedicated DB credentials/roles revoking cross-schema SELECT, and update a local read-only projection inside Orders DB transactionally alongside an idempotent deduplication insert into orders.processed_events(event_id) ON CONFLICT DO NOTHING"
+      - "Share a single PostgreSQL admin account across schemas while documenting table ownership rules in the team README"
+      - "Grant Order Service direct read-only access to the Payments read-replica so it never needs to store local payment status"
+      - "Update Payments DB and Orders DB inside a single client-managed SQL transaction whenever PaymentSettled arrives"
+    options_vi:
+      - "Cấp credential/role DB riêng thu hồi toàn bộ quyền SELECT chéo schema, và cập nhật bản chiếu cục bộ chỉ đọc trong Orders DB nguyên tử cùng bước chống trùng vào orders.processed_events(event_id) ON CONFLICT DO NOTHING"
+      - "Dùng chung một tài khoản PostgreSQL admin cho các schema và chỉ ghi quy ước sở hữu bảng trong tài liệu README của nhóm"
+      - "Cấp cho Order Service quyền đọc trực tiếp vào read-replica của Payments để không phải lưu trạng thái thanh toán cục bộ"
+      - "Cập nhật đồng thời cả Payments DB và Orders DB trong cùng một SQL transaction do client điều phối mỗi khi nhận sự kiện PaymentSettled"
+    correct_index: 0
+    explanation: "Credential-level isolation prevents engineers from taking cross-schema JOIN shortcuts under deadline pressure, and combining `processed_events` deduplication with the local projection update inside one local DB transaction ensures idempotent eventual sync."
+    explanation_vi: "Cô lập bằng credential chặn lập trình viên viết tắt câu JOIN chéo schema khi chạy deadline, còn kết hợp bảng chống trùng `processed_events` với cập nhật projection trong cùng transaction cục bộ đảm bảo đồng bộ bất đồng bộ idempotent."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Order Service crashes silently after Payments runs a column migration because it was querying Payments' read-replica, while a reporting endpoint OOMs after fetching 50,000 rows from two REST APIs to join them in Go loops. What two anti-patterns caused these failures?"
+    prompt_vi: "Order Service sập ngầm sau khi Payments chạy migration đổi cột do nó đọc thẳng vào read-replica của Payments, còn một endpoint báo cáo bị OOM khi tải 50.000 dòng từ hai API REST về RAM để join bằng vòng lặp Go. Hai anti-pattern nào gây ra sự cố này?"
+    options:
+      - "Revoking cross-schema DB permissions too early and refusing to run SQL JOINs inside PostgreSQL"
+      - "Treating another service's read-replica as an implicit API (causing hidden schema coupling) and performing massive distributed joins in application RAM instead of using event projections or CDC to a Data Warehouse"
+      - "Using an idempotent consumer deduplication table and running periodic reconciliation jobs against the owner API"
+      - "Separating Orders DB and Payments DB onto separate instances before adopting Kubernetes"
+    options_vi:
+      - "Thu hồi quyền truy cập DB chéo schema quá sớm và không chịu dùng SQL JOIN trong PostgreSQL"
+      - "Dùng read-replica của service khác làm API ngầm (tạo hidden schema coupling) và cố chạy distributed join dung lượng lớn trong RAM ứng dụng thay vì dùng event projection hoặc CDC sang Data Warehouse"
+      - "Sử dụng bảng deduplication idempotent ở consumer và chạy job đối soát định kỳ với API của service chủ sở hữu"
+      - "Tách Orders DB và Payments DB sang hai instance riêng trước khi chuyển hệ thống lên Kubernetes"
+    correct_index: 1
+    explanation: "Reading another service's replica couples you directly to its internal table schema, and loading tens of thousands of rows over REST to join in memory blows up memory and latency; multi-domain BI reports belong in a CDC-fed Data Warehouse."
+    explanation_vi: "Đọc thẳng replica của service khác trói chặt bạn vào schema bảng nội bộ của họ, còn kéo hàng chục nghìn dòng qua REST để join trong RAM gây OOM và spike latency; báo cáo đa miền cần đi qua CDC vào Data Warehouse."
+  - id: q3
+    section_anchor: "so-sanh-doc-du-lieu"
+    prompt: "What is the real cost of adopting Database per Service, and what signal tells you two domains should remain inside the same service instead of splitting?"
+    prompt_vi: "Cái giá thực sự của Database per Service là gì, và dấu hiệu nào cho thấy hai miền nghiệp vụ nên giữ chung trong một service thay vì tách riêng?"
+    options:
+      - "You lose the ability to run PostgreSQL indexes, so every microservice must switch to a key-value store"
+      - "You gain cross-service ACID transactions automatically, so any two domains can be split without cost"
+      - "You sacrifice cross-service SQL JOINs and ACID transactions in exchange for independent deploy/scale; if two domains constantly need heavy joins and atomic joint writes, keep them in one service"
+      - "Event projections always guarantee zero-latency strong consistency, so splitting is only limited by network bandwidth"
+    options_vi:
+      - "Bạn mất khả năng tạo index trong PostgreSQL nên mọi microservice đều buộc phải chuyển sang key-value store"
+      - "Bạn tự động có ACID transaction xuyên service nên bất kỳ hai miền nào cũng tách được mà không tốn chi phí"
+      - "Bạn đánh đổi việc mất SQL JOIN và ACID transaction xuyên service để lấy quyền deploy và scale độc lập; nếu hai miền luôn phải join mạnh và sửa nguyên tử cùng lúc thì hãy giữ chung một service"
+      - "Event projection luôn đảm bảo strong consistency độ trễ bằng không nên việc tách chỉ bị giới hạn bởi băng thông mạng"
+    correct_index: 2
+    explanation: "Data ownership unlocks independent deployments and scaling, but forces you onto API calls, async projections, backfill, and reconciliation; domains that tightly join and mutate atomically belong together."
+    explanation_vi: "Data ownership mở khóa độc lập triển khai và scale, nhưng buộc phải đánh đổi bằng API call, async projection, backfill và đối soát; hai miền cần join chặt và sửa nguyên tử cùng lúc nên ở chung một service."

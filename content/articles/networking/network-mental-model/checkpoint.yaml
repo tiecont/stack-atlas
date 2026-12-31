@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-01-network-mental-model
+article_slug: articles/networking/network-mental-model
+title: "Network Mental Model cho Backend Engineer Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "socket"
+    prompt: "In Go's net package and OS networking model, what is the accurate distinction between a listening socket (net.Listener) and an established connection (net.Conn), and what does TCP know about application protocols like PostgreSQL on 10.0.0.12:5432?"
+    prompt_vi: "Trong gói net của Go và mô hình mạng hệ điều hành, đâu là khác biệt chính xác giữa listening socket (net.Listener) với kết nối đã thiết lập (net.Conn), và TCP hiểu gì về các giao thức ứng dụng như PostgreSQL trên 10.0.0.12:5432?"
+    options:
+      - "Each incoming TCP client creates a new net.Listener, and TCP inspects port 5432 to parse SQL queries inside the kernel"
+      - "A socket and a connection are identical 1-to-1 objects, and port numbers enforce which wire protocol bytes are valid"
+      - "A single long-lived listening socket (net.Listener) accepts many client connections (each a distinct net.Conn with its own lifecycle), while TCP only transports an opaque byte stream whose meaning is defined by the application protocol"
+      - "net.Conn represents an entire host IP address shared across all ports, while net.Listener binds to a single DNS hostname"
+    options_vi:
+      - "Mỗi client TCP kết nối vào sẽ tạo một net.Listener mới, và TCP dựa vào cổng 5432 để phân tích cú pháp SQL ngay trong kernel"
+      - "Socket và connection là một đối tượng 1-đối-1 giống hệt nhau, còn số cổng sẽ ép buộc định dạng giao thức hợp lệ"
+      - "Một listening socket tồn tại lâu dài (net.Listener) chấp nhận nhiều kết nối client (mỗi kết nối là một net.Conn có vòng đời riêng), trong khi TCP chỉ vận chuyển dòng byte thuần túy còn ý nghĩa thuộc về giao thức ứng dụng"
+      - "net.Conn đại diện cho toàn bộ địa chỉ IP của máy chủ dùng chung mọi cổng, còn net.Listener gắn với một hostname DNS duy nhất"
+    correct_index: 2
+    explanation: "A socket is an OS network I/O abstraction: one listening socket (net.Listener) accepts many independent connections (net.Conn). Meanwhile IP+port routes bytes to the socket, and TCP sees only a byte stream—application protocols (HTTP, PostgreSQL, Redis, gRPC) assign meaning to those bytes."
+    explanation_vi: "Socket là lớp trừu tượng của hệ điều hành cho network I/O: một listening socket (net.Listener) có thể nhận nhiều kết nối độc lập (net.Conn). Địa chỉ IP+port đưa gói tin tới đúng socket, còn TCP chỉ thấy dòng byte—chính giao thức ứng dụng (HTTP, PostgreSQL, Redis, gRPC) mới định nghĩa ý nghĩa dữ liệu."
+  - id: q2
+    section_anchor: "backend"
+    prompt: "An outbound Go API call starts failing with \"connection refused\" and sporadic \"TLS certificate\" errors, and a teammate proposes doubling http.Client.Timeout from 5s to 10s. Why is that the wrong first debugging move?"
+    prompt_vi: "Một lời gọi API ra ngoài từ Go bắt đầu báo lỗi \"connection refused\" cùng một số lỗi \"TLS certificate\", và một đồng nghiệp đề xuất tăng gấp đôi http.Client.Timeout từ 5s lên 10s. Vì sao đây là bước debug đầu tiên sai hướng?"
+    options:
+      - "Because raising timeout does not identify which layer is holding or rejecting the request; asking whether the request even reached the HTTP server splits transport/DNS/TCP/TLS failures from application-layer slowness"
+      - "Because Go's http.Client ignores any Timeout value greater than 5 seconds when calling HTTPS endpoints"
+      - "Because connection refused is caused strictly by slow JSON marshaling inside the remote Go HTTP handler"
+      - "Because doubling the timeout automatically disables DNS resolution and forces cached IP reuse"
+    options_vi:
+      - "Vì tăng timeout không trả lời được tầng nào đang giữ hay từ chối request; đặt câu hỏi request đã tới được HTTP server chưa mới giúp tách lỗi tầng DNS/TCP/TLS khỏi chậm trễ ở tầng ứng dụng"
+      - "Vì http.Client của Go bỏ qua mọi giá trị Timeout lớn hơn 5 giây khi gọi tới endpoint HTTPS"
+      - "Vì connection refused chỉ bắt nguồn từ việc tuần tự hóa JSON chậm bên trong HTTP handler ở phía server"
+      - "Vì tăng gấp đôi timeout sẽ tự động tắt phân giải DNS và ép dùng lại địa chỉ IP trong cache"
+    correct_index: 0
+    explanation: "connection refused and TLS errors occur before any HTTP handler runs—stretching the timeout cannot fix them. Asking \"did the request reach the server?\" immediately bisects the problem between DNS/TCP/TLS/LB and server application logic."
+    explanation_vi: "Lỗi connection refused và lỗi chứng chỉ TLS xảy ra trước khi HTTP handler chạy nên kéo dài timeout không thể giải quyết. Câu hỏi \"request đã tới server chưa?\" lập tức chia đôi không gian lỗi giữa DNS/TCP/TLS/load balancer với handler/ứng dụng."
+  - id: q3
+    section_anchor: "latency"
+    prompt: "Why does an API p99 latency jump in a Go client not automatically prove that the remote Go handler function became CPU-slow?"
+    prompt_vi: "Vì sao khi độ trễ p99 của một lời gọi API từ Go client tăng vọt, điều đó không đồng nghĩa ngay rằng hàm xử lý Go ở phía server bị chậm CPU?"
+    options:
+      - "Because Go clients execute HTTP requests sequentially on a single global goroutine by default"
+      - "Because total outbound HTTP latency also includes DNS lookup, TCP connect, TLS handshake, waiting for a connection pool slot, time-to-first-byte, and reading the response body"
+      - "Because time-to-first-byte is excluded from Go's http.Client duration measurements"
+      - "Because TCP always injects a mandatory 200ms delay before delivering the first HTTP header byte"
+    options_vi:
+      - "Vì Go client mặc định chỉ chạy các HTTP request tuần tự trên một goroutine toàn cục duy nhất"
+      - "Vì tổng độ trễ của một lời gọi HTTP ra ngoài còn bao gồm tra cứu DNS, kết nối TCP, bắt tay TLS, chờ slot trong connection pool, time-to-first-byte và thời gian đọc response body"
+      - "Vì time-to-first-byte không được tính vào thời gian thực thi của http.Client trong Go"
+      - "Vì giao thức TCP luôn chèn thêm độ trễ bắt buộc 200ms trước khi chuyển byte header HTTP đầu tiên"
+    correct_index: 1
+    explanation: "End-to-end outbound latency spans every phase of the network lifecycle: DNS, new vs reused TCP connect, TLS handshake, pool wait, server TTFB, and body transfer. Pinpointing which phase grew prevents wasted code optimization."
+    explanation_vi: "Độ trễ đầu-cuối của một lời gọi mạng bao trùm nhiều pha: DNS, tạo mới hay tái sử dụng TCP, bắt tay TLS, chờ connection pool, TTFB phía server và đọc body. Đo đúng pha nào tăng mới tránh tối ưu sai chỗ."

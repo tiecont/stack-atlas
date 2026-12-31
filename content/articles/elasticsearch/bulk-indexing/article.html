@@ -1,1 +1,131 @@
-<section id="bulk"><h2>Bulk</h2><div class="diagram"><pre>App -&gt; bulk [doc1 doc2 ... docN] -&gt; Elasticsearch</pre></div></section><section id="tune"><h2>Tune</h2><ul><li>batch size</li><li>concurrent bulk workers</li><li>refresh interval</li><li>shard count</li><li>backpressure</li></ul></section><section id="failure-handling"><h2>Failure handling</h2><p>Bulk response có thể thành công một phần; phải inspect từng item thay vì chỉ HTTP status.</p></section>
+<p class="lead">Gửi từng document đơn lẻ qua HTTP vào Elasticsearch lãng phí tới 90% tài nguyên cho network round-trip, JSON parsing và thread-pool scheduling. <strong><code>_bulk</code> API</strong> là bắt buộc để đạt thông lượng hàng chục nghìn docs/giây, đi kèm kỷ luật xử lý <strong>partial failures</strong> và <strong>backpressure</strong>.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Pipeline Bulk Indexing với Batching, Worker Pool giới hạn concurrency và xử lý HTTP 429 + Partial Errors">
+    <defs>
+      <marker id="es-arr-11" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">High-Throughput Bulk Pipeline: Size/Time Flush -&gt; Bounded Workers -&gt; Item Audit</text>
+    <rect x="16" y="64" width="122" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="77" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Kafka / CDC</text>
+    <text x="77" y="106" text-anchor="middle" fill="#334155" font-size="10">Event Stream</text>
+    <text x="77" y="122" text-anchor="middle" fill="#334155" font-size="9">at-least-once</text>
+    <rect x="164" y="64" width="136" height="72" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="232" y="86" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Bulk Batcher</text>
+    <text x="232" y="104" text-anchor="middle" fill="#334155" font-size="10">Flush: 5MB hoặc</text>
+    <text x="232" y="120" text-anchor="middle" fill="#334155" font-size="10">1,000 docs / 2s</text>
+    <rect x="326" y="46" width="144" height="50" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="398" y="68" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">ES _bulk (NDJSON)</text>
+    <text x="398" y="84" text-anchor="middle" fill="#166534" font-size="9">HTTP 200 (check errors!)</text>
+    <rect x="326" y="114" width="144" height="50" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="398" y="136" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">429 / Item Error</text>
+    <text x="398" y="152" text-anchor="middle" fill="#334155" font-size="9">Backoff retry vs DLQ</text>
+    <rect x="498" y="64" width="126" height="72" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="561" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Write Queue</text>
+    <text x="561" y="106" text-anchor="middle" fill="#334155" font-size="10">Data Shards</text>
+    <text x="561" y="122" text-anchor="middle" fill="#334155" font-size="9">Translog + Buffer</text>
+    <line x1="138" y1="100" x2="162" y2="100" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-11)"/>
+    <line x1="300" y1="88" x2="324" y2="74" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-11)"/>
+    <line x1="470" y1="74" x2="496" y2="90" stroke="#16a34a" stroke-width="2" marker-end="url(#es-arr-11)"/>
+    <line x1="398" y1="96" x2="398" y2="112" stroke="#dc2626" stroke-width="1.8" marker-end="url(#es-arr-11)"/>
+  </svg>
+  <figcaption>Flush theo ngưỡng byte (5–15MB) thay vì chỉ theo số bản ghi giúp ổn định Heap trên Coordinating Node và tránh HTTP 429.</figcaption>
+</figure>
+
+<section id="bulk-mechanics">
+  <h2>1. Tinh chỉnh Batch Size, Concurrency và Backpressure</h2>
+  <p>Payload của <code>_bulk</code> dùng định dạng <strong>NDJSON</strong> (mỗi dòng là một JSON kết thúc bằng ký tự <code>\n</code>). Kích thước batch tối ưu nên tính theo <strong>MB (thường 5MB đến 15MB)</strong> hơn là cố định số lượng document, vì 1,000 log dòng ngắn chỉ nặng 300KB nhưng 1,000 bài viết đầy đủ có thể vượt 80MB và làm nổ <code>http.max_content_length</code> hoặc JVM Heap của Coordinating Node khi tách batch gửi đi các shards.</p>
+  <p>Về độ song song (concurrency), tăng dần số worker gửi bulk đồng thời và quan sát I/O đĩa + metric <code>thread_pool.write.rejected</code>. Ngay khi xuất hiện lỗi <strong>HTTP 429 Too Many Requests</strong> (<code>es_rejected_execution_exception</code>), đó là tín hiệu backpressure rõ ràng rằng write queue của node đã đầy — client phải giảm tốc độ với <strong>exponential backoff + jitter</strong> thay vì xả thêm request.</p>
+</section>
+
+<section id="bulk-tradeoffs">
+  <h2>2. Đánh đổi các tham số ảnh hưởng tới Indexing Throughput</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tham số</th>
+        <th>Giá trị khuyến nghị</th>
+        <th>Tác động khi chọn sai</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Batch Payload Size</strong></td>
+        <td>5MB – 15MB (kèm flush timer 1–5s)</td>
+        <td>Quá nhỏ (&lt;500KB) tốn HTTP overhead; quá lớn (&gt;50MB) gây GC spike trên Coordinating Node</td>
+      </tr>
+      <tr>
+        <td><strong>Auto-generated <code>_id</code> vs Explicit <code>_id</code></strong></td>
+        <td>Explicit <code>_id</code> cho entity cần upsert/idempotent</td>
+        <td>Explicit <code>_id</code> buộc Lucene kiểm tra trùng trên đĩa, chậm hơn ~15–20% nhưng đổi lấy idempotency</td>
+      </tr>
+      <tr>
+        <td><strong><code>refresh_interval</code></strong></td>
+        <td><code>5s</code>–<code>30s</code> (hoặc <code>-1</code> khi backfill)</td>
+        <td>Để <code>1s</code> dưới tải ghi cao gây bão segment nhỏ và merge throttling</td>
+      </tr>
+      <tr>
+        <td><strong>Replicas lúc Initial Load</strong></td>
+        <td>Tạm đặt <code>0</code> rồi bật lại <code>1</code> sau khi xong</td>
+        <td>Tránh tốn gấp đôi CPU phân tích text trên cả Primary và Replica trong quá trình backfill</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-bulk-example">
+  <h2>3. Kiểm tra Partial Failure trong Go Bulk Indexer</h2>
+  <p>Một bẫy kinh điển: <code>_bulk</code> trả về <strong>HTTP 200 OK ngay cả khi 50% bản ghi bên trong bị lỗi</strong> (ví dụ sai kiểu mapping 400 hoặc xung đột phiên bản 409 hoặc quá tải shard 429). Bạn bắt buộc phải kiểm tra cờ <code>errors: true</code> và phân loại từng item.</p>
+  <pre><code class="language-go">type bulkResp struct {
+	Errors bool `json:"errors"`
+	Items  []map[string]struct {
+		ID     string `json:"_id"`
+		Status int    `json:"status"`
+		Error  *struct {
+			Type   string `json:"type"`
+			Reason string `json:"reason"`
+		} `json:"error,omitempty"`
+	} `json:"items"`
+}
+
+func classifyBulkFailures(resp bulkResp) (retryIDs, dlqIDs []string) {
+	if !resp.Errors {
+		return nil, nil
+	}
+	for _, entry := range resp.Items {
+		for _, res := range entry {
+			switch {
+			case res.Status == 429 || res.Status &gt;= 500:
+				retryIDs = append(retryIDs, res.ID) // transient -&gt; backoff retry
+			case res.Status == 409:
+				continue // version_conflict: event cũ đến trễ, bỏ qua an toàn
+			case res.Status &gt;= 400:
+				dlqIDs = append(dlqIDs, res.ID) // mapper_parsing_exception -&gt; DLQ
+			}
+		}
+	}
+	return retryIDs, dlqIDs
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes phổ biến của Bulk Indexing</h2>
+  <ul>
+    <li><strong>Bỏ qua <code>resp.Errors</code> và commit Kafka offset ngay khi thấy HTTP 200:</strong> Dữ liệu bị mất âm thầm không một dòng log lỗi; vài tuần sau mới phát hiện lệch dữ liệu tìm kiếm.</li>
+    <li><strong>Retry vô hạn các lỗi 400 (<code>mapper_parsing_exception</code>):</strong> Một poison pill document làm kẹt vĩnh viễn cả partition của Kafka consumer. Mọi lỗi schema 4xx (trừ 409/429) phải đẩy sang Dead Letter Queue (DLQ).</li>
+    <li><strong>Gửi toàn bộ bulk vào cùng một node duy nhất:</strong> Dùng DNS round-robin hoặc client hỗ trợ nhiều node endpoints để phân tán chi phí parse JSON trên nhiều Coordinating Nodes.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Luật xử lý HTTP 409 khi Bulk Upsert</strong>Khi dùng <code>version_type=external</code> với Kafka at-least-once delivery, mã <code>409 Conflict</code> có nghĩa là Elasticsearch đã giữ phiên bản mới hơn — hãy coi đó là thành công và bỏ qua, tuyệt đối không retry hay đẩy vào DLQ.</div>
+
+<section id="checklist">
+  <h2>5. Checklist tối ưu &amp; bảo vệ Bulk Pipeline</h2>
+  <ul class="checklist">
+    <li>Flush batch theo cả ba điều kiện: đạt ~5–10MB, đạt số doc tối đa, hoặc hết thời gian chờ tối đa (flush interval).</li>
+    <li>Luôn kiểm tra <code>resp.Errors</code> và phân tách rõ retryable (429, 5xx), idempotent skip (409) và DLQ (400).</li>
+    <li>Bật HTTP Keep-Alive và nén gzip payload nếu mạng giữa indexer và cluster bị giới hạn băng thông.</li>
+    <li>Theo dõi chỉ số <code>thread_pool.write.rejected</code> và <code>bulk_latency_p99</code> trên Grafana để phát hiện backpressure sớm.</li>
+  </ul>
+</section>

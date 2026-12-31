@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-04-sync-async-communication
+article_slug: articles/architecture/sync-async-communication
+title: "Sync vs Async Communication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "ket-hop-sync-async-go"
+    prompt: "In the hybrid Go checkout.PlaceOrder handler, why is inv.Reserve called synchronously under a 180ms timeout while email, search indexing, and analytics are queued via outbox_events in the same DB transaction as INSERT INTO orders?"
+    prompt_vi: "Trong handler lai checkout.PlaceOrder bằng Go, vì sao bước inv.Reserve được gọi đồng bộ với timeout 180ms còn gửi email, lập chỉ mục tìm kiếm và analytics lại ghi vào bảng outbox_events trong cùng transaction DB với INSERT INTO orders?"
+    options:
+      - "Because PostgreSQL cannot execute INSERT INTO outbox_events unless a synchronous gRPC call succeeds inside the transaction"
+      - "Because synchronous HTTP calls always have higher composite availability than message brokers"
+      - "Because stock reservation is on the critical path where the customer needs an immediate yes/no answer, whereas post-order side effects are decoupled asynchronously via Transactional Outbox to protect checkout availability and buffer bursts without dual-write loss"
+      - "Because Kafka topics do not support carrying sku and qty fields needed by InventoryClient"
+    options_vi:
+      - "Vì PostgreSQL không thể chạy lệnh INSERT INTO outbox_events nếu không có một lời gọi gRPC đồng bộ thành công trong cùng transaction"
+      - "Vì các lời gọi HTTP đồng bộ luôn đạt độ khả dụng tổ hợp cao hơn so với dùng message broker"
+      - "Vì giữ chỗ tồn kho nằm trên critical path nơi khách hàng cần biết ngay còn hay hết hàng, còn các tác vụ hậu kỳ được tách bất đồng bộ qua Transactional Outbox để không trói độ khả dụng checkout vào dịch vụ phụ và hấp thụ tải đột biến mà không mất sự kiện do dual-write"
+      - "Vì các topic Kafka không hỗ trợ mang theo trường sku và qty mà InventoryClient cần"
+    correct_index: 2
+    explanation: "The practical hybrid rule keeps only immediate-decision steps on a tight-timeout synchronous critical path and offloads eventual side effects atomically via Outbox so downstream slowness never degrades checkout."
+    explanation_vi: "Mô hình lai thực tế chỉ giữ các bước cần kết quả tức thì trên critical path đồng bộ có timeout chặt, và đẩy mọi side-effect hậu kỳ qua Outbox nguyên tử để sự cố dịch vụ phụ không làm tụt tỷ lệ thành công của checkout."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A consumer restart sends duplicate confirmation emails and awards loyalty points twice, an HTTP endpoint holds threads open waiting on a Kafka reply topic, and a slow consumer fills broker disk unnoticed over several hours. Which failure modes occurred?"
+    prompt_vi: "Consumer khởi động lại khiến khách nhận hai email xác nhận và bị cộng điểm thưởng hai lần, một endpoint HTTP giữ kết nối chờ bản tin trả về từ Kafka reply topic, và một consumer chậm làm đầy đĩa broker suốt nhiều giờ không ai hay biết. Những failure mode nào đã xảy ra?"
+    options:
+      - "Applying strict timeouts on synchronous inventory calls and returning HTTP 202 Accepted on asynchronous endpoints"
+      - "Monitoring p99 sync latency alongside consumer lag and DLQ rates in the same dashboard"
+      - "Using Transactional Outbox instead of direct dual-writes when persisting orders and domain events"
+      - "Missing consumer idempotency under at-least-once delivery, the Sync-over-Async (request/reply over Kafka) anti-pattern adding latency without removing temporal coupling, and missing backpressure/lag alerts"
+    options_vi:
+      - "Đặt timeout nghiêm ngặt cho lời gọi tồn kho đồng bộ và trả mã HTTP 202 Accepted trên các endpoint bất đồng bộ"
+      - "Đo song song độ trễ p99 của đường đồng bộ cùng với consumer lag và tỷ lệ DLQ trên cùng dashboard"
+      - "Dùng Transactional Outbox thay vì dual-write trực tiếp khi lưu đơn hàng kèm domain event"
+      - "Quên xử lý idempotency ở consumer trước phân phối at-least-once, anti-pattern Sync-over-Async (chờ reply topic qua Kafka) làm tăng độ trễ mà không gỡ được temporal coupling, và thiếu kiểm soát backpressure/cảnh báo consumer lag"
+    correct_index: 3
+    explanation: "Async consumers must be idempotent because restarts redeliver messages; waiting synchronously on Kafka reply topics combines the worst of both worlds; and async pipelines require lag/DLQ alerting to prevent silent SLA breaches or disk exhaustion."
+    explanation_vi: "Consumer bất đồng bộ bắt buộc phải idempotent vì restart sẽ gửi lại bản tin; bắt HTTP chờ reply topic trên Kafka gánh đủ nhược điểm cả hai phía; và đường async phải có cảnh báo lag/DLQ để tránh đầy đĩa hoặc trễ ngoài SLA."
+  - id: q3
+    section_anchor: "so-sanh-sync-va-async"
+    prompt: "What is the fundamental trade-off when replacing Synchronous HTTP/gRPC calls with Asynchronous Broker messaging?"
+    prompt_vi: "Đánh đổi nền tảng khi chuyển một giao tiếp liên service từ Synchronous HTTP/gRPC sang Asynchronous Messaging qua Broker là gì?"
+    options:
+      - "You break temporal/availability coupling and gain burst buffering when consumers are down, in exchange for eventual processing (202 Accepted + polling/webhooks), trace-header propagation, consumer idempotency, DLQs, and lag monitoring"
+      - "You keep immediate single-request results and direct call-stack debugging while completely eliminating broker operations"
+      - "You achieve strictly lower end-to-end latency for interactive reads because message brokers bypass TCP serialization"
+      - "You remove the need for schema compatibility between producer and consumer because brokers normalize payloads automatically"
+    options_vi:
+      - "Cắt đứt coupling về thời gian/độ khả dụng và hấp thụ tải đột biến ngay cả khi consumer bảo trì, đổi lại phải chấp nhận xử lý eventual (202 Accepted + polling/webhook), truyền trace header, consumer idempotency, DLQ và giám sát consumer lag"
+      - "Vẫn giữ nguyên kết quả tức thì trong một request và debug thẳng theo call stack mà không phải vận hành broker"
+      - "Đạt độ trễ end-to-end luôn thấp hơn cho các luồng đọc tương tác vì message broker bỏ qua bước tuần tự hóa TCP"
+      - "Loại bỏ hoàn toàn yêu cầu tương thích schema giữa producer và consumer vì broker tự động chuẩn hóa payload"
+    correct_index: 0
+    explanation: "Async messaging buys availability isolation and spike absorption, but trades away synchronous request-response simplicity for eventual UX patterns and distributed queue operations (idempotency, tracing, DLQ, lag)."
+    explanation_vi: "Giao tiếp bất đồng bộ mua được sự độc lập về độ khả dụng và khả năng đệm tải đột biến, nhưng đánh đổi sự đơn giản của request/response bằng mẫu UX bất đồng bộ cùng chi phí vận hành hàng đợi (idempotency, tracing, DLQ, lag)."

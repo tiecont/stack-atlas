@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-01-kafka-mental-model
+article_slug: articles/kafka/kafka-mental-model
+title: "Kafka là distributed append-only log, không chỉ là queue Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: queue-mindset-va-log-mindset
+    prompt: "Why do production Kafka brokers intentionally keep the JVM heap modest (6-8 GB) and leave most host RAM to the operating system?"
+    prompt_vi: "Vì sao Kafka broker trên production thường cố ý giữ JVM heap vừa phải (6-8 GB) và dành phần lớn RAM máy chủ cho hệ điều hành?"
+    options:
+      - "Kafka disables JVM garbage collection pauses automatically whenever broker heap stays below 8 GB"
+      - "Brokers store every consumer group's committed offset metadata inside kernel swap space for faster lookup"
+      - "Sequential log segments stay hot in OS page cache, enabling zero-copy sendfile() without user-space copies or GC pressure"
+      - "Each partition allocates a dedicated off-heap JVM ring buffer sized proportionally to remaining host memory"
+    options_vi:
+      - "Kafka tự động tắt các đợt dừng GC của JVM mỗi khi heap của broker được giữ dưới ngưỡng 8 GB"
+      - "Broker lưu toàn bộ metadata committed offset của các consumer group trong kernel swap để tra cứu nhanh hơn"
+      - "Các log segment ghi tuần tự luôn nóng trong OS page cache, cho phép zero-copy sendfile() mà không tạo bản sao user-space hay áp lực GC"
+      - "Mỗi partition cấp phát một bộ đệm vòng off-heap trên JVM tỷ lệ thuận với lượng RAM còn lại của máy chủ"
+    correct_index: 2
+    explanation: "Kafka relies on sequential I/O into the OS page cache rather than caching records in JVM heap. When consumers stay near the tail of the log, sendfile() transfers bytes directly from page cache to the network socket, avoiding user-space copies and JVM GC pauses."
+    explanation_vi: "Kafka dựa vào ghi tuần tự vào OS page cache thay vì giữ dữ liệu trong JVM heap. Khi consumer bám sát đầu log, syscall zero-copy sendfile() chuyển byte trực tiếp từ page cache ra NIC socket, loại bỏ bản sao qua user-space và giảm mạnh áp lực GC."
+  - id: q2
+    section_anchor: queue-mindset-va-log-mindset
+    prompt: "A consumer group stopped for 10 hours restarts and catches up on old offsets. Broker node_vmstat_pgmajfault spikes and p99 FetchConsumer latency worsens even for live real-time consumers. What happened?"
+    prompt_vi: "Một consumer group ngừng chạy 10 giờ vừa khởi động lại để đọc bù các offset cũ. Ngay lập tức node_vmstat_pgmajfault tăng vọt và p99 FetchConsumer latency của cả live consumer cũng xấu đi. Chuyện gì đã xảy ra?"
+    options:
+      - "Cold historical segments evicted from page cache forced random disk reads, causing page cache thrashing for live traffic"
+      - "The restarting consumer forced Kafka to compact and rewrite every active .log segment across the broker's data disks"
+      - "Zero-copy sendfile() held a global NIC socket mutex until the lagging consumer caught up to the latest offset"
+      - "The broker throttled live consumer groups automatically to reserve sequential disk bandwidth for historical replay"
+    options_vi:
+      - "Các segment cũ bị đẩy khỏi page cache buộc broker đọc đĩa ngẫu nhiên, gây page cache thrashing ảnh hưởng tới luồng live"
+      - "Consumer vừa khởi động lại buộc Kafka nén và ghi lại toàn bộ tệp .log đang hoạt động trên đĩa dữ liệu của broker"
+      - "Zero-copy sendfile() giữ khóa toàn cục trên NIC socket cho tới khi consumer tụt hậu đọc đuổi kịp offset mới nhất"
+      - "Broker tự động bóp băng thông các live consumer group để nhường băng thông đọc đĩa tuần tự cho luồng replay"
+    correct_index: 0
+    explanation: "Catching up on old data that has aged out of RAM forces random disk reads (major page faults) that evict hot tail segments from the OS page cache. Mitigations include keeping JVM heap small (6-8 GB), applying client fetch quotas, or using Tiered Storage (KIP-405)."
+    explanation_vi: "Đọc bù dữ liệu cũ đã bị đẩy khỏi RAM buộc broker đọc đĩa ngẫu nhiên (major page fault) và đẩy các segment mới nhất khỏi OS page cache. Cách khắc phục gồm giữ JVM heap nhỏ (6-8 GB), áp dụng client quota cho luồng đọc bù hoặc bật Tiered Storage (KIP-405)."
+  - id: q3
+    section_anchor: khi-nao-kafka-hop-ly
+    prompt: "A team needs a background job queue with complex header-based routing, per-task arbitrary delays, and independent per-message ACKs without long-term event replay. Which architectural choice fits best?"
+    prompt_vi: "Một đội cần hàng đợi tác vụ nền có routing phức tạp theo header, delay riêng lẻ cho từng job và ACK độc lập theo từng message mà không cần replay sự kiện dài hạn. Lựa chọn kiến trúc nào phù hợp nhất?"
+    options:
+      - "Create one dedicated Kafka topic per task type with retention.ms=1000 so records expire like transient work items"
+      - "Prefer a work-queue broker like RabbitMQ or NATS JetStream (or evaluate Kafka 4.x Share Groups) over classic partitions"
+      - "Assign one Kafka partition per worker thread so each consumer can acknowledge arbitrary records out of offset order"
+      - "Adopt classic Kafka topics anyway because microservices require an append-only event log for every async background task"
+    options_vi:
+      - "Tạo mỗi loại tác vụ một Kafka topic riêng với retention.ms=1000 để bản ghi tự biến mất như job tạm thời"
+      - "Ưu tiên broker hướng work-queue như RabbitMQ hoặc NATS JetStream (hoặc đánh giá Kafka 4.x Share Groups) thay vì ép partition cổ điển"
+      - "Gán đúng một Kafka partition cho mỗi worker thread để consumer ACK tùy ý các bản ghi lệch thứ tự offset"
+      - "Vẫn dùng Kafka topic cổ điển vì kiến trúc microservices bắt buộc phải có append-only event log cho mọi tác vụ nền"
+    correct_index: 1
+    explanation: "Classic Kafka shines for high-throughput durable logs, CDC, audit trails, and multi-group replay. For per-message header routing, per-task delays, and out-of-order single-message ACKs, RabbitMQ or NATS JetStream (or Kafka 4.x Share Groups) avoids head-of-line blocking and controller metadata bloat."
+    explanation_vi: "Kafka cổ điển vượt trội cho event backbone lưu lượng lớn, CDC, audit trail và replay đa consumer group. Với nhu cầu routing theo header, delay riêng từng tác vụ và ACK lẻ tẻ, RabbitMQ hoặc NATS JetStream (hoặc Kafka 4.x Share Groups) gọn nhẹ hơn và tránh head-of-line blocking cùng phình metadata controller."

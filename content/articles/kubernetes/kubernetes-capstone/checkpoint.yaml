@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-13-kubernetes-capstone
+article_slug: articles/kubernetes/kubernetes-capstone
+title: "Capstone: Deploy Go API + Worker Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "workload-blueprint"
+    prompt: "In the Capstone Go API + Kafka Worker architecture, why must the HTTP API and Kafka Worker run as two separate Deployments (even if sharing one Docker image) with independent autoscalers?"
+    prompt_vi: "Trong kiến trúc Capstone Go API + Kafka Worker, vì sao HTTP API và Kafka Worker bắt buộc phải chạy trên hai Deployment tách biệt (dù có thể chung một Docker image) với bộ autoscaler riêng?"
+    options:
+      - "Because Kubernetes prevents any single Pod from connecting to both PostgreSQL and Kafka in the same namespace"
+      - "Because co-locating couples scaling and CPU domains (HTTP bursts trigger Kafka Consumer Group rebalances while Kafka lag starves HTTP P99); splitting lets API scale via HPA (CPU/RPS, 45s grace) and Worker scale via KEDA on lag capped at 12 replicas for 12 partitions (60s grace)"
+      - "Because KEDA ScaledObject cannot scale any Deployment exposing port 18081 for Prometheus /metrics"
+      - "Because Pre-Upgrade Migration Jobs only run when all Deployments in the namespace share identical HPA specs"
+    options_vi:
+      - "Vì Kubernetes ngăn một Pod kết nối đồng thời tới cả PostgreSQL lẫn Kafka trong cùng một namespace"
+      - "Vì gộp chung sẽ trói buộc miền scale và CPU (tăng tải HTTP gây Kafka Consumer Group Rebalance còn Kafka lag kéo p99 HTTP lên cao); tách riêng giúp API scale bằng HPA (CPU/RPS, grace 45s) và Worker scale bằng KEDA theo lag tối đa 12 replica khớp 12 partition (grace 60s)"
+      - "Vì KEDA ScaledObject không hỗ trợ scale Deployment có mở cổng quản trị 18081 cho Prometheus /metrics"
+      - "Vì Pre-Upgrade Migration Job chỉ chạy được khi mọi Deployment trong namespace dùng chung một cấu hình HPA"
+    correct_index: 1
+    explanation: "Separating API and Worker subcommands into independent Deployments isolates CPU contention, avoids disruptive Kafka rebalances during HTTP spikes, caps KEDA replicas at the topic's 12 partitions, and grants workers a 60s grace window to finish batches and commit offsets."
+    explanation_vi: "Tách subcommand api và worker thành hai Deployment độc lập giúp cô lập tranh chấp CPU, tránh Kafka rebalance khi HTTP tăng tải, giới hạn KEDA maxReplicaCount khớp 12 partition và cho worker 60s grace để hoàn tất batch cùng commit offset."
+  - id: q2
+    section_anchor: "netpol-keda-yaml"
+    prompt: "After applying the Zero-Trust NetworkPolicy (policyTypes: [\"Ingress\", \"Egress\"]) to order-worker, the worker cannot resolve redpanda.kafka.svc.cluster.local and Prometheus stops scraping port 18081. What must be explicitly allowed while keeping cloud metadata blocked?"
+    prompt_vi: "Sau khi áp dụng NetworkPolicy Zero-Trust (policyTypes: [\"Ingress\", \"Egress\"]) lên order-worker, worker không phân giải được redpanda.kafka.svc.cluster.local và Prometheus không scrape được cổng 18081. Cần mở tường minh những rule nào mà vẫn chặn cloud metadata?"
+    options:
+      - "Remove Egress from policyTypes so the worker can reach CoreDNS, public Internet, and 169.254.169.254/32 freely"
+      - "Expose port 18081 through the public Edge Gateway so external dashboards can scrape /metrics directly"
+      - "Allow Ingress on TCP 18081 only from the monitoring namespace, and allow Egress only to Kafka (kafka namespace TCP 9092), CoreDNS (kube-system UDP/TCP 53), and OTel Collector—leaving Internet and 169.254.169.254/32 denied"
+      - "Deploy order-worker inside kube-system so Default-Deny NetworkPolicy rules no longer apply to its Pods"
+    options_vi:
+      - "Bỏ Egress khỏi policyTypes để worker tự do truy cập CoreDNS, Internet công cộng và IP 169.254.169.254/32"
+      - "Mở công khai cổng 18081 qua Edge Gateway để dashboard bên ngoài scrape trực tiếp /metrics"
+      - "Chỉ mở Ingress TCP 18081 từ namespace monitoring, và chỉ mở Egress tới Kafka (namespace kafka TCP 9092), CoreDNS (kube-system UDP/TCP 53) và OTel Collector—giữ nguyên chặn mặc định Internet và 169.254.169.254/32"
+      - "Đưa order-worker vào namespace kube-system để các quy tắc Default-Deny NetworkPolicy không còn áp dụng"
+    correct_index: 2
+    explanation: "Default-deny Egress blocks DNS lookups unless kube-system port 53 is whitelisted alongside Kafka (9092) and OTel, while scoping Ingress to monitoring:18081 protects admin endpoints and keeps SSRF to cloud metadata 169.254.169.254 blocked."
+    explanation_vi: "Default-deny Egress sẽ chặn phân giải DNS trừ khi mở tường minh cổng 53 tới kube-system cùng Kafka (9092) và OTel; giới hạn Ingress từ monitoring:18081 giữ kín cổng admin và chặn hoàn toàn truy cập tới metadata IP 169.254.169.254."
+  - id: q3
+    section_anchor: "verification-drills"
+    prompt: "How should PostgreSQL schema migrations run in this Capstone deployment, and which Game Day drills define production readiness?"
+    prompt_vi: "Migration schema PostgreSQL nên chạy như thế nào trong bài Capstone này, và những bài diễn tập Game Day nào xác nhận chuẩn production-ready?"
+    options:
+      - "Run destructive DROP COLUMN migrations inside Go API main() at boot so all 15 replicas migrate in parallel"
+      - "Run the Migration Job after v2 finishes rolling out and treat kubectl get pods showing Running as proof"
+      - "Set KEDA maxReplicaCount: 24 for a 12-partition Kafka topic so idle pods absorb bursts during node drains"
+      - "Run backward-compatible (Expand-and-Contract) migrations via a Helm pre-upgrade / ArgoCD PreSync Job (backoffLimit: 2) before rollout, and pass three drills: zero-drop load rollout (0 5xx), kubectl drain respecting PDB, and a 10,000-event KEDA burst scale-up/down with zero lost offsets or duplicates"
+    options_vi:
+      - "Chạy lệnh DROP COLUMN trực tiếp trong hàm main() khi Go API khởi động để cả 15 replica tự migrate song song"
+      - "Chạy Migration Job sau khi bản v2 rollout xong và chỉ cần thấy kubectl get pods ở trạng thái Running là đạt"
+      - "Đặt KEDA maxReplicaCount: 24 cho topic Kafka có 12 partition để các pod nhàn rỗi hứng tải khi drain node"
+      - "Chạy migration tương thích ngược (Expand-and-Contract) qua Helm pre-upgrade / ArgoCD PreSync Job (backoffLimit: 2) trước khi rollout, và vượt qua 3 diễn tập: rollout dưới tải liên tục (0 lỗi 5xx), kubectl drain có PDB và burst 10.000 sự kiện KEDA scale lên/xuống không mất offset hay trùng side-effect"
+    correct_index: 3
+    explanation: "A PreSync/pre-upgrade Job running Expand-and-Contract migrations avoids concurrent boot races and keeps v1+v2 compatible, while the three Game Day drills prove zero-drop rollouts, PDB drain protection, and idempotent KEDA scaling with real metrics."
+    explanation_vi: "PreSync/pre-upgrade Job chạy migration Expand-and-Contract tránh xung đột khởi chạy đồng thời và giữ v1/v2 tương thích, còn ba bài diễn tập Game Day chứng minh bằng dữ liệu thực rằng rollout, drain node và scale-down đều không vi phạm SLO."

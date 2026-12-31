@@ -1,3 +1,145 @@
-<section id="bounded-concurrency"><h2>Bounded concurrency</h2><div class="diagram"><pre>jobs -&gt; 32 workers -&gt; downstream capacity
-not
-jobs -&gt; 100,000 goroutines -&gt; downstream collapse</pre></div></section><section id="tune-by-bottleneck"><h2>Tune by bottleneck</h2><p>CPU-bound thường gần số core; I/O-bound có thể cao hơn nhưng vẫn bị giới hạn bởi DB, network hoặc remote quota.</p></section><section id="metric"><h2>Metric</h2><p>Quan sát queue time, active workers, downstream saturation và tail latency khi tăng concurrency.</p></section>
+<p class="lead">Goroutine cực nhẹ (~2 KB stack ban đầu) khiến việc sinh ra hàng chục nghìn goroutine trong Go rất dễ dàng — nhưng đó cũng là cái bẫy lớn nhất. Nhiều goroutine hơn không đồng nghĩa thông lượng cao hơn; vượt qua điểm tối ưu, cạnh tranh tài nguyên sẽ kéo throughput đi xuống và đẩy p99 tăng vọt.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Đồ thị Universal Scalability Law so sánh Bounded Worker Pool ổn định với Unbounded Goroutines gây suy thoái thông lượng">
+<defs>
+<marker id="arr-ct" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Bounded Concurrency &amp; Universal Scalability Law (USL)</text>
+<rect x="18" y="42" width="296" height="114" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="166" y="60" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Throughput theo mức Concurrency</text>
+<line x1="42" y1="138" x2="298" y2="138" stroke="#334155" stroke-width="1.5" marker-end="url(#arr-ct)"/>
+<line x1="42" y1="138" x2="42" y2="68" stroke="#334155" stroke-width="1.5" marker-end="url(#arr-ct)"/>
+<polyline points="46,134 95,102 145,82 185,78 235,92 288,118" fill="none" stroke="#dc2626" stroke-width="2.2"/>
+<polyline points="46,134 95,102 145,82 185,78 288,78" fill="none" stroke="#16a34a" stroke-width="2.2" stroke-dasharray="5,3"/>
+<circle cx="176" cy="78" r="4" fill="#16a34a"/>
+<text x="176" y="72" text-anchor="middle" fill="#15803d" font-size="8" font-weight="700">Bounded Cap</text>
+<text x="248" y="114" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Retrograde!</text>
+<text x="170" y="150" text-anchor="middle" fill="#475569" font-size="8">Số goroutine chạy song song</text>
+<rect x="334" y="42" width="288" height="114" rx="9" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="478" y="62" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kiến trúc Bounded Pipeline + Backpressure</text>
+<rect x="348" y="74" width="66" height="44" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="381" y="94" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">Ingress</text>
+<text x="381" y="108" text-anchor="middle" fill="#475569" font-size="8">429 Shed</text>
+<rect x="434" y="74" width="84" height="44" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1"/>
+<text x="476" y="94" text-anchor="middle" fill="#15803d" font-size="9" font-weight="700">Sem / Pool</text>
+<text x="476" y="108" text-anchor="middle" fill="#14532d" font-size="8">Limit = 32</text>
+<rect x="538" y="74" width="72" height="44" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="574" y="94" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">DB / RPC</text>
+<text x="574" y="108" text-anchor="middle" fill="#78350f" font-size="8">Ổn định</text>
+<line x1="414" y1="96" x2="432" y2="96" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-ct)"/>
+<line x1="518" y1="96" x2="536" y2="96" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-ct)"/>
+<text x="478" y="142" text-anchor="middle" fill="#0c4a6e" font-size="9">Queue đầy + hết deadline -&gt; từ chối sớm (Fail Fast)</text>
+<rect x="18" y="166" width="604" height="24" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="320" y="182" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">CPU-bound: concurrency ≈ GOMAXPROCS | I/O-bound: giới hạn theo năng lực DB pool, downstream quota và RAM budget</text>
+</svg>
+<figcaption>Khi vượt ngưỡng bão hòa, chi phí đồng bộ hóa và tranh chấp khóa kéo throughput đi ngược xuống (retrograde scalability) trừ khi ta giới hạn concurrency.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Universal Scalability Law và quy tắc chọn mức Concurrency</h2>
+<p>Theo <strong>Universal Scalability Law (USL)</strong>, thông lượng không bao giờ tăng tuyến tính mãi theo số goroutine song song vì hai hệ số cản trở: <strong>contention</strong> (xếp hàng chờ tài nguyên dùng chung như DB pool hay mutex) và <strong>coherency</strong> (chi phí đồng bộ hóa dữ liệu giữa các CPU core, false sharing, quét GC trên tập heap phình to). Khi bạn thả 50.000 goroutine chạy đồng thời mà không giới hạn, bộ nhớ stack + heap phình to đột ngột, hàng đợi runnable dài ra, thời gian chờ của từng request vượt quá deadline trước khi kịp hoàn thành — dẫn tới trạng thái <strong>goodput = 0</strong> dù hệ thống đốt 100% CPU.</p>
+<p>Để chọn mức giới hạn đồng thời (concurrency cap) hợp lý, hãy phân loại rõ bản chất tác vụ: với công việc <strong>CPU-bound</strong> (mã hóa, nén, xử lý ảnh, tính toán), số worker tối ưu nằm sát <code>runtime.GOMAXPROCS(0)</code> — thêm worker chỉ tăng context switching vô ích. Với công việc <strong>I/O-bound</strong> (gọi gRPC, HTTP, database), concurrency có thể cao hơn số core nhưng bị chặn bởi hai biên cứng: năng lực chịu tải của downstream (ví dụ <code>MaxOpenConns</code> của DB hoặc rate limit bên thứ ba) và ngân sách RAM cho mỗi request đang bay (in-flight).</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">So sánh các cơ chế giới hạn Concurrency trong Go</h2>
+<table>
+<thead>
+<tr>
+<th>Cơ chế</th>
+<th>Cách hoạt động</th>
+<th>Phù hợp nhất cho</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>semaphore.Weighted</code> (<code>x/sync/semaphore</code>)</strong></td>
+<td>Cấp phát có trọng số, hỗ trợ <code>Acquire(ctx, weight)</code> hủy theo deadline</td>
+<td>Giới hạn in-flight theo RAM/cost (ví dụ tác vụ nặng tốn trọng số 4, nhẹ tốn 1)</td>
+</tr>
+<tr>
+<td><strong><code>errgroup.Group</code> + <code>SetLimit(n)</code></strong></td>
+<td>Chạy fan-out tối đa <code>n</code> goroutine song song, tự gom lỗi và hủy qua context</td>
+<td>Fan-out nội bộ trong một request hoặc xử lý batch hữu hạn</td>
+</tr>
+<tr>
+<td><strong>Fixed Worker Pool + Bounded Channel</strong></td>
+<td>Tạo cố định <code>N</code> worker đọc từ channel có buffer nhỏ</td>
+<td>Pipeline xử lý nền liên tục (consumer queue, background indexer)</td>
+</tr>
+<tr>
+<td><strong>Load Shedding (<code>TryAcquire</code> &rarr; 429/503)</strong></td>
+<td>Từ chối ngay lập tức khi hết slot thay vì để xếp hàng chờ dài</td>
+<td>Bảo vệ API gateway và microservice lõi khỏi sụp đổ dây chuyền khi gặp spike</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Bulkhead / Concurrency Limiter tôn trọng Context và Fail Fast</h2>
+<p>Đoạn mã sau dùng <code>semaphore.Weighted</code> để bảo vệ tác vụ tốn tài nguyên, hỗ trợ cả cơ chế chờ có giới hạn (queue timeout) lẫn load shedding lập tức khi hệ thống đã chạm trần:</p>
+<pre><code class="language-go">package bulkhead
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"golang.org/x/sync/semaphore"
+)
+
+var ErrOverloaded = errors.New("concurrency limit reached")
+
+type Limiter struct {
+	sem     *semaphore.Weighted
+	maxWait time.Duration
+}
+
+func NewLimiter(maxConcurrent int64, maxWait time.Duration) *Limiter {
+	return &amp;Limiter{
+		sem:     semaphore.NewWeighted(maxConcurrent),
+		maxWait: maxWait,
+	}
+}
+
+func (l *Limiter) Do(ctx context.Context, cost int64, fn func(context.Context) error) error {
+	waitCtx, cancel := context.WithTimeout(ctx, l.maxWait)
+	defer cancel()
+
+	if err := l.sem.Acquire(waitCtx, cost); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrOverloaded
+	}
+	defer l.sem.Release(cost)
+	return fn(ctx)
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Sai lầm phổ biến khi tuning Concurrency</h2>
+<ul>
+<li><strong>Dùng buffered channel cực lớn (ví dụ <code>make(chan Job, 100000)</code>) làm "bộ đệm giảm xóc":</strong> Hàng đợi dài chỉ giấu sự quá tải trong vài giây rồi đẩy toàn bộ thời gian chờ (queueing delay) vào p99 latency, khiến mọi request đều hết deadline ngay lúc vừa lấy ra khỏi queue (hiện tượng Bufferbloat).</li>
+<li><strong>Quên đồng bộ <code>GOMAXPROCS</code> trong container Kubernetes:</strong> Trước Go 1.25, nếu pod đặt <code>limits.cpu: 2</code> trên host 64 core, Go vẫn tạo 64 P, làm bùng nổ tranh chấp scheduler và Linux CFS throttling gây p99 giật cục. Luôn kiểm tra giá trị <code>GOMAXPROCS</code> thực tế khi khởi động.</li>
+<li><strong>Đặt concurrency cố định bằng cảm tính mà không đo độ trễ xếp hàng:</strong> Không đo <code>in_flight</code>, <code>queue_wait_ms</code> và tỷ lệ bị từ chối (<code>rejected_total</code>) khiến bạn mù hoàn toàn khi downstream bị suy giảm năng lực.</li>
+<li><strong>Tạo goroutine con không có giới hạn bên trong handler web:</strong> Chỉ cần một endpoint sinh 10 goroutine cho mỗi request, ở 1.000 RPS sẽ sinh 10.000 goroutine đồng thời tấn công cùng một dịch vụ nội bộ.</li>
+</ul>
+<div class="callout warn"><strong>Đặt hàng đợi ngắn + Từ chối sớm tốt hơn xếp hàng dài</strong>Theo định luật Little, khi downstream đang chậm đi gấp đôi, cho phép hàng đợi phình vô hạn sẽ làm 100% người dùng đều bị timeout. Từ chối sớm 20% lưu lượng thừa (HTTP 429 hoặc gRPC <code>ResourceExhausted</code>) giúp 80% lưu lượng còn lại vẫn đạt SLO mượt mà.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist Concurrency Tuning trong Go</h2>
+<ul class="checklist">
+<li>Áp đặt giới hạn đồng thời tường minh (<code>errgroup.SetLimit</code>, <code>semaphore.Weighted</code> hoặc worker pool) cho mọi fan-out và tác vụ nặng.</li>
+<li>Giới hạn kích thước hàng đợi và thời gian chờ tối đa (<code>maxWait</code>) để fail-fast thay vì để bufferbloat phá hỏng p99.</li>
+<li>Tách riêng các bulkhead limiter cho từng downstream độc lập để một dịch vụ phụ chậm không chiếm hết slot của dịch vụ lõi.</li>
+<li>Chạy load test quét qua nhiều mức concurrency (ví dụ 16, 32, 64, 128) và chọn điểm cho p99 ổn định trước khi đường throughput đi ngang.</li>
+</ul>
+</section>

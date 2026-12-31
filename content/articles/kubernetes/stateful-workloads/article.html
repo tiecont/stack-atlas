@@ -1,1 +1,117 @@
-<section id="state"><h2>State</h2><ul><li>stable identity</li><li>persistent volume</li><li>ordered operations khi cần</li><li>backup/restore</li><li>replication semantics</li></ul></section><section id="statefulset"><h2>StatefulSet</h2><p>StatefulSet cung cấp stable identity/storage mapping nhưng không tự biến database thành HA.</p></section><section id="rule"><h2>Rule</h2><div class="callout ">Hiểu operational burden trước khi tự vận hành PostgreSQL/Kafka/Elasticsearch trong cluster.</div></section>
+<p class="lead"><strong>StatefulSet</strong> cung cấp tên Pod cố định, DNS ổn định và PersistentVolumeClaim gắn riêng cho từng replica — nhưng nó <strong>không tự động biến PostgreSQL, Kafka hay Elasticsearch thành hệ thống High Availability</strong>. Mọi nghiệp vụ replication, failover và backup vẫn nằm ở ứng dụng hoặc Operator chuyên biệt.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc StatefulSet với Headless Service, tên DNS ổn định db-0/db-1/db-2 và PVC gắn chặt từng replica">
+    <defs>
+      <marker id="k8s-arr-10" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">StatefulSet: Stable Network Identity (Headless DNS) + Sticky PVC per Ordinal</text>
+    <rect x="18" y="46" width="144" height="128" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="90" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Headless Service</text>
+    <text x="90" y="88" text-anchor="middle" fill="#0369a1" font-size="9">clusterIP: None</text>
+    <text x="90" y="114" text-anchor="middle" fill="#334155" font-size="9">pg-0.pg-hl.svc</text>
+    <text x="90" y="132" text-anchor="middle" fill="#334155" font-size="9">pg-1.pg-hl.svc</text>
+    <text x="90" y="150" text-anchor="middle" fill="#334155" font-size="9">pg-2.pg-hl.svc</text>
+    <rect x="196" y="44" width="184" height="40" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="288" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod pg-0 (Primary)</text>
+    <text x="288" y="76" text-anchor="middle" fill="#166534" font-size="9">Zone A · Operator Managed</text>
+    <rect x="196" y="92" width="184" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="288" y="109" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod pg-1 (Sync Replica)</text>
+    <text x="288" y="124" text-anchor="middle" fill="#92400e" font-size="9">Zone B · WAL Streaming</text>
+    <rect x="196" y="140" width="184" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="288" y="157" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod pg-2 (Async Replica)</text>
+    <text x="288" y="172" text-anchor="middle" fill="#92400e" font-size="9">Zone C · WAL Streaming</text>
+    <rect x="424" y="44" width="198" height="40" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="523" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">PVC data-pg-0 (Zone A)</text>
+    <text x="523" y="76" text-anchor="middle" fill="#6b21a8" font-size="9">Reclaim: Retain · WaitForFirst</text>
+    <rect x="424" y="92" width="198" height="40" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="523" y="109" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">PVC data-pg-1 (Zone B)</text>
+    <text x="523" y="124" text-anchor="middle" fill="#6b21a8" font-size="9">CSI VolumeSnapshot Backup</text>
+    <rect x="424" y="140" width="198" height="40" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="523" y="157" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">PVC data-pg-2 (Zone C)</text>
+    <text x="523" y="172" text-anchor="middle" fill="#6b21a8" font-size="9">Bền vững khi Pod reschedule</text>
+    <line x1="162" y1="64" x2="194" y2="64" stroke="#475569" stroke-width="1.8" marker-end="url(#k8s-arr-10)"/>
+    <line x1="162" y1="112" x2="194" y2="112" stroke="#475569" stroke-width="1.8" marker-end="url(#k8s-arr-10)"/>
+    <line x1="162" y1="160" x2="194" y2="160" stroke="#475569" stroke-width="1.8" marker-end="url(#k8s-arr-10)"/>
+    <line x1="380" y1="64" x2="422" y2="64" stroke="#9333ea" stroke-width="1.8" marker-end="url(#k8s-arr-10)"/>
+    <line x1="380" y1="112" x2="422" y2="112" stroke="#9333ea" stroke-width="1.8" marker-end="url(#k8s-arr-10)"/>
+    <line x1="380" y1="160" x2="422" y2="160" stroke="#9333ea" stroke-width="1.8" marker-end="url(#k8s-arr-10)"/>
+  </svg>
+  <figcaption>Mỗi ordinal trong StatefulSet luôn gắn chặt với PVC cùng chỉ số dù Pod bị khởi tạo lại trên Node khác trong cùng Availability Zone.</figcaption>
+</figure>
+
+<section id="stateful-mechanics">
+  <h2>1. StatefulSet cung cấp những bảo đảm gì — và không cung cấp gì?</h2>
+  <p>Khác với Deployment tạo Pod vô danh dùng chung volume, <strong>StatefulSet</strong> mang lại ba bảo đảm cốt lõi: (1) <strong>Stable Ordinal Identity</strong> (<code>pg-0</code>, <code>pg-1</code>, <code>pg-2</code>) gắn với bản ghi DNS riêng qua Headless Service (<code>pg-0.pg-hl.ns.svc.cluster.local</code>), (2) <strong>Stable Persistent Storage</strong> thông qua <code>volumeClaimTemplates</code> — khi <code>pg-1</code> chết và được tạo lại, Kubernetes tự động gắn lại đúng ổ đĩa <code>data-pg-1</code> cũ, và (3) <strong>Ordered Lifecycle</strong> (khởi tạo tăng dần 0-&gt;1-&gt;2, thu gọn ngược 2-&gt;1-&gt;0).</p>
+  <p>Tuy nhiên, StatefulSet <strong>không biết ai là Leader/Primary</strong>, không biết chạy <code>pg_basebackup</code> hay kiểm tra WAL lag trước khi failover, và không biết thực hiện backup Point-in-Time Recovery (PITR). Vì thế, trên production người ta hoặc dùng <strong>Managed Database</strong> (RDS/Cloud SQL) hoặc dùng <strong>Kubernetes Operator chuyên biệt</strong> (như CloudNativePG cho PostgreSQL, Strimzi cho Kafka, ECK cho Elasticsearch) thay vì tự viết StatefulSet YAML trần.</p>
+</section>
+
+<section id="build-vs-managed">
+  <h2>2. Đánh đổi: Managed DB vs Kubernetes Operator vs Raw StatefulSet</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Mô hình vận hành</th>
+        <th>Độ phức tạp vận hành</th>
+        <th>Khi nào nên chọn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Managed Service (RDS / Cloud SQL)</strong></td>
+        <td>Thấp nhất</td>
+        <td>Mặc định cho đội ngũ nhỏ–vừa muốn tập trung vào sản phẩm thay vì trực pager DB</td>
+      </tr>
+      <tr>
+        <td><strong>Database Operator (CNPG / Strimzi)</strong></td>
+        <td>Trung bình – Cao</td>
+        <td>Khi yêu cầu chạy on-prem, multi-cloud, kiểm soát sâu chi phí hoặc tuân thủ data residency</td>
+      </tr>
+      <tr>
+        <td><strong>Raw StatefulSet tự viết</strong></td>
+        <td>Rất cao &amp; Rủi ro mất dữ liệu</td>
+        <td>Chỉ phù hợp môi trường dev/staging hoặc các dịch vụ stateful đơn giản</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="storageclass-manifest">
+  <h2>3. Cấu hình StorageClass chuẩn Production cho Stateful Workloads</h2>
+  <p>Luôn dùng <code>volumeBindingMode: WaitForFirstConsumer</code> (tránh tạo đĩa ở Zone A trong khi Pod chỉ còn chỗ ở Zone B) và <code>reclaimPolicy: Retain</code> để lệnh xóa PVC nhầm không xóa sạch dữ liệu đĩa vật lý.</p>
+  <pre><code class="language-yaml">apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fast-nvme-retain
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  iops: "6000"
+  throughput: "400"
+  encrypted: "true"
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes đặc trưng của Stateful Workloads trên Kubernetes</h2>
+  <ul>
+    <li><strong>Node mất kết nối và Pod kẹt mãi ở trạng thái <code>Terminating</code> (Volume Multi-Attach Error):</strong> Khác với Deployment, StatefulSet đặt ưu tiên hàng đầu là tránh <em>split-brain</em> (hai Pod cùng ghi vào một đĩa). Khi Node bị treo không phản hồi, Kubernetes sẽ KHÔNG tự động khởi chạy lại <code>pg-0</code> ở Node mới trừ khi Node cũ được xác nhận đã tắt hoặc admin xóa cưỡng bức sau khi đã đảm bảo fencing.</li>
+    <li><strong><code>volumeBindingMode: Immediate</code> gây <code>Pending</code> vì lệch AZ:</strong> PVC được cấp phát ở <code>az-1</code> nhưng Pod có affinity hoặc thiếu tài nguyên ở <code>az-1</code>, dẫn đến Pod không bao giờ chạy được.</li>
+    <li><strong>Bỏ quên <code>reclaimPolicy: Delete</code>:</strong> Một thao tác <code>helm uninstall</code> hoặc lỗi GitOps pruning xóa PVC sẽ xóa luôn EBS/PD volume vật lý trên cloud mà không thể khôi phục nếu thiếu offsite backup.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đánh giá Operational Burden trước khi tự chạy DB trong K8s</strong>Chạy được PostgreSQL trên StatefulSet chỉ mất 10 phút; nhưng xây dựng automated failover không split-brain, WAL archiving PITR, kiểm thử restore định kỳ và nâng cấp major version không downtime đòi hỏi đầu tư kỹ thuật nghiêm túc.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Stateful Workloads</h2>
+  <ul class="checklist">
+    <li>StorageClass sử dụng <code>volumeBindingMode: WaitForFirstConsumer</code>, <code>reclaimPolicy: Retain</code>, mã hóa at-rest và <code>allowVolumeExpansion: true</code>.</li>
+    <li>Sử dụng Operator trưởng thành (CNPG/Strimzi/ECK) hoặc Managed Cloud DB thay vì tự bảo trì script failover trên raw StatefulSet.</li>
+    <li>Cấu hình backup liên tục (WAL/Snapshot) ra Object Storage ngoài cluster và diễn tập khôi phục định kỳ.</li>
+    <li>Đặt <code>podAntiAffinity</code> trải các replica qua nhiều Availability Zone và cấu hình PDB phù hợp với quorum của database.</li>
+  </ul>
+</section>

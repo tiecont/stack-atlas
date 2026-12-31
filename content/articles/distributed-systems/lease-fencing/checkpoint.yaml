@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-10-lease-fencing
+article_slug: articles/distributed-systems/lease-fencing
+title: "Lease, Epoch và Fencing Tokens Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "vi-sao-lease-thoi-gian-khong-du"
+    prompt: "Leader A checks `time.Now().Before(leaseExpiry)` right before calling PostgreSQL, confirming 4 seconds remain on its etcd Lease. Why can Leader A still corrupt data written by a newly elected Leader B?"
+    prompt_vi: "Leader A kiểm tra `time.Now().Before(leaseExpiry)` ngay trước dòng gọi PostgreSQL và thấy etcd Lease vẫn còn 4 giây hiệu lực. Vì sao Leader A vẫn có thể ghi đè làm hỏng dữ liệu của Leader B mới được bầu?"
+    options:
+      - "Because PostgreSQL rejects transactions whenever an etcd Lease has fewer than 10 seconds left"
+      - "Because etcd leases are only monotonic inside a single Availability Zone"
+      - "Because a TOCTOU gap exists between the client check and the DB write: a stop-the-world GC pause, VM live-migration, or TCP delay can freeze Leader A past lease expiry before its packet hits PostgreSQL"
+      - "Because checking time.Now() resets the etcd session keep-alive timer to zero"
+    options_vi:
+      - "Vì PostgreSQL tự động từ chối giao dịch khi etcd Lease còn lại dưới 10 giây"
+      - "Vì etcd lease chỉ đảm bảo tăng đơn điệu trong phạm vi một Availability Zone duy nhất"
+      - "Vì tồn tại khe hở TOCTOU giữa bước kiểm tra ở client và lúc ghi DB: một lần GC pause, VM live-migration hoặc trễ TCP có thể đóng băng Leader A quá hạn lease trước khi gói tin chạm đĩa PostgreSQL"
+      - "Vì lệnh gọi time.Now() đặt lại bộ đếm keep-alive của phiên etcd về 0"
+    correct_index: 2
+    explanation: "Client-side self-checks suffer a classic Time-of-Check to Time-of-Use (TOCTOU) race: kernel preemption, GC pause, VM migration, or network delay after the check lets the lease expire and Leader B take over before Leader A's SQL packet arrives at PostgreSQL."
+    explanation_vi: "Kiểm tra ở phía client vướng lỗi TOCTOU kinh điển: tiến trình bị kernel preempt, GC pause, VM migration hoặc trễ mạng ngay sau khi kiểm tra làm lease hết hạn và Leader B lên thay trước khi gói SQL của Leader A tới PostgreSQL."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A production shard controller uses a background goroutine to renew its etcd Lease every 3 seconds, and generates fencing tokens using `time.Now().UnixNano()`. During an incident, both a deadlocked leader holds onto its lock indefinitely and a new leader's writes are mysteriously rejected by PostgreSQL. What two bugs explain these symptoms?"
+    prompt_vi: "Một bộ điều khiển shard production dùng goroutine nền gia hạn etcd Lease mỗi 3 giây và sinh fencing token bằng `time.Now().UnixNano()`. Khi sự cố xảy ra, leader bị deadlock vẫn giữ chặt khóa vô thời hạn, còn lệnh ghi của leader mới lại bị PostgreSQL từ chối một cách khó hiểu. Hai lỗi nào giải thích các triệu chứng này?"
+    options:
+      - "Decoupling lease renewal from the main worker loop lets a deadlocked worker keep extending its lease, and using wall-clock UnixNano() breaks monotonicity when NTP steps the clock backward"
+      - "Using CreateRevision from etcd caused integer overflow, and SQL WHERE fencing_token <= $2 blocked same-leader updates"
+      - "PostgreSQL MVCC vacuum deleted the fencing_token column, and etcd Pre-Vote expired the session early"
+      - "The background goroutine called session.Done() too frequently, and TCP keep-alive duplicated the SQL UPDATE statement"
+    options_vi:
+      - "Tách vòng gia hạn lease khỏi worker loop chính khiến worker bị deadlock vẫn gia hạn lease đều đặn, còn dùng wall-clock UnixNano() phá vỡ tính đơn điệu khi NTP chỉnh lùi đồng hồ"
+      - "Dùng CreateRevision của etcd gây tràn số nguyên, còn điều kiện SQL WHERE fencing_token <= $2 chặn các lệnh ghi của cùng một leader"
+      - "Tiến trình MVCC vacuum của PostgreSQL xóa mất cột fencing_token, còn etcd Pre-Vote làm phiên hết hạn sớm"
+      - "Goroutine nền gọi session.Done() quá thường xuyên và TCP keep-alive nhân bản câu lệnh SQL UPDATE"
+    correct_index: 0
+    explanation: "A decoupled keep-alive goroutine creates a 'vegetative' leader that renews its lease even while the main worker is deadlocked. Meanwhile, wall-clock timestamps are non-monotonic across NTP steps—fencing tokens must come from consensus counters like etcd CreateRevision, Raft Term, or ZooKeeper zxid."
+    explanation_vi: "Goroutine keep-alive tách biệt tạo ra leader 'sống thực vật' tiếp tục gia hạn lease dù worker chính đã deadlock. Đồng thời, wall-clock timestamp không đơn điệu khi NTP lùi giờ — fencing token bắt buộc phải lấy từ bộ đếm consensus như etcd CreateRevision, Raft Term hoặc ZooKeeper zxid."
+  - id: q3
+    section_anchor: "fenced-write-go-etcd-postgres"
+    prompt: "In the etcd + PostgreSQL `FencedUpdate` implementation (`WHERE resource_id = $3 AND fencing_token <= $2`), what must the leader do when `res.RowsAffected() == 0`, and why is `<=` used instead of strict `<` for steady-state updates?"
+    prompt_vi: "Trong cài đặt `FencedUpdate` kết hợp etcd và PostgreSQL (`WHERE resource_id = $3 AND fencing_token <= $2`), leader phải làm gì khi `res.RowsAffected() == 0`, và vì sao dùng toán tử `<=` thay vì `<` cho các lệnh ghi thông thường trong cùng nhiệm kỳ?"
+    options:
+      - "Retry the UPDATE in a tight loop with `token + 1`, and use `<=` only to handle NTP clock skew"
+      - "Return `ErrStaleLeaderFenced`, cancel its work context, and immediately step down; `<=` allows the same valid leader (same token) to perform multiple updates within its term while still blocking any lower stale token"
+      - "Ignore 0 affected rows as an idempotent success, and use `<=` because PostgreSQL indexes do not support `<` comparisons"
+      - "Acquire an additional Redis Redlock before retrying, and use `<=` so two leaders with equal tokens can share write access"
+    options_vi:
+      - "Thử lại lệnh UPDATE trong vòng lặp với `token + 1`, và chỉ dùng `<=` để bù lệch đồng hồ NTP"
+      - "Trả lỗi `ErrStaleLeaderFenced`, lập tức hủy context làm việc và thoái vị khỏi vai trò leader; toán tử `<=` cho phép cùng một leader hợp lệ (cùng token) ghi nhiều lần trong nhiệm kỳ của mình mà vẫn chặn mọi token cũ thấp hơn"
+      - "Bỏ qua kết quả 0 dòng ảnh hưởng như một thành công idempotent, và dùng `<=` vì chỉ mục PostgreSQL không hỗ trợ toán tử `<`"
+      - "Xin thêm một Redis Redlock trước khi thử lại, và dùng `<=` để hai leader cùng token có thể chia sẻ quyền ghi"
+    correct_index: 1
+    explanation: "Zero rows affected means downstream has already persisted a higher fencing token from a newer leader, so the old leader must abort its context and step down immediately. Using `<=` (optionally paired with `op_seq` for concurrent writes) lets a single leader issue multiple writes under its consensus revision while rejecting any smaller token."
+    explanation_vi: "Không có dòng nào được cập nhật nghĩa là hạ nguồn đã lưu fencing token cao hơn từ leader mới, nên leader cũ phải hủy context và thoái vị ngay. Dùng `<=` (có thể kèm `op_seq` cho lệnh song song) cho phép cùng một leader ghi nhiều lần dưới revision nhiệm kỳ của nó mà vẫn chặn mọi token nhỏ hơn."

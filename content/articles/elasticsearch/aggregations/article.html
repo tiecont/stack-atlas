@@ -1,1 +1,131 @@
-<section id="examples"><h2>Examples</h2><ul><li>terms aggregation</li><li>date histogram</li><li>range</li><li>metrics như avg/sum/cardinality</li></ul></section><section id="cost"><h2>Cost</h2><p>Aggregation trên high-cardinality field hoặc phạm vi dữ liệu lớn có thể tốn memory/CPU đáng kể.</p></section><section id="design"><h2>Design</h2><div class="callout ">Nếu workload chủ yếu là OLAP nặng, cần đánh giá hệ thống analytics chuyên dụng thay vì ép Elasticsearch làm mọi thứ.</div></section>
+<p class="lead">Aggregations cho phép Elasticsearch tính toán facets (bộ lọc thương hiệu, khoảng giá), biểu đồ chuỗi thời gian và các phép đo thống kê ngay trên tập kết quả đang tìm kiếm — nhưng dễ trở thành nguồn gây <strong>Circuit Breaker OOM</strong> nếu chạy trên field có cardinality quá cao.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Mô hình phân tán Scatter-Gather tính toán Bucket và Metric Aggregations qua nhiều Shards">
+    <defs>
+      <marker id="es-arr-9" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Distributed Aggregations: Shard Local Buckets -&gt; Coordinating Reduce</text>
+    <rect x="20" y="46" width="160" height="40" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="100" y="64" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Shard 0 (Doc Values)</text>
+    <text x="100" y="79" text-anchor="middle" fill="#334155" font-size="9">Top shard_size buckets</text>
+    <rect x="20" y="96" width="160" height="40" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="100" y="114" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Shard 1 (Doc Values)</text>
+    <text x="100" y="129" text-anchor="middle" fill="#334155" font-size="9">Top shard_size buckets</text>
+    <rect x="20" y="146" width="160" height="40" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="100" y="164" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Shard 2 (Doc Values)</text>
+    <text x="100" y="179" text-anchor="middle" fill="#334155" font-size="9">Top shard_size buckets</text>
+    <rect x="234" y="74" width="184" height="80" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="326" y="98" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Coordinating Node</text>
+    <text x="326" y="116" text-anchor="middle" fill="#334155" font-size="10">Merge &amp; Reduce Buckets</text>
+    <text x="326" y="132" text-anchor="middle" fill="#92400e" font-size="9">Kiểm tra max_buckets limit</text>
+    <text x="326" y="146" text-anchor="middle" fill="#334155" font-size="9">sum_other_doc_count</text>
+    <rect x="466" y="74" width="154" height="80" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="543" y="98" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Search Response</text>
+    <text x="543" y="116" text-anchor="middle" fill="#334155" font-size="10">hits (size=0 nếu</text>
+    <text x="543" y="132" text-anchor="middle" fill="#334155" font-size="10">chỉ cần agg)</text>
+    <text x="543" y="146" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">+ facets &amp; metrics</text>
+    <line x1="180" y1="66" x2="232" y2="96" stroke="#475569" stroke-width="1.8" marker-end="url(#es-arr-9)"/>
+    <line x1="180" y1="116" x2="232" y2="116" stroke="#475569" stroke-width="1.8" marker-end="url(#es-arr-9)"/>
+    <line x1="180" y1="166" x2="232" y2="136" stroke="#475569" stroke-width="1.8" marker-end="url(#es-arr-9)"/>
+    <line x1="418" y1="114" x2="464" y2="114" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-9)"/>
+  </svg>
+  <figcaption>Mỗi shard tính bucket cục bộ bằng Doc Values rồi gửi về Coordinating Node tổng hợp; cardinality lớn có thể gây bão bộ nhớ ở pha Reduce.</figcaption>
+</figure>
+
+<section id="agg-categories">
+  <h2>1. Ba họ Aggregation và Độ chính xác xấp xỉ</h2>
+  <p>Aggregations dựa trên <strong>Doc Values</strong> (lưu theo cột trên đĩa, đọc qua OS Page Cache) và chia thành ba họ: <strong>Bucket</strong> (nhóm document theo <code>terms</code>, <code>date_histogram</code>, <code>range</code>), <strong>Metric</strong> (tính <code>avg</code>, <code>sum</code>, <code>percentiles</code>, <code>cardinality</code>), và <strong>Pipeline</strong> (tính trên đầu ra của aggregation khác).</p>
+  <p>Một tính chất quan trọng thường bị bỏ qua: <strong><code>terms</code> và <code>cardinality</code> trên nhiều shard là xấp xỉ (approximate)</strong>. Mỗi shard chỉ trả về <code>shard_size</code> bucket lớn nhất cho Coordinating Node; một giá trị đứng thứ 15 trên mỗi shard có thể cộng dồn thành top 5 toàn cluster nhưng bị rơi rớt. Hãy kiểm tra trường <code>doc_count_error_upper_bound</code> trong response và tăng <code>shard_size</code> khi cần độ chính xác cao hơn. Tương tự, <code>cardinality</code> dùng thuật toán <strong>HyperLogLog++</strong> (điều chỉnh sai số qua <code>precision_threshold</code>).</p>
+</section>
+
+<section id="agg-tradeoffs">
+  <h2>2. Đánh đổi hiệu năng giữa các chiến lược Aggregation</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Loại Aggregation</th>
+        <th>Use Case chuẩn</th>
+        <th>Chi phí RAM/CPU &amp; Giới hạn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>terms</code> (low cardinality)</td>
+        <td>Facets theo danh mục, thương hiệu (&lt; 10,000 giá trị)</td>
+        <td>Rất nhanh nhờ global ordinals; chú ý <code>shard_size</code></td>
+      </tr>
+      <tr>
+        <td><code>composite</code></td>
+        <td>Phân trang duyệt toàn bộ hàng triệu bucket</td>
+        <td>Giữ bộ nhớ ổn định qua <code>after_key</code>, không làm tràn <code>max_buckets</code></td>
+      </tr>
+      <tr>
+        <td><code>cardinality</code> (HLL++)</td>
+        <td>Đếm số user duy nhất (DAU/MAU)</td>
+        <td>Rất tiết kiệm RAM; không tăng <code>precision_threshold</code> quá 40,000</td>
+      </tr>
+      <tr>
+        <td><code>post_filter</code> + <code>aggs</code></td>
+        <td>Lọc danh sách hits nhưng giữ nguyên số đếm facets</td>
+        <td>Chỉ lọc sau pha agg, hữu ích cho UI lọc đa chọn thương mại điện tử</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="agg-dsl-example">
+  <h2>3. Ví dụ Faceted Search kèm Post-Filter và Metric Stats</h2>
+  <p>Khi API chỉ phục vụ biểu đồ/dashboard mà không cần danh sách document, luôn đặt <code>"size": 0</code> để bỏ qua hoàn toàn pha Fetch và giải nén <code>_source</code>.</p>
+  <pre><code class="language-json">{
+  "size": 0,
+  "query": {
+    "bool": {
+      "filter": [
+        { "term": { "category": "electronics.laptops" } },
+        { "term": { "in_stock": true } }
+      ]
+    }
+  },
+  "aggs": {
+    "by_brand": {
+      "terms": { "field": "brand.keyword", "size": 20, "shard_size": 60 },
+      "aggs": {
+        "avg_price": { "avg": { "field": "price" } }
+      }
+    },
+    "price_ranges": {
+      "range": {
+        "field": "price",
+        "ranges": [
+          { "key": "under_15m", "to": 15000000 },
+          { "key": "15m_to_30m", "from": 15000000, "to": 30000000 },
+          { "key": "over_30m", "from": 30000000 }
+        ]
+      }
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes nguy hiểm của Aggregations</h2>
+  <ul>
+    <li><strong>Bùng nổ tổ hợp Nested Buckets:</strong> Lồng 3 cấp <code>terms</code> (1,000 user x 1,000 URL x 100 status code) sinh hàng trăm triệu bucket tiềm năng, kích hoạt ngay lỗi <code>too_many_buckets_exception</code> hoặc kéo sập Coordinating Node.</li>
+    <li><strong>Cài <code>collect_mode: breadth_first</code> vs <code>depth_first</code> sai:</strong> Với sub-aggregation nặng dưới một <code>terms</code> có cardinality lớn, <code>depth_first</code> mặc định tính trước sub-agg cho mọi bucket rồi mới cắt bỏ; chuyển sang <code>breadth_first</code> sẽ cắt top buckets trước khi tính sub-agg.</li>
+    <li><strong>Dùng Elasticsearch cho OLAP báo cáo tài chính phức tạp:</strong> Khi workload đòi hỏi join nhiều bảng và group-by chính xác 100% trên hàng tỷ dòng, hãy đánh giá ClickHouse, BigQuery hoặc DuckDB thay vì ép Elasticsearch gánh toàn bộ.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Bảo vệ Cluster khỏi Heavy Aggs</strong>Luôn giữ giới hạn <code>search.max_buckets</code> (mặc định 65,536) và áp dụng <code>timeout</code> ở mức query; không bao giờ cho phép client truyền giá trị <code>size</code> của <code>terms</code> aggregation không giới hạn.</div>
+
+<section id="checklist">
+  <h2>5. Checklist tối ưu Aggregations trên Production</h2>
+  <ul class="checklist">
+    <li>Đặt <code>"size": 0</code> khi chỉ cần dữ liệu tổng hợp để tận dụng Shard Request Cache.</li>
+    <li>Dùng <code>composite</code> aggregation để phân trang nếu cần xuất số lượng bucket lớn thay vì nâng <code>terms.size</code> lên hàng chục nghìn.</li>
+    <li>Đặt <code>"execution_hint": "map"</code> khi tập document khớp nhỏ trên field cardinality lớn để tránh xây global ordinals tốn kém.</li>
+    <li>Kiểm tra <code>doc_count_error_upper_bound</code> và tăng <code>shard_size</code> nếu cần số đếm facet có độ chính xác cao.</li>
+  </ul>
+</section>

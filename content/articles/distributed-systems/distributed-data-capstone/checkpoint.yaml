@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-13-distributed-data-capstone
+article_slug: articles/distributed-systems/distributed-data-capstone
+title: "Capstone: Chọn Data Architecture cho Global App Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "thiet-ke-theo-invariant-va-failure-mode"
+    prompt: "In the Global App Polyglot Data Architecture capstone (Payment Ledger, User Profile, Social Feed, Full-Text Search), which domains act as Source of Truth vs Derived Data, and how are the derived stores kept in sync?"
+    prompt_vi: "Trong bài Capstone thiết kế Polyglot Data Architecture cho ứng dụng toàn cầu (Payment Ledger, User Profile, Social Feed, Full-Text Search), những miền nào là Source of Truth, những miền nào là Derived Data và các kho phái sinh được đồng bộ bằng cách nào?"
+    options:
+      - "All four domains serve as peer Sources of Truth synced bidirectionally via Cassandra `LOCAL_QUORUM` multi-leader writes"
+      - "Only Payment Ledger is a Source of Truth; Profile, Feed, and Search receive synchronous HTTP dual-writes from the API"
+      - "Payment Ledger and User Profile are Sources of Truth; Social Feed and Search Index are Derived Data fed via Outbox + CDC/Kafka"
+      - "Elasticsearch is the Source of Truth for Profile and Search, while PostgreSQL receives derived snapshots via nightly ETL"
+    options_vi:
+      - "Cả bốn miền đều là Source of Truth ngang hàng và đồng bộ hai chiều qua ghi multi-leader `LOCAL_QUORUM` của Cassandra"
+      - "Chỉ Payment Ledger là Source of Truth; Profile, Feed và Search nhận cập nhật bằng HTTP dual-write đồng bộ từ tầng API"
+      - "Payment Ledger và User Profile là Source of Truth; Social Feed và Search Index là Derived Data nuôi qua Outbox + CDC/Kafka"
+      - "Elasticsearch là Source of Truth cho Profile và Search, còn PostgreSQL nhận bản chụp phái sinh qua batch ETL hàng đêm"
+    correct_index: 2
+    explanation: "Each business entity has exactly one Source of Truth: Payment Ledger (Raft quorum/Semi-Sync, `account_id`, RPO = 0 + fencing) and User Profile (home-region Single-Leader + async cross-region replicas with LSN Session RYW). Social Feed and Search Index are derived views populated asynchronously via Transactional Outbox + CDC (Debezium -> Kafka) so they can always be rebuilt."
+    explanation_vi: "Mỗi thực thể chỉ có duy nhất một Source of Truth: Payment Ledger (Raft quorum/Semi-Sync, `account_id`, RPO = 0 + fencing) và User Profile (Single-Leader ghim home-region + async replica liên vùng với LSN Session RYW). Social Feed và Search Index là derived data nuôi bất đồng bộ qua Transactional Outbox + CDC (Debezium -> Kafka) để luôn tái tạo được toàn bộ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Six months after launching the Global App, a consumer deserialization bug silently corrupts 40% of documents in the Search Index and Social Feed. Operations realizes their CDC pipeline only streams live changes with no full-snapshot backfill or alias re-index tooling, while another team had tried to save costs by running full-text search directly on the Payment Ledger PostgreSQL cluster. Which two capstone failure modes occurred?"
+    prompt_vi: "Sáu tháng sau khi ra mắt Global App, một bug parse dữ liệu ở consumer âm thầm làm hỏng 40% tài liệu trong Search Index và Social Feed. Đội vận hành phát hiện pipeline CDC chỉ stream thay đổi thời gian thực mà không có công cụ chạy lại snapshot backfill hay alias re-index, trong khi một nhóm khác định tiết kiệm chi phí bằng cách chạy full-text search thẳng trên cụm PostgreSQL của Payment Ledger. Hai failure mode nào của bài Capstone đã xảy ra?"
+    options:
+      - "Premature multi-region sharding and `SINGLE_NODE_ACID` failover timeout exceeding 60 seconds"
+      - "Over-provisioned `per_merchant_sharded_clearing_buckets` and excessive `singleflight` cache jitter"
+      - "Clock skew in Raft `ReadIndex` and missing `gc_grace_seconds` on Payment Ledger tables"
+      - "Omitting a Backfill/Repair recovery path and One-Size-Fits-All (search/feed I/O contending with payment ledger TXs)"
+    options_vi:
+      - "Sharding đa vùng quá sớm và timeout failover của `SINGLE_NODE_ACID` vượt quá 60 giây"
+      - "Cấp phát dư thừa `per_merchant_sharded_clearing_buckets` và đặt quá nhiều jitter cho cache `singleflight`"
+      - "Lệch đồng hồ trong Raft `ReadIndex` và thiếu `gc_grace_seconds` trên các bảng Payment Ledger"
+      - "Bỏ qua đường Backfill/Repair để khôi phục derived view và bẫy One-Size-Fits-All (tải search/feed tranh chấp I/O với sổ cái)"
+    correct_index: 3
+    explanation: "A derived-data pipeline is incomplete without a tested full-snapshot backfill / zero-downtime alias re-index path from the Source of Truth, and running full-text search or feed fan-out on the Payment Ledger PostgreSQL cluster lets lock and I/O contention take down financial transactions."
+    explanation_vi: "Pipeline derived data chưa hoàn thiện nếu thiếu công cụ backfill snapshot toàn phần / zero-downtime alias re-index từ Source of Truth, và chạy tìm kiếm toàn văn hay fan-out feed trên cụm PostgreSQL của Payment Ledger khiến tranh chấp lock và I/O đánh sập giao dịch tiền."
+  - id: q3
+    section_anchor: "ban-thiet-ke-kien-truc-global"
+    prompt: "In the Global App's Architecture Contract Manifest, how is the Zipfian celebrity hotspot mitigated across Social Feed (`(user_id, bucket_month)`) versus User Profile (`user_id` home-region pinned)?"
+    prompt_vi: "Trong bản Architecture Contract Manifest của Global App, bài toán hotspot phân phối Zipfian của tài khoản celebrity được xử lý khác nhau thế nào giữa Social Feed (`(user_id, bucket_month)`) và User Profile (`user_id` ghim theo home-region)?"
+    options:
+      - "Social Feed uses Hybrid Push/Pull Fan-out (50k celebrity threshold), while User Profile uses a `singleflight` edge cache with jitter"
+      - "Social Feed disables replication for celebrities to cut write load, while User Profile sends celebrity reads to the Payment Ledger"
+      - "Both domains handle celebrity skew identically by using `PA/EL` Last-Write-Wins without any caching layer"
+      - "Social Feed executes synchronous 2PC across follower shards on posts, while User Profile shards one user across 1,024 slots"
+    options_vi:
+      - "Social Feed dùng Hybrid Push/Pull Fan-out (ngưỡng celebrity 50k), còn User Profile dùng edge cache `singleflight` có jitter"
+      - "Social Feed tắt nhân bản cho tài khoản celebrity để giảm ghi, còn User Profile đẩy đọc celebrity về Raft leader của Payment Ledger"
+      - "Cả hai miền xử lý celebrity skew giống hệt nhau bằng `PA/EL` Last-Write-Wins mà không cần tầng cache"
+      - "Social Feed chạy 2PC đồng bộ sang mọi shard follower khi đăng bài, còn User Profile băm từng user ra 1,024 slot"
+    correct_index: 0
+    explanation: "Write-heavy celebrity fan-out would explode fan-out writes under pure push, so Social Feed switches to pull + edge cache above a celebrity threshold (e.g., 50k followers); read-heavy celebrity profiles face cache-stampede risk, mitigated by `singleflight` + TTL jitter at the edge."
+    explanation_vi: "Tài khoản celebrity có fan-out ghi khổng lồ nếu dùng push thuần nên Social Feed chuyển sang pull + edge cache từ ngưỡng celebrity (vd 50k follower); còn hồ sơ celebrity có tải đọc đột biến dễ gây cache stampede nên chặn bằng edge cache `singleflight` kèm TTL jitter."

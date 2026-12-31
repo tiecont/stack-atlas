@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-02-dual-write-problem
+article_slug: articles/distributed-systems/dual-write-problem
+title: "Dual Write Problem Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "dual-write-anatomy"
+    prompt: "A Go developer puts `kafkaProducer.Publish()` inside a PostgreSQL transaction right before `tx.Commit()`, believing \"if Kafka fails, PostgreSQL rolls back automatically.\" Why is this still a broken Dual Write?"
+    prompt_vi: "Một lập trình viên Go đặt `kafkaProducer.Publish()` ngay trước dòng `tx.Commit()` trong transaction PostgreSQL với suy nghĩ \"nếu Kafka lỗi thì PostgreSQL sẽ tự rollback\". Vì sao cách viết này vẫn là một lỗi Dual Write nghiêm trọng?"
+    options:
+      - "`kafka.Publish()` can succeed right before `tx.Commit()` fails (deadlock/constraint/disconnect), emitting an irreversible Ghost Event"
+      - "PostgreSQL forbids opening any external network socket while a Go `sql.Tx` transaction handle remains active"
+      - "`tx.Commit()` only retracts already-published Kafka messages automatically when producer `acks=all` is disabled"
+      - "Placing `kafka.Publish()` before `tx.Commit()` converts PostgreSQL into an append-only Event Sourcing log"
+    options_vi:
+      - "`kafka.Publish()` có thể thành công ngay trước khi `tx.Commit()` lỗi (deadlock/constraint/rớt mạng), tạo ra Ghost Event không thu hồi được"
+      - "PostgreSQL cấm mở bất kỳ socket mạng ra ngoài nào trong lúc một handle `sql.Tx` của Go đang hoạt động"
+      - "`tx.Commit()` chỉ tự động thu hồi các message đã gửi lên Kafka khi producer tắt cấu hình `acks=all`"
+      - "Đặt `kafka.Publish()` trước `tx.Commit()` biến PostgreSQL thành một append-only Event Sourcing log"
+    correct_index: 0
+    explanation: "Even if Kafka succeeds, PostgreSQL can still reject `COMMIT` (serialization failure, deferred constraint, deadlock, or dropped connection)—emitting an irreversible Ghost Event for rolled-back data. Even with zero errors, concurrent GC pauses can still race (e.g., Request A overwriting Request B's 200k price with 100k in Elasticsearch)."
+    explanation_vi: "Ngay cả khi Kafka nhận thành công, PostgreSQL vẫn có thể từ chối `COMMIT` (serialization failure, deferred constraint, deadlock hoặc rớt kết nối)—tạo ra Ghost Event cho dữ liệu đã rollback. Hơn nữa, ngay cả khi không lỗi, hai request chạy song song bị GC pause vẫn có thể race (như Request A ghi đè giá cũ 100k lên giá mới 200k ở Elasticsearch)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a codebase audit, you find three handlers: (1) DB write followed by `esClient.Index()` inside an HTTP handler, (2) DB write followed by `redis.Set()` without version checks, and (3) DB write followed by `go producer.Publish(...)` in a background goroutine. What silent production failures do these hidden Dual Writes cause?"
+    prompt_vi: "Khi kiểm toán codebase, bạn thấy ba handler: (1) ghi DB rồi gọi `esClient.Index()` ngay trong HTTP handler, (2) ghi DB rồi gọi `redis.Set()` không kiểm tra version, và (3) ghi DB rồi bắn Kafka trong goroutine nền `go producer.Publish(...)`. Những Dual Write ẩn này gây ra các lỗi âm thầm nào trên production?"
+    options:
+      - "All three patterns stay atomic as long as both storage calls execute consecutively inside the same Go function"
+      - "Only `esClient.Index()` can drift; `redis.Set()` and `go producer.Publish(...)` remain atomic because they run in memory"
+      - "All three trigger immediate PostgreSQL deadlocks on every request, making them easy to catch in unit tests"
+      - "Restarts drift ES search index; concurrent `redis.Set()` caches stale values until TTL; K8s `SIGTERM`/OOM wipes in-flight goroutines"
+    options_vi:
+      - "Cả ba mẫu đều giữ được tính nguyên tử miễn là hai dòng gọi nằm liền kề nhau trong cùng một hàm Go"
+      - "Chỉ `esClient.Index()` bị lệch dữ liệu; `redis.Set()` và `go producer.Publish(...)` vẫn nguyên tử vì chạy trên RAM"
+      - "Cả ba đều lập tức gây deadlock PostgreSQL trên mọi request nên rất dễ phát hiện ngay trong unit test"
+      - "Restart làm lệch ES; cập nhật đồng thời `redis.Set()` ghi ngược giá trị cũ tới hết TTL; K8s `SIGTERM`/OOM xóa sổ goroutine đang bay"
+    correct_index: 3
+    explanation: "Two writes to separate storage systems are never atomic just because they sit next to each other in Go code. Each of those three patterns leaks index drift, stale cache overwrites, or vanished events under routine deploys, concurrency, or OOM/SIGTERM."
+    explanation_vi: "Hai lệnh ghi vào hai hệ lưu trữ độc lập không bao giờ nguyên tử chỉ vì nằm cạnh nhau trong hàm Go. Cả ba mẫu trên đều âm thầm gây lệch index, ghi đè cache cũ hoặc mất sạch sự kiện khi deploy restart, chạy đồng thời hay dính OOM/SIGTERM."
+  - id: q3
+    section_anchor: "solution-comparison"
+    prompt: "How do `CreateOrderSafe` and the Dual Write comparison table eliminate both crash drift and out-of-order overwrites in derived projections like Elasticsearch or Redis?"
+    prompt_vi: "Hàm `CreateOrderSafe` và bảng so sánh giải pháp thay thế Dual Write triệt tiêu đồng thời cả lỗi lệch do crash lẫn lỗi ghi đè đảo thứ tự trên các hệ thống phái sinh như Elasticsearch hay Redis bằng cách nào?"
+    options:
+      - "By running `InsertOrder`, `esClient.Index()`, and `kafkaProducer.Publish()` sequentially inside a 30-second HTTP timeout"
+      - "By writing to one Single Source of Truth (Outbox/CDC), gating projections by monotonic `version`, and running reconciliation"
+      - "By removing Redis TTLs so cached keys are never evicted before Elasticsearch finishes indexing updates"
+      - "By replacing database transactions with fire-and-forget goroutines synchronized via `sync.WaitGroup`"
+    options_vi:
+      - "Bằng cách gọi tuần tự `InsertOrder`, `esClient.Index()` và `kafkaProducer.Publish()` trong cùng một HTTP timeout 30 giây"
+      - "Bằng cách ghi vào một Single Source of Truth (Outbox/CDC), chặn ghi đè projection bằng `version` tăng dần và chạy reconciliation"
+      - "Bằng cách bỏ TTL trên Redis để giá trị cache không bị xóa trước khi Elasticsearch lập chỉ mục xong"
+      - "Bằng cách thay database transaction bằng các goroutine nền đồng bộ qua `sync.WaitGroup`"
+    correct_index: 1
+    explanation: "Establishing one Single Source of Truth (Transactional Outbox + Relay, WAL CDC, or Log-first Event Sourcing) removes cross-system crash windows, while monotonic `version`/`updated_at` guards on projections block out-of-order overwrites (such as the 100k vs 200k price race), backed by periodic lightweight reconciliation."
+    explanation_vi: "Chọn duy nhất một Single Source of Truth (Transactional Outbox + Relay, WAL CDC hoặc Log-first Event Sourcing) xóa cửa sổ lệch khi crash, còn gắn `version`/`updated_at` tăng dần trên projection chặn ghi đè đảo thứ tự (như race giá 100k vs 200k), kết hợp job reconciliation nhẹ định kỳ."

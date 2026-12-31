@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: atlas-netpol-lab
+  labels:
+    app.kubernetes.io/name: default-deny-all
+    app.kubernetes.io/component: network-policy
+    app.kubernetes.io/part-of: stack-atlas
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  # Incident bug: blocks UDP/TCP 53 to kube-dns AND frontend -> backend-api TCP 8080
+  ingress: []
+  egress: []

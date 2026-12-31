@@ -1,5 +1,109 @@
-<p class="lead">Auth thường bị gom thành một middleware khổng lồ. Thiết kế sạch tách credential verification, principal extraction và authorization policy.</p><h2 id="1-authentication">1. Authentication</h2><p>Authentication xác minh identity từ session, token hoặc mTLS. Kết quả nên là principal đã được validate, không phải raw token.</p><h2 id="2-authorization">2. Authorization</h2><p>Authorization trả lời principal này có được đọc/sửa resource cụ thể hay không. Nhiều rule cần dữ liệu domain nên không nhất thiết nằm toàn bộ trong middleware.</p><h2 id="3-a-principal-qua-context">3. Đưa principal qua context</h2><pre><span class="code-label">go</span><code>type principalKey struct{}
+<p class="lead">Auth thường bị dồn thành một middleware khổng lồ vừa giải mã token vừa query database phân quyền. Kiến trúc production sạch tách biệt ba bước: xác minh thông tin đăng nhập (Authentication), truyền <code>Principal</code> đã kiểm chứng qua context, và thực thi chính sách quyền truy cập (Authorization) gắn với tài nguyên nghiệp vụ.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Tách biệt luồng Authentication xác minh danh tính 401 và Authorization kiểm tra quyền sở hữu tài nguyên 403">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Authentication (Who) vs Authorization (Allowed) Pipeline</text>
+<rect x="16" y="54" width="128" height="72" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="80" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">HTTP Request</text>
+<text x="80" y="96" text-anchor="middle" fill="#334155" font-size="9">Bearer JWT / Cookie</text>
+<text x="80" y="112" text-anchor="middle" fill="#475569" font-size="9">Untrusted Header</text>
+<line x1="144" y1="90" x2="170" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M168,85 L178,90 L168,95 Z" fill="#334155"/>
+<rect x="180" y="54" width="152" height="72" rx="10" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.5"/>
+<text x="256" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. AuthN Middleware</text>
+<text x="256" y="96" text-anchor="middle" fill="#334155" font-size="9">Verify sig, alg, exp, iss</text>
+<text x="256" y="112" text-anchor="middle" fill="#475569" font-size="9">Attach Principal</text>
+<line x1="332" y1="90" x2="358" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M356,85 L366,90 L356,95 Z" fill="#334155"/>
+<rect x="368" y="54" width="166" height="72" rx="10" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/>
+<text x="451" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. AuthZ Policy</text>
+<text x="451" y="96" text-anchor="middle" fill="#334155" font-size="9">Role + Tenant + OwnerID</text>
+<text x="451" y="112" text-anchor="middle" fill="#475569" font-size="9">Domain Service Layer</text>
+<line x1="534" y1="90" x2="560" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M558,85 L568,90 L558,95 Z" fill="#334155"/>
+<rect x="570" y="54" width="134" height="72" rx="10" fill="#dcfce7" stroke="#86efac" stroke-width="1.6"/>
+<text x="637" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Resource Action</text>
+<text x="637" y="96" text-anchor="middle" fill="#334155" font-size="9">Scoped DB Query</text>
+<text x="637" y="112" text-anchor="middle" fill="#475569" font-size="9">200 / 204 Allowed</text>
+<line x1="256" y1="126" x2="256" y2="156" stroke="#dc2626" stroke-width="1.5"/>
+<path d="M252,154 L256,162 L260,154 Z" fill="#dc2626"/>
+<rect x="176" y="164" width="160" height="36" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.3"/>
+<text x="256" y="186" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">401 Unauthorized (Fail-Closed)</text>
+<line x1="451" y1="126" x2="451" y2="156" stroke="#dc2626" stroke-width="1.5"/>
+<path d="M447,154 L451,162 L455,154 Z" fill="#dc2626"/>
+<rect x="371" y="164" width="160" height="36" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.3"/>
+<text x="451" y="186" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">403 Forbidden (Deny Default)</text>
+</svg>
+<figcaption>AuthN dừng ở việc xác nhận danh tính (401); AuthZ quyết định quyền trên từng tài nguyên cụ thể (403).</figcaption>
+</figure>
+
+<h2 id="1-authentication">1. Authentication</h2>
+<p>Authentication trả lời “bạn là ai” bằng cách xác minh chữ ký JWT, session cookie hoặc chứng chỉ mTLS. Khi kiểm tra JWT, luôn khóa chặt thuật toán ký hợp lệ (ví dụ chỉ chấp nhận <code>RS256</code> hoặc <code>EdDSA</code>), kiểm tra <code>exp</code>, <code>iss</code> và <code>aud</code>. Đầu ra của middleware là struct <code>Principal</code> bất biến đã kiểm chứng — tuyệt đối không để handler tự parse lại raw header hay tin <code>X-User-ID</code> từ client.</p>
+
+<h2 id="2-authorization">2. Authorization</h2>
+<p>Authorization trả lời “principal này có quyền thao tác trên đối tượng này không”. Kiểm tra role thô như <code>admin</code> có thể đặt ở route middleware, nhưng phần lớn rule thực tế phụ thuộc trạng thái tài nguyên (ứng viên chỉ sửa hồ sơ của mình, nhà tuyển dụng chỉ xem hồ sơ thuộc job của công ty mình). Hãy đặt policy ở domain service và lọc sẵn <code>tenant_id</code> ngay trong câu truy vấn SQL.</p>
+
+<h2 id="3-a-principal-qua-context">3. Đưa principal qua context và kiểm tra policy</h2>
+<pre><span class="code-label">go</span><code class="language-go">type Principal struct {
+	UserID   string
+	TenantID string
+	Role     string
+}
+
+type principalKey struct{}
 
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
-    return context.WithValue(ctx, principalKey{}, p)
-}</code></pre><h2 id="4-fail-closed">4. Fail closed</h2><p>Nếu auth dependency lỗi hoặc policy không resolve được, mặc định không nên cấp quyền. Authorization bug là security bug.</p><div class="callout warn"><strong>Quan trọng</strong>401 và 403 khác nhau: chưa xác thực khác với đã xác thực nhưng không đủ quyền.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Authentication ≠ authorization.</li><li>Principal nên là dữ liệu đã verify.</li><li>Authorization gắn với resource/business rule.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế policy: candidate chỉ sửa application của chính mình, employer chỉ xem application thuộc job của họ.</div>
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
+func PrincipalFrom(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(Principal)
+	return p, ok
+}
+
+func (s *ApplicationService) Update(ctx context.Context, appID string, cmd UpdateCmd) error {
+	p, ok := PrincipalFrom(ctx)
+	if !ok {
+		return domain.ErrUnauthenticated // 401
+	}
+	app, err := s.repo.GetByID(ctx, p.TenantID, appID)
+	if err != nil {
+		return err
+	}
+	if app.CandidateID != p.UserID &amp;&amp; p.Role != "admin" {
+		return domain.ErrForbidden // 403
+	}
+	return s.repo.Save(ctx, app.Apply(cmd))
+}</code></pre>
+
+<table>
+<thead>
+<tr><th>Cơ chế kiểm soát</th><th>Câu hỏi giải quyết</th><th>Vị trí thực thi</th><th>Mã lỗi &amp; Trade-off</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Stateless JWT AuthN</strong></td><td>Danh tính hợp lệ không?</td><td>HTTP Middleware</td><td><code>401</code>; nhanh, không cần DB nhưng khó thu hồi tức thì nếu TTL dài</td></tr>
+<tr><td><strong>Session / Revocation Store</strong></td><td>Phiên đăng nhập còn sống?</td><td>Middleware + Redis</td><td><code>401</code>; thu hồi ngay lập tức nhưng thêm 1 network hop vào critical path</td></tr>
+<tr><td><strong>RBAC Route Guard</strong></td><td>Role được gọi nhóm API?</td><td>Route group middleware</td><td><code>403</code>; gọn cho admin route nhưng không ngăn truy cập chéo đối tượng</td></tr>
+<tr><td><strong>Object/Tenant AuthZ</strong></td><td>Chủ sở hữu tài nguyên?</td><td>Domain Service + SQL</td><td><code>403</code>/<code>404</code>; chống IDOR triệt để nhưng cần load hoặc scope theo tenant</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-fail-closed">4. Fail closed theo mặc định</h2>
+<p>Khi Redis session store timeout, JWKS endpoint lỗi hoặc hàm policy không tìm thấy rule khớp, hệ thống phải từ chối truy cập mặc định thay vì cho đi qua. Tương tự, mọi route mới nên yêu cầu xác thực mặc định và chỉ khai báo tường minh danh sách route public.</p>
+<div class="callout warn"><strong>Quan trọng</strong><code>401 Unauthorized</code> nghĩa là chưa xác thực (hoặc token hết hạn); <code>403 Forbidden</code> nghĩa là đã biết bạn là ai nhưng bạn không đủ quyền.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes bảo mật thường gặp với Auth</h2>
+<ul>
+<li><strong>Lỗ hổng IDOR/BOLA:</strong> Endpoint <code>GET /applications/{id}</code> kiểm tra JWT hợp lệ nhưng quên so sánh <code>app.CandidateID == p.UserID</code>, khiến bất kỳ user nào đoán được ID đều đọc được dữ liệu người khác.</li>
+<li><strong>Chấp nhận thuật toán JWT tùy ý:</strong> Không ràng buộc thuật toán ký cho phép kẻ tấn công gửi token <code>alg: none</code> hoặc dùng public key làm khóa HMAC để giả mạo chữ ký.</li>
+<li><strong>Fail-open khi auth dependency lỗi:</strong> Bắt lỗi kết nối Redis trong middleware rồi bỏ qua và gọi <code>next.ServeHTTP</code>, vô tình mở toang toàn bộ API nội bộ khi cache gặp sự cố.</li>
+<li><strong>Rò rỉ tồn tại tài nguyên chéo tenant:</strong> Trả <code>403</code> khi bản ghi thuộc tenant khác nhưng <code>404</code> khi không tồn tại giúp kẻ tấn công dò quét toàn bộ tập ID khách hàng; trong hệ thống multi-tenant thường trả <code>404</code> cho tài nguyên ngoài tenant.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Tách rạch ròi Authentication (401) khỏi Authorization (403).</li><li>Principal đưa vào context phải là dữ liệu đã verify bằng unexported key.</li><li>Kiểm tra quyền sở hữu đối tượng và phạm vi tenant ở domain service + SQL.</li><li>Luôn thiết kế fail-closed khi dependency xác thực gặp sự cố.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế policy và viết unit test: candidate chỉ sửa application của chính mình, employer chỉ xem application thuộc job của họ, và mọi truy cập chéo tenant trả 404.</div>

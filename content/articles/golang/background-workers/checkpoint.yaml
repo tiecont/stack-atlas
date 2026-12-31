@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-11-background-workers
+article_slug: articles/golang/background-workers
+title: "Production Worker Lifecycle Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: vong-doi-worker-va-semantics
+    prompt: "How does a production Go queue worker achieve effective exactly-once outcomes over at-least-once delivery and drain cleanly on SIGTERM?"
+    prompt_vi: "Một background worker Go xử lý hàng đợi đạt được kết quả tương đương exactly-once trên nền giao nhận at-least-once và drain sạch khi nhận SIGTERM bằng cơ chế nào?"
+    options:
+      - "Enable broker auto-commit at poll time so offsets advance immediately before handler execution and never trigger redelivery"
+      - "Pass the same SIGTERM context into both Fetch() and the database write transaction so in-flight jobs abort cleanly at t=0"
+      - "Spawn one unbounded goroutine per fetched message without a semaphore so consumer lag clears as fast as the broker delivers"
+      - "Disable auto-commit, make handlers idempotent via event_id, and split pollCtx (stop fetch on SIGTERM) from workCtx (drain in-flight)"
+    options_vi:
+      - "Bật auto-commit của broker ngay lúc poll để offset tăng ngay trước khi handler chạy và không bao giờ giao lại message"
+      - "Truyền chung một SIGTERM context vào cả lệnh Fetch() lẫn transaction ghi database để mọi job đang chạy hủy ngay tại t=0"
+      - "Khởi tạo một goroutine không giới hạn cho mỗi message lấy về mà không dùng semaphore để kéo giảm consumer lag nhanh nhất có thể"
+      - "Tắt auto-commit, thiết kế handler idempotent theo event_id, và tách pollCtx (dừng poll khi SIGTERM) khỏi workCtx (drain tin đang chạy)"
+    correct_index: 3
+    explanation: "Auto-commit turns crashes/deploys into at-most-once data loss. Manual post-processing commit (or safe DLQ publish) paired with idempotent handlers absorbs redeliveries safely, while separating pollCtx from workCtx stops new fetches without interrupting active jobs during drainBudget."
+    explanation_vi: "Auto-commit khiến mọi lần deploy hoặc crash đều làm mất dữ liệu (at-most-once). Commit thủ công sau khi xử lý xong (hoặc đẩy sang DLQ) kết hợp handler idempotent chịu được giao lại tin trùng, còn tách pollCtx và workCtx giúp ngừng lấy tin mới mà vẫn cho job in-flight hoàn tất trong drainBudget."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "In a Kafka Go worker processing messages concurrently within a single partition, two outages happen: first, a malformed JSON message stalls the partition for hours; later, after adding concurrent handlers, offset 105 succeeds and commits while offset 104 fails, permanently losing order 104. What caused both bugs?"
+    prompt_vi: "Ở một Kafka worker viết bằng Go xử lý đồng thời nhiều tin trên cùng một partition, xảy ra hai sự cố: trước tiên một tin JSON sai định dạng làm đóng băng partition suốt nhiều giờ; sau đó khi thêm xử lý song song, offset 105 chạy xong và commit trước offset 104 đang lỗi khiến đơn hàng 104 biến mất vĩnh viễn. Nguyên nhân của hai lỗi này là gì?"
+    options:
+      - "Kafka partitions automatically drop messages whose JSON size exceeds 64KB whenever manual offset commits are enabled"
+      - "The poison pill was not routed via ErrPermanent to a DLQ (head-of-line blocking), and out-of-order commits lacked a contiguous watermark"
+      - "Adding exponential backoff with jitter caused offset 105 to overwrite offset 104's unique event_id row in PostgreSQL"
+      - "Updating lastHeartbeat with atomic.Int64 reset the consumer group's committed offset watermark to the newest offset"
+    options_vi:
+      - "Partition của Kafka tự động bỏ các tin nhắn có kích thước JSON vượt 64KB mỗi khi tắt chế độ auto-commit"
+      - "Poison pill không được phân loại ErrPermanent đẩy sang DLQ (gây head-of-line blocking), còn commit sai thứ tự thiếu contiguous watermark"
+      - "Thêm exponential backoff có jitter khiến offset 105 ghi đè lên bản ghi khóa event_id duy nhất của offset 104 trong PostgreSQL"
+      - "Cập nhật lastHeartbeat bằng atomic.Int64 đã đặt lại mốc offset đã commit của consumer group nhảy lên offset mới nhất"
+    correct_index: 1
+    explanation: "Transient errors merit retry with backoff+jitter, whereas permanent poison pills (like invalid JSON) must route to a DLQ before committing so they never block the partition. In Kafka, committing offset N acknowledges all offsets <= N, so concurrent per-partition processing must track contiguous completed offsets (watermark) before committing."
+    explanation_vi: "Lỗi tạm thời nên retry có backoff + jitter, còn tin độc hại vĩnh viễn (poison pill như JSON hỏng) phải chuyển sang DLQ rồi mới commit để không kẹt partition. Trên Kafka, commit offset N nghĩa là xác nhận mọi offset <= N, nên xử lý song song trong một partition bắt buộc phải theo dõi contiguous watermark."
+  - id: q3
+    section_anchor: so-sanh-mo-hinh-worker
+    prompt: "Since a background worker does not serve public HTTP traffic, how should it regulate load, expose liveness health, and alert operators to silent degradation?"
+    prompt_vi: "Vì background worker không phục vụ lưu lượng HTTP công cộng, nó cần điều tiết tải, cung cấp liveness health và cảnh báo sự cố suy giảm âm thầm cho đội vận hành bằng cách nào?"
+    options:
+      - "Bound concurrency with a semaphore, retry with backoff+jitter, expose /livez via consumer lastHeartbeat, and alert on lag + DLQ depth"
+      - "Omit health probes completely on worker pods and rely solely on process exit codes to detect wedged consumer loops"
+      - "Retry failed downstream calls immediately in a tight loop without backoff so messages finish before broker session timeouts"
+      - "Scale goroutine concurrency dynamically to match total consumer_lag so a 100,000-message backlog spawns 100,000 concurrent DB transactions"
+    options_vi:
+      - "Chặn concurrency bằng semaphore, retry có backoff+jitter, mở /livez kiểm tra lastHeartbeat của consumer và cảnh báo consumer lag + DLQ depth"
+      - "Bỏ hoàn toàn health probe trên các pod worker và chỉ dựa vào mã thoát của tiến trình để phát hiện vòng lặp consumer bị treo"
+      - "Retry ngay lập tức các lời gọi downstream bị lỗi trong vòng lặp kín không backoff để hoàn tất trước khi broker hết session timeout"
+      - "Tăng số goroutine đồng thời bằng đúng tổng consumer_lag để khi tồn đọng 100.000 tin thì mở ngay 100.000 transaction DB song song"
+    correct_index: 0
+    explanation: "A wedged consumer rarely crashes on its own—an internal /livez backed by consumer loop heartbeat catches deadlocks, bounded semaphores prevent lag spikes from DDoSing the DB, and tracking all 5 vital metrics (consumer_lag, processing_latency, success/error rate, retry_count, dlq_depth) exposes silent slowdowns."
+    explanation_vi: "Consumer bị kẹt thường không tự crash nên cần /livez nội bộ dựa vào heartbeat của vòng lặp poll để phát hiện treo ngầm; semaphore cứng ngăn bão lag đánh sập DB; còn theo dõi đủ 5 chỉ số sống còn (consumer_lag, processing_latency, error rate, retry_count, dlq_depth) giúp phát hiện suy giảm âm thầm."

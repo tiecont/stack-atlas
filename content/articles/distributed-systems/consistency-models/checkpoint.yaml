@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-04-consistency-models
+article_slug: articles/distributed-systems/consistency-models
+title: "Consistency Models: đọc thấy dữ liệu nào? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "strong-linearizable-intuition"
+    prompt: "How do Linearizability and Serializability differ, and what do you get when a database enforces both together?"
+    prompt_vi: "Linearizability và Serializability khác nhau ở điểm cốt lõi nào, và hệ thống đạt được gì khi kết hợp đồng thời cả hai tính chất?"
+    options:
+      - "Linearizability enforces single-object real-time recency; Serializability isolates multi-row TXs; together they form Strict Serializability"
+      - "Linearizability governs multi-table SQL joins, while Serializability guarantees single-key recency across asynchronous replicas"
+      - "Linearizability and Serializability are equivalent labels describing Eventual Consistency after writes pause"
+      - "Serializability eliminates cross-region network round-trips, while Linearizability disables transaction isolation for higher throughput"
+    options_vi:
+      - "Linearizability giữ tính mới thời gian thực cho một đối tượng; Serializability cô lập TX đa dòng; gộp lại là Strict Serializability"
+      - "Linearizability chỉ áp dụng cho câu JOIN nhiều bảng SQL, còn Serializability giữ tính mới cho một khóa trên replica bất đồng bộ"
+      - "Linearizability và Serializability là hai nhãn tương đương mô tả Eventual Consistency sau khi ngừng ghi dữ liệu"
+      - "Serializability loại bỏ hoàn toàn vòng mạng liên vùng, còn Linearizability tắt cô lập giao dịch để tăng thông lượng"
+    correct_index: 0
+    explanation: "Linearizability is a single-object recency guarantee (every read after a write ACK sees the new or newer value, as if one copy existed), whereas Serializability governs isolation across multi-object transactions. Combining both gives Strict Serializability—strongest semantics, highest latency cost."
+    explanation_vi: "Linearizability là cam kết tính mới theo thời gian thực cho từng đối tượng (mọi lệnh đọc sau ACK ghi thấy giá trị mới hoặc mới hơn), còn Serializability là tính cô lập giao dịch đa đối tượng. Kết hợp cả hai cho Strict Serializability—mạnh nhất nhưng tốn chi phí phối hợp độ trễ cao nhất."
+  - id: q2
+    section_anchor: "session-guarantees"
+    prompt: "After saving profile edits (`POST /profile` on PostgreSQL Primary), users are redirected to `GET /profile` which hits a read replica lagging by 400ms, making their edits appear vanished and causing repeated form submissions. How does the article's Go pattern fix this without sending all reads to Primary?"
+    prompt_vi: "Sau khi lưu chỉnh sửa hồ sơ (`POST /profile` lên PostgreSQL Primary), người dùng bị redirect sang `GET /profile` rơi vào read replica đang trễ 400ms, khiến thay đổi biến mất và họ bấm submit lặp nhiều lần. Mẫu code Go trong bài viết khắc phục lỗi này mà không dồn mọi lệnh đọc về Primary bằng cách nào?"
+    options:
+      - "Add a fixed 400ms sleep inside the HTTP handler before returning the redirect response to the client"
+      - "Save `pg_current_wal_lsn()` as `minLSN`, check `pg_last_wal_replay_lsn() >= $1::pg_lsn` on replica, and fallback to Primary if behind"
+      - "Switch the entire PostgreSQL cluster to Eventual Consistency and disable all read replicas during profile saves"
+      - "Use round-robin load balancing across two replicas so the next page reload statistically lands on the faster node"
+    options_vi:
+      - "Chèn lệnh ngủ cố định 400ms trong HTTP handler trước khi trả phản hồi redirect về cho trình duyệt"
+      - "Lưu `pg_current_wal_lsn()` làm `minLSN`, kiểm tra `pg_last_wal_replay_lsn() >= $1::pg_lsn` ở replica, chỉ fallback Primary khi chưa kịp"
+      - "Chuyển toàn bộ cụm PostgreSQL sang Eventual Consistency và tắt hết read replica trong lúc cập nhật hồ sơ"
+      - "Dùng cân bằng tải round-robin giữa hai replica để lần F5 kế tiếp có xác suất rơi vào node nhanh hơn"
+    correct_index: 1
+    explanation: "This bug is a classic Read-Your-Writes violation. Storing `pg_current_wal_lsn()` in the session cookie and checking `pg_last_wal_replay_lsn() >= $1::pg_lsn` lets caught-up replicas serve reads cheaply while falling back to Primary only during active lag."
+    explanation_vi: "Đây là lỗi vi phạm Read-Your-Writes kinh điển. Lưu `pg_current_wal_lsn()` vào cookie phiên rồi đối chiếu `pg_last_wal_replay_lsn() >= $1::pg_lsn` giúp replica đã bắt kịp vẫn phục vụ đọc nhẹ nhàng, chỉ fallback về Primary khi replica đang trễ."
+  - id: q3
+    section_anchor: "business-invariant-truoc"
+    prompt: "Two independent nodes on an eventually consistent store both read `stock = 1` locally and both approve an order, resulting in negative inventory. What architectural rule prevents this without forcing every table in the product onto linearizable coordination?"
+    prompt_vi: "Hai node độc lập trên hệ lưu trữ eventual consistency cùng đọc cục bộ thấy `stock = 1` rồi cùng duyệt đơn, gây ra bán âm tồn kho. Nguyên tắc kiến trúc nào ngăn chặn sự cố này mà không ép toàn bộ các bảng khác phải chịu chi phí phối hợp linearizable?"
+    options:
+      - "Add a 2-second client retry loop on the eventually consistent store until both nodes converge cleanly to `-1`"
+      - "Enable Consistent Prefix reads on the product catalog so both nodes observe the same stale inventory value"
+      - "Match consistency to each business invariant: single-writer atomic updates for stock/balances, Eventual for views/analytics"
+      - "Replace PostgreSQL with DNS-style eventual replication and reconcile oversold inventory manually at midnight"
+    options_vi:
+      - "Thêm vòng lặp retry 2 giây phía client trên hệ eventual consistency cho tới khi cả hai node hội tụ về `-1`"
+      - "Bật chế độ đọc Consistent Prefix cho danh mục sản phẩm để cả hai node nhìn thấy cùng bản chụp tồn kho cũ"
+      - "Chọn consistency theo từng business invariant: single-writer atomic cho kho/số dư, Eventual cho lượt xem/analytics"
+      - "Thay PostgreSQL bằng nhân bản eventual kiểu DNS và đối soát thủ công các đơn bán âm tồn kho vào nửa đêm"
+    correct_index: 2
+    explanation: "Eventual consistency only guarantees convergence after writes stop—not enforcement of strict bounds like `stock >= 0`. Starting from each business invariant routes strict-limit invariants (last-item stock, account balance, unique username) to single-writer atomic conditional updates or linearizable/serializable transactions, while keeping view counters, DNS, and analytics fast on Eventual Consistency."
+    explanation_vi: "Eventual consistency chỉ cam kết hội tụ khi ngừng ghi, không bảo vệ được giới hạn chặt như `stock >= 0`. Xuất phát từ từng business invariant giúp gom tồn kho, số dư, unique username về single-writer atomic update hoặc giao dịch linearizable/serializable, còn lượt xem, DNS và analytics vẫn chạy nhanh trên Eventual Consistency."

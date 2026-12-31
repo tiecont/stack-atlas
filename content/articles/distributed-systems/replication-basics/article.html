@@ -1,3 +1,104 @@
-<section id="leader-follower"><h2>Leader-follower</h2><div class="diagram"><pre>Client write -&gt; Leader
-                |-&gt; Follower A
-                |-&gt; Follower B</pre></div></section><section id="async-replication"><h2>Async replication</h2><p>Nhanh hơn nhưng có replication lag và risk mất recent writes khi failover.</p></section><section id="sync-replication"><h2>Sync replication</h2><p>Consistency/durability mạnh hơn nhưng write latency và availability bị ảnh hưởng.</p></section>
+<p class="lead"><strong>Leader-Follower Replication</strong> nhân bản mọi thay đổi từ một node chủ (Leader) sang nhiều node bản sao (Follower) qua luồng Write-Ahead Log để tăng khả năng chịu lỗi và mở rộng tải đọc. Ranh giới giữa chế độ <strong>Async</strong>, <strong>Semi-Sync</strong> và <strong>Full Sync</strong> quyết định trực tiếp bạn chấp nhận đánh đổi write latency hay nguy cơ mất dữ liệu khi failover.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Leader-Follower Replication với Semi-Sync Follower A xác nhận LSN 1042 và Async Follower B trễ ở LSN 1039">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Leader-Follower Replication: Semi-Sync Barrier vs Async Lag</text>
+<rect x="20" y="72" width="102" height="56" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="71" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client</text>
+<text x="71" y="114" text-anchor="middle" fill="#475569" font-size="9">Write + Commit</text>
+<line x1="122" y1="92" x2="178" y2="92" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-blue)"/>
+<text x="150" y="84" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">SQL Write</text>
+<line x1="178" y1="112" x2="124" y2="112" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-teal)"/>
+<text x="150" y="126" text-anchor="middle" fill="#0f766e" font-size="9">ACK after A</text>
+<rect x="184" y="60" width="150" height="82" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="259" y="82" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Leader (Primary)</text>
+<text x="259" y="100" text-anchor="middle" fill="#0f172a" font-size="10">WAL LSN: 1042</text>
+<rect x="200" y="112" width="118" height="20" rx="4" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+<text x="259" y="126" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Sync Commit Wait</text>
+<line x1="334" y1="84" x2="424" y2="62" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<text x="378" y="62" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Sync WAL</text>
+<line x1="424" y1="76" x2="338" y2="96" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-teal)"/>
+<line x1="334" y1="118" x2="424" y2="146" stroke="#d97706" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#arr-amber)"/>
+<text x="376" y="148" text-anchor="middle" fill="#b45309" font-size="9" font-weight="700">Async WAL</text>
+<rect x="430" y="38" width="188" height="62" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="524" y="58" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Follower A (Sync Standby)</text>
+<text x="524" y="75" text-anchor="middle" fill="#0f766e" font-size="9">LSN: 1042 | RPO = 0</text>
+<text x="524" y="90" text-anchor="middle" fill="#475569" font-size="9">Đủ điều kiện promote ngay</text>
+<rect x="430" y="118" width="188" height="64" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="524" y="138" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Follower B (Async Read)</text>
+<text x="524" y="155" text-anchor="middle" fill="#b45309" font-size="9">LSN: 1039 | Lag: 180ms</text>
+<text x="524" y="170" text-anchor="middle" fill="#475569" font-size="9">Stale read / Mất 3 LSN nếu fail</text>
+</svg>
+<figcaption>Cấu hình Semi-Sync bảo đảm ít nhất một follower đã ghi nhận WAL trước khi trả ACK cho client, trong khi các follower còn lại chạy async để phục vụ tải đọc.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-wal-va-failover">Cơ chế truyền WAL và bài toán Failover</h2>
+<p>Mọi giao dịch ghi đều đi qua <strong>Leader</strong>, được ghi tuần tự vào <strong>Write-Ahead Log (WAL)</strong> hoặc row-based binlog rồi phát luồng tới các Follower. Mỗi bản ghi nhật ký mang một vị trí tăng đơn điệu gọi là <strong>LSN (Log Sequence Number)</strong>. Replication theo mức vật lý (WAL shipping) cho hiệu năng cao nhưng gắn chặt phiên bản engine; logical replication giải mã thay đổi theo từng dòng bảng, cho phép nâng cấp zero-downtime hoặc đồng bộ chéo hệ thống.</p>
+<p>Khi Leader sập đột ngột, hệ thống điều phối (như Patroni dùng etcd/Raft) phải bầu Follower có LSN cao nhất lên làm Leader mới. Ở chế độ <strong>Async</strong>, Leader trả ACK cho client ngay khi flush đĩa cục bộ nên các giao dịch mới nhất có thể chưa kịp truyền qua mạng, tạo ra mất mát dữ liệu vĩnh viễn (RPO &gt; 0) khi promote. Chế độ <strong>Semi-Sync</strong> buộc Leader đợi ít nhất một standby xác nhận ghi nhận WAL trước khi commit, cân bằng giữa độ bền RPO = 0 và tính sẵn sàng khi một follower gặp sự cố.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-che-do-replication">So sánh Async, Semi-Sync và Full Sync</h2>
+<table>
+<thead>
+<tr><th>Chế độ</th><th>Độ trễ ghi (Write Latency)</th><th>RPO khi Leader crash</th><th>Khả năng chịu lỗi Follower</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Asynchronous</strong></td><td>Thấp nhất; chỉ chờ local fsync</td><td>Có thể mất dữ liệu bằng cửa sổ lag</td><td>Rất cao; Leader vẫn ghi khi mọi follower chết</td></tr>
+<tr><td><strong>Semi-Sync (1 of N)</strong></td><td>Tăng thêm 1 RTT tới standby nhanh nhất</td><td><code>RPO = 0</code> nếu failover đúng sync standby</td><td>Tốt; tiếp tục ghi khi còn ít nhất 1 standby khỏe</td></tr>
+<tr><td><strong>Full Synchronous</strong></td><td>Bằng RTT của follower chậm nhất</td><td><code>RPO = 0</code> trên toàn cụm</td><td>Kém; chỉ 1 follower treo sẽ chặn toàn bộ lệnh ghi</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="cau-hinh-postgres-semi-sync">Cấu hình Semi-Sync và đo Replication Lag trên PostgreSQL</h2>
+<p>Thiết lập <code>ANY 1</code> cho phép Leader chỉ cần xác nhận từ standby nhanh nhất trong tập ứng viên, kết hợp truy vấn byte lag thực tế qua <code>pg_wal_lsn_diff</code> để router loại bỏ replica bị trễ:</p>
+<pre><code class="language-sql">-- Bật Semi-Sync trên Primary (chờ 1 trong 2 standby trong cùng Region)
+ALTER SYSTEM SET synchronous_commit = 'on';
+ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (replica_az1, replica_az2)';
+ALTER SYSTEM SET max_slot_wal_keep_size = '16GB';
+SELECT pg_reload_conf();
+
+-- Giám sát byte lag và replay lag của từng follower từ Primary
+SELECT
+    application_name,
+    sync_state,
+    state,
+    pg_wal_lsn_diff(pg_current_wal_lsn(), sent_lsn)   AS send_lag_bytes,
+    pg_wal_lsn_diff(pg_current_wal_lsn(), write_lsn)  AS write_lag_bytes,
+    pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes,
+    COALESCE(EXTRACT(EPOCH FROM replay_lag), 0)       AS replay_lag_sec
+FROM pg_stat_replication
+ORDER BY replay_lag_bytes ASC;</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes khi vận hành Replication</h2>
+<ul>
+<li><strong>Mất giao dịch đã commit khi failover:</strong> Promote một async follower chậm 2 giây khiến các bản ghi đã trả về thành công cho khách hàng biến mất, phá vỡ đối chiếu với hệ thống thanh toán bên ngoài.</li>
+<li><strong>Split-brain sau khi Leader cũ hồi phục:</strong> Nếu Leader cũ không bị cô lập (fencing/STONITH) và vẫn nhận traffic ghi, dữ liệu hai nhánh sẽ phân kỳ và không thể gộp tự động.</li>
+<li><strong>Đầy đĩa Primary do replication slot bị treo:</strong> Một follower chết lâu nhưng slot vẫn giữ lại WAL khiến phân vùng đĩa Leader đầy 100% và kéo sập toàn cụm nếu không đặt <code>max_slot_wal_keep_size</code>.</li>
+<li><strong>Replay lag tăng vọt do báo cáo chạy lâu:</strong> Truy vấn phân tích kéo dài trên hot standby chặn quá trình apply WAL hoặc gây hủy truy vấn liên tục do xung đột MVCC vacuum.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo vận hành:</strong> Không bao giờ bật Full Sync cho mọi follower trên production vì một node chậm đĩa sẽ đóng băng toàn bộ đường ghi; hãy dùng Semi-Sync (<code>ANY 1</code>) cùng nhóm standby trong cùng khu vực mạng độ trễ thấp và giới hạn dung lượng giữ WAL.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-replication">Checklist vận hành Leader-Follower</h2>
+<ul class="checklist">
+<li>Chọn <code>synchronous_commit</code> theo đúng RPO: bật Semi-Sync cho sổ cái và bảng tài chính cốt lõi.</li>
+<li>Đặt giới hạn <code>max_slot_wal_keep_size</code> để replica chết không thể làm cạn đĩa Primary.</li>
+<li>Tự động loại bỏ follower khỏi read pool khi <code>replay_lag</code> vượt ngưỡng SLA của ứng dụng.</li>
+<li>Bảo vệ failover bằng consensus orchestrator và cơ chế cô lập Leader cũ tránh split-brain.</li>
+<li>Diễn tập failover và đo thời gian cắt traffic cùng mức mất LSN định kỳ mỗi quý.</li>
+</ul>
+</section>

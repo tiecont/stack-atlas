@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-06-job-queue
+article_slug: articles/system-design/job-queue
+title: "Design Distributed Job Queue Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "truy-van-atomic-claim-va-fencing-trong-postgresql"
+    prompt: "How does a Distributed Job Queue ensure a crashing worker never silently loses a job while preventing duplicate concurrent claims and creating natural backpressure?"
+    prompt_vi: "Distributed Job Queue đảm bảo worker crash không bao giờ làm mất job im lặng, tránh hai worker cùng nhận một job và tạo backpressure tự nhiên bằng cơ chế nào?"
+    options:
+      - "Pop and delete the job row immediately upon dispatch, and push jobs at full broker speed into unbounded worker goroutine channels"
+      - "Acquire a global table lock whenever any worker polls for work, and mark the job SUCCEEDED before invoking downstream side effects"
+      - "Rely on exactly-once TCP delivery between broker and worker so job handlers never need idempotency and visibility leases can be omitted"
+      - "Claim due/expired jobs atomically via FOR UPDATE SKIP LOCKED with a visibility lease (heartbeat-renewed) + fresh lease_token, ACK only after side effects, and pull jobs strictly up to free worker slots"
+    options_vi:
+      - "Xóa ngay dòng job khi giao cho worker (pop-and-delete), đồng thời đẩy job tối đa tốc độ vào channel goroutine không giới hạn của worker"
+      - "Khóa toàn bảng (table lock) mỗi khi worker lấy việc, và đánh dấu SUCCEEDED ngay trước khi chạy các side-effect xuống dịch vụ ngoài"
+      - "Dựa vào truyền tải exactly-once của TCP giữa broker và worker để bỏ qua lease và không cần viết handler idempotent"
+      - "Claim nguyên tử job đến hạn/hết lease bằng FOR UPDATE SKIP LOCKED kèm visibility lease (gia hạn heartbeat) + lease_token mới, chỉ ACK sau khi commit side-effect và pull đúng bằng số slot trống của worker"
+    correct_index: 3
+    explanation: "Visibility leases + heartbeats automatically return jobs to READY if a worker dies without pop-and-delete data loss. FOR UPDATE SKIP LOCKED avoids claim contention, lease_token guards completion, and pull-based worker slots create natural backpressure."
+    explanation_vi: "Visibility lease kèm heartbeat tự thu hồi job nếu worker chết mà không mất việc. FOR UPDATE SKIP LOCKED tránh nghẽn khóa khi claim, lease_token bảo vệ bước hoàn tất, và mô hình pull theo slot concurrency trống tạo backpressure tự nhiên."
+  - id: q2
+    section_anchor: "su-co-san-xuat-va-bien-phap-kiem-soat"
+    prompt: "Worker A pauses in GC for 60s so its 45s lease expires and Worker B finishes the job, then Worker A wakes and overwrites data; also a malformed job crashes workers repeatedly and 50,000 retries fire together at second 60. What stops all three?"
+    prompt_vi: "Worker A bị GC pause 60s làm hết hạn lease 45s nên Worker B hoàn thành job, rồi Worker A tỉnh dậy ghi đè dữ liệu; ngoài ra một job lỗi làm chết lặp worker và 50,000 job retry cùng lúc ở giây 60. Cách ngăn cả ba là gì?"
+    options:
+      - "Set visibility timeout to 24 hours so GC pauses never expire leases, silently drop failed jobs after 1 attempt, and use a constant 60s retry timer"
+      - "Disable garbage collection on workers, run malformed payloads synchronously inside the HTTP API, and double worker replicas whenever downstream slows"
+      - "Pass lease_token as a fencing token down to the target store + keep handlers idempotent, move jobs past max_attempts to a DLQ with stack traces, and retry with exponential backoff + full jitter"
+      - "Switch to push-based dispatch so the broker ignores expired leases and replays all 50,000 failed jobs simultaneously in one batch"
+    options_vi:
+      - "Tăng visibility timeout lên 24 giờ để GC pause không bao giờ hết lease, xóa im lặng job lỗi sau lần thử 1 và đặt bộ đếm retry cố định 60 giây"
+      - "Tắt garbage collector trên worker, chạy payload lỗi đồng bộ ngay trong HTTP API và nhân đôi số worker mỗi khi downstream chậm"
+      - "Truyền lease_token làm fencing token xuống tầng lưu trữ đích + viết handler idempotent, đẩy job quá max_attempts vào DLQ kèm stack trace và retry bằng exponential backoff + full jitter"
+      - "Chuyển sang cơ chế push để broker bỏ qua lease hết hạn và phát lại đồng loạt cả 50,000 job lỗi trong cùng một lô"
+    correct_index: 2
+    explanation: "Fencing tokens (lease_token) + idempotent handlers block zombie worker overwrites; max_attempts + DLQ isolates poison-pill jobs for replay after fixes; and exponential backoff with full jitter (rand(0, base * 2^attempt)) breaks synchronized retry storms."
+    explanation_vi: "Fencing token (lease_token) và handler idempotent chặn zombie worker ghi đè; max_attempts + DLQ cách ly poison-pill job để replay sau khi sửa bug; còn exponential backoff + full jitter ngăn bão retry sau khi downstream hồi phục."
+  - id: q3
+    section_anchor: "so-sanh-nen-tang-luu-tru-hang-doi-job"
+    prompt: "How do you choose the right job-queue backing store by throughput, and what guardrails prevent tenant starvation and silent queue stalls?"
+    prompt_vi: "Chọn nền tảng lưu trữ hàng đợi job theo throughput thế nào, và cơ chế vận hành nào chống starvation giữa các tenant cũng như phát hiện nghẽn kịp thời?"
+    options:
+      - "Use Postgres SKIP LOCKED for 500–3k jobs/s (ACID + SQL priority/run_at), Redis ZSET/Streams for 20k–100k, and SQS/Kafka+Delay Store beyond—enforcing per-tenant fair queuing and alerting on oldest queued job age + DLQ rate"
+      - "Deploy raw Kafka even at 500 jobs/s because Kafka natively supports arbitrary per-job delays and dynamic SQL priority sorting inside partitions"
+      - "Use Redis without AOF persistence for 100k/s financial jobs, allow one whale tenant to fill 100% of worker pools, and alert solely on worker CPU"
+      - "Run 100k jobs/s on one untuned PostgreSQL table without VACUUM planning and monitor only total completed jobs per 24 hours"
+    options_vi:
+      - "Dùng Postgres SKIP LOCKED cho 500–3k jobs/s (ACID + SQL priority/run_at), Redis ZSET/Streams cho 20k–100k, và SQS/Kafka+Delay Store ở quy mô cao hơn—kèm fair queuing theo tenant và cảnh báo oldest queued job age + tốc độ tăng DLQ"
+      - "Triển khai Kafka thuần ngay từ mức 500 jobs/s vì Kafka hỗ trợ nguyên bản trì hoãn tùy ý từng job và sắp xếp ưu tiên động bên trong partition"
+      - "Dùng Redis không bật lưu đĩa AOF cho 100k/s job tài chính, cho phép một tenant lớn chiếm 100% worker pool và chỉ cảnh báo theo CPU worker"
+      - "Chạy 100k jobs/s trên một bảng PostgreSQL không tinh chỉnh VACUUM và chỉ theo dõi tổng số job hoàn thành mỗi 24 giờ"
+    correct_index: 0
+    explanation: "PostgreSQL SKIP LOCKED excels at 500–3k/s with ACID alignment (watching bloat/VACUUM), Redis Streams/ZSET handles 20k–100k/s (mindful of RAM/AOF), and SQS/Kafka+Delay Store scales higher. Fair queuing prevents one tenant from starving others, and oldest job age + DLQ rate expose stalls immediately."
+    explanation_vi: "Postgres SKIP LOCKED tối ưu ở 500–3k jobs/s (ACID chung DB nghiệp vụ, chú ý VACUUM), Redis ZSET/Streams đạt 20k–100k jobs/s, cao hơn dùng SQS hoặc Kafka+Delay Store. Fair queuing chống một tenant chiếm trọn worker pool, còn oldest queued job age và tốc độ tăng DLQ cảnh báo nghẽn chuẩn xác nhất."

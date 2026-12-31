@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-01-source-to-binary
+article_slug: articles/golang/source-to-binary
+title: "Từ Source Code đến Binary Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "When reasoning about what 'go build' produces across Go releases (e.g., Go 1.27+), what distinction must engineers draw between language semantics and compiler/linker output?"
+    prompt_vi: "Khi đánh giá sản phẩm của 'go build' qua các phiên bản Go (như Go 1.27+), kỹ sư cần phân biệt ranh giới nào giữa ngữ nghĩa ngôn ngữ và đầu ra của compiler/linker?"
+    options:
+      - "The Go 1 compatibility guarantee promises identical generated assembly and inlining thresholds across every minor release"
+      - "Language spec semantics are the stable contract; compiler optimizations (inlining, escape, binary layout) may change per release"
+      - "go build recompiles the entire standard library from source on every run because build caching applies only to go test"
+      - "The Go linker excludes the runtime scheduler and GC from binaries whenever application code does not explicitly import runtime"
+    options_vi:
+      - "Cam kết tương thích Go 1 bảo đảm mã hợp ngữ sinh ra và ngưỡng inline giống hệt nhau qua mọi bản phát hành Go nhỏ"
+      - "Đặc tả ngôn ngữ là contract ổn định; các tối ưu của compiler (inlining, escape, bố cục binary) có thể thay đổi theo phiên bản"
+      - "go build luôn biên dịch lại toàn bộ standard library từ đầu mỗi lần chạy vì build cache chỉ áp dụng cho go test"
+      - "Linker của Go tự loại bỏ runtime scheduler và GC khỏi binary khi mã ứng dụng không import tường minh package runtime"
+    correct_index: 1
+    explanation: "Go builds fast by analyzing the package graph, caching unchanged package compilations, and linking the Go runtime into one executable. Never build correctness invariants on compiler optimization quirks—rely strictly on language spec behavior."
+    explanation_vi: "Go build nhanh nhờ phân tích đồ thị package, cache kết quả biên dịch các package không đổi và link runtime vào executable. Không bao giờ dựa tính đúng đắn vào chi tiết tối ưu của compiler—chỉ coi đặc tả ngôn ngữ là contract ổn định."
+  - id: q2
+    section_anchor: s5
+    prompt: "A CI pipeline injects production database credentials into a Go binary at build time via '-ldflags=\"-X main.dbPass=...\"' and cross-compiles with 'GOOS=linux GOARCH=amd64' while a transitive dependency pulls in cgo. What two production risks does this create?"
+    prompt_vi: "Một pipeline CI nhúng mật khẩu DB production vào binary Go lúc build bằng '-ldflags=\"-X main.dbPass=...\"' và cross-compile với 'GOOS=linux GOARCH=amd64' trong khi có một dependency bắc cầu dùng cgo. Hai rủi ro production nào phát sinh?"
+    options:
+      - "-ldflags='-X' encrypts strings with the CI runner's host key, causing the binary to fail decryption on production nodes"
+      - "Setting GOOS=linux automatically forces CGO_ENABLED=1 and translates all C shared libraries into pure Go static assembly"
+      - "Embedded secrets stay extractable in plaintext from the binary, and cgo breaks simple cross-builds or static-binary assumptions"
+      - "Running go version -m strips all -X injected strings at startup, silently resetting main.dbPass to an empty string"
+    options_vi:
+      - "-ldflags='-X' mã hóa chuỗi bằng khóa máy host CI, khiến binary không thể giải mã khi chạy trên các node production"
+      - "Đặt GOOS=linux tự động bật CGO_ENABLED=1 và biên dịch toàn bộ thư viện chia sẻ C sang mã hợp ngữ Go thuần tĩnh"
+      - "Secret nhúng lúc build đọc được dạng plaintext từ binary, còn cgo phá vỡ cross-build đơn giản hoặc tính chất fully static"
+      - "Chạy go version -m sẽ xóa mọi chuỗi đã nhúng qua -X lúc khởi chạy, âm thầm đặt lại main.dbPass thành chuỗi rỗng"
+    correct_index: 2
+    explanation: "Immutable binaries should never carry secrets (inject credentials at runtime via secret managers/env/mounted volumes). Meanwhile, cgo disables pure-Go cross-builds unless a C cross-toolchain is configured and breaks the 'always fully static binary' assumption."
+    explanation_vi: "Binary bất biến không bao giờ được chứa secret (hãy nạp ở runtime qua secret manager/env/volume). Ngoài ra, cgo làm phức tạp hóa cross-build và phá vỡ ngộ nhận rằng mọi Go binary mặc định đều fully static."
+  - id: q3
+    section_anchor: s3
+    prompt: "What operational trade-off should teams weigh when using Go build tags ('//go:build ...') versus building a single immutable artifact in CI/CD?"
+    prompt_vi: "Nhóm kỹ sư cần cân nhắc đánh đổi vận hành nào khi dùng Go build tags ('//go:build ...') so với mô hình build một artifact bất biến duy nhất trên CI/CD?"
+    options:
+      - "Build tags are parsed dynamically at startup from environment variables, adding latency to cold starts and requests"
+      - "Adding -trimpath disables all //go:build constraints and links every OS-specific source file into a single fat binary"
+      - "Build tags eliminate the need for multi-stage Docker builds because tagged files automatically strip the Go SDK from images"
+      - "Excessive build tags explode the CI test matrix and undermine 'build once, promote everywhere' artifact parity"
+    options_vi:
+      - "Build tag được phân tích động lúc khởi động từ biến môi trường, làm tăng độ trễ cold start và request"
+      - "Thêm cờ -trimpath sẽ vô hiệu hóa toàn bộ ràng buộc //go:build và link mọi file nguồn theo OS vào chung một fat binary"
+      - "Build tag giúp bỏ qua multi-stage Docker build vì file có gắn tag tự động loại bỏ Go SDK khỏi container image"
+      - "Lạm dụng build tag làm bùng nổ ma trận test trên CI và phá vỡ nguyên tắc build một artifact bất biến rồi promote qua môi trường"
+    correct_index: 3
+    explanation: "Every extra feature build tag doubles the combinations CI must compile and test, and environment-specific builds mean staging didn't test the exact binary promoted to prod. Reserve build tags for genuine OS/arch seams and use runtime config for feature flags."
+    explanation_vi: "Mỗi feature build tag tăng thêm làm nhân đôi tổ hợp CI phải biên dịch và kiểm thử, đồng thời khiến staging không chạy đúng binary sẽ lên production. Chỉ dùng build tag cho ranh giới OS/kiến trúc thực sự, còn feature flag nên cấu hình ở runtime."

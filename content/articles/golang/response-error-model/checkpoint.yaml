@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-04-response-error-model
+article_slug: articles/golang/response-error-model
+title: "Response và Error Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-m-t-writer-helper-nh
+    prompt: "Why should a writeJSON helper encode the payload into a bytes.Buffer before calling w.WriteHeader(status) instead of streaming directly with json.NewEncoder(w).Encode(v)?"
+    prompt_vi: "Vì sao helper writeJSON nên mã hóa dữ liệu vào bytes.Buffer trước khi gọi w.WriteHeader(status) thay vì stream thẳng bằng json.NewEncoder(w).Encode(v)?"
+    options:
+      - "json.NewEncoder(w) cannot set Content-Type headers unless bytes.Buffer wraps ResponseWriter before flushing"
+      - "Streaming straight to http.ResponseWriter disables HTTP/1.1 keep-alive and causes chunked encoding proxy errors"
+      - "bytes.Buffer automatically strips unexported fields and redacts sensitive struct tags before writing to the socket"
+      - "If marshaling fails mid-stream (e.g., NaN or chan), buffering prevents sending HTTP 200 followed by truncated JSON"
+    options_vi:
+      - "json.NewEncoder(w) không thể đặt header Content-Type nếu chưa bọc ResponseWriter bằng bytes.Buffer trước khi xả"
+      - "Stream thẳng vào http.ResponseWriter tắt keep-alive HTTP/1.1 và gây lỗi chunked encoding trên reverse proxy"
+      - "bytes.Buffer tự động xóa các trường unexported và che giấu struct tag nhạy cảm trước khi ghi xuống socket"
+      - "Nếu quá trình marshal lỗi giữa chừng (vd: gặp NaN hoặc chan), buffer trước tránh gửi HTTP 200 kèm thân JSON bị cắt cụt"
+    correct_index: 3
+    explanation: "Once WriteHeader(200) is sent, the HTTP status line is committed on the wire. Buffering serialization in memory ensures errors can still be converted into a clean 500 Problem Details response before any bytes reach the client."
+    explanation_vi: "Khi WriteHeader(200) đã gửi đi thì status line không thể đổi lại được nữa. Encode vào bytes.Buffer trước đảm bảo nếu có lỗi serialize, server vẫn kịp trả về response 500 sạch thay vì JSON cụt kèm mã 200."
+  - id: q2
+    section_anchor: 4-log-m-t-l-n-boundary
+    prompt: "After a refactor, requests for missing records stop returning 404 Not Found and instead emit 500 Internal Server Error responses that trigger on-call SLO alerts. What Go error-handling bug most likely caused this?"
+    prompt_vi: "Sau một lần refactor, các request tìm bản ghi không tồn tại không còn trả về 404 Not Found mà chuyển thành 500 Internal Server Error và kích hoạt cảnh báo SLO. Lỗi xử lý error nào trong Go là nguyên nhân khả dĩ nhất?"
+    options:
+      - "The repository returned sql.ErrNoRows wrapped with %w, which net/http automatically converts into 500 before reaching the adapter"
+      - "The handler adapter wrote application/problem+json instead of application/json, causing Go's ServeMux to rewrite 404 into 500"
+      - "A service layer wrapped domain.ErrNotFound with %v instead of %w, breaking the errors.Is unwrap chain at the HTTP boundary"
+      - "Logging the error at WarnContext level cleared the underlying sentinel pointer before mapErrorToProblem could inspect it"
+    options_vi:
+      - "Repository trả về sql.ErrNoRows được bọc bằng %w nên net/http tự động chuyển thành 500 trước khi tới adapter"
+      - "Adapter của handler ghi Content-Type là application/problem+json thay vì application/json khiến ServeMux tự đổi 404 thành 500"
+      - "Tầng service đã bọc domain.ErrNotFound bằng %v thay vì %w, làm đứt chuỗi unwrap của errors.Is tại HTTP boundary"
+      - "Ghi log lỗi ở mức WarnContext đã xóa con trỏ sentinel bên dưới trước khi mapErrorToProblem kịp kiểm tra"
+    correct_index: 2
+    explanation: "Formatting with %v converts the error into plain text and discards the wrapped sentinel. Without %w, errors.Is(err, domain.ErrNotFound) returns false, so mapErrorToProblem falls through to its default 500 Internal Server Error branch."
+    explanation_vi: "Định dạng bằng %v chỉ giữ chuỗi văn bản và làm mất đối tượng lỗi gốc. Khi thiếu %w, errors.Is(err, domain.ErrNotFound) trả về false khiến mapErrorToProblem rơi vào nhánh mặc định 500 Internal Server Error."
+  - id: q3
+    section_anchor: 3-status-code-l-signal
+    prompt: "Why does returning accurate 4xx/5xx status codes with RFC 9457 Problem Details and logging once at the HTTP boundary outperform returning HTTP 200 with {\"ok\": false} and logging at every layer?"
+    prompt_vi: "Vì sao việc trả đúng mã trạng thái 4xx/5xx theo chuẩn RFC 9457 Problem Details và chỉ log một lần ở HTTP boundary vượt trội hơn cách trả HTTP 200 kèm {\"ok\": false} và log ở mọi tầng?"
+    options:
+      - "Real status codes preserve SLO alerting and retry semantics, while boundary logging records full cause and request_id once"
+      - "RFC 9457 requires returning the raw err.Error() SQL string inside detail so frontend clients can auto-diagnose database failures"
+      - "Returning HTTP 200 for domain errors prevents reverse proxies from applying TLS termination and drops the X-Request-Id header"
+      - "Logging inside repositories and services cannot emit structured fields unless net/http is imported directly into the domain package"
+    options_vi:
+      - "Mã trạng thái thật giữ chính xác cảnh báo SLO và hành vi retry, còn log ở boundary ghi đủ nguyên nhân và request_id đúng một lần"
+      - "RFC 9457 bắt buộc trả nguyên văn chuỗi SQL err.Error() trong trường detail để frontend tự chẩn đoán lỗi cơ sở dữ liệu"
+      - "Trả về HTTP 200 cho lỗi domain khiến reverse proxy không thể thực hiện TLS termination và tự động làm rơi header X-Request-Id"
+      - "Ghi log trong repository và service không thể ghi các trường có cấu trúc nếu không import trực tiếp net/http vào domain package"
+    correct_index: 0
+    explanation: "Hiding errors behind HTTP 200 blinds ingress metrics, SLO error budgets, and standard HTTP retry policies. Returning domain errors upward via %w and mapping/logging once at the HTTP boundary keeps domain layers HTTP-free, separates 4xx Warn from 5xx Error alerts, and hides internal details from clients."
+    explanation_vi: "Giấu lỗi sau mã HTTP 200 làm vô hiệu hóa metric ingress, error budget của SLO và cơ chế retry chuẩn. Truyền lỗi domain lên bằng %w rồi ánh xạ và ghi log đúng một lần tại HTTP boundary giúp tách domain khỏi net/http, phân biệt cảnh báo 4xx/5xx và tránh rò rỉ chi tiết nội bộ."

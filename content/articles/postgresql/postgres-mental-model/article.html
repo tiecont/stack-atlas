@@ -1,1 +1,86 @@
-<p class="lead">Go code không “nói chuyện với database” một cách trừu tượng. Nó dùng connection qua driver/protocol; PostgreSQL parse, plan, execute rồi đọc/write pages và WAL. Mental model này giúp bạn biết bottleneck nằm ở đâu.</p><h2 id="1-query-path">1. Query path</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Một query đi qua nhiều tầng"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một query đi qua nhiều tầng</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Go</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pool</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Connection</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">PostgreSQL</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Storage</text></svg><figcaption>Mỗi tầng có resource limit riêng.</figcaption></figure><h2 id="2-database-l-shared-resource">2. Database là shared resource</h2><p>1000 goroutine không có nghĩa bạn nên mở 1000 DB connections. PostgreSQL connection có cost và database thường là bottleneck shared giữa nhiều service.</p><h2 id="3-correctness-tr-c-performance">3. Correctness trước performance</h2><p>Constraint, transaction và isolation bảo vệ invariant. Index và query tuning chỉ có ý nghĩa sau khi semantics đúng.</p><h2 id="4-measure-at-database-boundary">4. Measure at database boundary</h2><p>Latency của query, rows scanned, lock wait, pool wait và transaction duration là những signal khác nhau.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Pool không làm DB capacity vô hạn.</li><li>Transaction semantics quan trọng hơn ORM choice.</li><li>Đo query và pool riêng.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Vẽ data path cho một endpoint create order từ handler tới PostgreSQL và đánh dấu điểm có thể timeout.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/" target="_blank" rel="noopener">PostgreSQL Documentation</a></li><li><a href="https://pkg.go.dev/database/sql" target="_blank" rel="noopener">database/sql</a></li></ul></div>
+<p class="lead">Go code không nói chuyện với database một cách trừu tượng. Mỗi câu SQL đi từ goroutine qua driver, connection pool tới một PostgreSQL backend process riêng; tại đó PostgreSQL parse, plan, thực thi trên <code>shared_buffers</code>, đọc/ghi trang heap 8 KB theo MVCC và ghi WAL xuống đĩa.</p>
+
+<h2 id="1-query-path">1. Query path và kiến trúc tiến trình</h2>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Một query đi qua nhiều tầng"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một query đi qua nhiều tầng</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Go</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pool</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Connection</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">PostgreSQL</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Storage</text></svg><figcaption>Mỗi tầng có resource limit riêng.</figcaption></figure>
+<p>PostgreSQL dùng mô hình <strong>process-per-connection</strong>: <code>postmaster</code> fork một OS process cho mỗi kết nối (~5–10 MB RAM nền cộng <code>work_mem</code> cho từng node sort/hash). Khi <code>UPDATE</code> hay <code>DELETE</code>, cơ chế <strong>MVCC</strong> không ghi đè tại chỗ mà tạo phiên bản tuple mới gắn <code>xmin</code>/<code>xmax</code>, ghi tuần tự vào <strong>WAL</strong> (Write-Ahead Log) lúc commit rồi checkpointer đẩy dirty page từ <code>shared_buffers</code> xuống đĩa ở nền. Tuple cũ thành dead tuple chờ <code>autovacuum</code> thu hồi.</p>
+
+<h2 id="2-database-l-shared-resource">2. Database là shared resource</h2>
+<p>1.000 goroutine không đồng nghĩa bạn nên mở 1.000 kết nối DB. Khi số backend vượt xa số CPU core, chi phí context switch và tranh chấp <code>LWLock:ProcArray</code> khi chụp snapshot MVCC làm tụt throughput dù CPU 100%. Hãy tính ngân sách kết nối toàn cụm (<code>pods × MaxOpenConns</code>) hoặc đặt PgBouncer (transaction pooling) phía trước PostgreSQL.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Tầng</th>
+      <th>Giới hạn tài nguyên</th>
+      <th>Triệu chứng nghẽn</th>
+      <th>Điều chỉnh chính</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Go Pool</td>
+      <td><code>MaxOpenConns</code>, context timeout</td>
+      <td><code>WaitDuration</code> tăng, <code>DeadlineExceeded</code></td>
+      <td>Pool sizing, backpressure</td>
+    </tr>
+    <tr>
+      <td>PG Backend</td>
+      <td><code>max_connections</code>, RAM × <code>work_mem</code></td>
+      <td><code>LWLock:ProcArray</code>, OOM killer</td>
+      <td>PgBouncer, giới hạn pool theo pod</td>
+    </tr>
+    <tr>
+      <td>Shared Buffers / MVCC</td>
+      <td><code>shared_buffers</code>, <code>autovacuum</code></td>
+      <td>Cache hit &lt; 99%, <code>n_dead_tup</code> phình</td>
+      <td>Tune RAM, rút ngắn TX, vacuum</td>
+    </tr>
+    <tr>
+      <td>WAL &amp; Disk</td>
+      <td>IOPS, fsync, <code>max_wal_size</code></td>
+      <td><code>wait_event = WALSync</code>, spike định kỳ</td>
+      <td>NVMe, <code>checkpoint_completion_target = 0.9</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="3-correctness-tr-c-performance">3. Correctness trước performance</h2>
+<p>Constraint (<code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code>, khóa ngoại), transaction và isolation bảo vệ business invariant trước concurrent request và retry trùng lặp. Index hay cache chỉ có ý nghĩa sau khi data semantics đã vững.</p>
+
+<h2 id="4-measure-at-database-boundary">4. Measure at database boundary</h2>
+<p>Gắn <code>application_name</code> và <code>statement_timeout</code> trong DSN rồi tách bạch pool wait (Go) với execution/lock/I/O wait trên PostgreSQL:</p>
+<pre><span class="code-label">sql</span><code class="language-sql">SELECT application_name, state, wait_event_type, wait_event,
+       count(*) AS sessions, max(now() - xact_start) AS oldest_xact
+FROM pg_stat_activity WHERE datname = current_database()
+GROUP BY 1, 2, 3, 4 ORDER BY sessions DESC;
+
+SELECT relname, n_live_tup, n_dead_tup, last_autovacuum
+FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT 10;</code></pre>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Connection storm làm cạn RAM và khóa ProcArray</h3>
+  <p><strong>Nguyên nhân:</strong> Autoscale tăng lên 25 pod × 40 kết nối = 1.000 backend tranh chấp 8 vCPU. <strong>Tín hiệu:</strong> <code>pg_stat_activity</code> chạm <code>max_connections</code>, nhiều <code>wait_event = ProcArray</code>. <strong>Khắc phục:</strong> Giới hạn pool toàn cụm và dùng PgBouncer transaction pooling.</p>
+
+  <h3>5.2. <code>idle in transaction</code> ghim MVCC horizon gây bloat</h3>
+  <p><strong>Nguyên nhân:</strong> Transaction mở rồi gọi HTTP bị treo hoặc quên <code>Rollback()</code>, giữ snapshot cũ khiến <code>autovacuum</code> không dọn được dead tuple. <strong>Tín hiệu:</strong> <code>pg_stat_activity</code> có <code>state = 'idle in transaction'</code> dài, <code>n_dead_tup</code> tăng vọt. <strong>Khắc phục:</strong> Đặt <code>idle_in_transaction_session_timeout = '30s'</code> và luôn <code>defer tx.Rollback()</code>.</p>
+
+  <h3>5.3. Checkpoint storm gây latency spike định kỳ</h3>
+  <p><strong>Nguyên nhân:</strong> <code>max_wal_size</code> nhỏ làm requested checkpoint chạy dày đặc, nghẽn ghi đĩa. <strong>Tín hiệu:</strong> <code>pg_stat_checkpointer</code> / <code>pg_stat_bgwriter</code> có <code>checkpoints_req</code> cao, <code>wait_event = WALSync</code>. <strong>Khắc phục:</strong> Tăng <code>max_wal_size</code>, giữ <code>checkpoint_completion_target = 0.9</code> và bật <code>log_checkpoints</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Mỗi kết nối PG là một OS process; pool không làm capacity DB vô hạn.</li>
+  <li>Giữ transaction ngắn để <code>autovacuum</code> giải phóng dead tuple và tránh XID wraparound.</li>
+  <li>Đo tách bạch pool wait phía Go và wait event phía PostgreSQL.</li>
+</ul>
+
+<div class="callout warn"><strong>Checklist trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Tổng <code>MaxOpenConns</code> mọi pod &lt; 80% <code>max_connections</code> (hoặc qua PgBouncer).</li>
+    <li>DSN khai báo <code>application_name</code>; DB role đặt sẵn <code>statement_timeout</code> và <code>idle_in_transaction_session_timeout</code>.</li>
+    <li>Alert khi <code>age(datfrozenxid)</code> vượt 500M XID hoặc buffer hit ratio &lt; 98%.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/" target="_blank" rel="noopener">PostgreSQL Documentation</a></li><li><a href="https://pkg.go.dev/database/sql" target="_blank" rel="noopener">database/sql</a></li></ul></div>

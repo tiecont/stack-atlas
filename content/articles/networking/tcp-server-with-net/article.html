@@ -1,57 +1,105 @@
-<p class="lead">Trước khi dùng <code>net/http</code>, hãy tự viết một TCP server nhỏ. Chỉ vài chục dòng code nhưng nó làm rõ listener, connection lifecycle, goroutine-per-connection và deadline.</p>
+<p class="lead">Trước khi dùng <code>net/http</code>, hãy tự viết một TCP server nhỏ bằng package <code>net</code>. Chỉ vài chục dòng code nhưng nó phơi bày toàn bộ cơ chế thật phía sau mọi server Go: listener, accept loop, mô hình goroutine-per-connection, deadline bảo vệ tài nguyên và graceful shutdown.</p>
 <h2 id="server">1. Listener và Accept loop</h2>
-<pre><span class="code-label">go</span><code>package main
+<pre><span class="code-label">go</span><code class="language-go">package main
 
 import (
     "bufio"
+    "context"
+    "errors"
     "fmt"
+    "io"
     "log"
     "net"
+    "os/signal"
     "strings"
+    "sync"
+    "syscall"
     "time"
 )
 
 func main() {
+    ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+    defer stop()
+
     ln, err := net.Listen("tcp", ":9000")
-    if err != nil { log.Fatal(err) }
-    defer ln.Close()
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    var wg sync.WaitGroup
+    sem := make(chan struct{}, 512) // Giới hạn max concurrent connections
+
+    go func() {
+        &lt;-ctx.Done()
+        _ = ln.Close() // Đánh thức ln.Accept() đang block
+    }()
 
     for {
         conn, err := ln.Accept()
         if err != nil {
+            if errors.Is(err, net.ErrClosed) {
+                break
+            }
             log.Println("accept:", err)
             continue
         }
-        go handle(conn)
+        select {
+        case sem &lt;- struct{}{}:
+            wg.Add(1)
+            go func(c net.Conn) {
+                defer wg.Done()
+                defer func() { &lt;-sem }()
+                handle(c)
+            }(conn)
+        default:
+            _ = conn.Close() // Load shedding khi quá tải
+        }
     }
+    wg.Wait()
 }
 
 func handle(conn net.Conn) {
     defer conn.Close()
-    _ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-
-    line, err := bufio.NewReader(conn).ReadString('\n')
-    if err != nil { return }
-
-    fmt.Fprintf(conn, "echo: %s", strings.TrimSpace(line))
+    reader := bufio.NewReader(io.LimitReader(conn, 64&lt;&lt;10))
+    for {
+        if err := conn.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+            return
+        }
+        line, err := reader.ReadString('\n')
+        if err != nil {
+            return
+        }
+        if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+            return
+        }
+        if _, err := fmt.Fprintf(conn, "echo: %s\n", strings.TrimSpace(line)); err != nil {
+            return
+        }
+    }
 }</code></pre>
-<p>Mỗi lần <code>Accept</code> trả về một <code>net.Conn</code>. Ta chuyển connection sang goroutine riêng để accept loop có thể quay lại nhận client khác.</p>
-<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="Accept loop"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Accept loop</text><path d="M210 137.5 C240 137.5,240 137.5,270 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M430 137.5 C460 137.5,460 137.5,490 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M650 137.5 C680 137.5,680 137.5,710 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="50" y="105" width="160" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="130.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Listener</text><rect x="270" y="105" width="160" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="350.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Accept</text><rect x="490" y="105" width="160" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="570.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">net.Conn</text><rect x="710" y="105" width="140" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="780.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">goroutine</text></svg><figcaption>Accept loop nên ngắn: nhận connection rồi giao việc, thay vì xử lý lâu ngay trên listener loop.</figcaption></figure>
+<p>Mỗi lần <code>Accept</code> trả về một <code>net.Conn</code>, ta giao kết nối đó cho một goroutine riêng để accept loop quay lại rút kết nối kế tiếp từ kernel accept queue càng nhanh càng tốt. Nhờ Go runtime <code>netpoller</code> (dùng <code>epoll</code> trên Linux), hàng nghìn goroutine chờ đọc socket chỉ tiêu thụ vài KB stack chứ không khóa từng OS thread.</p>
+<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="Accept loop"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Accept loop</text><path d="M210 137.5 C240 137.5,240 137.5,270 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M430 137.5 C460 137.5,460 137.5,490 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M650 137.5 C680 137.5,680 137.5,710 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="50" y="105" width="160" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="130.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Listener</text><rect x="270" y="105" width="160" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="350.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Accept</text><rect x="490" y="105" width="160" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="570.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">net.Conn</text><rect x="710" y="105" width="140" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="780.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">goroutine</text></svg><figcaption>Accept loop phải giữ cực ngắn: nhận connection, kiểm soát admission rồi giao sang goroutine riêng.</figcaption></figure>
 <h2 id="deadline">2. Không để connection chờ vô hạn</h2>
-<p><code>net.Conn</code> có <code>SetDeadline</code>, <code>SetReadDeadline</code> và <code>SetWriteDeadline</code>. Deadline là thời điểm tuyệt đối; sau khi đặt, nó tiếp tục áp dụng cho các I/O sau cho tới khi được thay đổi.</p>
-<pre><span class="code-label">go</span><code>deadline := time.Now().Add(5 * time.Second)
+<p><code>net.Conn</code> cung cấp <code>SetDeadline</code>, <code>SetReadDeadline</code> và <code>SetWriteDeadline</code>. Điểm cực kỳ dễ nhầm là deadline của <code>net.Conn</code> là <strong>mốc thời gian tuyệt đối</strong> (wall-clock/monotonic timestamp), không phải thời lượng tự reset sau mỗi lần đọc! Với kết nối giữ lâu (long-lived connection), bạn phải gia hạn deadline trước từng chu kỳ đọc/ghi; truyền <code>time.Time{}</code> (zero value) sẽ tắt deadline.</p>
+<pre><span class="code-label">go</span><code class="language-go">deadline := time.Now().Add(5 * time.Second)
 if err := conn.SetReadDeadline(deadline); err != nil {
     return
 }</code></pre>
-<div class="callout "><strong>Production mindset</strong>Một peer mở connection nhưng không gửi dữ liệu có thể giữ file descriptor và goroutine của bạn. Deadline là một lớp bảo vệ tài nguyên, không chỉ là UX.</div>
+<div class="callout "><strong>Production mindset</strong>Một client ác ý hoặc mạng chập chờn có thể mở kết nối rồi gửi từng byte rất chậm (Slowloris) để giữ chặt file descriptor và bộ nhớ. Kết hợp read/write deadline, <code>io.LimitReader</code> và giới hạn số kết nối đồng thời là ba lớp bảo vệ tối thiểu.</div>
+<h2 id="tradeoffs">So sánh mô hình đồng thời cho TCP Server trong Go</h2>
+<table><thead><tr><th>Chiến lược</th><th>Cơ chế quản lý tài nguyên</th><th>Ưu điểm</th><th>Hạn chế</th></tr></thead><tbody><tr><td>Goroutine-per-connection (không giới hạn)</td><td>Mỗi <code>Accept()</code> spawn ngay 1 goroutine</td><td>Code tối giản, dễ đọc với tải nhỏ</td><td>Burst kết nối làm bùng nổ RAM, FD và GC pause</td></tr><tr><td>Goroutine-per-connection + Semaphore</td><td>Chặn hoặc đóng sớm khi vượt ngưỡng <code>maxConns</code></td><td>Giữ độ đơn giản của Go netpoller nhưng có trần tài nguyên</td><td>Cần chọn ngưỡng hợp lý kèm metric theo dõi tỷ lệ reject</td></tr><tr><td>Custom epoll event loop (gnet/netpoll)</td><td>Bỏ qua <code>net.Conn</code> chuẩn, quản lý trực tiếp event loop</td><td>Tiết kiệm RAM hơn khi giữ hàng triệu idle connection</td><td>Phức tạp cao, khó dùng chung thư viện chuẩn (<code>crypto/tls</code>, <code>net/http</code>)</td></tr></tbody></table>
 <h2 id="client">3. Client với Dialer</h2>
-<pre><span class="code-label">go</span><code>d := net.Dialer{Timeout: 2 * time.Second}
+<pre><span class="code-label">go</span><code class="language-go">d := net.Dialer{
+    Timeout:   2 * time.Second,
+    KeepAlive: 30 * time.Second,
+}
 conn, err := d.DialContext(ctx, "tcp", "127.0.0.1:9000")
 if err != nil {
     return err
 }
 defer conn.Close()</code></pre>
-<p>Dùng <code>DialContext</code> giúp connect phase tôn trọng cancellation của request cha.</p>
+<p>Dùng <code>DialContext</code> thay cho <code>net.Dial</code> giúp pha kết nối TCP tôn trọng cancellation và deadline từ request cha, tránh rò rỉ goroutine khi upstream không phản hồi.</p>
 <h2 id="lab">4. Lab</h2>
-<ul class="checklist"><li>Chạy 100 client concurrent.</li><li>Thử client connect nhưng không gửi newline.</li><li>Thêm read deadline và quan sát goroutine được giải phóng.</li><li>Thử đóng server trong lúc client đang đọc.</li></ul>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net#Listen" target="_blank" rel="noreferrer">net.Listen</a></li><li><a href="https://pkg.go.dev/net#Dialer" target="_blank" rel="noreferrer">net.Dialer</a></li></ul></section>
+<ul class="checklist"><li>Chạy 100 client concurrent và đo số goroutine trên pprof.</li><li>Thử mở client connect nhưng cố tình không gửi ký tự newline <code>\n</code>.</li><li>Kiểm chứng read deadline tự ngắt kết nối treo sau 15 giây và giải phóng FD.</li><li>Gửi <code>SIGTERM</code> trong lúc có client đang ghi dữ liệu và xác nhận <code>wg.Wait()</code> chờ drain sạch sẽ.</li></ul>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Vòng lặp busy-spin 100% CPU khi hết file descriptor (<code>EMFILE</code>):</strong> Nếu <code>ln.Accept()</code> trả lỗi tạm thời <code>too many open files</code> và vòng lặp <code>for</code> gọi ngay <code>continue</code> không có backoff, tiến trình sẽ đốt sạch CPU và spam hàng triệu dòng log mỗi giây. <em>Chẩn đoán:</em> CPU 100% kèm log <code>accept4: too many open files</code> dày đặc. <em>Khắc phục:</em> thêm exponential backoff ngắn (5ms→1s) khi <code>Accept()</code> lỗi khác <code>net.ErrClosed</code> (chính <code>net/http.Server</code> dùng chiến lược này).</li><li><strong>Quên cập nhật deadline cho kết nối tái sử dụng:</strong> Gọi <code>SetDeadline</code> đúng một lần ngay đầu hàm <code>handle</code> khiến kết nối đang hoạt động khỏe mạnh đột ngột bị ngắt đúng giây thứ 30 dù vừa trao đổi dữ liệu xong. <em>Khắc phục:</em> gọi <code>SetReadDeadline</code> trước mỗi vòng đọc bản tin mới.</li><li><strong>Shutdown treo vô hạn vì <code>ln.Close()</code> không tự đóng các <code>net.Conn</code> đang mở:</strong> Đóng listener chỉ dừng nhận kết nối mới; các client idle vẫn giữ goroutine trong <code>wg.Wait()</code>. <em>Khắc phục:</em> theo dõi tập active connections hoặc đặt deadline ngắn cho kết nối idle khi vào pha shutdown kèm thời hạn tổng thể.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net#Listen" target="_blank" rel="noreferrer">net.Listen</a></li><li><a href="https://pkg.go.dev/net#Dialer" target="_blank" rel="noreferrer">net.Dialer</a></li></ul></section>

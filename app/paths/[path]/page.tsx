@@ -55,6 +55,7 @@ export default async function PathPage({ params }: Props) {
           <PathProgress
             pathId={learningPath.id}
             articleIds={sequence.map((article) => article.id)}
+            articleSlugs={sequence.map((article) => article.url.replace(/^\/|\/$/g, ''))}
             lessonCount={sequence.length}
           />
         </header>

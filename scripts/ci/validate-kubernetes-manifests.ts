@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseAllDocuments } from 'yaml';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const MANIFEST_ROOT = path.join(ROOT, 'labs/kubernetes');
+const MANIFEST_ROOT = path.join(ROOT, 'labs');
 const WORKLOAD_KINDS = new Set([
   'Pod',
   'Deployment',
@@ -154,7 +154,8 @@ function findManifestFiles(directory = MANIFEST_ROOT): string[] {
 
       const relativePath = path.relative(MANIFEST_ROOT, fullPath).split(path.sep).join('/');
       const isKindConfig = entry.name === 'kind-config.yaml';
-      const isManifest = relativePath.split('/').includes('manifests');
+      const segments = relativePath.split('/');
+      const isManifest = segments.includes('manifests') || segments.includes('k8s');
       return isKindConfig || isManifest ? [fullPath] : [];
     })
     .sort();

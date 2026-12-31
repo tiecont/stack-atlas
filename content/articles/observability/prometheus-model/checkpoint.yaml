@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-07-prometheus-model
+article_slug: articles/observability/prometheus-model
+title: "Prometheus Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "In Prometheus's pull-based TSDB model, what makes each active time series unique in RAM, and what built-in health signal does scraping automatically synthesize without any application heartbeat code?"
+    prompt_vi: "Trong mô hình kéo (pull-based) TSDB của Prometheus, yếu tố nào định danh duy nhất mỗi active time series trên RAM và tín hiệu sức khỏe mặc định nào được tự sinh ra mà ứng dụng không cần viết code gửi nhịp tim?"
+    options:
+      - "Each unique combination of metric_name plus its complete label_set creates a separate active series in the Head block and inverted index, and Prometheus automatically generates up{instance=\"...\"} (1 or 0) on every scrape"
+      - "Only the metric_name consumes RAM in the inverted index regardless of label values, and Prometheus relies on Pushgateway for pod liveness"
+      - "Timestamps partition the inverted index per millisecond, and applications must push /healthz heartbeats over UDP"
+      - "Prometheus hashes only the first two labels of each metric and drops extra labels to protect Head block memory"
+    options_vi:
+      - "Mỗi tổ hợp duy nhất giữa metric_name và toàn bộ tập label tạo ra một active series riêng trong Head block và inverted index, đồng thời Prometheus tự động sinh metric up{instance=\"...\"} (1 hoặc 0) sau mỗi lần scrape"
+      - "Chỉ metric_name tiêu tốn RAM trong inverted index bất kể số giá trị label, còn Prometheus dựa vào Pushgateway để kiểm tra pod sống/chết"
+      - "Timestamp phân vùng inverted index theo từng mili-giây và ứng dụng phải chủ động đẩy nhịp tim /healthz qua UDP"
+      - "Prometheus chỉ băm hai nhãn đầu tiên của mỗi metric và tự bỏ qua các nhãn còn lại để bảo vệ RAM Head block"
+    correct_index: 0
+    explanation: "Every distinct (metric_name, label_set) tuple creates an entry in Prometheus's in-memory Head block and inverted index—explaining why unbounded labels cause OOM—while pull scraping automatically emits the synthetic up metric for each target."
+    explanation_vi: "Mỗi bộ (metric_name, tập label) duy nhất tạo một mục riêng trong Head block và inverted index trên RAM — đây là lý do nhãn vô hạn gây OOM — đồng thời cơ chế pull scrape tự sinh metric up cho mỗi target."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go API passes raw `r.URL.Path` into a Prometheus `route` label and deploys with no scrape `sample_limit`. When a vulnerability scanner probes 300,000 random 404 URLs, the shared cluster Prometheus OOMKills. Meanwhile, another alert using `rate(err_total[15s])` at a 15s scrape interval intermittently returns empty graphs. What fixes both issues?"
+    prompt_vi: "Một Go API đưa thẳng `r.URL.Path` vào nhãn `route` của Prometheus và không đặt `sample_limit` trên scrape job. Khi bot quét 300.000 đường dẫn 404 ngẫu nhiên, cụm Prometheus dùng chung bị OOMKill; đồng thời một cảnh báo dùng `rate(err_total[15s])` với `scrape_interval: 15s` liên tục bị đứt đoạn. Cách khắc phục cả hai là gì?"
+    options:
+      - "Expose /metrics on the public mux with gzip disabled and change rate() to delta() on Counters"
+      - "Replace route labels with client_ip and reduce scrape_interval to 1 second"
+      - "Store 404 paths in a Gauge instead of a Counter and restart Prometheus every hour via cron"
+      - "Normalize routes using parameterized templates (r.Pattern) collapsing unknown paths to a constant 'unmatched', enforce sample_limit on scrape jobs to isolate runaway targets, and use a rate() window of at least 4 × scrape_interval (e.g., [1m] or [5m])"
+    options_vi:
+      - "Mở /metrics trên public mux tắt nén gzip và đổi rate() sang delta() cho Counter"
+      - "Thay nhãn route bằng client_ip và giảm scrape_interval xuống 1 giây"
+      - "Lưu đường dẫn 404 vào Gauge thay vì Counter và cấu hình cron khởi động lại Prometheus mỗi giờ"
+      - "Chuẩn hóa route bằng route template (r.Pattern) gom mọi đường dẫn lạ về hằng số 'unmatched', đặt sample_limit trên scrape job để cô lập target nổ series, và đặt cửa sổ rate() tối thiểu 4 × scrape_interval (ví dụ [1m] hoặc [5m])"
+    correct_index: 3
+    explanation: "Raw r.URL.Path creates unbounded series on bot scans—normalize to r.Pattern / 'unmatched' and guard scrape jobs with sample_limit—while rate() needs at least 2 samples (best practice >= 4 × scrape_interval) to avoid empty gaps on slight scrape jitter."
+    explanation_vi: "Đưa r.URL.Path thô vào label khiến bot quét tạo vô hạn series — phải chuẩn hóa về r.Pattern / 'unmatched' và chặn bằng sample_limit — còn rate() cần ít nhất 2 mẫu (khuyến nghị >= 4 × scrape_interval) để không bị rỗng khi scrape trễ nhẹ."
+  - id: q3
+    section_anchor: "cardinality-guide"
+    prompt: "Why should `/metrics` be served on a dedicated internal port (e.g., `:9090`) rather than the public HTTP mux, and why does pre-initializing known Counter label combinations to zero matter?"
+    prompt_vi: "Vì sao nên phục vụ `/metrics` trên cổng nội bộ riêng (ví dụ `:9090`) thay vì gắn chung public HTTP mux, và vì sao cần khởi tạo trước các tổ hợp nhãn quen thuộc của Counter về 0?"
+    options:
+      - "Because Prometheus cannot scrape port 443, and uninitialized Counters default to NaN forever"
+      - "Serving /metrics internally prevents exposing route topology, traffic volume, and Go runtime details to the public Internet, while initializing Counters to 0 avoids the missing-time-series gap where rate()/increase() can miss the first increment from non-existence to 1"
+      - "Because Go's net/http mux strips Prometheus comment headers, and initializing Counters reduces active series count by 50%"
+      - "Because Kubernetes kubelet blocks TCP port 8080 from Prometheus scraping unless a Counter starts at 1"
+    options_vi:
+      - "Vì Prometheus không thể scrape cổng 443, còn Counter chưa khởi tạo sẽ luôn trả về NaN mãi mãi"
+      - "Phục vụ /metrics trên cổng nội bộ tránh làm lộ tên route, lưu lượng kinh doanh và phiên bản Go ra Internet công khai; còn khởi tạo Counter về 0 tránh lỗi missing time series khiến rate()/increase() có thể bỏ sót bước nhảy đầu tiên từ chưa tồn tại lên 1"
+      - "Vì net/http mux của Go tự xóa dòng comment chuẩn Prometheus, còn khởi tạo Counter giảm 50% số active series"
+      - "Vì kubelet của Kubernetes chặn Prometheus scrape cổng 8080 trừ khi Counter khởi đầu bằng 1"
+    correct_index: 1
+    explanation: "Exposing /metrics publicly leaks operational intelligence and version fingerprints; pre-initializing low-cardinality Counter label sets to 0 ensures Prometheus sees the 0 -> 1 transition cleanly on the very first error."
+    explanation_vi: "Mở /metrics ra Internet làm lộ kiến trúc route, lưu lượng và thông tin runtime; khởi tạo trước tổ hợp label ít giá trị của Counter về 0 giúp Prometheus ghi nhận chính xác bước nhảy 0 -> 1 ngay ở lỗi đầu tiên."

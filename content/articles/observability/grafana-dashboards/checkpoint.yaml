@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-08-grafana-dashboards
+article_slug: articles/observability/grafana-dashboards
+title: "Dashboard cho Production Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "A production Go service dashboard aggregates p99 latency across hundreds of pods over 24h–7d windows and takes 22 seconds to render during a traffic incident. What architectural change makes the dashboard consistently load in under 2 seconds while keeping PromQL consistent?"
+    prompt_vi: "Một dashboard Go service production cộng gộp độ trễ p99 qua hàng trăm pod trong khung 24h–7d và mất tới 22 giây mới tải xong khi có sự cố traffic. Thay đổi kiến trúc nào giúp dashboard tải dưới 2 giây ổn định và đồng nhất PromQL?"
+    options:
+      - "Switch all Histogram queries to client-side Summary quantiles averaged across pods"
+      - "Increase Grafana auto-refresh frequency to 5 seconds so browser memory stays warm"
+      - "Pre-compute heavy cross-pod aggregations using Prometheus Recording Rules and query the pre-aggregated series from version-controlled Dashboard-as-Code panels"
+      - "Remove the route label from all dashboard queries and plot raw per-pod _bucket counters individually"
+    options_vi:
+      - "Chuyển toàn bộ truy vấn Histogram sang Summary quantile phía client rồi lấy trung bình giữa các pod"
+      - "Tăng tần suất tự làm mới của Grafana lên 5 giây để giữ ấm bộ nhớ trình duyệt"
+      - "Tính trước các phép cộng gộp nặng nhiều pod bằng Prometheus Recording Rules và truy vấn chuỗi đã tính sẵn từ dashboard quản lý bằng Dashboard-as-Code"
+      - "Bỏ nhãn route khỏi mọi truy vấn dashboard và vẽ trực tiếp từng bộ đếm _bucket của từng pod"
+    correct_index: 2
+    explanation: "Prometheus Recording Rules evaluate expensive multi-series rate/sum/histogram aggregations on a regular schedule into lightweight precomputed time series, letting Grafana render 24h–7d views in under 2 seconds."
+    explanation_vi: "Prometheus Recording Rules tính sẵn các phép cộng gộp nặng nhiều series theo định kỳ thành chuỗi thời gian gọn nhẹ, giúp Grafana dựng biểu đồ khung 24h–7d dưới 2 giây ngay cả khi traffic cao."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During an on-call incident, engineers stare at a Grafana panel plotting CPU curves for 120 pods simultaneously—turning the graph into an unreadable spaghetti chart—and spend 20 minutes before realizing p99 spiked right after release v3.8.2. Which two practices were missing?"
+    prompt_vi: "Trong một sự cố trực ca, kỹ sư nhìn vào panel Grafana vẽ đồng thời đường CPU của 120 pod biến đồ thị thành 'bát mì rối' và mất 20 phút mới phát hiện p99 tăng vọt đúng lúc rollout bản v3.8.2. Hai thực hành nào đã bị thiếu?"
+    options:
+      - "Pie charts showing pod share and removing all Y-axis SLO threshold lines"
+      - "SSH log tailing panels and disabling dynamic $service/$route template variables"
+      - "Replacing Prometheus alerts with a 24/7 wall-mounted TV dashboard and enabling auto-scaling Y-axes"
+      - "Summarizing fleet metrics with max/p95/median or topk(5, ...) instead of plotting all 120 pod series, and overlaying CI/CD Deploy Annotations vertically on graphs"
+    options_vi:
+      - "Biểu đồ tròn hiển thị tỷ trọng từng pod và bỏ hết đường ngưỡng SLO trên trục tung"
+      - "Panel SSH tail log trực tiếp và tắt các biến lọc động $service/$route"
+      - "Thay hệ thống Alerting bằng màn hình TV treo tường 24/7 và bật trục tung tự co giãn"
+      - "Tóm gọn chuỗi nhiều pod bằng max/p95/median hoặc topk(5, ...) thay vì vẽ cả 120 đường, đồng thời gắn đường kẻ dọc Deploy Annotations từ CI/CD lên đồ thị"
+    correct_index: 3
+    explanation: "Plotting hundreds of raw pod lines hides outliers and slows browsers—use aggregations or topk(5, ...)—and CI/CD Deploy Annotations immediately correlate sudden latency/error jumps with a rollout."
+    explanation_vi: "Vẽ hàng trăm đường pod rời rạc làm rối thị giác và chậm trình duyệt — hãy dùng max/p95/median hoặc topk(5, ...) — kết hợp Deploy Annotations từ CI/CD để đối chiếu ngay bước nhảy p99 với thời điểm phát hành."
+  - id: q3
+    section_anchor: "dashboard-rows"
+    prompt: "Following the standard 4-row Go Service Dashboard structure (Row 1: SLO & RED, Row 2: Dependencies, Row 3: USE & Queue, Row 4: Business), how should an on-call engineer drill down after clicking a burn-rate alert link?"
+    prompt_vi: "Theo cấu trúc 4 hàng chuẩn cho Go Service Dashboard (Row 1: SLO & RED, Row 2: Dependencies, Row 3: USE & Queue, Row 4: Business), kỹ sư trực ca nên khoanh vùng theo trình tự nào sau khi mở link từ cảnh báo burn-rate?"
+    options:
+      - "Confirm user impact and click an Exemplar at the p99 spike in Row 1, check whether downstream DB/Redis/gRPC calls turned red in Row 2, then inspect saturation (DB pool wait, CPU throttle, Kafka lag) in Row 3"
+      - "Start at Row 4 business revenue counters, ignore Row 2 dependencies, and manually restart pods if Row 3 heap exceeds 50%"
+      - "Put USE infrastructure metrics above Row 1 SLO metrics so CPU spikes are investigated before verifying whether users see errors"
+      - "Open all four rows without $route or time-range URL parameters so every historical incident is visible simultaneously"
+    options_vi:
+      - "Xác nhận tác động người dùng và bấm vào Exemplar tại đỉnh p99 ở Row 1, kiểm tra downstream DB/Redis/gRPC có đỏ không ở Row 2, rồi kiểm tra điểm bão hòa tài nguyên (DB pool wait, CPU throttle, Kafka lag) ở Row 3"
+      - "Bắt đầu từ bộ đếm doanh thu ở Row 4, bỏ qua Row 2 dependencies và khởi động lại pod thủ công nếu heap ở Row 3 vượt 50%"
+      - "Đưa metric hạ tầng USE lên trên Row 1 SLO để điều tra gai CPU trước khi kiểm tra xem người dùng có thực sự gặp lỗi hay không"
+      - "Mở cả bốn hàng mà không truyền tham số URL $route hay khung thời gian để xem đồng thời mọi sự cố trong quá khứ"
+    correct_index: 0
+    explanation: "Top-down causal drill-down moves from user impact (Row 1 SLO/RED + Exemplar link to Trace) to fault isolation (Row 2 Dependencies vs internal) to resource saturation (Row 3 USE/Runtime), drastically shortening MTTR."
+    explanation_vi: "Luồng drill-down nhân quả đi từ tác động người dùng (Row 1 SLO/RED + Exemplar sang Trace), sang khoanh vùng nội bộ hay phụ thuộc (Row 2 Dependencies), rồi tới điểm bão hòa tài nguyên (Row 3 USE/Runtime), giúp giảm mạnh MTTR."

@@ -1,9 +1,135 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Browser / Mobile
-      |
-   HTTP JSON
-      |
-    Gateway
-      |
-     gRPC
-      |
-   Services</pre></div></section><section id="khi-h-u-ch"><h2>Khi hữu ích</h2><p>Public clients thường dễ dùng HTTP/JSON; internal service có thể dùng gRPC typed contract.</p></section><section id="trade-off"><h2>Trade-off</h2><p>Gateway thêm một lớp mapping, error translation và compatibility cần quản lý.</p></section>
+<p class="lead">Hệ sinh thái nội bộ hưởng lợi lớn từ tốc độ và hợp đồng nghiêm ngặt của gRPC, nhưng trình duyệt web, ứng dụng di động và đối tác bên ngoài thường kỳ vọng REST/JSON. Lớp gRPC-Gateway giúp duy trì duy nhất một nguồn chân lý trong file <code>.proto</code> đồng thời phơi bày cả hai giao thức.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc gRPC-Gateway biên dịch HTTP JSON từ client bên ngoài sang gRPC nội bộ">
+<defs>
+<marker id="arr-gw" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Single Source of Truth: .proto -&gt; REST/JSON Gateway + Internal gRPC</text>
+<rect x="18" y="42" width="128" height="46" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="82" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Browser / Partner</text>
+<text x="82" y="77" text-anchor="middle" fill="#0369a1" font-size="9">HTTPS + JSON</text>
+<rect x="18" y="106" width="128" height="46" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="82" y="125" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Internal Service</text>
+<text x="82" y="141" text-anchor="middle" fill="#15803d" font-size="9">Native gRPC H2</text>
+<rect x="186" y="38" width="186" height="82" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="279" y="58" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">gRPC-Gateway (Mux)</text>
+<text x="279" y="76" text-anchor="middle" fill="#5b21b6" font-size="9">Path/Query -&gt; Protobuf</text>
+<text x="279" y="92" text-anchor="middle" fill="#5b21b6" font-size="9">Header &lt;-&gt; Metadata</text>
+<text x="279" y="108" text-anchor="middle" fill="#5b21b6" font-size="9">gRPC Status -&gt; HTTP 4xx/5xx</text>
+<rect x="424" y="54" width="196" height="98" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="522" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Backend gRPC Server</text>
+<text x="522" y="98" text-anchor="middle" fill="#92400e" font-size="9">UserService / OrderService</text>
+<text x="522" y="116" text-anchor="middle" fill="#334155" font-size="9">Shared Auth &amp; Interceptors</text>
+<text x="522" y="134" text-anchor="middle" fill="#b45309" font-size="9">OpenAPI v2/v3 auto-gen</text>
+<line x1="146" y1="65" x2="184" y2="65" stroke="#475569" stroke-width="2" marker-end="url(#arr-gw)"/>
+<line x1="372" y1="82" x2="422" y2="82" stroke="#475569" stroke-width="2" marker-end="url(#arr-gw)"/>
+<line x1="146" y1="129" x2="422" y2="129" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-gw)"/>
+<text x="320" y="178" text-anchor="middle" fill="#475569" font-size="10">Khuyến nghị: chạy Gateway kết nối qua gRPC client (hoặc in-process handler) để đảm bảo chạy đầy đủ interceptor</text>
+</svg>
+<figcaption>Annotation google.api.http trong file .proto sinh đồng thời reverse-proxy JSON lẫn tài liệu OpenAPI cho client bên ngoài.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Cơ chế transcoding từ HTTP/JSON sang gRPC</h2>
+<p>Plugin <code>protoc-gen-grpc-gateway</code> đọc annotation <code>google.api.http</code> ngay trong file <code>.proto</code> (hoặc file YAML ánh xạ tách rời) để sinh ra một <code>runtime.ServeMux</code> tương thích hoàn toàn với <code>net/http</code> của Go. Khi một HTTP request như <code>GET /v1/users/42?include_roles=true</code> đi tới, gateway giải mã path parameter, query string và JSON body (bằng <code>protojson</code>) thành Protobuf request, chuyển đổi các HTTP header chuẩn sang gRPC Metadata (có tiền tố <code>grpcgateway-</code> nếu cần), rồi gọi tới gRPC server.</p>
+<p>Ở chiều ngược lại, <code>ServeMux</code> tuần tự hóa response Protobuf thành JSON và ánh xạ mã lỗi gRPC sang mã trạng thái HTTP (ví dụ <code>NotFound</code> &rarr; <code>404</code>, <code>InvalidArgument</code> &rarr; <code>400</code>, <code>Unauthenticated</code> &rarr; <code>401</code>). Ngoài <code>grpc-gateway</code> bằng Go, bạn cũng có thể dùng tính năng gRPC-JSON transcoding tích hợp sẵn trong Envoy Proxy hoặc dùng giao thức ConnectRPC nếu muốn hỗ trợ đồng thời gRPC, gRPC-Web và JSON thuần trên một handler duy nhất.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">So sánh các hướng phơi bày gRPC ra Public HTTP/JSON</h2>
+<table>
+<thead>
+<tr>
+<th>Giải pháp</th>
+<th>Cơ chế vận hành</th>
+<th>Phù hợp nhất khi</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>grpc-gateway (Go Reverse Proxy)</strong></td>
+<td>Sinh code <code>http.Handler</code> từ <code>.proto</code>, có thể tùy biến marshaler và error handler bằng Go</td>
+<td>Đội ngũ dùng Go mạnh, cần tuỳ biến auth cookie, CORS, Problem Details (RFC 9457)</td>
+</tr>
+<tr>
+<td><strong>Envoy gRPC-JSON Transcoder</strong></td>
+<td>Proxy C++ đọc file descriptor set <code>.pb</code> và dịch thẳng ở tầng biên</td>
+<td>Hệ thống đa ngôn ngữ đã chạy Envoy/Istio sẵn, muốn offload CPU JSON ra khỏi app pod</td>
+</tr>
+<tr>
+<td><strong>Custom BFF (Backend for Frontend)</strong></td>
+<td>Viết REST API riêng tổng hợp nhiều cuộc gọi gRPC nội bộ</td>
+<td>Giao diện mobile/web cần gom dữ liệu từ 4–5 microservice và tạo schema khác hẳn nội bộ</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Khai báo HTTP Annotation và cấu hình ServeMux trong Go</h2>
+<p>Cấu hình <code>runtime.NewServeMux</code> cần kiểm soát rõ quy tắc chuyển đổi header, tùy chọn <code>protojson</code> (như <code>EmitUnpopulated</code> và <code>DiscardUnknown</code>) và format lỗi HTTP thống nhất:</p>
+<pre><code class="language-go">package gateway
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	pb "github.com/acme/atlas/gen/user/v1"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+func NewHTTPMux(ctx context.Context, grpcConn *grpc.ClientConn) (*runtime.ServeMux, error) {
+	mux := runtime.NewServeMux(
+		runtime.WithMarshalerOption(runtime.MIMEWildcard, &amp;runtime.JSONPb{
+			MarshalOptions: protojson.MarshalOptions{
+				UseProtoNames:   false, // camelCase chuẩn JSON API
+				EmitUnpopulated: true,  // tránh mất field bằng 0 hoặc mảng rỗng
+			},
+			UnmarshalOptions: protojson.UnmarshalOptions{
+				DiscardUnknown: false, // từ chối field lạ giúp phát hiện lỗi client sớm
+			},
+		}),
+		runtime.WithIncomingHeaderMatcher(func(key string) (string, bool) {
+			switch strings.ToLower(key) {
+			case "x-request-id", "x-tenant-id":
+				return strings.ToLower(key), true
+			default:
+				return runtime.DefaultHeaderMatcher(key)
+			}
+		}),
+	)
+	if err := pb.RegisterUserServiceHandler(ctx, mux, grpcConn); err != nil {
+		return nil, err
+	}
+	return mux, nil
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Cạm bẫy thực tế khi dùng gRPC-Gateway</h2>
+<ul>
+<li><strong>Bỏ sót trường zero-value trong JSON response:</strong> Mặc định <code>protojson</code> ẩn mọi trường có giá trị <code>0</code>, <code>false</code>, <code>""</code> hoặc slice rỗng, gây lỗi bất ngờ cho frontend TypeScript nếu không bật <code>EmitUnpopulated: true</code> hoặc chuẩn hóa contract.</li>
+<li><strong>Nhầm lẫn giữa <code>Register...HandlerServer</code> và <code>Register...Handler</code>:</strong> Dùng <code>HandlerServer</code> (gọi trực tiếp Go struct in-process) sẽ <strong>bỏ qua hoàn toàn</strong> toàn bộ Server Interceptors (auth, recovery, logging, rate limit) của <code>*grpc.Server</code>! Hãy kết nối qua <code>ClientConn</code> hoặc tách middleware chung rõ ràng.</li>
+<li><strong>Kiểu <code>int64</code>/<code>uint64</code> biến thành chuỗi JSON:</strong> Theo đặc tả ProtoJSON, số nguyên 64-bit được xuất thành <code>string</code> để tránh mất độ chính xác trên JavaScript (<code>Number.MAX_SAFE_INTEGER</code>). Frontend cần lường trước quy ước này khi parse ID hoặc số tiền.</li>
+<li><strong>Mất ngữ cảnh header hoặc rò rỉ nội bộ:</strong> Quên khai báo <code>WithIncomingHeaderMatcher</code> khiến header tùy chỉnh như <code>X-Tenant-Id</code> không lọt sang gRPC metadata; ngược lại, mở cho qua toàn bộ header lại tiềm ẩn nguy cơ header spoofing.</li>
+</ul>
+<div class="callout warn"><strong>Đừng biến Gateway thành lớp lộ nguyên vẹn nội bộ</strong>Nếu API public cần gom dữ liệu từ nhiều dịch vụ, phân trang khác biệt hoặc có nhịp độ thay đổi độc lập với microservice lõi, hãy tách rõ <code>proto</code> lớp public (BFF) khỏi <code>proto</code> nội bộ thay vì phơi thẳng mọi RPC nội bộ qua gateway.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist triển khai gRPC + HTTP/JSON Gateway</h2>
+<ul class="checklist">
+<li>Luôn cấu hình tường minh <code>protojson.MarshalOptions</code> (<code>UseProtoNames</code>, <code>EmitUnpopulated</code>) và kiểm thử bằng snapshot JSON test.</li>
+<li>Đăng ký qua <code>Register...Handler</code> với <code>*grpc.ClientConn</code> (hoặc <code>bufconn</code> loopback) để không bao giờ bỏ qua chuỗi interceptor bảo mật.</li>
+<li>Ánh xạ tường minh các HTTP header được phép qua <code>WithIncomingHeaderMatcher</code> và gắn <code>http.Server</code> timeout đầy đủ (<code>ReadHeaderTimeout</code>, <code>IdleTimeout</code>).</li>
+<li>Sinh tự động tài liệu OpenAPI từ cùng file <code>.proto</code> và thêm vào CI để tránh lệch tài liệu công khai.</li>
+</ul>
+</section>

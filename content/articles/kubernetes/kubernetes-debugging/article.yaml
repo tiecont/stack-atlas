@@ -7,16 +7,28 @@ category: orchestration
 tags:
 - kubernetes
 - orchestration
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: kubernetes
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-lifecycle-rollouts
+- path_id: linux-devops-platform
+  module_id: platform-k8s-runtime
+prerequisites:
+- season-19-kubernetes-for-go-backend-11-stateful-workloads
+related:
+- season-15-observability-12-observability-capstone
+- k8s-local-kind-cluster
+- season-19-kubernetes-for-go-backend-13-kubernetes-capstone
+labs:
+- k8s-crashloop-oom-probes
+- k8s-networkpolicy-dns
+checkpoint_id: articles/kubernetes/kubernetes-debugging
 status: published
 url: /articles/kubernetes/kubernetes-debugging/
 authors:
 - tiecont
 legacy_urls:
 - /season-19-kubernetes-for-go-backend/12-kubernetes-debugging.html
+created_at: '2025-11-16'
+updated_at: '2026-11-06'
 schema_version: 1

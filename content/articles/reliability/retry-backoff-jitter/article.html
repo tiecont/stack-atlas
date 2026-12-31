@@ -1,6 +1,130 @@
-<section id="retry-kh-ng-mi-n-ph"><h2>Retry không miễn phí</h2><p>Nếu 10.000 request cùng fail và mỗi request retry 3 lần, downstream có thể nhận thêm hàng chục nghìn request đúng lúc nó yếu nhất.</p></section><section id="backoff"><h2>Backoff</h2><pre><code>delay := 100 * time.Millisecond
-for attempt := 0; attempt &lt; 5; attempt++ {
-    if err := call(); err == nil { return nil }
-    time.Sleep(delay)
-    delay *= 2
-}</code></pre></section><section id="jitter"><h2>Jitter</h2><p>Jitter làm thời điểm retry lệch nhau, giảm thundering herd.</p><div class="callout warn">Chỉ retry lỗi có khả năng tạm thời và khi operation có semantics an toàn hoặc idempotent.</div></section>
+<p class="lead">Retry đúng chỗ biến lỗi mạng thoáng qua (transient glitch) thành trải nghiệm mượt mà; nhưng retry thiếu kiểm soát sẽ biến một cú chậm nhẹ 2 giây thành <strong>Retry Storm (Thundering Herd)</strong> nhân gấp 3–10 lần lưu lượng đánh gục hoàn toàn downstream đang hấp hối.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="So sánh Retry đồng bộ gây Thundering Herd so với Exponential Backoff kết hợp Full Jitter">
+    <defs>
+      <marker id="rel-arr-2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Tại sao Full Jitter phá vỡ Sóng Retry đồng bộ (Thundering Herd)</text>
+    <rect x="20" y="46" width="286" height="130" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="163" y="66" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Không có Jitter (Aligned Spikes)</text>
+    <line x1="38" y1="142" x2="288" y2="142" stroke="#64748b" stroke-width="1.5"/>
+    <rect x="52" y="84" width="18" height="58" fill="#dc2626"/>
+    <rect x="116" y="78" width="18" height="64" fill="#dc2626"/>
+    <rect x="206" y="72" width="18" height="70" fill="#dc2626"/>
+    <text x="61" y="156" text-anchor="middle" fill="#991b1b" font-size="9">100ms</text>
+    <text x="125" y="156" text-anchor="middle" fill="#991b1b" font-size="9">200ms</text>
+    <text x="215" y="156" text-anchor="middle" fill="#991b1b" font-size="9">400ms</text>
+    <text x="163" y="170" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">10k clients đánh đập cùng đúng 1 mili-giây!</text>
+    <rect x="334" y="46" width="286" height="130" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="477" y="66" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Full Jitter: rand(0, min(cap, base*2^n))</text>
+    <line x1="352" y1="142" x2="602" y2="142" stroke="#64748b" stroke-width="1.5"/>
+    <rect x="364" y="118" width="14" height="24" fill="#16a34a"/>
+    <rect x="386" y="122" width="14" height="20" fill="#16a34a"/>
+    <rect x="408" y="114" width="14" height="28" fill="#16a34a"/>
+    <rect x="434" y="120" width="14" height="22" fill="#16a34a"/>
+    <rect x="460" y="116" width="14" height="26" fill="#16a34a"/>
+    <rect x="488" y="124" width="14" height="18" fill="#16a34a"/>
+    <rect x="518" y="118" width="14" height="24" fill="#16a34a"/>
+    <rect x="548" y="122" width="14" height="20" fill="#16a34a"/>
+    <rect x="576" y="126" width="14" height="16" fill="#16a34a"/>
+    <text x="477" y="166" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">Tải trải đều, downstream đủ thời gian hồi phục</text>
+  </svg>
+  <figcaption>Exponential Backoff giảm tần suất thử lại theo hàm mũ, còn Full Jitter phá vỡ sự đồng pha giữa hàng nghìn client thất bại cùng lúc.</figcaption>
+</figure>
+
+<section id="retry-semantics">
+  <h2>1. Điều kiện tiên quyết để được phép Retry</h2>
+  <p>Trước khi viết vòng lặp retry, bạn phải kiểm tra hai điều kiện bắt buộc: <strong>(1) Lỗi có tính tạm thời (transient)</strong> và <strong>(2) Thao tác an toàn để lặp lại (idempotent)</strong>. Tuyệt đối không retry lỗi <code>400 Bad Request</code>, <code>401/403</code>, <code>404</code> hay <code>422</code> vì thử lại 100 lần kết quả vẫn thất bại. Các lỗi phù hợp để retry bao gồm mất kết nối mạng, <code>502/503/504</code>, <code>429 Too Many Requests</code> (tôn trọng header <code>Retry-After</code> nếu có), hoặc PostgreSQL deadlock/serialization failure (<code>40P01</code> / <code>40001</code>).</p>
+  <p>Về công thức chờ, nghiên cứu kinh điển của AWS chỉ ra <strong>Full Jitter</strong> (<code>sleep = random_between(0, min(cap, base * 2^attempt))</code>) cho tổng số lượng công việc hoàn tất cao hơn và đỉnh tranh chấp thấp hơn hẳn so với Exponential Backoff thuần không jitter.</p>
+</section>
+
+<section id="retry-tradeoffs">
+  <h2>2. So sánh các chiến lược Backoff &amp; Jitter</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược</th>
+        <th>Công thức thời gian chờ</th>
+        <th>Đánh giá thực tế</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Fixed Delay</strong></td>
+        <td><code>100ms, 100ms, 100ms</code></td>
+        <td>Tệ: duy trì áp lực liên tục khi downstream đang nghẽn kéo dài</td>
+      </tr>
+      <tr>
+        <td><strong>Exponential (no jitter)</strong></td>
+        <td><code>min(cap, base * 2^n)</code></td>
+        <td>Vẫn tạo sóng xung đồng bộ nếu nhiều client fail cùng thời điểm</td>
+      </tr>
+      <tr>
+        <td><strong>Full Jitter</strong></td>
+        <td><code>rand(0, min(cap, base * 2^n))</code></td>
+        <td>Khuyến nghị mặc định cho hầu hết RPC/HTTP và DB contention</td>
+      </tr>
+      <tr>
+        <td><strong>Equal Jitter</strong></td>
+        <td><code>temp/2 + rand(0, temp/2)</code></td>
+        <td>Đảm bảo thời gian nghỉ tối thiểu để tránh retry ngay ở 1ms</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-retry-code">
+  <h2>3. Cài đặt Context-Aware Retry với Full Jitter trong Go</h2>
+  <p>Tuyệt đối không dùng <code>time.Sleep(delay)</code> khi retry trong handler HTTP/gRPC — hãy dùng <code>select</code> với <code>ctx.Done()</code> và <code>time.NewTimer</code> để hủy ngay lập tức nếu request cha đã hết hạn.</p>
+  <pre><code class="language-go">func DoWithFullJitter(ctx context.Context, maxAttempts int, base, capDelay time.Duration, fn func(context.Context) error) error {
+	var lastErr error
+	for attempt := 0; attempt &lt; maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := fn(ctx); err == nil {
+			return nil
+		} else if !isRetryable(err) {
+			return err // Fail fast với 4xx hoặc non-idempotent error
+		} else {
+			lastErr = err
+		}
+		if attempt == maxAttempts-1 {
+			break
+		}
+		exp := min(capDelay, base&lt;&lt;attempt)
+		sleep := time.Duration(rand.Int64N(int64(exp) + 1))
+		timer := time.NewTimer(sleep)
+		select {
+		case &lt;-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case &lt;-timer.C:
+		}
+	}
+	return lastErr
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes nguy hiểm nhất của Retry</h2>
+  <ul>
+    <li><strong>Khuếch đại Retry nhiều tầng (Retry Amplification):</strong> Nếu hệ thống có chuỗi 4 service <code>A -&gt; B -&gt; C -&gt; D</code> và mỗi tầng đều retry 3 lần, 1 lỗi ở <code>D</code> sẽ bị nhân thành <code>3 x 3 x 3 = 27</code> lần gọi xuống <code>D</code>! Quy tắc vàng: chỉ retry ở tầng gần lỗi nhất hoặc đánh dấu header ngăn tầng trên retry lại.</li>
+    <li><strong>Retry một lời gọi <code>POST /charge</code> không có <code>Idempotency-Key</code>:</strong> Request đầu tiên đã trừ tiền xong nhưng timeout trên đường trả response; lần retry thứ hai trừ tiền khách hàng lần thứ hai.</li>
+    <li><strong>Retry không kiểm tra <code>ctx.Deadline()</code>:</strong> Gửi thêm một lần gọi mới khi request cha chỉ còn 10ms ngân sách là hành động lãng phí tài nguyên thuần túy.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc cốt lõi</strong>Chỉ retry ở MỘT tầng trong call graph, chỉ retry lỗi transient đã phân loại rõ, luôn áp dụng Full Jitter kết hợp tôn trọng <code>ctx.Done()</code> và giới hạn <code>maxAttempts</code> thấp (2–3 lần cho synchronous API).</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Retry</h2>
+  <ul class="checklist">
+    <li>Phân loại tường minh lỗi nào được retry (502/503/504/429/network reset) và fail-fast mọi lỗi logic 4xx.</li>
+    <li>Dùng Full Jitter hoặc Equal Jitter và chờ bằng <code>time.NewTimer</code> + <code>ctx.Done()</code> thay vì <code>time.Sleep</code>.</li>
+    <li>Đảm bảo không có tầng trung gian nào nhân chồng retry theo chuỗi microservice.</li>
+    <li>Gắn <code>Idempotency-Key</code> bắt buộc trước khi bật retry cho bất kỳ thao tác ghi (write/mutate) nào.</li>
+  </ul>
+</section>

@@ -1,7 +1,139 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>Client
-  |
-resolver
-  |
-addresses [A B C]
-  |
-balancer -&gt; SubConns</pre></div></section><section id="kubernetes"><h2>Kubernetes</h2><p>Bạn có thể đi qua Service/load balancer hoặc dùng resolver/balancer phù hợp với hạ tầng.</p></section><section id="connection-reuse"><h2>Connection reuse</h2><p>Không tạo connection mới cho từng RPC; reuse ClientConn.</p></section>
+<p class="lead">HTTP/2 ghép hàng trăm RPC lên một kết nối TCP sống rất lâu, nên bộ cân bằng tải L4 thông thường (như Kubernetes ClusterIP mặc định) sẽ làm lệch tải nghiêm trọng khi scale pod. Cân bằng tải cho gRPC đòi hỏi chia lưu lượng ở tầng request (L7) kết hợp cơ chế phát hiện endpoint động.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Client-side Load Balancing trong gRPC Go gồm Resolver, Balancer và nhiều SubConn tới các Pod">
+<defs>
+<marker id="arr-lb" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+<marker id="arr-lb-g" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#16a34a"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Client-Side L7 Load Balancing trong gRPC Go (ClientConn)</text>
+<rect x="20" y="46" width="134" height="104" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="87" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Discovery Source</text>
+<text x="87" y="92" text-anchor="middle" fill="#0369a1" font-size="9">Headless K8s DNS</text>
+<text x="87" y="108" text-anchor="middle" fill="#0369a1" font-size="9">hoặc xDS Control Plane</text>
+<text x="87" y="130" text-anchor="middle" fill="#334155" font-size="9">[10.0.1.2, .3, .4]</text>
+<rect x="184" y="46" width="246" height="104" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="307" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">gRPC ClientConn (Reused)</text>
+<rect x="198" y="76" width="96" height="60" rx="6" fill="#ddd6fe" stroke="#8b5cf6" stroke-width="1"/>
+<text x="246" y="100" text-anchor="middle" fill="#4c1d95" font-size="10" font-weight="700">Resolver</text>
+<text x="246" y="118" text-anchor="middle" fill="#4c1d95" font-size="9">Watch endpoints</text>
+<rect x="318" y="76" width="98" height="60" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="367" y="100" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Balancer</text>
+<text x="367" y="118" text-anchor="middle" fill="#92400e" font-size="9">round_robin / xDS</text>
+<line x1="294" y1="106" x2="316" y2="106" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-lb)"/>
+<rect x="476" y="40" width="142" height="32" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="547" y="60" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">Pod A (SubConn #1)</text>
+<rect x="476" y="84" width="142" height="32" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="547" y="104" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">Pod B (SubConn #2)</text>
+<rect x="476" y="128" width="142" height="32" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="547" y="148" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">Pod C (SubConn #3)</text>
+<line x1="154" y1="98" x2="182" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#arr-lb)"/>
+<line x1="430" y1="88" x2="474" y2="58" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-lb-g)"/>
+<line x1="430" y1="100" x2="474" y2="100" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-lb-g)"/>
+<line x1="430" y1="112" x2="474" y2="142" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-lb-g)"/>
+<text x="320" y="182" text-anchor="middle" fill="#475569" font-size="10">Mỗi RPC được Picker phân phối đều sang các SubConn khỏe mạnh (Health Check gRPC v1)</text>
+</svg>
+<figcaption>gRPC ClientConn duy trì tập SubConn tới từng backend pod và chọn đích ở mức từng lời gọi RPC.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Vì sao L4 Load Balancing thất bại với gRPC và cơ chế Resolver/Balancer</h2>
+<p>Trên Kubernetes, một <code>Service</code> kiểu <code>ClusterIP</code> mặc định hoạt động ở tầng L4 (<code>iptables</code>/IPVS): quyết định chọn pod chỉ diễn ra đúng một lần lúc client mở kết nối TCP. Vì gRPC tái sử dụng kết nối TCP đó trong nhiều giờ cho hàng triệu RPC, toàn bộ lưu lượng từ một client pod sẽ dồn vào đúng một server pod. Khi HPA scale từ 2 lên 10 pod, 8 pod mới gần như đứng yên (0% CPU) còn 2 pod cũ tiếp tục quá tải.</p>
+<p>Để chia tải ở tầng L7 (mức từng RPC), gRPC Go sử dụng kiến trúc hai lớp bên trong <code>*grpc.ClientConn</code>: <strong>Resolver</strong> (ví dụ scheme <code>dns:///</code> kết hợp Headless Service <code>clusterIP: None</code>, hoặc <code>xds:///</code>) định kỳ lấy danh sách địa chỉ IP của các pod, còn <strong>Balancer</strong> (như <code>round_robin</code> hay weighted least-request) mở một <code>SubConn</code> tới từng pod và chọn đích cho mỗi RPC. Ở phía server, bạn nên đặt <code>MaxConnectionAge</code> (ví dụ 5–10 phút kèm jitter) để server chủ động gửi khung HTTP/2 <code>GOAWAY</code>, buộc client làm mới danh sách DNS và tái cân bằng đều sang các pod mới được scale.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">So sánh 3 mô hình Load Balancing cho gRPC trên Kubernetes</h2>
+<table>
+<thead>
+<tr>
+<th>Mô hình</th>
+<th>Kiến trúc dataplane</th>
+<th>Ưu điểm và đánh đổi</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Headless Service + Client <code>round_robin</code></strong></td>
+<td>Client nối thẳng pod qua <code>dns:///</code></td>
+<td>Độ trễ thấp nhất (0 proxy hop), gọn nhẹ; phụ thuộc tần suất refresh DNS và <code>MaxConnectionAge</code></td>
+</tr>
+<tr>
+<td><strong>L7 Proxy / Sidecar (Envoy, Linkerd)</strong></td>
+<td>Traffic đi qua proxy HTTP/2 nội bộ</td>
+<td>Không cần sửa code client, hỗ trợ EWMA/least-request, mTLS tự động; tốn thêm RAM/CPU và 1–2ms hop</td>
+</tr>
+<tr>
+<td><strong>Proxyless gRPC qua xDS</strong></td>
+<td>Control plane đẩy endpoint trực tiếp vào gRPC SDK</td>
+<td>Giữ độ trễ direct-connect như client-side nhưng có định tuyến canary/locality như service mesh; vận hành phức tạp hơn</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Cấu hình Client round_robin kèm Health Check và Server MaxConnectionAge</h2>
+<p>Cấu hình phía client dùng Service Config chuẩn với <code>dns:///</code> resolver và phía server dùng <code>KeepaliveParams</code> để xoay vòng kết nối mượt mà mà không rớt RPC đang chạy:</p>
+<pre><code class="language-go">package grpclb
+
+import (
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	_ "google.golang.org/grpc/health" // đăng ký client-side health checker
+	"google.golang.org/grpc/keepalive"
+)
+
+const serviceConfig = `{
+	"loadBalancingConfig": [{"round_robin": {}}],
+	"healthCheckConfig": {"serviceName": "order.v1.OrderService"}
+}`
+
+func DialBalanced(headlessAddr string, creds credentials.TransportCredentials) (*grpc.ClientConn, error) {
+	return grpc.NewClient(
+		"dns:///"+headlessAddr,
+		grpc.WithTransportCredentials(creds),
+		grpc.WithDefaultServiceConfig(serviceConfig),
+	)
+}
+
+func NewBalancedServer() *grpc.Server {
+	return grpc.NewServer(
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			MaxConnectionAge:      5 * time.Minute,
+			MaxConnectionAgeGrace: 30 * time.Second,
+			Time:                  60 * time.Second,
+			Timeout:               20 * time.Second,
+		}),
+	)
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Lỗi thường gặp khi triển khai gRPC Load Balancing</h2>
+<ul>
+<li><strong>Dùng <code>round_robin</code> với ClusterIP bình thường (không phải Headless Service):</strong> DNS chỉ trả về đúng một Virtual IP duy nhất nên balancer chỉ có 1 <code>SubConn</code> và vẫn hoàn toàn mất cân bằng tải.</li>
+<li><strong>Quên đăng ký <code>grpc.health.v1.Health</code> trên server:</strong> Client chỉ dựa vào trạng thái TCP để biết pod lỗi; nếu pod đang drain hoặc kẹt DB nhưng port vẫn mở, traffic vẫn tiếp tục bị đẩy vào.</li>
+<li><strong>Cấu hình <code>MaxConnectionAge</code> mà không có <code>MaxConnectionAgeGrace</code>:</strong> Kết nối bị cắt cưỡng bức ngay khi hết tuổi thọ, làm hỏng các RPC đang xử lý dở thay vì chờ chúng hoàn tất sau <code>GOAWAY</code>.</li>
+<li><strong>Bỏ quên giới hạn số lượng <code>SubConn</code> ở cụm cực lớn:</strong> Nếu một dịch vụ có 500 client pod nối full-mesh tới 500 server pod bằng <code>round_robin</code>, tổng số kết nối TCP lên tới 250.000. Ở quy mô này cần subsetting qua xDS hoặc tầng L7 proxy trung gian.</li>
+</ul>
+<div class="callout warn"><strong>Chú ý với <code>grpc.NewClient</code> vs <code>grpc.Dial</code></strong>Trong <code>google.golang.org/grpc</code> mới, <code>grpc.NewClient</code> mặc định sử dụng <code>dns</code> resolver (khác với <code>passthrough</code> cũ của <code>grpc.Dial</code>), nhưng bạn vẫn nên khai báo tường minh tiền tố <code>dns:///</code> và truyền <code>loadBalancingConfig</code> thay vì <code>pick_first</code> mặc định.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist cân bằng tải và Service Discovery cho gRPC</h2>
+<ul class="checklist">
+<li>Xác nhận rõ mô hình L7 được chọn: Headless Service + <code>dns:///</code>, L7 Proxy (Envoy/Linkerd) hay xDS proxyless.</li>
+<li>Cấu hình <code>MaxConnectionAge</code> và <code>MaxConnectionAgeGrace</code> ở server để các pod mới scale nhận tải nhanh chóng.</li>
+<li>Triển khai chuẩn <code>grpc.health.v1</code> trên server và chuyển trạng thái sang <code>NOT_SERVING</code> trước khi bắt đầu shutdown drain.</li>
+<li>Kiểm chứng trực tiếp trên dashboard phân bố RPS theo từng pod trong bài test scale-out từ 2 lên 6 replica.</li>
+</ul>
+</section>

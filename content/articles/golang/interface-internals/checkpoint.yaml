@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-08-interface-internals
+article_slug: articles/golang/interface-internals
+title: "Interface Internals và Typed nil Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "Why does 'err != nil' evaluate to true when a function with return type 'error' executes 'var e *MyError = nil; return e'?"
+    prompt_vi: "Vì sao biểu thức 'err != nil' lại trả về true khi một hàm có kiểu trả về 'error' thực thi 'var e *MyError = nil; return e'?"
+    options:
+      - "Go allocates a zero-initialized MyError struct on the heap automatically whenever a nil pointer is returned as an interface"
+      - "The error interface treats every pointer-receiver type as non-nil unless the type also implements an IsNil() bool method"
+      - "An interface is nil only when both dynamic type and value are nil; returning e sets type=*MyError and value=nil, making it non-nil"
+      - "Comparing an error interface against nil implicitly invokes its Error() method and checks whether the result string is empty"
+    options_vi:
+      - "Go tự động cấp phát một struct MyError rỗng trên heap mỗi khi trả về con trỏ nil dưới dạng interface"
+      - "Interface error coi mọi kiểu dùng pointer receiver là khác nil trừ khi kiểu đó cài đặt thêm phương thức IsNil() bool"
+      - "Interface chỉ bằng nil khi cả dynamic type và value đều trống; trả về e đã điền type=*MyError kèm value=nil nên khác nil"
+      - "So sánh interface error với nil sẽ gọi ngầm phương thức Error() của nó rồi kiểm tra xem chuỗi kết quả có rỗng hay không"
+    correct_index: 2
+    explanation: "Interface equality with nil checks whether the interface has no dynamic type and no dynamic value. Assigning a typed nil (*MyError)(nil) sets the dynamic type descriptor, so (type=*MyError, val=nil) != (type=nil, val=nil)."
+    explanation_vi: "Phép so sánh interface với nil kiểm tra xem interface có hoàn toàn trống cả dynamic type lẫn dynamic value hay không. Gán typed nil (*MyError)(nil) đã gán phần dynamic type, nên (type=*MyError, val=nil) != (type=nil, val=nil)."
+  - id: q2
+    section_anchor: s5
+    prompt: "A repository helper declares 'var customErr *RepoError', leaves it nil when the query succeeds, and returns 'customErr' through an 'error' return signature. Callers reject every successful request as failed (and panic when formatting the error). What is the proper fix?"
+    prompt_vi: "Một hàm repository khai báo 'var customErr *RepoError', để nguyên nil khi truy vấn thành công rồi trả về 'customErr' qua chữ ký trả về 'error'. Caller từ chối mọi request thành công (thậm chí panic khi in lỗi). Cách sửa đúng đắn là gì?"
+    options:
+      - "Insert a reflect.ValueOf(err).IsNil() guard inside every caller's 'if err != nil' check across the entire service codebase"
+      - "Modify 'func (*RepoError) Error() string' to return \"\" for a nil receiver so callers automatically treat empty strings as nil"
+      - "Cast the return expression explicitly to '(*RepoError)(nil)' so the Go compiler strips the dynamic type descriptor at compile time"
+      - "Return an explicit untyped literal 'nil' on the success path (or declare 'var err error') and test that boundary directly"
+    options_vi:
+      - "Chèn kiểm tra reflect.ValueOf(err).IsNil() vào mọi nhánh 'if err != nil' của toàn bộ caller trong codebase service"
+      - "Sửa 'func (*RepoError) Error() string' trả về \"\" khi receiver là nil để caller tự động coi chuỗi rỗng là không có lỗi"
+      - "Ép kiểu tường minh biểu thức return thành '(*RepoError)(nil)' để trình biên dịch Go lược bỏ phần dynamic type lúc biên dịch"
+      - "Trả tường minh literal 'nil' không kiểu ở nhánh thành công (hoặc khai báo 'var err error') và viết unit test chặn ở biên này"
+    correct_index: 3
+    explanation: "Fixing typed-nil confusion with reflection at call sites is slow, fragile (reflect.Value.IsNil panics on non-pointer kinds), and treats the symptom. The producer must return literal untyped nil ('if e == nil { return nil }') so callers can trust 'err != nil'."
+    explanation_vi: "Chữa lỗi typed nil bằng reflection ở phía caller vừa chậm, vừa dễ panic (reflect.Value.IsNil panic với kiểu không phải con trỏ) và chỉ chữa phần ngọn. Hàm trả lỗi phải trả tường minh literal nil ('if e == nil { return nil }') để caller hoàn toàn tin cậy 'err != nil'."
+  - id: q3
+    section_anchor: s3
+    prompt: "How should backend engineers approach performance concerns around interface boxing (assigning concrete values to interface types)?"
+    prompt_vi: "Kỹ sư backend nên tiếp cận vấn đề hiệu năng liên quan đến interface boxing (gán concrete value vào kiểu interface) như thế nào?"
+    options:
+      - "Measure hot paths with benchmarks and escape analysis rather than assuming fixed runtime layout, since boxing depends on optimizations"
+      - "Inspect the internal two-word iface/eface memory layout directly via unsafe.Pointer in application code to skip boxing"
+      - "Ban interfaces from all backend packages because every interface assignment unconditionally allocates a new heap object"
+      - "Store only numeric values in empty interfaces because the Go spec guarantees zero heap allocation for every numeric type"
+    options_vi:
+      - "Đo hot path bằng benchmark và escape analysis thay vì giả định layout cố định của runtime, vì boxing phụ thuộc tối ưu compiler"
+      - "Đọc trực tiếp bố cục 2 word nội bộ của iface/eface bằng unsafe.Pointer trong mã ứng dụng để bỏ qua bước boxing"
+      - "Cấm dùng interface ở mọi backend package vì mọi phép gán vào interface chắc chắn 100% đều cấp phát object mới trên heap"
+      - "Chỉ lưu kiểu số trong empty interface vì đặc tả Go cam kết 0 heap allocation cho mọi giá trị kiểu số nguyên và số thực"
+    correct_index: 0
+    explanation: "While assigning concrete values to interfaces can trigger heap boxing, Go's compiler applies devirtualization, inlining, and static-data optimizations that evolve across releases. Never hard-code runtime layout assumptions; verify hot paths with -benchmem and -gcflags=-m."
+    explanation_vi: "Dù gán concrete value vào interface có thể phát sinh boxing lên heap, compiler Go áp dụng nhiều tối ưu như devirtualization, inlining và dữ liệu tĩnh thay đổi theo phiên bản. Đừng dựa vào bố cục nội bộ runtime; hãy kiểm chứng hot path bằng -benchmem và -gcflags=-m."

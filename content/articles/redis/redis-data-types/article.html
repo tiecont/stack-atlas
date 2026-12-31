@@ -1,2 +1,64 @@
-<p class="lead">Redis không chỉ là key → string. Data structure là một phần của design. Chọn đúng type giúp operation atomic hơn và tránh read-modify-write không cần thiết.</p><h2 id="1-strings">1. Strings</h2><p>Phù hợp cache JSON/blob, counter và token đơn giản. Các lệnh increment có thể atomic ở Redis server.</p><h2 id="2-hashes">2. Hashes</h2><p>Hữu ích khi một entity có nhiều fields cần đọc/ghi riêng. Nhưng đừng map toàn bộ relational model sang Redis chỉ vì có Hash.</p><h2 id="3-sets-v-sorted-sets">3. Sets và Sorted Sets</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Data structures"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Data structures</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">String</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hash</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Set</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Sorted Set</text></svg><figcaption>Chọn theo operation cần atomic và query pattern, không theo sở thích serialization.</figcaption></figure><h2 id="4-v-d-go-pseudo-client">4. Ví dụ Go pseudo-client</h2><pre><span class="code-label">go</span><code>err := rdb.Set(ctx, "user:42", payload, 5*time.Minute).Err()
-score, err := rdb.ZScore(ctx, "ranking", "user:42").Result()</code></pre><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Data type quyết định operations bạn có thể làm hiệu quả.</li><li>JSON-everywhere thường bỏ phí semantics Redis.</li><li>Key design và TTL quan trọng ngang serialization.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Chọn Redis type cho session, online users, leaderboard và idempotency key.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://redis.io/docs/latest/develop/data-types/" target="_blank" rel="noopener">Redis data types</a></li></ul></div>
+<p class="lead">Redis không chỉ là một bảng băm lưu chuỗi <code>key → JSON string</code>. Kiểu dữ liệu trong Redis là một phần của kiến trúc hệ thống: chọn đúng cấu trúc giúp thao tác diễn ra atomic ngay trong bộ nhớ server, cắt giảm băng thông truyền tải và loại bỏ race condition đọc-sửa-ghi ở tầng ứng dụng Go.</p>
+
+<h2 id="1-strings">1. Strings: đơn giản nhưng dễ bị lạm dụng</h2>
+<p>Kiểu <strong>String</strong> trong Redis thực chất là chuỗi byte an toàn nhị phân (binary-safe, tối đa 512 MB), phù hợp để lưu payload đã serialize (JSON, Protobuf, MsgPack), bộ đếm nguyên tử (<code>INCR</code>, <code>INCRBY</code>), cờ khóa phân tán (<code>SET key val NX PX 10000</code>) và idempotency token. Tuy nhiên, sai lầm phổ biến nhất của backend mới làm việc với Redis là đóng gói mọi thực thể lớn thành một JSON String rồi mỗi lần cập nhật một trường nhỏ (ví dụ chỉ tăng <code>login_count</code>) lại kéo toàn bộ 20 KB JSON về Go, unmarshal, sửa, marshal lại và ghi đè.</p>
+
+<h2 id="2-hashes">2. Hashes: cập nhật từng trường và tối ưu bộ nhớ listpack</h2>
+<p><strong>Hash</strong> ánh xạ các cặp <code>field → value</code> dưới cùng một khóa, lý tưởng cho session người dùng, cấu hình theo tenant hoặc hồ sơ cần đọc/ghi cục bộ bằng <code>HGET</code>, <code>HMGET</code>, <code>HINCRBY</code>. Một lợi thế quan trọng ở tầng nội bộ Redis là khi số lượng field và độ dài giá trị nằm dưới ngưỡng <code>hash-max-listpack-entries</code> (mặc định 512) và <code>hash-max-listpack-value</code> (64 bytes), Redis nén toàn bộ Hash vào cấu trúc <code>listpack</code> liền kề, tiết kiệm gấp 3–5 lần RAM so với việc tách thành hàng trăm String key riêng lẻ. Từ Redis 7.4 trở đi, lệnh <code>HEXPIRE</code> còn hỗ trợ đặt TTL riêng cho từng field trong Hash.</p>
+
+<h2 id="3-sets-v-sorted-sets">3. Sets, Sorted Sets và các kiểu chuyên dụng</h2>
+<p><strong>Set</strong> đảm bảo tính duy nhất trong <code>O(1)</code> với <code>SADD</code>, <code>SISMEMBER</code>, phù hợp lưu tập quyền hạn, danh sách thiết bị đang hoạt động hoặc chặn trùng lặp kích thước vừa phải. <strong>Sorted Set (ZSET)</strong> gắn thêm một điểm số thực 64-bit (<code>score</code>) cho mỗi thành viên, được cài đặt song song bằng hash table và skip list nên tra cứu điểm tốn <code>O(1)</code> còn lấy top-K hay truy vấn theo khoảng điểm (<code>ZRANGE ... BYSCORE</code>) chỉ tốn <code>O(log N + M)</code>. ZSET là xương sống cho bảng xếp hạng (leaderboard), sliding-window rate limiter (score là timestamp) và hàng đợi trì hoãn (delayed job queue).</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Data structures"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Data structures</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">String</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hash</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Set</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Sorted Set</text></svg><figcaption>Chọn theo operation cần atomic và query pattern, không theo sở thích serialization.</figcaption></figure>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Kiểu dữ liệu</th><th>Lệnh chủ lực &amp; độ phức tạp</th><th>Cấu trúc nội bộ</th><th>Khi nào nên dùng</th><th>Giới hạn / Cẩn trọng</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>String</strong></td><td><code>GET/SET/INCR</code> — <code>O(1)</code></td><td>SDS (int / embstr / raw)</td><td>Snapshot toàn phần, counter, lock token</td><td>Sửa 1 field phải ghi lại toàn bộ blob</td></tr>
+<tr><td><strong>Hash</strong></td><td><code>HGET/HSET/HINCRBY</code> — <code>O(1)</code></td><td>Listpack → Hash table</td><td>Session, entity cần đọc/sửa từng field</td><td>Tránh <code>HGETALL</code> trên Hash hàng chục nghìn field</td></tr>
+<tr><td><strong>Set</strong></td><td><code>SADD/SISMEMBER</code> — <code>O(1)</code></td><td>Intset / Listpack → Hash table</td><td>Tag, membership check, unique IDs nhỏ</td><td><code>SMEMBERS</code> / <code>SINTER</code> lớn chặn event loop</td></tr>
+<tr><td><strong>Sorted Set</strong></td><td><code>ZADD</code> <code>O(log N)</code>; <code>ZSCORE</code> <code>O(1)</code></td><td>Listpack → Skiplist + Dict</td><td>Leaderboard, sliding window, delayed queue</td><td>Tốn ~2× RAM so với Set vì lưu hai cấu trúc</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="4-v-d-go-pseudo-client">4. Ví dụ Go production với go-redis Pipeline</h2>
+<p>Khi cần cập nhật đồng thời trạng thái phiên làm việc (Hash) và bảng xếp hạng điểm số (Sorted Set), dùng <code>TxPipeline</code> hoặc <code>Pipeline</code> giúp gom nhiều lệnh trong một chuyến TCP duy nhất, giảm mạnh chi phí round-trip:</p>
+<pre><code class="language-go">func RecordPlayerWin(ctx context.Context, rdb *redis.Client, userID string, delta float64) (float64, error) {
+	pipe := rdb.Pipeline()
+	sessKey := "session:v1:" + userID
+
+	pipe.HIncrBy(ctx, sessKey, "wins", 1)
+	pipe.HSet(ctx, sessKey, "last_seen", time.Now().Unix())
+	pipe.Expire(ctx, sessKey, 30*time.Minute)
+
+	scoreCmd := pipe.ZIncrBy(ctx, "leaderboard:season:2026", delta, userID)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return 0, fmt.Errorf("redis pipeline: %w", err)
+	}
+	return scoreCmd.Val(), nil
+}</code></pre>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Big Key làm nghẽn đơn luồng (Single-Thread Stall):</strong> Gom toàn bộ 2 triệu người dùng online vào một Set duy nhất rồi gọi <code>SMEMBERS</code> hoặc xóa nó bằng <code>DEL</code>. Lệnh đồng bộ <code>DEL</code> giải phóng bộ nhớ cho khóa hàng trăm MB có thể đóng băng toàn bộ event loop Redis trong 200–800 ms, khiến mọi client khác đồng loạt timeout. <em>Khắc phục:</em> luôn dùng <code>UNLINK</code> (giải phóng nền không đồng bộ), phân mảnh (bucket) tập lớn theo shard/thời gian, và quét định kỳ bằng <code>redis-cli --bigkeys</code> hoặc <code>MEMORY USAGE</code>.</li>
+<li><strong>Lệnh <code>O(N)</code> ẩn trong đường đọc chính:</strong> Gọi <code>HGETALL</code> trên Hash tăng trưởng không kiểm soát (ví dụ giỏ hàng/log sự kiện) hoặc dùng <code>KEYS prefix:*</code> trong code ứng dụng. CPU Redis chạm 100% dù QPS thấp. <em>Khắc phục:</em> dùng <code>HMGET</code> lấy đúng trường cần thiết, phân trang bằng <code>HSCAN</code>/<code>SSCAN</code>/<code>ZSCAN</code> (hoặc <code>ZRANGE</code> giới hạn <code>LIMIT</code>), và vô hiệu hóa lệnh nguy hiểm qua Redis ACL.</li>
+<li><strong>Tràn RAM vì lạm dụng Sorted Set không dọn phần tử cũ:</strong> Dùng ZSET làm sliding-window log nhưng quên gọi <code>ZREMRANGEBYSCORE</code> cắt bỏ bản ghi ngoài cửa sổ thời gian; khóa ZSET phình to dần theo ngày dù lưu lượng ổn định. <em>Khắc phục:</em> luôn kèm bước tỉa phần tử cũ trong cùng pipeline/Lua script và đặt TTL tổng cho khóa ZSET.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>SLOWLOG GET</code> (lệnh vượt quá <code>slowlog-log-slower-than</code>), <code>INFO commandstats</code> để phát hiện lệnh <code>O(N)</code> tốn tổng thời gian CPU cao nhất, <code>used_memory_dataset</code> và báo cáo <code>--bigkeys</code> / <code>--memkeys</code> định kỳ.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Quy tắc thiết kế kiểu dữ liệu:</strong> Chọn kiểu Redis dựa trên mẫu truy vấn (access pattern) và thao tác cần atomic ở server; tuyệt đối không để một khóa tập hợp (Hash/Set/ZSET) tăng trưởng không giới hạn phần tử.</div>
+<ul class="checklist">
+<li>Ưu tiên Hash cho entity cần đọc/ghi cục bộ từng trường; giữ số field nhỏ để tận dụng nén bộ nhớ <code>listpack</code>.</li>
+<li>Dùng <code>UNLINK</code> thay vì <code>DEL</code> khi xóa các khóa tập hợp lớn nhằm tránh stall event loop.</li>
+<li>Cấm tuyệt đối <code>KEYS</code>, <code>SMEMBERS</code> và <code>HGETALL</code> trên các tập không có giới hạn kích thước cứng.</li>
+<li>Với ZSET theo chuỗi thời gian, luôn thiết kế cơ chế cắt tỉa (<code>ZREMRANGEBYSCORE</code> hoặc <code>ZREMRANGEBYRANK</code>) kết hợp TTL.</li>
+</ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://redis.io/docs/latest/develop/data-types/" target="_blank" rel="noopener">Redis data types</a></li></ul></div>

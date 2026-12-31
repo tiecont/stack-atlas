@@ -1,6 +1,138 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Client
-  |
-Leader
- /   F1   F2
- \   /
- replicated log</pre></div></section><section id="failure-drills"><h2>Failure drills</h2><ul><li>leader crash</li><li>network partition</li><li>stale leader resumes</li><li>follower far behind</li><li>membership change</li></ul></section><section id="definition-of-done"><h2>Definition of done</h2><div class="callout ">Phải giải thích safety invariant, commit rule, election, recovery và fencing.</div></section>
+<p class="lead">Bài <strong>Capstone</strong> tổng hợp trọn vẹn 12 mảnh ghép consensus để thiết kế một <strong>Replicated Metadata &amp; Configuration Cluster</strong> chuẩn production (kiến trúc tương đương mini-etcd): cụm 5 node Raft rải trên 3 AZ với linearizable <code>ReadIndex</code>, WAL + Snapshot compaction, thay đổi thành viên an toàn qua Learner và <strong>Fencing Revision</strong> đầu-cuối cho dịch vụ hạ nguồn.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc tổng thể Metadata Cluster 5 node trên 3 AZ với Leader Raft, MVCC Snapshot, Watch Stream và Downstream Fencing">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Capstone Architecture: 5-Node Replicated Metadata Cluster (3 AZs)</text>
+<rect x="16" y="44" width="118" height="110" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="75" y="66" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Client SDK</text>
+<text x="75" y="84" text-anchor="middle" fill="#6b21a8" font-size="8">Idempotency Key</text>
+<text x="75" y="99" text-anchor="middle" fill="#6b21a8" font-size="8">Leader Redirect</text>
+<rect x="26" y="112" width="98" height="32" rx="5" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+<text x="75" y="126" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">Watch + Rev</text>
+<text x="75" y="138" text-anchor="middle" fill="#475569" font-size="8">Fencing Token</text>
+<line x1="134" y1="84" x2="174" y2="84" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="154" y="76" text-anchor="middle" fill="#0369a1" font-size="8" font-weight="700">Put/CAS</text>
+<line x1="174" y1="112" x2="134" y2="112" stroke="#9333ea" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-purple)"/>
+<text x="154" y="125" text-anchor="middle" fill="#6b21a8" font-size="8">Rev=98</text>
+<rect x="180" y="38" width="290" height="122" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="325" y="55" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Raft Consensus Core (Q = 3/5 • Topology 2+2+1)</text>
+<rect x="192" y="64" width="128" height="84" rx="7" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="256" y="81" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Leader (AZ-1)</text>
+<text x="256" y="96" text-anchor="middle" fill="#0f766e" font-size="8">Pre-Vote • No-op Commit</text>
+<text x="256" y="110" text-anchor="middle" fill="#0369a1" font-size="8">ReadIndex Linearizable</text>
+<text x="256" y="124" text-anchor="middle" fill="#92400e" font-size="8">WAL fsync + CoW Snap</text>
+<text x="256" y="138" text-anchor="middle" fill="#475569" font-size="8">MVCC KV Store</text>
+<line x1="320" y1="84" x2="352" y2="78" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="320" y1="106" x2="352" y2="106" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="320" y1="128" x2="352" y2="134" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="358" y="64" width="100" height="24" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="408" y="80" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">F1 (AZ-1) • Sync</text>
+<rect x="358" y="94" width="100" height="24" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="408" y="110" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">F2, F3 (AZ-2)</text>
+<rect x="358" y="124" width="100" height="24" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="408" y="140" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">F4 (AZ-3) + Snap</text>
+<line x1="470" y1="98" x2="504" y2="98" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<rect x="510" y="54" width="114" height="88" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="567" y="76" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Downstream DB</text>
+<text x="567" y="94" text-anchor="middle" fill="#0f172a" font-size="8">Check Rev &gt;= Max</text>
+<text x="567" y="110" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Reject Stale Owner</text>
+<text x="567" y="128" text-anchor="middle" fill="#475569" font-size="8">End-to-End Safety</text>
+<rect x="16" y="168" width="608" height="22" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="183" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">5 Drills bắt buộc: Leader Crash • Network Partition • Stale Leader Resumes • Lagging Follower • Membership Change</text>
+</svg>
+<figcaption>Kiến trúc đầu-cuối kết nối Raft 5 node đa AZ, kho MVCC có compaction/snapshot và lớp thực thi fencing token tại tài nguyên hạ nguồn.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="kien-truc-luong-ghi-doc-va-phuc-hoi">Kiến trúc tổng thể: Write Path, Read Path và Storage Layer</h2>
+<p>Một dịch vụ Metadata Cluster hoàn chỉnh tách rõ bốn lớp cộng tác chặt chẽ: (1) <strong>API &amp; Client Layer</strong> định tuyến ghi về leader hiện tại (trả <code>ErrNotLeader</code> kèm địa chỉ leader hint khi gọi nhầm follower) và gắn <code>(ClientID, SeqNum)</code> chống ghi trùng; (2) <strong>Consensus Engine</strong> chạy Raft 5 node phân bổ <code>2 + 2 + 1</code> qua 3 AZ (<code>Q = 3</code>, chịu được sập trọn 1 AZ), bật sẵn <code>Pre-Vote</code>, <code>CheckQuorum</code> và phát <code>no-op</code> ngay khi lên leader để thỏa Figure 8; (3) <strong>Storage &amp; Compaction</strong> lưu WAL riêng trên NVMe, apply tất định vào MVCC store cấp phát <code>Revision</code> đơn điệu và tạo CoW snapshot theo chu kỳ kèm cửa sổ giữ log đuổi; và (4) <strong>Lease &amp; Fencing Layer</strong> dùng chính <code>Revision</code> làm fencing token để downstream từ chối mọi zombie leader.</p>
+<p>Trên luồng đọc, mọi truy vấn yêu cầu dữ liệu mới nhất đi qua <strong><code>ReadIndex</code></strong> (leader xác nhận đa số bằng 1 vòng heartbeat không ghi đĩa, chờ <code>lastApplied &gt;= readIndex</code> rồi đọc local MVCC), còn các client cần theo dõi thay đổi cấu hình quy mô lớn đăng ký luồng <code>Watch(fromRevision)</code> thay vì polling liên tục.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="ma-tran-failure-drills">Ma trận kiểm chứng 5 Failure Drills bắt buộc</h2>
+<table>
+<thead>
+<tr><th>Failure Drill</th><th>Bất biến được kiểm thử</th><th>Hành vi chuẩn của Cluster</th><th>Chỉ số cần xác minh</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>1. Leader Crash</strong></td><td>Election Safety &amp; Figure 8</td><td>Bầu leader mới trong <code>1–2</code> timeout, phát <code>no-op</code>, không mất lệnh đã ack</td><td>Thời gian failover, số commit mất = 0</td></tr>
+<tr><td><strong>2. Network Partition</strong></td><td>Safety &gt; Liveness (Quorum)</td><td>Nhánh 3/5 ghi bình thường; nhánh 2/5 dừng ghi, hòa nhập lại không phân nhánh</td><td>Zero divergence hash sau khi heal</td></tr>
+<tr><td><strong>3. Stale Leader Resumes</strong></td><td>End-to-End Fencing</td><td>Downstream từ chối lệnh mang <code>Revision</code> cũ; leader cũ step down khi thấy term mới</td><td>Số stale write bị chặn 100%</td></tr>
+<tr><td><strong>4. Follower Far Behind</strong></td><td>Log Compaction &amp; Recovery</td><td>Leader stream chunked <code>InstallSnapshot</code>, follower swap nguyên tử rồi sync tail</td><td>Latency cụm chính không bị nghẽn</td></tr>
+<tr><td><strong>5. Membership Change</strong></td><td>Quorum Intersection</td><td>Add <code>Learner -&gt; catch-up -&gt; Promote -&gt; Remove</code> không rớt ghi</td><td>Zero downtime, 1 leader duy nhất</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="put-cas-fencing-trong-go">Handler ghi CAS trả về Fencing Revision trong Go</h2>
+<p>Đoạn mã minh họa giao diện đề xuất lệnh vào Raft engine, xử lý chuyển hướng leader và trả về <code>Revision</code> đơn điệu chỉ sau khi entry đã commit và apply vào state machine:</p>
+<pre><code class="language-go">package metadata
+
+import (
+	"context"
+	"errors"
+)
+
+var (
+	ErrNotLeader       = errors.New("not leader: retry with leader hint")
+	ErrRevisionMismatch = errors.New("cas failed: revision mismatch")
+)
+
+type PutRequest struct {
+	ClientID    string
+	SeqNum      uint64
+	Key, Value  string
+	ExpectedRev int64
+}
+
+func (s *Service) PutCAS(ctx context.Context, req PutRequest) (int64, error) {
+	if !s.raft.IsLeader() {
+		return 0, ErrNotLeader
+	}
+	// Đề xuất vào Raft log; chờ quorum commit + deterministic apply trả kết quả
+	waitCh, err := s.raft.Propose(ctx, encodeCASCommand(req))
+	if err != nil {
+		return 0, err
+	}
+	select {
+	case res := &lt;-waitCh:
+		if res.Err != nil {
+			return 0, res.Err
+		}
+		return res.CommittedRevision, nil // Dùng làm Fencing Token ở downstream
+	case &lt;-ctx.Done():
+		return 0, ctx.Err() // Client retry an toàn với cùng (ClientID, SeqNum)
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes khiến bản thiết kế Capstone trượt kiểm định</h2>
+<ul>
+<li><strong>Chỉ viết unit test happy-path mà thiếu chaos drill:</strong> Không tiêm lỗi asymmetric partition, packet reorder và disk stall nên bỏ sót bug truncate log hoặc livelock split vote.</li>
+<li><strong>Bỏ quên linearizable read khi failover:</strong> Leader bị tách mạng vẫn phục vụ <code>GET</code> từ RAM cục bộ do thiếu bước kiểm tra quorum <code>ReadIndex</code>.</li>
+<li><strong>Gộp lưu lượng app hoặc chạy chung đĩa với workload nặng:</strong> Noisy neighbor đẩy <code>wal_fsync</code> p99 vượt ngưỡng timeout khiến toàn bộ Metadata Cluster đảo leader liên tục.</li>
+<li><strong>Thiếu fencing ở lớp downstream:</strong> Cluster đồng thuận bầu leader mới hoàn hảo nhưng worker cũ sau GC pause vẫn ghi đè cấu hình ra database hoặc load balancer ngoài cluster.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Definition of Done cho hệ thống Consensus:</strong> Một bản thiết kế Metadata Cluster chỉ đạt chuẩn production khi chứng minh rõ ràng cả 5 trụ cột — <strong>Safety Invariant</strong>, <strong>Commit Rule (gồm Figure 8)</strong>, <strong>Election + Pre-Vote</strong>, <strong>Snapshot/Compaction Recovery</strong> và <strong>End-to-End Fencing</strong> — đồng thời vượt qua trọn vẹn 5 failure drills dưới kiểm thử chaos.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-capstone">Checklist hoàn thiện Metadata Cluster Capstone</h2>
+<ul class="checklist">
+<li>Chứng minh topology 5 node qua 3 AZ (<code>2+2+1</code>) chịu được mất trọn 1 AZ và 1 thao tác bảo trì có kế hoạch.</li>
+<li>Xác nhận mỗi thao tác ghi có <code>(ClientID, SeqNum)</code> idempotency, <code>fsync</code> WAL trước ack và chỉ commit entry ở <code>currentTerm</code>.</li>
+<li>Bảo đảm mọi truy vấn strong-read đi qua <code>ReadIndex</code> và mọi downstream write đều kiểm tra <code>Revision</code> fencing token.</li>
+<li>Diễn tập tự động đủ 5 kịch bản: leader crash, network partition, stale leader resume, lagging follower snapshot và rolling membership change.</li>
+<li>Đo và đặt ngưỡng cảnh báo cho 4 chỉ số sống còn: <code>wal_fsync</code> p99, <code>leader_changes</code>, <code>raft_applied_lag</code> và <code>db_quota_usage</code>.</li>
+</ul>
+</section>

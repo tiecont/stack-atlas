@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Profiling không phải bước cuối khi hệ thống cháy; nó là công cụ để biến cảm giác “chậm/tốn RAM” thành evidence. Go runtime xuất nhiều profile mà `go tool pprof` có thể phân tích.</p><p>CPU profile trả lời “CPU chạy ở đâu”; heap trả lời memory đang được giữ/sample; allocs tập trung lịch sử allocation; goroutine/mutex/block giúp concurrency diagnosis.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><code>pprof</code> biến cảm giác “chậm/tốn RAM” thành bằng chứng định lượng trên stack thật. Runtime xuất sáu profile chính: <strong>CPU</strong> (signal ~100 Hz đo on-CPU), <strong>heap</strong> và <strong>allocs</strong> (sampling ~512 KiB), <strong>goroutine</strong> (snapshot toàn bộ stack sống), cùng <strong>mutex</strong> và <strong>block</strong> (đo tranh chấp lock và channel).</p><p>Nguyên tắc cốt lõi là chọn đúng profile theo giả thuyết và phân biệt <strong><code>flat</code></strong> (chi phí tự thân hàm) với <strong><code>cum</code></strong> (cả cây lời gọi bên dưới) trên flamegraph.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,10 +6,68 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Symptom</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Choose profile</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Hot path / retention</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=30
-go tool pprof http://127.0.0.1:6060/debug/pprof/heap</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Top list hữu ích nhưng flame graph/call graph giúp nhìn call stack. So sánh profile trước/sau thay đổi tốt hơn nhìn một snapshot cô lập.</p><p>Profiling có overhead; endpoint pprof có thông tin nhạy cảm về process. Đừng expose công khai ra Internet.</p><pre><span class="code-label">Example</span><code>go test -bench=. -cpuprofile cpu.out -memprofile mem.out ./...
-go tool pprof cpu.out</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>CPU cao → CPU profile. RSS/heap tăng → heap + allocs. Request tail latency nhưng CPU thấp → trace/block/mutex/network metrics có thể phù hợp hơn. Chọn tool theo hypothesis.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Optimize function top CPU nhưng thực ra workload benchmark khác production.</li><li>Expose `/debug/pprof` public.</li><li>Đọc heap profile như exact census thay vì sampling/tool semantics.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Profile theo câu hỏi cụ thể.</li><li>Dùng production-like workload và so sánh before/after.</li><li>pprof là evidence, không tự đưa ra design decision.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">// Gắn pprof vào ServeMux nội bộ riêng — tránh lộ trên http.DefaultServeMux
+func startAdminPprof() {
+    runtime.SetMutexProfileFraction(5)
+    runtime.SetBlockProfileRate(10000) // block &gt;= 10µs
+
+    mux := http.NewServeMux()
+    mux.HandleFunc(&quot;/debug/pprof/&quot;, pprof.Index)
+    mux.HandleFunc(&quot;/debug/pprof/profile&quot;, pprof.Profile)
+    mux.HandleFunc(&quot;/debug/pprof/trace&quot;, pprof.Trace)
+    go func() { _ = http.ListenAndServe(&quot;127.0.0.1:6060&quot;, mux) }()
+}</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Đừng nhầm bốn góc nhìn của <code>heap</code> profile: <strong><code>inuse_space</code></strong>/<strong><code>inuse_objects</code></strong> cho biết bộ nhớ đang sống (săn leak), còn <strong><code>alloc_space</code></strong>/<strong><code>alloc_objects</code></strong> (mặc định của <code>/debug/pprof/allocs</code>) cho biết tổng cấp phát tích lũy (khi GC CPU cao dù RAM phẳng).</p><p>Khi săn leak hoặc kiểm chứng tối ưu, dùng <strong>base-diff</strong> (<code>-base=t0.pb.gz t1.pb.gz</code>) kết hợp <strong>flamegraph</strong> (<code>-http=:8080</code>) để cô lập chính xác phần tăng trưởng thuần giữa hai thời điểm.</p><pre><span class="code-label">bash</span><code class="language-bash"># CPU 30s mở flamegraph
+go tool pprof -http=:8080 &quot;http://127.0.0.1:6060/debug/pprof/profile?seconds=30&quot;
+
+# Base-diff hai heap snapshot cách nhau 10 phút
+curl -s http://127.0.0.1:6060/debug/pprof/heap &gt; t0.pb.gz
+sleep 600
+curl -s http://127.0.0.1:6060/debug/pprof/heap &gt; t1.pb.gz
+go tool pprof -http=:8080 -base=t0.pb.gz t1.pb.gz</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Profile</th>
+      <th>Câu hỏi trả lời</th>
+      <th>Mặc định?</th>
+      <th>Lưu ý production</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>profile</code> (CPU)</td>
+      <td>CPU tốn ở stack nào?</td>
+      <td>Khi gọi</td>
+      <td>Chỉ đo on-CPU; bỏ qua chờ I/O/lock</td>
+    </tr>
+    <tr>
+      <td><code>heap</code> (<code>inuse_*</code>)</td>
+      <td>Object nào giữ live heap?</td>
+      <td>Có</td>
+      <td>Dùng <code>-base</code> diff để săn leak</td>
+    </tr>
+    <tr>
+      <td><code>allocs</code> (<code>alloc_*</code>)</td>
+      <td>Hàm nào tạo áp lực GC?</td>
+      <td>Có</td>
+      <td>Dùng khi RAM phẳng nhưng GC CPU cao</td>
+    </tr>
+    <tr>
+      <td><code>goroutine</code></td>
+      <td>Goroutine đang kẹt đâu?</td>
+      <td>Có</td>
+      <td><code>?debug=1</code> gọn; <code>?debug=2</code> có STW ngắn</td>
+    </tr>
+    <tr>
+      <td><code>mutex</code> / <code>block</code></td>
+      <td>Lock/channel nào nghẽn?</td>
+      <td><strong>Tắt</strong></td>
+      <td>Bật <code>SetMutexProfileFraction</code> / <code>SetBlockProfileRate</code></td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Gọi <code>import _ &quot;net/http/pprof&quot;</code> tự gắn handler vào <code>http.DefaultServeMux</code>, rất dễ lộ ra Internet. Luôn tách pprof sang <code>ServeMux</code> riêng trên <code>127.0.0.1</code> hoặc mạng quản trị, và chạy benchmark <code>-cpuprofile</code>/<code>-memprofile</code> để đối chiếu trước/sau.</p><div class="callout"><strong>Production note:</strong> Trên flamegraph, ưu tiên các khung rộng có <code>cum</code> lớn gần tầng nghiệp vụ thay vì chỉ nhìn cột <code>flat</code> — cắt một lời gọi thừa ở tầng cao thường hiệu quả hơn vi-tối-ưu hàm thấp.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Thấy <code>/debug/pprof/mutex</code> rỗng rồi kết luận không contention dù chưa bật sampling.</li><li>Tối ưu theo micro-benchmark giả lập khác xa dữ liệu production.</li><li>Coi <code>heap</code> profile là thống kê chính xác từng byte thay vì mẫu theo <code>MemProfileRate</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Ánh xạ đúng: CPU nóng &rarr; <code>profile</code>; RAM tăng &rarr; <code>heap -base</code>; GC cao &rarr; <code>allocs</code>; lock nghẽn &rarr; <code>mutex/block</code>.</li><li>Flamegraph và <code>-base</code> diff mạnh hơn rất nhiều so với đọc bảng <code>top</code> đơn lẻ.</li><li>Muốn thấy nhân quả theo thời gian, bước sang <code>go tool trace</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>CPU profile trống khi p99 tăng nhiều giây:</strong> Request bị chặn off-CPU ở DB pool hoặc lock nên CPU sampling bỏ qua. <em>Chẩn đoán:</em> CPU thấp dù latency cao; chuyển sang <code>mutex</code>/<code>block</code> hoặc <code>go tool trace</code>. <em>Khắc phục:</em> đối chiếu CPU utilization trước khi chọn profile.</li><li><strong>GC CPU cao nhưng chỉ xem <code>inuse_space</code>:</strong> Object ngắn hạn được dọn ngay nên <code>inuse_space</code> che giấu thủ phạm. <em>Chẩn đoán:</em> chạy <code>go tool pprof -alloc_space</code>. <em>Khắc phục:</em> cắt allocation tại hàm <code>cum</code> cao nhất trên <code>alloc_space</code>.</li><li><strong>Lộ <code>/debug/pprof</code> công khai:</strong> Kẻ xấu gọi song song <code>profile?seconds=60</code> gây DoS CPU hoặc đọc thông tin nội bộ. <em>Chẩn đoán:</em> audit routes, bỏ <code>import _ &quot;net/http/pprof&quot;</code> khỏi mux public. <em>Khắc phục:</em> bind <code>127.0.0.1</code> hoặc sau mTLS/RBAC.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

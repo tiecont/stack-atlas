@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-operations-capstone
+article_slug: articles/linux/linux-operations-capstone
+title: "Capstone Linux: Chẩn đoán Sự cố Production Toàn diện Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: symptom-evidence-matrix
+    prompt: "During a production incident, a Linux node's 1-minute Load Average jumps to 42 while CPU user/system utilization sits below 10%. Running 'ps' shows dozens of workers in 'D' state. What does this indicate?"
+    prompt_vi: "Trong một sự cố production, chỉ số Load Average 1 phút của node Linux nhảy lên 42 trong khi mức dùng CPU user/system dưới 10%. Chạy 'ps' thấy hàng chục worker ở trạng thái 'D'. Điều này chỉ ra điều gì?"
+    options:
+      - "Workers are spinning in an infinite user-space loop burning AVX instructions"
+      - "Unreaped Zombie processes are inflating the CPU utilization counter"
+      - "TCP Accept Queue overflows are blocking user-space epoll_wait() calls in interruptible sleep"
+      - "Processes are stuck in uninterruptible kernel sleep (typically blocked on saturated/failing disk I/O, dirty writeback stalls, or hung NFS), which Linux counts toward Load Average"
+    options_vi:
+      - "Các worker đang xoay vòng vô hạn ở user-space đốt tập lệnh AVX"
+      - "Các tiến trình Zombie chưa được thu hoạch đang thổi phồng bộ đếm CPU"
+      - "Tràn TCP Accept Queue đang chặn các lời gọi epoll_wait() ở trạng thái ngủ có thể ngắt"
+      - "Các tiến trình bị kẹt ở trạng thái ngủ không thể ngắt trong kernel (thường do nghẽn/lỗi disk I/O, dirty writeback stall hoặc NFS treo), vốn được Linux tính vào Load Average"
+    correct_index: 3
+    explanation: "Unlike other Unixes, Linux includes tasks in uninterruptible sleep (D state — usually disk/storage/VFS waits) in Load Average, causing high load with low CPU usage."
+    explanation_vi: "Linux tính cả các tác vụ đang ngủ không thể ngắt (trạng thái D — thường chờ đĩa/storage/VFS) vào Load Average, tạo ra hiện tượng Load Average rất cao dù phần trăm CPU rất thấp."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "When a production node suffers sudden 502s, Exit 137 restarts, and intermittent 5-second delays, why is immediately rebooting or restarting every container before running a read-only triage capture considered an anti-pattern?"
+    prompt_vi: "Khi một node production đột ngột gặp lỗi 502, restart mã 137 và trễ 5 giây chập chờn, vì sao việc lập tức khởi động lại toàn bộ container trước khi thu thập bằng chứng triage chỉ đọc lại là một anti-pattern?"
+    options:
+      - "Because Linux prevents restarting systemd services until perf record completes"
+      - "Because restarting destroys live kernel evidence (/proc, socket queues, conntrack, cgroup stats) and can shift the traffic spike onto remaining nodes, worsening a cascading failure without revealing root cause"
+      - "Because restarting clears /etc/sysctl.d permanently from the root filesystem"
+      - "Because exit code 137 can only be cleared by running strace -f first"
+    options_vi:
+      - "Vì Linux cấm khởi động lại dịch vụ systemd trước khi perf record chạy xong"
+      - "Vì khởi động lại phá hủy toàn bộ bằng chứng sống trong kernel (/proc, socket queue, conntrack, cgroup) và có thể dồn tải sang các node còn lại làm trầm trọng thêm sập dây chuyền mà không tìm ra nguyên nhân gốc"
+      - "Vì khởi động lại sẽ xóa vĩnh viễn thư mục /etc/sysctl.d khỏi hệ tệp gốc"
+      - "Vì mã thoát 137 chỉ có thể xóa sạch sau khi chạy strace -f trước"
+    correct_index: 1
+    explanation: "Isolating an affected node (or capturing a non-destructive 60-second triage bundle first) preserves crucial kernel state for root-cause analysis while protecting healthy peers from traffic amplification."
+    explanation_vi: "Cách ly 1 node lỗi (hoặc thu thập gói triage chỉ đọc 60 giây trước) giúp bảo toàn bằng chứng kernel quan trọng cho phân tích nguyên nhân gốc đồng thời tránh đẩy tải đột biến sang các node còn sống."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "After a deployment accidentally disables outbound HTTP Keep-Alive pooling on a gateway, engineers observe 'EADDRNOTAVAIL' errors, rising 'nf_conntrack' usage, and worker OOMKills from queued requests. What is the correct root-cause fix?"
+    prompt_vi: "Sau khi một bản deploy vô tình tắt HTTP Keep-Alive pooling cho kết nối đi ra trên gateway, kỹ sư thấy lỗi 'EADDRNOTAVAIL', bảng 'nf_conntrack' tăng kịch trần và worker bị OOMKill do request tồn đọng. Cách xử lý đúng nguyên nhân gốc là gì?"
+    options:
+      - "Restore HTTP Keep-Alive connection pooling (rollback the regression) first, then right-size nf_conntrack_max and add early-warning alerts for conntrack utilization and TIME_WAIT churn"
+      - "Double container RAM limits permanently and leave Keep-Alive disabled"
+      - "Enable net.ipv4.tcp_tw_recycle=1 and disable tcp_timestamps across the cluster"
+      - "Increase vm.dirty_ratio to 80% so queued HTTP sockets spill into Page Cache"
+    options_vi:
+      - "Khôi phục HTTP Keep-Alive connection pooling (rollback bản lỗi) trước tiên, sau đó điều chỉnh hợp lý nf_conntrack_max và thêm cảnh báo sớm cho tỷ lệ conntrack cùng biến động TIME_WAIT"
+      - "Nhân đôi vĩnh viễn giới hạn RAM container và giữ nguyên việc tắt Keep-Alive"
+      - "Bật net.ipv4.tcp_tw_recycle=1 và tắt tcp_timestamps trên toàn bộ cụm"
+      - "Tăng vm.dirty_ratio lên 80% để các HTTP socket tồn đọng tràn vào Page Cache"
+    correct_index: 0
+    explanation: "Disabling Keep-Alive caused ephemeral port exhaustion, conntrack saturation, and request queueing leading to OOM; fixing the application regression stops the storm at its source before tuning kernel headroom."
+    explanation_vi: "Tắt Keep-Alive là nguyên nhân kích hoạt cạn ephemeral port, đầy bảng conntrack và tồn đọng request gây OOM; khắc phục lỗi ở tầng ứng dụng dập tắt cơn bão tận gốc trước khi cân chỉnh thêm ngưỡng kernel."

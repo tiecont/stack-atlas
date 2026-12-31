@@ -1,7 +1,139 @@
-<section id="pod"><h2>Pod</h2><p>Pod chứa một hoặc nhiều container cùng network namespace và lifecycle gần nhau.</p></section><section id="deployment"><h2>Deployment</h2><div class="diagram"><pre>Deployment
-  |
-ReplicaSet
-  |
-+-- Pod A
-+-- Pod B
-+-- Pod C</pre></div></section><section id="go-concern"><h2>Go concern</h2><p>App phải stateless hoặc externalize state để pod có thể bị thay thế bất kỳ lúc nào.</p></section>
+<p class="lead">Trong Kubernetes, <strong>Pod</strong> là đơn vị lập lịch và thực thi nhỏ nhất (không phải container riêng lẻ), còn <strong>Deployment</strong> là controller khai báo quản lý ReplicaSet để thực hiện rolling update, tự phục hồi và rollback có kiểm soát.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Phân cấp điều khiển từ Deployment qua ReplicaSet tới các Pods chia sẻ Network Namespace">
+    <defs>
+      <marker id="k8s-arr-1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Chuỗi Reconciliation: Deployment -&gt; ReplicaSet -&gt; Ephemeral Pods</text>
+    <rect x="20" y="68" width="142" height="62" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="91" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Deployment</text>
+    <text x="91" y="110" text-anchor="middle" fill="#334155" font-size="9">replicas: 3 · v2</text>
+    <rect x="200" y="42" width="152" height="54" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="276" y="64" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">ReplicaSet (rev 2)</text>
+    <text x="276" y="81" text-anchor="middle" fill="#166534" font-size="9">Active · scale 3</text>
+    <rect x="200" y="116" width="152" height="54" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="276" y="138" text-anchor="middle" fill="#475569" font-size="11" font-weight="700">ReplicaSet (rev 1)</text>
+    <text x="276" y="155" text-anchor="middle" fill="#64748b" font-size="9">Retained (scale 0)</text>
+    <rect x="394" y="40" width="226" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="507" y="57" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod A (10.244.1.14)</text>
+    <text x="507" y="71" text-anchor="middle" fill="#334155" font-size="9">Go API + OTel Sidecar (shared lo)</text>
+    <rect x="394" y="88" width="226" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="507" y="105" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod B (10.244.2.09)</text>
+    <text x="507" y="119" text-anchor="middle" fill="#334155" font-size="9">Ephemeral IP · Topology Spread</text>
+    <rect x="394" y="136" width="226" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="507" y="153" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod C (10.244.3.21)</text>
+    <text x="507" y="167" text-anchor="middle" fill="#334155" font-size="9">Read-only rootfs · Non-root UID</text>
+    <line x1="162" y1="88" x2="198" y2="70" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-1)"/>
+    <line x1="162" y1="110" x2="198" y2="140" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#k8s-arr-1)"/>
+    <line x1="352" y1="69" x2="392" y2="60" stroke="#16a34a" stroke-width="1.8" marker-end="url(#k8s-arr-1)"/>
+    <line x1="352" y1="69" x2="392" y2="108" stroke="#16a34a" stroke-width="1.8" marker-end="url(#k8s-arr-1)"/>
+    <line x1="352" y1="69" x2="392" y2="156" stroke="#16a34a" stroke-width="1.8" marker-end="url(#k8s-arr-1)"/>
+  </svg>
+  <figcaption>Deployment không tạo Pod trực tiếp; nó tạo ReplicaSet mới khi pod template thay đổi để hỗ trợ rollout từng phần và rollback an toàn.</figcaption>
+</figure>
+
+<section id="pod-semantics">
+  <h2>1. Bản chất của Pod và tại sao không chạy Pod trần (Bare Pod)</h2>
+  <p>Một <strong>Pod</strong> gói một hoặc vài container có vòng đời gắn chặt (ví dụ container ứng dụng Go chính + init container kiểm tra dependency hoặc sidecar proxy/telemetry). Các container trong cùng Pod chia sẻ chung <strong>Network Namespace</strong> (cùng một Pod IP và giao tiếp qua <code>localhost</code>), chung IPC namespace và có thể mount cùng một <code>emptyDir</code> volume.</p>
+  <p>Pod là đối tượng <strong>bất biến và ngắn hạn (ephemeral)</strong>: khi một node bị hỏng hoặc pod bị evict, Kubernetes không sửa lại Pod cũ ở máy khác mà tạo Pod mới với IP mới. Vì vậy trên production bạn không bao giờ tạo Bare Pod; mọi stateless workload đều đi qua <strong>Deployment</strong> để giữ đúng số replica mong muốn và tách lịch sử phiên bản qua các <strong>ReplicaSet</strong>.</p>
+</section>
+
+<section id="workload-comparison">
+  <h2>2. Chọn đúng Workload Controller cho từng bài toán</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Controller</th>
+        <th>Định danh &amp; Storage</th>
+        <th>Khi nào sử dụng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Deployment</strong></td>
+        <td>Pod thay thế lẫn nhau, tên ngẫu nhiên</td>
+        <td>HTTP/gRPC API, Kafka consumer stateless, web frontend</td>
+      </tr>
+      <tr>
+        <td><strong>StatefulSet</strong></td>
+        <td>Tên cố định (<code>db-0</code>), PVC riêng từng replica</td>
+        <td>Database, broker, distributed cache cần stable identity</td>
+      </tr>
+      <tr>
+        <td><strong>DaemonSet</strong></td>
+        <td>Đúng 1 Pod trên mỗi Node phù hợp</td>
+        <td>Log collector, node metrics exporter, CNI agent</td>
+      </tr>
+      <tr>
+        <td><strong>Job / CronJob</strong></td>
+        <td>Chạy tới khi exit code 0 rồi kết thúc</td>
+        <td>DB migration (<code>PreSync</code>), batch reconciliation, dọn dữ liệu</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="deployment-manifest">
+  <h2>3. Production Deployment Manifest cho Go Service</h2>
+  <p>Luôn khai báo <code>topologySpreadConstraints</code> để rải Pod sang nhiều Availability Zone, khóa <code>securityContext</code> non-root và ghim image digest bất biến thay vì dùng tag <code>:latest</code>.</p>
+  <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-api
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: order-api
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: order-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/org/order-api@sha256:9f3a8c...
+          ports:
+            - containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các sai lầm thực tế với Pod và Deployment</h2>
+  <ul>
+    <li><strong>Lưu trạng thái phiên (in-memory session) hoặc file tải lên trên đĩa cục bộ Pod:</strong> Khi rollout hoặc scale down, toàn bộ dữ liệu trên filesystem container biến mất ngay lập tức. Hãy đẩy state sang Redis/PostgreSQL/Object Storage.</li>
+    <li><strong>Nhồi hai dịch vụ độc lập (vd Go API + Redis) vào cùng một Pod:</strong> Phá vỡ khả năng scale độc lập và làm một process crash kéo chết process còn lại. Chỉ dùng multi-container Pod cho các helper gắn chặt vòng đời (sidecar/init).</li>
+    <li><strong>Không cấu hình anti-affinity / topologySpreadConstraints:</strong> Toàn bộ 3 replica có thể bị xếp lên cùng một Node; khi node đó bảo trì hoặc mất điện, dịch vụ sập 100%.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Immutable Image Tag</strong>Dùng <code>:latest</code> hoặc mutable tag trên Deployment khiến một số Pod mới scale-out có thể kéo nhầm phiên bản code khác với các Pod đang chạy, làm việc điều tra sự cố và <code>kubectl rollout undo</code> mất tính xác định.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production Deployment</h2>
+  <ul class="checklist">
+    <li>Chạy tối thiểu 2–3 replicas phân tán qua các Node/AZ bằng <code>topologySpreadConstraints</code>.</li>
+    <li>Sử dụng image pinned theo immutable tag/SHA256 digest và đặt <code>revisionHistoryLimit</code> hợp lý.</li>
+    <li>Bật <code>runAsNonRoot: true</code>, <code>readOnlyRootFilesystem: true</code>, <code>drop: ["ALL"]</code> và <code>seccompProfile: RuntimeDefault</code>.</li>
+    <li>Đảm bảo ứng dụng Go hoàn toàn stateless; mọi file tạm cần ghi đều mount qua <code>emptyDir</code> có <code>sizeLimit</code>.</li>
+  </ul>
+</section>

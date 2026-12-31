@@ -1,10 +1,15 @@
 import Link from 'next/link';
 
-export type AdminNavigationItem = 'overview' | 'content';
+export type AdminNavigationItem =
+  'overview' | 'content' | 'exercises' | 'paths' | 'users' | 'operations';
 
 const items: { id: AdminNavigationItem; label: string; href: string; icon: string }[] = [
   { id: 'overview', label: 'Overview', href: '/admin/', icon: '⌂' },
   { id: 'content', label: 'Content', href: '/admin/content/', icon: '▤' },
+  { id: 'exercises', label: 'Exercises', href: '/admin/exercises/', icon: '⌘' },
+  { id: 'paths', label: 'Paths & Checkpoints', href: '/admin/paths/', icon: '☍' },
+  { id: 'users', label: 'Users & Roles', href: '/admin/users/', icon: '◎' },
+  { id: 'operations', label: 'System Ops', href: '/admin/operations/', icon: '⚡' },
 ];
 
 export function AdminSidebar({ activeItem }: { activeItem: AdminNavigationItem }) {

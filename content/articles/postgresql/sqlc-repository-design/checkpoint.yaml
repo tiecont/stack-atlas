@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-19-sqlc-repository-design
+article_slug: articles/postgresql/sqlc-repository-design
+title: "sqlc và Repository Design Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-sql-source-of-truth
+    prompt: "How does sqlc differ fundamentally from a reflection-based ORM when building a PostgreSQL persistence layer in Go?"
+    prompt_vi: "sqlc khác biệt căn bản ra sao so với một ORM dùng reflection khi xây dựng tầng persistence PostgreSQL bằng Go?"
+    options:
+      - "sqlc abstracts SQL away behind a runtime query builder and automatically rewrites slow queries into optimal indexes."
+      - "sqlc inspects Go struct tags at startup via reflection to auto-generate and run CREATE TABLE migrations."
+      - "sqlc replaces pgx and database/sql with its own proprietary binary TCP wire driver for PostgreSQL."
+      - "Explicit annotated SQL (-- name: GetUser :one) remains the source of truth, while sqlc generates compile-time type-safe Go structs and scan methods."
+    options_vi:
+      - "sqlc ẩn hoàn toàn SQL sau một query builder lúc runtime và tự động tối ưu câu truy vấn chậm thành index tối ưu."
+      - "sqlc quét struct tag của Go lúc khởi động bằng reflection để tự sinh và chạy các lệnh CREATE TABLE migration."
+      - "sqlc thay thế hoàn toàn pgx và database/sql bằng một driver giao thức TCP nhị phân độc quyền cho PostgreSQL."
+      - "SQL tường minh có chú thích (-- name: GetUser :one) là source of truth, còn sqlc sinh các struct và hàm scan Go an toàn kiểu ngay lúc biên dịch."
+    correct_index: 3
+    explanation: "sqlc lets engineers write real PostgreSQL SQL and generates type-safe Go plumbing at build time, preserving full control over query plans, indexes, and transaction semantics."
+    explanation_vi: "sqlc cho phép viết SQL PostgreSQL thật và chỉ tự động sinh lớp plumbing scan an toàn kiểu ở lúc build, giữ nguyên toàn quyền kiểm soát execution plan, index và transaction."
+  - id: q2
+    section_anchor: 4-transaction-integration
+    prompt: "A Go service uses sqlc *db.Queries bound to a *pgxpool.Pool. Inside a checkout flow, it opens pool.BeginTx(ctx, ...) and calls s.queries.DebitAccount and s.queries.CreateOrder directly without s.queries.WithTx(tx). What breaks?"
+    prompt_vi: "Một Go service dùng *db.Queries sinh bởi sqlc gắn với *pgxpool.Pool. Trong luồng checkout, code mở pool.BeginTx(ctx, ...) rồi gọi thẳng s.queries.DebitAccount và s.queries.CreateOrder mà quên s.queries.WithTx(tx). Điều gì bị hỏng?"
+    options:
+      - "sqlc reads the Go context and automatically binds any active BeginTx handle created on the same goroutine."
+      - "Calling DebitAccount without WithTx(tx) fails to compile because sqlc only generates methods on transaction handles."
+      - "Both methods run on the pool outside tx on separate connections, so if CreateOrder fails and tx rolls back, DebitAccount stays permanently committed."
+      - "WithTx(tx) is required only for SELECT queries; sqlc INSERT and UPDATE methods automatically join the open transaction."
+    options_vi:
+      - "sqlc tự động đọc Go context để gắn bất kỳ handle BeginTx nào đang mở trên cùng goroutine."
+      - "Gọi DebitAccount thiếu WithTx(tx) sẽ không biên dịch được vì sqlc chỉ sinh method chạy trên handle transaction."
+      - "Cả hai hàm đều chạy trên pool ngoài tx ở các kết nối riêng, nên nếu CreateOrder lỗi và tx rollback thì DebitAccount vẫn đã commit vĩnh viễn."
+      - "WithTx(tx) chỉ cần thiết cho câu SELECT; các hàm INSERT và UPDATE của sqlc tự động tham gia transaction đang mở."
+    correct_index: 2
+    explanation: "sqlc's Queries wraps a DBTX handle (pool or tx). To execute generated methods inside an open transaction, you must rebind via qtx := s.queries.WithTx(tx) and call methods on qtx."
+    explanation_vi: "Queries của sqlc bọc một handle DBTX (pool hoặc tx). Muốn các hàm generated chạy chung trong transaction đang mở, bắt buộc bind qua qtx := s.queries.WithTx(tx) và gọi mọi thao tác trên qtx."
+  - id: q3
+    section_anchor: 3-repository-v-a
+    prompt: "What is the recommended guideline for designing repository interfaces around sqlc in a Go backend?"
+    prompt_vi: "Nguyên tắc thiết kế repository interface phù hợp quanh sqlc trong backend Go là gì?"
+    options:
+      - "Define small interfaces tailored to each use case—avoiding generic IRepository[T] wrappers—while continuing to tune SQL plans and transactions."
+      - "Standardize on one generic IRepository[T] with FindAll/Save/Delete so business logic stays unaware of pagination or transactions."
+      - "Skip EXPLAIN ANALYZE reviews for sqlc queries because build-time SQL parsing guarantees optimal index plans."
+      - "Place HTTP error mapping, business rules, and deadlock retry loops directly inside sqlc's generated .sql.go files."
+    options_vi:
+      - "Định nghĩa các interface gọn theo đúng nhu cầu từng use case—tránh generic IRepository[T] rườm rà—và vẫn chủ động tối ưu SQL plan cùng transaction."
+      - "Chuẩn hóa một generic IRepository[T] chung với FindAll/Save/Delete để tầng nghiệp vụ tách biệt hẳn khỏi phân trang và transaction."
+      - "Bỏ qua review EXPLAIN ANALYZE cho truy vấn sqlc vì bước phân tích SQL lúc biên dịch đã bảo đảm tối ưu index."
+      - "Viết thẳng logic ánh xạ lỗi HTTP, quy tắc nghiệp vụ và vòng lặp retry deadlock vào trong các file .sql.go do sqlc sinh ra."
+    correct_index: 0
+    explanation: "Good abstractions clarify business code without hiding SQL or transaction boundaries; an abstraction that merely renames QueryRow to Get adds noise without value, and generated code never replaces query tuning."
+    explanation_vi: "Abstraction tốt làm rõ code nghiệp vụ thay vì che giấu SQL hay ranh giới transaction; lớp bọc chỉ đổi tên QueryRow thành Get không tạo giá trị, và code sinh tự động không thay thế kỹ năng tuning query."

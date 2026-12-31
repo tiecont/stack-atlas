@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: devops-platform-capstone
+article_slug: articles/devops/devops-platform-capstone
+title: "Capstone DevOps: Thiết kế Internal Developer Platform Chuẩn Production Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: failure-modes
+    prompt: "A platform team creates a static project scaffold template that lets squads spin up services in 5 minutes, but six months later security needs to roll out a mandatory OpenTelemetry and Distroless base update across 80 repositories. What IDP design gap caused this bottleneck?"
+    prompt_vi: "Đội Platform tạo bộ template khởi tạo dự án tĩnh giúp các nhóm dựng service mới trong 5 phút, nhưng sáu tháng sau đội bảo mật cần cập nhật bắt buộc OpenTelemetry và base image Distroless cho 80 repo. Khoảng trống thiết kế IDP nào gây ra nút thắt này?"
+    options:
+      - "Using GitOps pull controllers instead of push-based CI scripts"
+      - "Enforcing Cosign signature checks at Kubernetes Admission Control"
+      - "Requiring structured JSON logs instead of plaintext console logs"
+      - "Optimizing only Day-1 scaffolding while lacking Day-2 fleet upgrade mechanisms such as reusable workflows, versioned IaC modules, and automated upgrade PRs"
+    options_vi:
+      - "Sử dụng controller GitOps pull-based thay vì script CI push-based"
+      - "Áp đặt bước xác minh chữ ký Cosign tại Kubernetes Admission Control"
+      - "Yêu cầu sử dụng structured JSON logs thay cho log văn bản thuần"
+      - "Chỉ tối ưu bước khởi tạo Day-1 mà thiếu cơ chế nâng cấp đồng loạt Day-2 như reusable workflows, IaC modules phân phiên bản và bot tạo PR nâng cấp tự động"
+    correct_index: 3
+    explanation: "Copy-paste templates drift immediately after creation. Mature IDPs manage Day-2 lifecycle through centrally versioned reusable workflows, Terraform modules, and automated fleet PR tooling."
+    explanation_vi: "Template copy-paste tĩnh sẽ lệch chuẩn ngay sau khi tạo. IDP trưởng thành quản trị vòng đời Day-2 bằng reusable workflows, Terraform modules có phiên bản và công cụ tự động tạo PR nâng cấp toàn hạm đội."
+  - id: q2
+    section_anchor: platform-as-a-product
+    prompt: "How should a well-designed Internal Developer Platform handle the 10–20% of workloads whose requirements fall outside standard Golden Paths?"
+    prompt_vi: "Một Internal Developer Platform được thiết kế tốt nên xử lý nhóm 10–20% workload có yêu cầu đặc thù nằm ngoài các Golden Path tiêu chuẩn như thế nào?"
+    options:
+      - "Forbid all non-standard workloads even if critical product features require specialized runtimes"
+      - "Provide controlled escape hatches while still enforcing non-negotiable organization-wide hard guardrails via Policy-as-Code"
+      - "Exempt those services from image signing, secret rotation, and ownership metadata entirely"
+      - "Require the platform team to write and operate all application business logic for those workloads"
+    options_vi:
+      - "Cấm tuyệt đối mọi workload không theo mẫu ngay cả khi tính năng trọng yếu cần runtime đặc thù"
+      - "Cung cấp cửa thoát hiểm (escape hatches) có kiểm soát trong khi vẫn thực thi các lan can cứng (hard guardrails) không thỏa hiệp bằng Policy-as-Code"
+      - "Miễn trừ hoàn toàn các dịch vụ đó khỏi yêu cầu ký image, xoay vòng bí mật và khai báo chủ sở hữu"
+      - "Yêu cầu đội Platform tự viết và trực ca toàn bộ logic nghiệp vụ cho các workload đó"
+    correct_index: 1
+    explanation: "Golden Paths maximize adoption by making the secure default the easiest path, while escape hatches accommodate specialized systems without bypassing hard security and governance guardrails."
+    explanation_vi: "Golden Paths thu hút tự nguyện bằng cách biến lựa chọn an toàn thành con đường dễ nhất, còn escape hatches đáp ứng bài toán đặc thù mà vẫn giữ nguyên các lan can bảo mật và quản trị cứng."
+  - id: q3
+    section_anchor: service-contract-and-scorecard
+    prompt: "Why does a production IDP service contract strictly separate `/healthz` (liveness) from `/readyz` (readiness)?"
+    prompt_vi: "Tại sao hợp đồng dịch vụ chuẩn production trên IDP tách bạch nghiêm ngặt `/healthz` (liveness) khỏi `/readyz` (readiness)?"
+    options:
+      - "So transient upstream dependency hiccups remove pods from traffic rotation via `/readyz` without triggering cascading liveness kill-loops via `/healthz`"
+      - "Because HTTP routers cannot serve two endpoints on the same container port without a sidecar proxy"
+      - "So Kubernetes permanently deletes the PersistentVolumeClaim whenever `/readyz` returns HTTP 503"
+      - "Because Prometheus scrapes metrics exclusively from `/healthz`"
+    options_vi:
+      - "Để sự cố chập chờn tạm thời của dependency phía sau chỉ tạm ngắt lưu lượng qua `/readyz` mà không kích hoạt vòng lặp giết-và-khởi-động lại Pod dây chuyền qua `/healthz`"
+      - "Vì HTTP router không thể phục vụ hai endpoint trên cùng một cổng container nếu thiếu sidecar proxy"
+      - "Để Kubernetes xóa vĩnh viễn PersistentVolumeClaim bất cứ khi nào `/readyz` trả mã HTTP 503"
+      - "Vì Prometheus chỉ thu thập metrics duy nhất từ đường dẫn `/healthz`"
+    correct_index: 0
+    explanation: "Coupling external database checks to liveness probes causes kubelet to restart healthy application pods during a DB blip, amplifying outages; readiness safely stops traffic routing and enables graceful drain."
+    explanation_vi: "Gắn kiểm tra database ngoài vào liveness probe khiến kubelet liên tục khởi động lại các Pod đang khỏe khi DB chập chờn, khuếch đại sự cố; readiness chỉ rút Pod khỏi vòng tải và hỗ trợ drain an toàn."

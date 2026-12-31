@@ -22,7 +22,7 @@ apply: cluster-up image
 	$(KUBECTL) --context $(CONTEXT) rollout status deployment/atlas-demo-api --namespace $(NAMESPACE) --timeout=120s
 
 verify:
-	./scripts/verify.sh
+	LIVE_CLUSTER=1 ./scripts/verify.sh
 
 test: apply verify break verify
 

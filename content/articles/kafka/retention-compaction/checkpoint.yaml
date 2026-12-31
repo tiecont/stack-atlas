@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-14-retention-compaction
+article_slug: articles/kafka/retention-compaction
+title: "Retention và Log Compaction Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: compaction
+    prompt: "A microservice bootstraps its local cache by reading a cleanup.policy=compact topic from offset 0 and observes multiple older records for the same key. Is the Kafka broker malfunctioning?"
+    prompt_vi: "Một microservice đọc từ offset 0 của topic cleanup.policy=compact để dựng cache cục bộ và thấy xuất hiện nhiều bản ghi cũ trùng key. Broker Kafka có đang bị lỗi không?"
+    options:
+      - "No; compaction runs asynchronously only on closed dirty segments and never on the active segment, so duplicates appear first"
+      - "Yes; compacted topics enforce a strict invariant of at most one physical record per key across every segment at all times"
+      - "Yes; the consumer omitted isolation.level=read_committed, which brokers require before filtering duplicate keys"
+      - "No; Log Compaction only deduplicates records published with Key: nil and ignores keyed state updates"
+    options_vi:
+      - "Không; compaction chỉ chạy bất đồng bộ trên closed dirty segment và không nén active segment, nên consumer vẫn thấy bản cũ trước"
+      - "Có; compacted topic luôn đảm bảo bất biến tối đa duy nhất một bản ghi vật lý cho mỗi key trên mọi segment ở mọi lúc"
+      - "Có; consumer thiếu cấu hình isolation.level=read_committed vốn bắt buộc để broker lọc các bản ghi trùng key"
+      - "Không; Log Compaction chỉ khử trùng các bản ghi phát với Key: nil và bỏ qua các cập nhật state có key"
+    correct_index: 0
+    explanation: "Log Compaction guarantees at least the latest value for each non-null key is retained, not that duplicates are removed immediately. Because the active segment and uncleaned dirty tail stay uncompacted until the cleaner runs, consumers reading from the start always see duplicates before reaching the tail."
+    explanation_vi: "Log Compaction đảm bảo giữ lại ít nhất phiên bản mới nhất cho mỗi key khác null, chứ không xóa trùng tức thì. Do active segment và phần dirty chưa quét vẫn chứa các bản ghi cũ, consumer bootstrap từ đầu vẫn sẽ gặp key lặp trước khi chạm trạng thái cuối."
+  - id: q2
+    section_anchor: tombstone
+    prompt: "A catalog read-model consumer is down for 48 hours on a compacted topic with default delete.retention.ms (24 hours). After recovering, several deleted products stay forever as 'zombie records' in its cache. Why?"
+    prompt_vi: "Consumer dựng read-model danh mục ngừng chạy 48 giờ trên compacted topic có delete.retention.ms mặc định (24 giờ). Khi chạy lại, nhiều sản phẩm đã xóa vẫn tồn tại mãi như 'zombie record' trong cache. Vì sao?"
+    options:
+      - "The broker auto-committed the offline consumer's offsets past the tombstone records after 24 hours of silence"
+      - "Log Cleaner purged the tombstones (Value: nil) after 24h, so the consumer missed the delete signals upon resuming at 48h"
+      - "Compaction resurrected the previous non-null values of those deleted keys once delete.retention.ms elapsed"
+      - "Tombstones are only delivered to consumers that explicitly seek back to offset 0 after every pod restart"
+    options_vi:
+      - "Broker đã tự động commit offset của consumer đang offline vượt qua các bản ghi tombstone sau 24 giờ im lặng"
+      - "Log Cleaner đã dọn sạch các tombstone (Value: nil) sau 24 giờ nên khi consumer chạy lại ở giờ 48 nó không còn thấy tín hiệu xóa"
+      - "Compaction tự khôi phục lại phiên bản khác null trước đó của các key đã xóa ngay khi hết delete.retention.ms"
+      - "Tombstone chỉ được giao cho các consumer chủ động seek về offset 0 sau mỗi lần khởi động lại pod"
+    correct_index: 1
+    explanation: "Tombstones stay in the compacted log for at least delete.retention.ms so offline consumers can observe deletions upon reconnect. Set delete.retention.ms to more than double your realistic incident recovery SLA (commonly 7 days)."
+    explanation_vi: "Tombstone chỉ được giữ thêm tối thiểu delete.retention.ms sau khi quét compaction để consumer đang offline kịp nhận tín hiệu xóa. Cần đặt delete.retention.ms lớn hơn gấp đôi SLA khắc phục sự cố thực tế (thường là 7 ngày)."
+  - id: q3
+    section_anchor: chon-policy
+    prompt: "When managing deletions and disk bounds on a Go (franz-go) topic using cleanup.policy=compact,delete, which operational pair avoids both permanent empty-value phantom keys and sudden replay truncation during spikes?"
+    prompt_vi: "Khi quản lý xóa key và giới hạn đĩa trên topic Go (franz-go) dùng cleanup.policy=compact,delete, cặp quy tắc nào vừa tránh key rỗng tồn tại mãi vừa tránh cắt mất cửa sổ replay lúc spike?"
+    options:
+      - "Emit Value: []byte{} (empty slice) as the tombstone, and set retention.bytes tightly at 110% of average daily volume"
+      - "Emit Key: nil to signal deletion, and silence Log Cleaner alerts because compact,delete runs without cleaner threads"
+      - "Keep cleanup.policy=delete only and leave segment.ms at its 7-day default across all low-volume partitions"
+      - "Emit Value: nil (not []byte{}) for tombstones, and size disk for peak × SLA using retention.bytes only as an ~80% safety valve"
+    options_vi:
+      - "Phát Value: []byte{} (slice rỗng) làm tombstone và đặt retention.bytes sát ở mức 110% lưu lượng trung bình ngày"
+      - "Phát Key: nil để báo xóa key và tắt cảnh báo Log Cleaner vì chế độ compact,delete không dùng cleaner thread"
+      - "Chỉ dùng cleanup.policy=delete và giữ nguyên segment.ms mặc định 7 ngày cho mọi partition lưu lượng thấp"
+      - "Phát Value: nil (không phải []byte{}) làm tombstone, và tính đĩa theo đỉnh tải × SLA chỉ dùng retention.bytes làm van 80%"
+    correct_index: 3
+    explanation: "In Go/franz-go, []byte{} is serialized as a valid empty payload that stays forever, whereas Value: nil produces a real tombstone. Meanwhile, setting retention.bytes too tightly lets a sudden traffic spike purge hours-old segments long before retention.ms expires."
+    explanation_vi: "Trong Go (franz-go), []byte{} được xem là payload rỗng hợp lệ tồn tại mãi mãi, còn Value: nil mới là tombstone thực thụ. Ngoài ra, đặt retention.bytes quá sát khiến spike lưu lượng xóa log chỉ sau vài giờ dù retention.ms đặt nhiều ngày; chỉ nên dùng retention.bytes làm van an toàn ở mức ~80% đĩa."

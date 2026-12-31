@@ -1,1 +1,108 @@
-<p class="lead">List endpoint thường trông vô hại lúc data nhỏ. Khi data lớn, offset sâu, sort không index và filter tùy tiện nhanh chóng trở thành query đắt tiền.</p><h2 id="1-contract-c-a-list-endpoint">1. Contract của list endpoint</h2><p>Xác định page size tối đa, allowed sort fields và filter fields thay vì cho client gửi column tùy ý.</p><h2 id="2-offset-pagination">2. Offset pagination</h2><p>Dễ dùng và phù hợp admin UI/page nhỏ, nhưng offset sâu có thể tốn kém và dễ bị duplicate/skip khi data thay đổi liên tục.</p><h2 id="3-cursor-pagination">3. Cursor pagination</h2><pre><span class="code-label">http</span><code>GET /jobs?after=eyJpZCI6MTIzLCJjcmVhdGVkX2F0IjoiLi4uIn0=&amp;limit=50</code></pre><h2 id="4-stable-ordering">4. Stable ordering</h2><p>Cursor cần total order ổn định, thường bằng tuple như <code>(created_at, id)</code>.</p><div class="callout note"><strong>Database connection</strong>Pagination design là API + database design cùng lúc. Season 06 sẽ đi sâu index và keyset query.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Limit mọi list endpoint.</li><li>Allowlist sort/filter fields.</li><li>Cursor cần stable ordering và index phù hợp.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế cursor cho jobs sort newest-first, xử lý trường hợp nhiều row cùng created_at.</div>
+<p class="lead">List endpoint thường chạy mượt khi bảng mới có vài nghìn dòng. Khi dữ liệu lên hàng chục triệu bản ghi, <code>OFFSET</code> sâu, sort tùy tiện trên cột không có index và <code>limit</code> không chặn trên sẽ nhanh chóng biến một endpoint đọc đơn giản thành nguyên nhân sập database.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="So sánh Offset Pagination quét bỏ O(N) dòng với Keyset Cursor Pagination nhảy thẳng bằng B-Tree O(log N)">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Offset Pagination O(N) vs Keyset Cursor O(log N + K)</text>
+<rect x="18" y="42" width="684" height="72" rx="10" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.4"/>
+<text x="34" y="62" fill="#0f172a" font-size="11" font-weight="700">OFFSET 100000 LIMIT 50 (Deep Page Slow + Row Drift)</text>
+<rect x="34" y="72" width="440" height="28" rx="6" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.2"/>
+<text x="254" y="90" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">Scan &amp; Discard 100,000 Rows (CPU + Buffer Pool Thrash)</text>
+<line x1="474" y1="86" x2="496" y2="86" stroke="#334155" stroke-width="1.6"/>
+<path d="M494,81 L504,86 L494,91 Z" fill="#334155"/>
+<rect x="506" y="72" width="178" height="28" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="595" y="90" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Return 50 Rows (Duplicate/Skip)</text>
+<rect x="18" y="128" width="684" height="76" rx="10" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/>
+<text x="34" y="148" fill="#0f172a" font-size="11" font-weight="700">Keyset Cursor: WHERE (created_at, id) &lt; ($1, $2) LIMIT 51</text>
+<rect x="34" y="158" width="184" height="32" rx="6" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.2"/>
+<text x="126" y="178" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Opaque Base64 Cursor</text>
+<line x1="218" y1="174" x2="246" y2="174" stroke="#334155" stroke-width="1.6"/>
+<path d="M244,169 L254,174 L244,179 Z" fill="#334155"/>
+<rect x="256" y="158" width="214" height="32" rx="6" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.2"/>
+<text x="363" y="178" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">B-Tree Seek (created_at DESC, id DESC)</text>
+<line x1="470" y1="174" x2="496" y2="174" stroke="#334155" stroke-width="1.6"/>
+<path d="M494,169 L504,174 L494,179 Z" fill="#334155"/>
+<rect x="506" y="158" width="178" height="32" rx="6" fill="#ffffff" stroke="#86efac" stroke-width="1.3"/>
+<text x="595" y="178" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Read 51 Rows =&gt; has_more</text>
+</svg>
+<figcaption>Keyset cursor giữ latency ổn định ở trang thứ 10.000 và tránh trùng lặp hoặc bỏ sót bản ghi khi dữ liệu mới liên tục được chèn.</figcaption>
+</figure>
+
+<h2 id="1-contract-c-a-list-endpoint">1. Contract của list endpoint</h2>
+<p>Mọi API danh sách phải quy định tường minh ba giới hạn ngay ở HTTP boundary: <code>limit</code> mặc định (ví dụ 20) và trần cứng (ví dụ 100), danh sách trường filter được phép, và tập <code>sort</code> cố định khớp 1-1 với index trong database. Không bao giờ nối trực tiếp tham số <code>sort</code> từ query string vào câu SQL.</p>
+
+<h2 id="2-offset-pagination">2. Offset pagination và giới hạn thực tế</h2>
+<p><code>LIMIT/OFFSET</code> đơn giản và hỗ trợ nhảy tới trang bất kỳ, phù hợp với trang quản trị ít dữ liệu (vài nghìn dòng). Tuy nhiên ở bảng lớn, database vẫn phải đọc và vứt bỏ toàn bộ <code>OFFSET</code> dòng đầu tiên, đồng thời mỗi khi có bản ghi mới chèn vào đầu danh sách, người dùng lật sang trang sau sẽ thấy lại item cũ hoặc bị nhảy cóc item.</p>
+
+<h2 id="3-cursor-pagination">3. Cursor pagination và thủ thuật limit + 1</h2>
+<p>Client chỉ nhận một chuỗi cursor mờ (base64url) chứ không tự chế điều kiện lọc. Server truy vấn <code>limit + 1</code> dòng để biết chính xác còn trang tiếp theo hay không mà không cần chạy thêm câu <code>SELECT COUNT(*)</code> tốn kém:</p>
+<pre><span class="code-label">go</span><code class="language-go">type JobCursor struct {
+	CreatedAt time.Time `json:"c"`
+	ID        int64     `json:"i"`
+}
+
+var allowedSort = map[string]string{
+	"newest": "created_at DESC, id DESC",
+	"oldest": "created_at ASC, id ASC",
+}
+
+func (r *JobRepo) List(ctx context.Context, after *JobCursor, sortKey string, limit int) ([]Job, string, error) {
+	if limit &lt;= 0 || limit &gt; 100 {
+		limit = 20
+	}
+	orderBy, ok := allowedSort[sortKey]
+	if !ok {
+		return nil, "", domain.ErrInvalidSort
+	}
+	// Truy vấn limit+1 dòng theo tuple index (created_at DESC, id DESC).
+	const q = `SELECT id, title, created_at FROM jobs
+		WHERE ($1::timestamptz IS NULL OR (created_at, id) &lt; ($1, $2))
+		ORDER BY ` // nối từ allowedSort tĩnh, không nhận input raw
+	rows, err := r.db.Query(ctx, q+orderBy+` LIMIT $3`, cursorTime(after), cursorID(after), limit+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	items, err := scanJobs(rows)
+	if err != nil {
+		return nil, "", err
+	}
+	var nextCursor string
+	if len(items) &gt; limit {
+		items = items[:limit]
+		last := items[len(items)-1]
+		nextCursor = encodeCursor(JobCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+	}
+	return items, nextCursor, nil
+}</code></pre>
+
+<h2 id="4-stable-ordering">4. Stable ordering bằng composite key</h2>
+<p>Cột <code>created_at</code> đơn lẻ không đảm bảo duy nhất khi nhiều đơn hàng hoặc job tạo trong cùng microsecond. Luôn ghép thêm cột khóa chính <code>id</code> làm tie-breaker thành tuple <code>(created_at, id)</code> cùng composite B-Tree index tương ứng để phép so sánh bộ giá trị tạo ra thứ tự toàn phần tuyệt đối ổn định.</p>
+
+<table>
+<thead>
+<tr><th>Kỹ thuật phân trang</th><th>Độ trễ trang sâu</th><th>Ổn định khi có Insert mới</th><th>Nhảy tới trang N</th><th>Phù hợp nhất</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Offset + Count</strong></td><td>Xấu dần O(N)</td><td>Kém (dễ trùng/sót dòng)</td><td>Có</td><td>Admin backoffice (&lt; 10k dòng)</td></tr>
+<tr><td><strong>Keyset Cursor</strong></td><td>Ổn định O(log N)</td><td>Rất tốt</td><td>Không</td><td>Public API, feed, lịch sử giao dịch lớn</td></tr>
+<tr><td><strong>Search Point-in-Time</strong></td><td>Ổn định theo shard</td><td>Tốt trong TTL snapshot</td><td>Hạn chế</td><td>Full-text search, filter động nhiều chiều</td></tr>
+</tbody>
+</table>
+
+<div class="callout note"><strong>Database connection</strong>Pagination design là thiết kế đồng thời API contract và database index. Season 06 sẽ đi sâu kế hoạch thực thi và tối ưu keyset index trong PostgreSQL.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes thường gặp ở List Endpoint</h2>
+<ul>
+<li><strong>Thiếu trần cứng cho <code>limit</code>:</strong> Client hoặc script tích hợp gửi <code>?limit=999999</code> làm handler tải hàng triệu dòng vào RAM, kéo vọt latency DB và gây OOM pod.</li>
+<li><strong>SQL Injection qua tham số <code>sort</code> hoặc <code>filter</code>:</strong> Dùng <code>fmt.Sprintf("ORDER BY %s", r.URL.Query().Get("sort"))</code> thay vì bảng tra cứu allowlist cố định.</li>
+<li><strong>Mất bản ghi do thiếu tie-breaker trong cursor:</strong> Lọc <code>WHERE created_at &lt; $1</code> bỏ sót toàn bộ bản ghi có cùng timestamp với phần tử cuối trang trước.</li>
+<li><strong>Chạy <code>SELECT COUNT(*)</code> trên mọi lần tải trang:</strong> Ở bảng 50 triệu dòng có nhiều điều kiện lọc, câu đếm tổng thường chậm gấp 10 lần câu lấy 20 dòng dữ liệu; hãy thay bằng cờ <code>has_more</code> (<code>limit + 1</code>).</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Áp đặt <code>limit</code> mặc định và trần tối đa cho mọi list endpoint.</li><li>Chỉ cho phép sort và filter theo bảng allowlist khớp với index thực tế.</li><li>Ưu tiên keyset cursor kết hợp tuple <code>(created_at, id)</code> và <code>limit + 1</code> thay vì offset + count.</li><li>Xem cursor là chuỗi opaque để dễ nâng cấp cấu trúc nội bộ mà không phá client.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế cursor cho <code>GET /jobs?sort=newest</code> và viết test mô phỏng 5 job có cùng <code>created_at</code> để xác nhận phân trang không bỏ sót hay lặp bản ghi nào.</div>

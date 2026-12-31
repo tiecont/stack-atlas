@@ -6,16 +6,24 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-security-hardening
+- path_id: security-observability-engineer
+  module_id: security-hardening-ops
+prerequisites:
+- season-17-security-for-go-backend-07-input-validation-injection
+related:
+- season-17-security-for-go-backend-09-cors-csrf-cookies
+- season-17-security-for-go-backend-10-secrets-key-management
+checkpoint_id: articles/security/ssrf-file-path
 status: published
 url: /articles/security/ssrf-file-path/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/08-ssrf-file-path.html
+created_at: '2025-08-12'
+updated_at: '2026-11-18'
 schema_version: 1

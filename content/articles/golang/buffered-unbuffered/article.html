@@ -1,14 +1,69 @@
-<h2 id="s1">1. Unbuffered: sender và receiver phải gặp nhau</h2><p class="lead">Unbuffered channel là synchronization point: send chỉ hoàn tất khi có receiver tương ứng.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Unbuffered Channel">
+<h2 id="s1">1. Unbuffered: sender và receiver phải gặp nhau</h2>
+<p class="lead">Unbuffered channel (<code>make(chan T)</code>) là điểm đồng bộ hóa trực tiếp (rendezvous): phép gửi chỉ hoàn tất khi có một receiver sẵn sàng nhận, và ngược lại.</p>
+<p>Theo Go Memory Model, trên unbuffered channel phép nhận bắt đầu trước khi phép gửi trả về — sender chắc chắn dữ liệu đã sang tay receiver ngay dòng kế tiếp. Tính chất mạnh này lý tưởng cho bắt tay đồng bộ, chuyển ownership và tạo backpressure tức thì.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Unbuffered Channel">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Unbuffered Channel</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Sender</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Rendezvous</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Receiver</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Giống chuyền tay trực tiếp: hai phía phải gặp nhau.</text></svg><figcaption>Giống chuyền tay trực tiếp: hai phía phải gặp nhau.</figcaption></figure><h2 id="s2">2. Buffered: có chỗ đệm</h2><pre><span class="code-label">Go</span><code>ch := make(chan Job, 100)
-ch &lt;- job // block khi buffer đầy</code></pre><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Buffered Channel">
-    <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Giống chuyền tay trực tiếp: hai phía phải gặp nhau.</text></svg><figcaption>Giống chuyền tay trực tiếp: hai phía phải gặp nhau.</figcaption></figure>
+
+<h2 id="s2">2. Buffered: vòng đệm (ring buffer) trong bộ nhớ</h2>
+<p><code>make(chan Job, 100)</code> cấp phát sẵn một ring buffer kích thước <code>100 * sizeof(Job)</code>. Producer đẩy phần tử vào đệm mà không chờ consumer cho tới khi buffer đầy.</p>
+<pre><span class="code-label">go</span><code class="language-go">// Buffer size = 1: bảo vệ goroutine không leak khi caller timeout
+func callWithTimeout(ctx context.Context, fn func() (string, error)) (string, error) {
+    type reply struct {
+        val string
+        err error
+    }
+    resCh := make(chan reply, 1)
+
+    go func() {
+        v, err := fn()
+        resCh &lt;- reply{val: v, err: err} // không bao giờ block dù caller đã bỏ đi
+    }()
+
+    select {
+    case r := &lt;-resCh:
+        return r.val, r.err
+    case &lt;-ctx.Done():
+        return "", ctx.Err()
+    }
+}</code></pre>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Buffered Channel">
+    <defs><linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Buffered Channel</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Producer</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Buffer 100</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Consumer</text>
-    <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Buffer hấp thụ chênh lệch ngắn hạn giữa producer và consumer.</text></svg><figcaption>Buffer hấp thụ chênh lệch ngắn hạn giữa producer và consumer.</figcaption></figure><h2 id="s3">3. Buffer có thể cải thiện throughput</h2><p>Nó giảm số lần sender phải rendezvous ngay lập tức với receiver. Nhưng lợi ích phụ thuộc workload và contention thực tế.</p><h2 id="s4">4. Buffer không tạo thêm downstream capacity</h2><div class="warn callout"><strong>Đừng nhầm queue với capacity</strong>Nếu producer tạo 10.000 job/s nhưng consumer chỉ xử lý 1.000 job/s, buffer chỉ trì hoãn thời điểm hệ thống đầy.</div><h2 id="s5">5. Chọn buffer size bằng workload</h2><p>Không có con số thần kỳ. Hãy dựa vào burst size, latency budget, memory và hành vi mong muốn khi buffer đầy: block, drop hay spill sang durable queue.</p>
+    <path d="M280 148 L345 148" stroke="url(#g2)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g2)" stroke-width="5"/>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Buffer hấp thụ chênh lệch ngắn hạn giữa producer và consumer.</text></svg><figcaption>Buffer hấp thụ chênh lệch ngắn hạn giữa producer và consumer.</figcaption></figure>
+
+<h2 id="s3">3. Khi nào buffer cải thiện throughput và latency?</h2>
+<p>Buffer giúp hấp thụ micro-burst ngắn và giảm số lần park/unpark goroutine. Hai kích thước rõ nghĩa nhất là <strong>0</strong> (cần bàn giao trực tiếp) và <strong>1</strong> (tránh leak cho goroutine trả 1 kết quả khi caller timeout); mọi kích thước lớn hơn cần đo bằng benchmark thực tế.</p>
+
+<h2 id="s4">4. Buffer không tạo thêm downstream capacity</h2>
+<div class="warn callout"><strong>Đừng nhầm queue với capacity</strong>Nếu producer bơm 10.000 job/s nhưng database phía sau chỉ chịu được 1.000 job/s, tăng buffer từ 100 lên 100.000 không hề tăng năng lực xử lý — nó chỉ trì hoãn thời điểm hệ thống nghẽn và làm tăng thời gian xếp hàng (queueing delay) của mọi request.</div>
+
+<h2 id="s5">5. Chọn buffer size theo bài toán thực tế</h2>
+<p>Khi định cỡ buffer, hãy tính đồng thời ba yếu tố: kích thước burst ngắn cần hấp thụ, ngân sách RAM tối đa (nhớ rằng Go cấp phát toàn bộ mảng buffer ngay từ đầu và GC phải quét các pointer bên trong), và mức chịu mất dữ liệu khi process crash.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Loại hàng đợi</th><th>Đảm bảo bàn giao</th><th>Hấp thụ burst</th><th>Rủi ro khi crash / quá tải</th></tr></thead>
+<tbody>
+<tr><td>Unbuffered (<code>cap = 0</code>)</td><td>Receiver chắc chắn đã nhận khi send xong</td><td>Không</td><td>Dễ tăng context-switch nếu tốc độ dao động</td></tr>
+<tr><td>Buffered 1 (<code>cap = 1</code>)</td><td>Cho phép 1 kết quả đi trước</td><td>Tối thiểu (tránh leak 1-shot)</td><td>Rất thấp</td></tr>
+<tr><td>Buffered vừa (<code>cap = N</code>)</td><td>Không đảm bảo consumer đã xử lý xong</td><td>Hấp thụ burst ngắn hạn</td><td>Mất tối đa <code>N</code> item trong RAM nếu pod chết</td></tr>
+<tr><td>Durable Broker (Kafka/SQS)</td><td>Lưu đĩa và ack tường minh</td><td>Rất lớn, tách biệt dịch vụ</td><td>Độ trễ mạng cao hơn, cần vận hành hạ tầng</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Buffer khổng lồ gây OOM và kéo dài GC:</strong> <code>make(chan Event, 500000)</code> giữ cố định hàng trăm MB chứa pointer khiến GC quét liên tục. Dùng <code>pprof/heap</code> soi <code>runtime.makechan</code> và giới hạn buffer nhỏ kèm drop/spill.</li>
+<li><strong>Ảo tưởng "gửi xong là bền vững":</strong> Producer trả HTTP 200 ngay sau khi đẩy vào channel sẽ mất sạch dữ liệu trong buffer khi container nhận <code>SIGKILL</code>. Dữ liệu quan trọng cần ghi storage/broker trước khi ack.</li>
+<li><strong>Dùng <code>len(ch)</code> để rẽ nhánh logic:</strong> <code>if len(ch) &lt; cap(ch)</code> luôn có TOCTOU race. Chỉ dùng <code>len(ch)</code> làm metric quan sát; non-blocking phải dùng <code>select</code> với <code>default</code>.</li>
+</ul>
+</section>

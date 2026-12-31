@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-01-messaging-mental-model
+article_slug: articles/messaging/messaging-mental-model
+title: "Messaging: tại sao Backend cần Queue? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-async-boundary
+    prompt: "Why does writing an order row to PostgreSQL and then calling broker.Publish() directly create a dual-write hazard, and how does Transactional Outbox fix it?"
+    prompt_vi: "Vì sao ghi dòng đơn hàng vào PostgreSQL rồi gọi trực tiếp broker.Publish() tạo ra rủi ro dual-write, và mẫu Transactional Outbox xử lý nó như thế nào?"
+    options:
+      - "PostgreSQL and the broker run distributed 2PC automatically whenever both calls live in the same Go handler"
+      - "DB and broker cannot commit atomically; inserting orders + outbox_events in one DB tx plus a SKIP LOCKED relay/CDC guarantees at-least-once publish"
+      - "Transactional Outbox buffers events only in process RAM channels so API requests never wait on PostgreSQL WAL flushes"
+      - "Calling broker.Publish() before SQL COMMIT guarantees no ghost event can ever escape if the database rolls back"
+    options_vi:
+      - "PostgreSQL và broker tự động chạy 2PC phân tán miễn là cả hai lời gọi nằm trong cùng một HTTP handler Go"
+      - "DB và broker không commit nguyên tử cùng nhau; ghi orders + outbox_events trong một DB tx cùng relay SKIP LOCKED/CDC đảm bảo phát tin at-least-once"
+      - "Transactional Outbox chỉ đệm sự kiện trong RAM channel của tiến trình để API không phải chờ PostgreSQL flush WAL"
+      - "Gọi broker.Publish() trước SQL COMMIT đảm bảo không bao giờ phát sinh sự kiện ma nếu database bị rollback"
+    correct_index: 1
+    explanation: "If a pod is OOMKilled between DB commit and broker.Publish(), the order exists without an event; reversing the order risks publishing a ghost event if DB commit fails. Transactional Outbox binds domain state and event intent inside a single ACID transaction."
+    explanation_vi: "Nếu pod bị OOMKill giữa bước DB commit và broker.Publish(), đơn hàng đã lưu nhưng sự kiện biến mất; đảo ngược thứ tự lại dễ sinh sự kiện ma khi DB rollback. Transactional Outbox gắn trạng thái nghiệp vụ và bản ghi outbox trong cùng một transaction ACID cục bộ."
+  - id: q2
+    section_anchor: 1-synchronous-coupling
+    prompt: "A checkout API removes synchronous HTTP calls to Email and Analytics by spawning goroutines fed by an unbounded in-memory channel. When the broker slows down, API pods crash-loop with OOMKilled. What went wrong?"
+    prompt_vi: "Một API checkout bỏ gọi đồng bộ HTTP tới Email và Analytics bằng cách đẩy việc qua goroutine nền dùng in-memory channel không giới hạn. Khi broker chậm mạng, các pod API crash-loop vì OOMKilled. Sai ở đâu?"
+    options:
+      - "The unbounded RAM channel accumulated stalled structs during broker slowdown; use bounded buffers with fail-fast timeouts or disk-backed outbox"
+      - "Async boundaries double Go runtime garbage collection pauses unless synchronous downstream HTTP calls stay on the critical path"
+      - "The slow broker returned synchronous HTTP 500 errors that deadlocked PostgreSQL connections across the API worker pool"
+      - "Introducing an async queue always lowers API availability below the product of every downstream service's SLA"
+    options_vi:
+      - "Channel RAM không giới hạn tích tụ hàng trăm nghìn struct khi broker chậm; cần buffer hữu hạn kèm timeout fail-fast hoặc outbox lưu đĩa"
+      - "Async boundary làm tăng gấp đôi thời gian dừng GC của Go trừ khi giữ các lời gọi HTTP đồng bộ trên critical path"
+      - "Broker chậm trả về lỗi HTTP 500 đồng bộ gây deadlock toàn bộ connection pool PostgreSQL của dịch vụ API"
+      - "Thêm hàng đợi bất đồng bộ luôn làm độ khả dụng của API giảm xuống thấp hơn tích SLA của các downstream"
+    correct_index: 0
+    explanation: "Moving work into an unbounded in-memory channel trades downstream latency for catastrophic pod OOMs and data loss on crash. Use bounded buffers with fail-fast timeouts or a durable disk-backed Transactional Outbox."
+    explanation_vi: "Đẩy tác vụ vào channel bộ nhớ không giới hạn sẽ làm phình RAM gây OOM và mất sạch dữ liệu trong bộ đệm khi broker chậm. Cần đặt kích thước buffer hữu hạn kèm timeout ngắn để fail-fast hoặc lưu bền vững qua Transactional Outbox."
+  - id: q3
+    section_anchor: 3-queue-nh-buffer
+    prompt: "During a 3-minute flash sale, Checkout emits 15,000 events/s while consumers steadily process 4,000 events/s to protect the database. Which statement captures the true limit of using a queue as a buffer?"
+    prompt_vi: "Trong 3 phút flash sale, Checkout phát 15.000 sự kiện/giây trong khi consumer xử lý đều 4.000 sự kiện/giây để bảo vệ database. Nhận định nào nêu đúng giới hạn của việc dùng queue làm buffer?"
+    options:
+      - "A queue permanently multiplies downstream database write capacity as long as broker disk volumes can scale"
+      - "Async queues eliminate distributed failure states so frontends can safely poll the database every 50ms until done"
+      - "A queue flattens temporary bursts, not chronic deficits; track oldest_message_age_seconds and design UX/reconciliation for eventual consistency"
+      - "Using a queue guarantees synchronous transactional consistency between API responses and consumer database updates"
+    options_vi:
+      - "Queue tự động nhân vĩnh viễn năng lực ghi của database phía sau miễn là dung lượng ổ đĩa broker đủ lớn"
+      - "Queue bất đồng bộ xóa bỏ mọi trạng thái lỗi phân tán nên frontend chỉ cần poll database mỗi 50ms chờ hoàn tất"
+      - "Queue chỉ hấp thụ burst tạm thời chứ không tạo thêm capacity dài hạn; cần alert oldest_message_age_seconds và thiết kế UX cho eventual consistency"
+      - "Dùng queue đảm bảo tính nhất quán giao dịch đồng bộ giữa phản hồi API và thao tác cập nhật DB của consumer"
+    correct_index: 2
+    explanation: "A queue absorbs transient spikes into disk backlog and drains them once traffic subsides. It cannot cure a chronic capacity deficit, and async decoupling introduces eventual consistency, backlog aging, retries, and duplicate handling that must be explicitly managed."
+    explanation_vi: "Queue hoạt động như bộ giảm xóc hấp thụ burst tạm thời rồi xả dần khi qua đỉnh tải, không tạo ra năng lực xử lý dài hạn từ không khí. Đồng thời async không làm lỗi biến mất mà đòi hỏi cảnh báo độ tuổi backlog và thiết kế UX cho eventual consistency."

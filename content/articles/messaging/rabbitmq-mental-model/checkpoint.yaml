@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-09-rabbitmq-mental-model
+article_slug: articles/messaging/rabbitmq-mental-model
+title: "RabbitMQ Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-exchange-types
+    prompt: "In RabbitMQ's routing topology, how do producers deliver messages to queues, and how do direct, topic, and fanout exchanges differ?"
+    prompt_vi: "Trong topology định tuyến của RabbitMQ, producer gửi message tới queue như thế nào, và ba loại exchange direct, topic, fanout khác nhau ra sao?"
+    options:
+      - "Producers append directly to queue files on disk, while exchanges only compress payloads after consumers ACK"
+      - "Direct broadcasts to all queues, fanout matches wildcard routing keys, and topic routes strictly by exact queue name"
+      - "Producers publish to exchanges whose bindings route to queues: direct by exact key, topic by pattern, fanout to all bound queues"
+      - "Exchanges persist messages permanently like append-only logs while queues act solely as stateless routing filters"
+    options_vi:
+      - "Producer ghi thẳng vào tệp hàng đợi trên đĩa, còn exchange chỉ dùng để nén payload sau khi consumer ACK"
+      - "Direct phát tán mọi queue, fanout khớp routing key theo wildcard, còn topic chỉ định tuyến theo đúng tên queue"
+      - "Producer gửi tới exchange rồi binding định tuyến vào queue: direct khớp exact key, topic theo pattern, fanout phát tán mọi queue đã bind"
+      - "Exchange lưu trữ message vĩnh viễn như append-only log còn queue chỉ đóng vai trò bộ lọc định tuyến không trạng thái"
+    correct_index: 2
+    explanation: "RabbitMQ separates routing (exchanges + bindings) from buffering (queues) and delivery tracking (consumer ACKs). Choosing direct, topic, or fanout expresses the exact routing semantics without hardcoding queue names in producers."
+    explanation_vi: "RabbitMQ tách rạch ròi khâu định tuyến (exchange + binding), lưu đệm (queue) và xác nhận (consumer ACK). Chọn đúng direct (exact key), topic (pattern) hay fanout (broadcast) giúp thiết kế topology gọn gàng và dễ mở rộng."
+  - id: q2
+    section_anchor: 3-prefetch
+    prompt: "Six RabbitMQ email workers consume one queue with unlimited prefetch (prefetch=0). Under a 20,000-job burst, one worker OOMs at 4 GB RAM while five sit nearly idle, causing mass requeues. Why?"
+    prompt_vi: "Sáu worker RabbitMQ gửi email cùng đọc một queue nhưng để prefetch không giới hạn (prefetch=0). Khi gặp burst 20.000 job, một worker OOM ở 4 GB RAM trong khi năm worker kia rỗi, gây requeue hàng loạt. Vì sao?"
+    options:
+      - "RabbitMQ fanout exchanges always deliver every queued message exclusively to the first registered worker"
+      - "Unlimited prefetch pushes thousands of unacked jobs into one consumer's buffer, breaking fairness and backpressure"
+      - "Setting prefetch=0 disables queue durability so RabbitMQ offloads all messages into one consumer's RAM"
+      - "RabbitMQ requires prefetch to match total queue depth before fair round-robin dispatch can engage"
+    options_vi:
+      - "Fanout exchange của RabbitMQ luôn giao toàn bộ message trong hàng đợi cho đúng worker đăng ký đầu tiên"
+      - "Prefetch không giới hạn đẩy hàng nghìn unacked job vào bộ đệm một consumer, phá vỡ phân tải công bằng và mất backpressure"
+      - "Đặt prefetch=0 tắt tính bền vững của queue nên RabbitMQ đẩy hết message sang RAM của một consumer"
+      - "RabbitMQ yêu cầu đặt prefetch bằng đúng tổng độ sâu hàng đợi thì cơ chế phân tải round-robin mới bật"
+    correct_index: 1
+    explanation: "Prefetch (basic.qos) bounds how many unacked messages a consumer may hold in flight at once. Setting a finite prefetch tuned to worker concurrency enforces fair work distribution and backpressure while protecting consumer memory."
+    explanation_vi: "Prefetch giới hạn số lượng unacked message tối đa mỗi consumer được giữ cùng lúc. Đặt prefetch hữu hạn là công cụ then chốt kiểm soát concurrency, đảm bảo công bằng giữa các worker và tạo backpressure bảo vệ RAM."
+  - id: q3
+    section_anchor: 4-durable-kh-ng-c-ngh-a-m-i-th-t-ng-b-n
+    prompt: "An engineer declares a RabbitMQ queue with durable=true and assumes messages cannot be lost if the broker restarts abruptly. What is missing from this durability contract?"
+    prompt_vi: "Một kỹ sư khai báo một RabbitMQ queue với durable=true và cho rằng message không bao giờ mất nếu broker khởi động lại đột ngột. Hợp đồng durability này còn thiếu gì?"
+    options:
+      - "End-to-end durability also requires persistent messages, publisher confirms, and proper broker persistence/quorum settings"
+      - "Nothing is missing; durable=true automatically enforces disk fsync and publisher confirms on every published message"
+      - "Only turning on autoAck=true at the consumer side is missing to make durable queues crash-proof"
+      - "Switching the bound exchange from direct to fanout is what guarantees queued messages survive broker restarts"
+    options_vi:
+      - "Durability end-to-end còn cần gắn persistent cho từng message, bật publisher confirms và cấu hình bền vững/quorum trên broker"
+      - "Không thiếu gì cả; durable=true tự động áp dụng disk fsync và publisher confirms cho mọi message gửi vào"
+      - "Chỉ cần bật thêm autoAck=true ở phía consumer là queue durable sẽ chống mất dữ liệu hoàn toàn khi crash"
+      - "Đổi exchange gắn vào queue từ direct sang fanout mới là yếu tố giúp message sống sót sau khi broker restart"
+    correct_index: 0
+    explanation: "A durable queue definition survives broker restart, but transient messages inside it vanish on reboot—and without publisher confirms, a producer never knows whether the broker actually persisted the publish before crashing."
+    explanation_vi: "Khai báo queue durable chỉ giữ lại định nghĩa hàng đợi sau khi restart; nếu không gắn message persistence, không chờ publisher confirms ở phía gửi và thiếu cấu hình bền vững ở broker, dữ liệu vẫn có thể mất khi broker gặp sự cố."

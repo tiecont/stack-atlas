@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-10-feature-flags
+article_slug: articles/golang/feature-flags
+title: "Feature Flags và Safe Release Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: co-che-feature-flags
+    prompt: "How does a production Go feature-flag evaluator achieve nanosecond lock-free evaluation, resilience when the flag control plane is unreachable, and consistent gradual rollout per tenant?"
+    prompt_vi: "Một bộ đánh giá feature flag chuẩn production trong Go đạt được tốc độ nano-giây không khóa (lock-free), khả năng chịu lỗi khi mất kết nối flag control plane, và rollout theo phần trăm ổn định cho từng tenant bằng cơ chế nào?"
+    options:
+      - "Each HTTP handler acquires a global sync.Mutex, fetches fresh JSON rules over HTTP, and flips a random math/rand coin against RolloutPct"
+      - "Rules are compiled into Go build tags at CI time so toggling a kill switch triggers an automatic container rebuild and rolling restart"
+      - "Flag states are stored inside browser cookies so the Go backend never maintains in-memory snapshots or hashes tenant IDs"
+      - "Swap immutable snapshots asynchronously via atomic.Pointer for local evaluation, and hash flagKey+tenantID (FNV-1a % 100) deterministically"
+    options_vi:
+      - "Mỗi HTTP handler khóa sync.Mutex toàn cục, gọi HTTP kéo rule JSON mới rồi tung đồng xu ngẫu nhiên bằng math/rand so với RolloutPct"
+      - "Các rule được biên dịch thành Go build tag ngay lúc CI để mỗi khi bật kill switch hệ thống sẽ tự rebuild container và rolling restart"
+      - "Trạng thái flag được lưu trực tiếp trong cookie trình duyệt để Go backend không cần giữ snapshot trong bộ nhớ hay băm tenant ID"
+      - "Đồng bộ nền hoán đổi snapshot bất biến qua atomic.Pointer để đánh giá cục bộ, và băm xác định theo flagKey+tenantID (FNV-1a % 100)"
+    correct_index: 3
+    explanation: "Evaluating locally from an atomic.Pointer immutable snapshot removes network hops and lock contention from the request hot path, keeping the service alive if the flag backend fails. Deterministic hashing prevents users from flickering between v1 and v2 on consecutive requests."
+    explanation_vi: "Đánh giá cục bộ từ snapshot bất biến qua atomic.Pointer loại bỏ độ trễ mạng và tranh chấp khóa trên đường găng request, đồng thời giúp service chạy an toàn khi flag server gián đoạn. Băm xác định đảm bảo cùng một khách hàng không bị nhảy qua lại giữa v1 và v2."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "During a production incident on a newly rolled-out checkout path, engineers flip the feature flag's kill switch to fall back to the legacy path—yet errors immediately spike to 100% on the fallback path. Meanwhile, an earlier flag server latency blip slowed every API endpoint. What two anti-patterns caused these failures?"
+    prompt_vi: "Trong sự cố production ở luồng thanh toán mới, đội kỹ thuật kích hoạt kill switch của feature flag để quay về luồng cũ—nhưng tỷ lệ lỗi lập tức vọt lên 100% ở chính nhánh fallback đó. Trước đó, một nhịp chậm của flag server cũng làm chậm toàn bộ endpoint API. Hai anti-pattern nào đã gây ra hai sự cố này?"
+    options:
+      - "CI tested only the flag=true path (letting fallback rot with schema drift), and sync RPC flag checks made the flag backend a hot-path SPOF"
+      - "Using FNV-1a hashing disables the KillSwitch field whenever RolloutPct is configured above 50% on a production rule"
+      - "Swapping an atomic.Pointer[Snapshot] blocks all active HTTP handlers for 30 seconds while old snapshots are zeroed out"
+      - "Logging the evaluated flag_variant on OpenTelemetry spans prevents kill switches from propagating across pods"
+    options_vi:
+      - "CI chỉ test nhánh flag=true (khiến fallback hỏng theo lệch schema), và gọi RPC đồng bộ biến flag server thành SPOF trên đường găng"
+      - "Dùng thuật toán băm FNV-1a vô hiệu hóa trường KillSwitch mỗi khi RolloutPct được cấu hình lớn hơn 50% trên production"
+      - "Hoán đổi atomic.Pointer[Snapshot] chặn toàn bộ HTTP handler đang chạy trong 30 giây để xóa trắng snapshot cũ"
+      - "Gắn trạng thái flag_variant vào OpenTelemetry span ngăn tín hiệu kill switch lan truyền tới các pod khác"
+    correct_index: 0
+    explanation: "A kill switch is useless if the fallback branch has silently rotted—CI must test both enabled and disabled paths. And synchronous RPC flag lookups violate hot-path isolation by making the flag service a critical SPOF."
+    explanation_vi: "Kill switch trở nên vô dụng nếu nhánh fallback bị bỏ quên và hỏng ngầm theo thời gian—cần kiểm thử cả nhánh bật lẫn nhánh tắt. Còn gọi mạng đồng bộ cho mỗi lần check flag sẽ biến flag service thành SPOF kéo sập độ trễ p99."
+  - id: q3
+    section_anchor: phan-loai-feature-flags
+    prompt: "Which governance boundary prevents feature flags from introducing security holes and combinatorial 'flag debt' over time?"
+    prompt_vi: "Nguyên tắc quản trị nào ngăn feature flags tạo ra lỗ hổng bảo mật và món nợ kỹ thuật 'flag debt' tích tụ theo thời gian?"
+    options:
+      - "Keep every release flag permanently in the codebase so engineers can revert two-year-old features at any time without Git"
+      - "Use tenant-targeting feature flags to enforce enterprise admin permissions because they update faster than RBAC policies"
+      - "Never use flags for RBAC/authorization, check them only at clean boundaries with logging, and assign an owner + expiry to clean up release flags"
+      - "Scatter if flag.IsEnabled() checks deep inside every repository and domain helper function so every layer reacts independently"
+    options_vi:
+      - "Giữ lại vĩnh viễn mọi release flag trong mã nguồn để kỹ sư có thể quay về các tính năng từ hai năm trước mà không cần dùng Git"
+      - "Dùng feature flag dạng tenant-targeting để kiểm soát quyền quản trị viên doanh nghiệp vì chúng cập nhật nhanh hơn hệ thống RBAC"
+      - "Không dùng flag thay RBAC/phân quyền, chỉ check ở ranh giới rõ kèm log/trace, và gắn owner cùng hạn xóa cho mọi release flag"
+      - "Rải các câu lệnh if flag.IsEnabled() sâu vào mọi hàm repository và domain helper để từng tầng tự phản ứng độc lập"
+    correct_index: 2
+    explanation: "Feature flags decouple deploy from release; they are neither version control nor authorization. Uncleaned release flags multiply nested if/else test matrices, while misusing flags for RBAC exposes sensitive data if sync fails or rollout percentages are misconfigured."
+    explanation_vi: "Feature flag chỉ tách deploy khỏi release chứ không thay thế version control hay phân quyền bảo mật. Để tồn đọng release flag sẽ nhân bội tổ hợp nhánh if/else khó kiểm thử, còn dùng flag thay RBAC dễ dẫn đến rò rỉ dữ liệu nếu sai cấu hình rollout."

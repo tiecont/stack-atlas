@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-07-input-validation-injection
+article_slug: articles/security/input-validation-injection
+title: "Input Validation và Injection Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why do input regex block-lists (filtering SELECT, --, ;) fail against injection, and what is the decisive defense?"
+    prompt_vi: "Vì sao regex block-list lọc từ khóa (SELECT, --, ;) ở đầu vào thất bại trong việc chống injection, và đâu là tuyến phòng thủ quyết định?"
+    options:
+      - "Regex block-lists fail only because Go's regexp engine is slow; compiling them once at the edge gateway prevents SQL, OS, and HTML injection"
+      - "Switching from database/sql to a Go ORM automatically blocks SQL injection even when concatenating user input into Raw() or Order()"
+      - "Validating UTF-8 encoding and string length inside HTTP middleware makes fmt.Sprintf safe for dynamic SQL queries and shell commands"
+      - "Block-lists are bypassed by encoding tricks and break valid data like O'Brien; decisive defense separates data from code at the sink ($1 SQL bind, shell-free argv, html/template, log/slog)"
+    options_vi:
+      - "Regex block-list chỉ thất bại do engine regex của Go chậm; chỉ cần biên dịch sẵn ở edge gateway là chặn trọn SQL, OS và HTML injection"
+      - "Chuyển từ database/sql sang ORM trong Go tự động chặn hoàn toàn SQL injection kể cả khi nối input người dùng vào hàm Raw() hoặc Order()"
+      - "Kiểm tra mã hóa UTF-8 và độ dài chuỗi trong HTTP middleware đủ đảm bảo fmt.Sprintf an toàn cho cả SQL động lẫn lệnh shell"
+      - "Block-list dễ bị qua mặt bởi encoding trick và hỏng dữ liệu hợp lệ như O'Brien; tuyến quyết định là tách data khỏi code ngay tại sink (SQL $1, argv rời không qua shell, html/template, log/slog)"
+    correct_index: 3
+    explanation: "Input validation enforces business format early, but injection prevention must happen at the sink using context-safe APIs (parameterized SQL, direct argv without sh -c, auto-escaping html/template, structured JSON logs)."
+    explanation_vi: "Input validation chỉ loại sớm dữ liệu sai quy tắc nghiệp vụ; chống injection triệt để phải xử lý tại sink bằng API tách biệt cấu trúc lệnh khỏi dữ liệu (SQL placeholder, truyền argv rời không gọi shell, html/template, log/slog JSON)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go service parameterizes SQL WHERE values with $1 and runs exec.Command(\"git\", \"clone\", userURL) without sh -c, yet an audit proves both blind SQLi and arbitrary command execution. How?"
+    prompt_vi: "Một dịch vụ Go tham số hóa mệnh đề WHERE bằng $1 và gọi exec.Command(\"git\", \"clone\", userURL) không qua sh -c, nhưng kiểm thử vẫn khai thác được blind SQLi lẫn thực thi lệnh tùy ý. Vì sao?"
+    options:
+      - "PostgreSQL $1 placeholders fail to escape single quotes in text fields, and exec.Command spawns /bin/sh -c whenever three arguments are passed"
+      - "The handler built ORDER BY via fmt.Sprintf instead of a constant allow-list map, and userURL started with --upload-pack=... triggering argument injection without --"
+      - "json.NewDecoder lacked DisallowUnknownFields() causing SQL parser errors, and text/template executed binary flags during JSON decoding"
+      - "http.MaxBytesReader truncated bound SQL parameters mid-query, and log/slog interpreted CRLF characters in userURL as OS commands"
+    options_vi:
+      - "Placeholder $1 của PostgreSQL không escape dấu nháy đơn trong chuỗi, còn exec.Command tự gọi /bin/sh -c khi truyền từ ba tham số trở lên"
+      - "Handler ghép ORDER BY bằng fmt.Sprintf thay vì map allow-list hằng số, còn userURL bắt đầu bằng --upload-pack=... gây argument injection do thiếu dấu -- và kiểm tra prefix"
+      - "json.NewDecoder thiếu DisallowUnknownFields() làm lỗi cú pháp SQL, còn text/template tự chạy cờ dòng lệnh lúc giải mã JSON"
+      - "http.MaxBytesReader cắt cụt tham số SQL giữa chừng, còn log/slog thực thi ký tự CRLF trong userURL như lệnh hệ điều hành"
+    correct_index: 1
+    explanation: "Placeholders cannot parameterize identifiers like ORDER BY columns, so fmt.Sprintf creates blind SQLi without a static allow-list map. Even without a shell, binaries like git treat leading dashes (--upload-pack=...) as options unless separated by -- and prefix-validated."
+    explanation_vi: "Placeholder SQL không thay được tên cột nên nối ORDER BY bằng fmt.Sprintf vẫn gây blind SQLi nếu thiếu map allow-list hằng số. Dù không gọi shell, binary như git vẫn hiểu chuỗi mở đầu bằng -- là cờ lệnh nếu thiếu dấu -- ngăn cách và kiểm tra prefix."
+  - id: q3
+    section_anchor: "go-safe-patterns"
+    prompt: "Which Go pattern blocks mass assignment, 500MB JSON memory DoS, trailing payload smuggling, and dynamic ORDER BY SQL injection together?"
+    prompt_vi: "Mẫu cài đặt Go nào đồng thời chặn mass assignment, DoS cạn RAM từ JSON 500MB, chèn rác nối đuôi và SQL injection ở ORDER BY động?"
+    options:
+      - "Decode JSON directly into the GORM/SQLC users DB struct, bind the sort column name as $2 in PostgreSQL, and remove Role keys via regex"
+      - "Read r.Body with io.ReadAll before checking length, allow unknown fields for compatibility, and check only that sortKey has no spaces"
+      - "Wrap r.Body in http.MaxBytesReader, decode into a dedicated DTO with DisallowUnknownFields() + dec.More(), and map sortKey via a constant allow-list map"
+      - "Render the ORDER BY clause via text/template, rely on PostgreSQL column sizes for payload caps, and log request bodies with fmt.Printf"
+    options_vi:
+      - "Decode JSON trực tiếp vào struct bảng users của GORM/SQLC, truyền tên cột sắp xếp vào placeholder $2 và xóa trường Role bằng regex"
+      - "Đọc toàn bộ r.Body bằng io.ReadAll trước khi kiểm tra dung lượng, cho phép trường lạ để tương thích và chỉ kiểm tra sortKey không chứa dấu cách"
+      - "Bọc r.Body bằng http.MaxBytesReader, decode vào request DTO riêng bật DisallowUnknownFields() kèm kiểm tra dec.More(), và ánh xạ sortKey qua map allow-list hằng số"
+      - "Sinh mệnh đề ORDER BY bằng text/template, dựa vào độ dài cột PostgreSQL để giới hạn body và in payload bằng fmt.Printf"
+    correct_index: 2
+    explanation: "http.MaxBytesReader caps memory before reading, a dedicated DTO + DisallowUnknownFields() blocks mass assignment (e.g. Role/IsAdmin), dec.More() rejects trailing JSON garbage, and a constant allow-list map restricts ORDER BY to hardcoded column expressions."
+    explanation_vi: "http.MaxBytesReader chặn cạn RAM trước khi đọc, DTO riêng cùng DisallowUnknownFields() ngăn mass assignment (như Role/IsAdmin), dec.More() chặn rác JSON nối đuôi, và map hằng số đảm bảo chỉ định danh cố định mới ghép vào ORDER BY."

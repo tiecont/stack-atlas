@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-06-structs-composition
+article_slug: articles/golang/structs-composition
+title: "Structs và Composition Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "How does Go struct embedding behave compared to class inheritance, and what happens when copying a struct that contains slice or map fields?"
+    prompt_vi: "Struct embedding trong Go hoạt động khác class inheritance như thế nào, và điều gì xảy ra khi sao chép một struct có chứa field kiểu slice hoặc map?"
+    options:
+      - "Embedding enables virtual method dispatch so the embedded struct automatically calls overridden methods defined on the outer struct"
+      - "Assigning 'b := a' automatically deep-copies all exported slice and map fields while shallow-copying only unexported fields"
+      - "Struct embedding promotes all unexported fields of the embedded struct to become exported across package boundaries"
+      - "Embedding is delegation (promoted methods receive only the inner struct), and 'b := a' shallow-copies slice/map headers"
+    options_vi:
+      - "Embedding hỗ trợ virtual method dispatch giúp struct nhúng bên trong tự động gọi ngược các method override trên struct bao ngoài"
+      - "Phép gán 'b := a' tự động deep-copy mọi field slice và map được export, còn các field unexported mới bị shallow-copy"
+      - "Struct embedding tự động biến mọi field unexported của struct được nhúng thành exported ra ngoài ranh giới package"
+      - "Embedding là delegation (method promote chỉ nhận struct nhúng bên trong), và 'b := a' chỉ shallow-copy header của slice/map"
+    correct_index: 3
+    explanation: "Go rejects inheritance hierarchies in favor of composition. Embedded methods receive only the inner embedded value (unaware of the outer struct), and copying a struct copies field headers (shallow copy), requiring an explicit Clone() method using slices.Clone/maps.Clone when independent ownership is needed."
+    explanation_vi: "Go không dùng cây kế thừa mà chọn composition. Method được promote chỉ nhận receiver là struct nhúng bên trong (không biết về struct ngoài), còn phép gán struct chỉ sao chép header của slice/map (shallow copy), nên cần viết phương thức Clone() tường minh khi cần ownership độc lập."
+  - id: q2
+    section_anchor: s5
+    prompt: "A developer embeds 'time.Time' anonymously inside 'type AuditEvent struct { time.Time; UserID string; Action string }'. In production, json.Marshal(event) emits only a quoted timestamp string and silently drops UserID and Action. Why?"
+    prompt_vi: "Một lập trình viên nhúng ẩn danh 'time.Time' vào 'type AuditEvent struct { time.Time; UserID string; Action string }'. Trên production, json.Marshal(event) chỉ xuất ra duy nhất chuỗi timestamp và làm mất sạch UserID lẫn Action. Vì sao?"
+    options:
+      - "encoding/json skips any struct fields declared after an anonymous time.Time field because of 8-byte memory alignment padding"
+      - "UserID and Action lacked explicit `json:\"...\"` struct tags, causing encoding/json to omit untagged string fields automatically"
+      - "Embedding promoted time.Time.MarshalJSON() onto AuditEvent, hijacking JSON serialization; use a named CreatedAt field instead"
+      - "time.Time contains an unexported *time.Location pointer that forces json.Marshal to abort reflection after the first field"
+    options_vi:
+      - "encoding/json bỏ qua mọi field khai báo sau một field time.Time ẩn danh do quy tắc căn chỉnh padding 8 byte trong bộ nhớ"
+      - "UserID và Action thiếu struct tag `json:\"...\"` tường minh nên encoding/json tự động ẩn mọi trường string không có tag"
+      - "Embedding đã promote time.Time.MarshalJSON() lên AuditEvent, chiếm quyền serialize JSON; hãy dùng named field CreatedAt"
+      - "time.Time chứa con trỏ unexported *time.Location buộc json.Marshal phải dừng quá trình reflect ngay sau field đầu tiên"
+    correct_index: 2
+    explanation: "Anonymous embedding promotes the entire exported method set—including standard library interfaces like json.Marshaler (time.Time) or Lock()/Unlock() (sync.Mutex). Named fields preserve encapsulation and prevent accidental interface hijacking."
+    explanation_vi: "Nhúng ẩn danh sẽ promote toàn bộ exported method set—bao gồm cả các interface chuẩn như json.Marshaler của time.Time hoặc Lock()/Unlock() của sync.Mutex. Dùng named field giúp giữ đóng gói và tránh vô tình chiếm quyền interface."
+  - id: q3
+    section_anchor: s4
+    prompt: "Why do mature Go backends separate transport DTOs (CreateOrderRequest), domain structs (Order), and persistence structs (orderRow) instead of tagging one User/Order struct with json, db, and Kafka tags?"
+    prompt_vi: "Vì sao các backend Go trưởng thành tách riêng transport DTO (CreateOrderRequest), domain struct (Order) và persistence struct (orderRow) thay vì gom tất cả tag json, db, Kafka lên một struct duy nhất?"
+    options:
+      - "The Go compiler rejects structs that attach more than two distinct tag namespaces (such as json and db) on the same struct field"
+      - "Decoupled boundary structs let DB and API schemas evolve independently and prevent leaking sensitive fields like PasswordHash"
+      - "Struct tag strings are stored inside every allocated struct instance on the heap, bloating memory footprint per record"
+      - "Separating transport DTOs eliminates the need for Clone() because encoding/json automatically deep-copies all DTO slices"
+    options_vi:
+      - "Trình biên dịch Go báo lỗi nếu một struct field khai báo đồng thời nhiều hơn hai namespace struct tag như json và db"
+      - "Tách struct theo ranh giới giúp schema DB và API tiến hóa độc lập, đồng thời chặn rò rỉ trường nhạy cảm như PasswordHash"
+      - "Chuỗi struct tag được sao chép vào từng instance struct cấp phát trên heap, làm phình dung lượng RAM theo mỗi bản ghi"
+      - "Tách transport DTO giúp không cần viết Clone() vì encoding/json tự động deep-copy mọi slice bên trong DTO"
+    correct_index: 1
+    explanation: "Writing small explicit mappers between transport, domain, and DB structs is cheap compared to breaking mobile clients on a DB rename or accidentally marshaling sensitive columns. Additionally, for hot in-memory structs, separating representation also allows optimizing field alignment padding."
+    explanation_vi: "Chi phí viết vài dòng hàm mapper giữa transport, domain và DB nhỏ hơn rất nhiều so với rủi ro vỡ contract client khi đổi cột DB hoặc lỡ serialize cột nhạy cảm. Ngoài ra, tách riêng còn cho phép tối ưu alignment padding trên các hot struct lưu trong RAM."

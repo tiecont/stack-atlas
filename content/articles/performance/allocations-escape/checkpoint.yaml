@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-08-allocations-escape
+article_slug: articles/performance/allocations-escape
+title: "Giảm Allocation và Escape Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "How does the Go compiler decide whether a variable lives on the goroutine stack or escapes to the heap, and which code pattern commonly forces an unexpected heap escape seen in go build -gcflags=\"-m=2\"?"
+    prompt_vi: "Trình biên dịch Go quyết định một biến nằm trên stack của goroutine hay thoát ra heap bằng cơ chế nào, và mẫu mã nào thường buộc biến phải escape lên heap khi kiểm tra bằng go build -gcflags=\"-m=2\"?"
+    options:
+      - "Developers annotate variables with stack or heap keywords, and only structs larger than 1 MB escape"
+      - "The garbage collector moves variables from stack to heap dynamically at runtime after they survive two GC cycles"
+      - "Compile-time escape analysis puts a variable on the heap whenever it cannot prove the variable will not outlive the current stack frame—such as returning a pointer, boxing into an any interface (like fmt.Sprintf), closure capture, or dynamic-length slices make([]byte, n)"
+      - "Every value passed by copy escapes to the heap while every pointer argument stays strictly on the stack"
+    options_vi:
+      - "Lập trình viên gắn từ khóa stack hoặc heap cho từng biến, và chỉ các struct lớn hơn 1 MB mới thoát lên heap"
+      - "Garbage collector di chuyển biến từ stack sang heap lúc chạy sau khi biến sống sót qua hai chu kỳ GC"
+      - "Escape analysis lúc biên dịch đưa biến lên heap khi không chứng minh được biến chết cùng stack frame—như trả con trỏ ra khỏi hàm, bọc vào interface any (như fmt.Sprintf), bị closure giữ hoặc tạo slice kích thước động make([]byte, n)"
+      - "Mọi biến truyền theo giá trị đều thoát lên heap còn mọi tham số con trỏ luôn nằm cố định trên stack"
+    correct_index: 2
+    explanation: "Go uses compile-time escape analysis rather than manual stack/heap keywords. Whenever a reference may outlive the frame (returned pointer, interface boxing like fmt.Sprintf, closure capture, or non-constant slice size), the compiler allocates it on the heap via mallocgc."
+    explanation_vi: "Go dùng bộ Escape Analysis lúc biên dịch thay vì để lập trình viên tự chọn stack/heap. Khi không chứng minh được biến không sống lâu hơn stack frame (trả con trỏ, bọc interface any như fmt.Sprintf, closure bắt giữ, slice kích thước động), trình biên dịch đưa biến lên heap qua mallocgc."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "After adding a sync.Pool of *bytes.Buffer to eliminate JSON encoding allocations, your Go service suddenly gets OOMKilled right after handling a few rare 20 MB responses. What pool bug caused the memory spike, and how do you prevent it?"
+    prompt_vi: "Sau khi bổ sung sync.Pool chứa *bytes.Buffer để giảm cấp phát lúc mã hóa JSON, dịch vụ Go bất ngờ bị OOMKill ngay sau khi xử lý vài response hiếm nặng 20 MB. Lỗi nào với sync.Pool đã gây vọt RAM và cách phòng tránh là gì?"
+    options:
+      - "sync.Pool disables the Go garbage collector permanently once Get() is called more than 1,000 times"
+      - "Calling buf.Reset() frees the underlying backing array immediately, causing a nil pointer panic inside the allocator"
+      - "sync.Pool pins every pooled buffer into Linux swap space unless GOGC is set to 0"
+      - "Pool pinning: the rare 20 MB payload grew the buffer's backing capacity and Put() returned it into the pool across Ps; guard Put() with a capacity cap check (e.g., if buf.Cap() <= maxPooledBufCap) after buf.Reset()"
+    options_vi:
+      - "sync.Pool vô hiệu hóa vĩnh viễn garbage collector của Go sau khi hàm Get() được gọi quá 1.000 lần"
+      - "Gọi buf.Reset() giải phóng ngay mảng nền bên dưới khiến bộ cấp phát bị panic con trỏ nil"
+      - "sync.Pool ghim mọi buffer trong pool vào phân vùng swap của Linux trừ khi đặt GOGC bằng 0"
+      - "Hiện tượng Pool Pinning: payload 20 MB hiếm gặp làm phình dung lượng mảng nền của buffer rồi được Put() lại vào pool giữ trên từng P; cần gọi buf.Reset() và kiểm tra ngưỡng trần (ví dụ if buf.Cap() <= maxPooledBufCap) trước khi Put()"
+    correct_index: 3
+    explanation: "buf.Reset() zeroes the length but keeps the grown backing capacity. Returning oversized 20 MB buffers into sync.Pool lets per-P pools hold hundreds of megabytes of idle memory; dropping buffers whose Cap() exceeds a cap (such as 64 KB) prevents pool pinning."
+    explanation_vi: "buf.Reset() chỉ đặt lại độ dài về 0 chứ giữ nguyên capacity mảng nền đã phình to. Trả buffer 20 MB về sync.Pool khiến mỗi P giữ hàng trăm MB RAM chết; luôn kiểm tra ngưỡng buf.Cap() <= giới hạn (như 64 KB) trước khi Put() để tránh pool pinning."
+  - id: q3
+    section_anchor: "checklist"
+    prompt: "Which disciplined optimization workflow reduces allocations effectively without degrading maintainability or introducing memory-corruption bugs?"
+    prompt_vi: "Quy trình tối ưu allocation khoa học nào giúp giảm áp lực bộ nhớ hiệu quả mà không làm hỏng độ dễ đọc của mã hay gây lỗi hỏng dữ liệu?"
+    options:
+      - "Profile first with pprof (-alloc_space/-alloc_objects) to target only top hot paths, then apply clean steps in order—pre-allocating slices/maps, replacing fmt.Sprintf with strconv.Append*/strings.Builder, and using bounded buffer reuse—while avoiding unsafe string conversions over mutable pooled buffers"
+      - "Run go build -gcflags=\"-m=2\" on startup config loaders and rewrite every function in the repository to 0 allocs/op using unsafe.String"
+      - "Convert every small struct value parameter into a pointer *Struct across the entire codebase to stop stack copies"
+      - "Replace all standard slices with sync.Pool instances before running any CPU or allocation profile"
+    options_vi:
+      - "Đo trước bằng pprof (-alloc_space/-alloc_objects) để chỉ nhắm vào top hot path, áp dụng lần lượt các bước sạch—pre-allocate slice/map, thay fmt.Sprintf bằng strconv.Append*/strings.Builder, tái sử dụng buffer có trần—và tránh lạm dụng unsafe.String trên buffer có thể bị ghi đè"
+      - "Chạy go build -gcflags=\"-m=2\" trên hàm đọc file config lúc khởi động và viết lại toàn bộ mã nguồn về 0 allocs/op bằng unsafe.String"
+      - "Đổi mọi tham số struct nhỏ truyền theo giá trị sang con trỏ *Struct trên toàn codebase để tránh sao chép stack"
+      - "Thay thế toàn bộ slice thông thường bằng sync.Pool trước khi chạy bất kỳ CPU hay allocation profile nào"
+    correct_index: 0
+    explanation: "Most cold-path escapes are harmless, small structs passed by value often stay on the stack faster than pointers, and unsafe.String over pooled buffers causes silent string corruption. Prioritize pprof-verified hot paths with clean, ordered techniques."
+    explanation_vi: "Phần lớn escape ở cold path đều vô hại, struct nhỏ truyền giá trị thường giữ trên stack nhanh hơn con trỏ, còn unsafe.String trên buffer dùng lại dễ làm biến đổi chuỗi ngầm. Luôn dựa vào pprof và áp dụng các kỹ thuật sạch theo thứ tự ưu tiên."

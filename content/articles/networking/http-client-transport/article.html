@@ -1,31 +1,53 @@
-<p class="lead">Trong Go, <code>http.Client</code> là API cấp cao; <code>http.Transport</code> mới là nơi quản lý connection, proxy, keep-alive và nhiều network policy quan trọng.</p>
+<p class="lead">Trong Go, <code>http.Client</code> chỉ là vỏ API cấp cao quản lý redirect, cookie và tổng timeout; <code>http.Transport</code> mới là trái tim quản lý DNS dial, TLS handshake, HTTP/1.1 connection pool và HTTP/2 multiplexing. Cấu hình sai <code>Transport</code> là nguyên nhân hàng đầu gây cạn socket và tăng đột biến p99 latency ở microservice.</p>
 <figure class="figure"><svg viewBox="0 0 900 320"><text x="450" y="34" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">HTTP connection reuse</text>
         <rect x="65" y="105" width="190" height="72" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><text x="160" y="146" text-anchor="middle" font-weight="800">http.Client</text>
         <rect x="355" y="82" width="190" height="118" rx="18" fill="#f3e8ff" stroke="#d8b4fe"/><text x="450" y="124" text-anchor="middle" font-weight="800">Transport</text><text x="450" y="151" text-anchor="middle" fill="#64748b">idle connection pool</text>
         <rect x="645" y="105" width="190" height="72" rx="18" fill="#dcfce7" stroke="#86efac"/><text x="740" y="146" text-anchor="middle" font-weight="800">Backend</text>
-        <path d="M255 140 L355 140" stroke="#38bdf8" stroke-width="5"/><path d="M545 140 L645 140" stroke="#38bdf8" stroke-width="5"/><path d="M645 180 C560 255,340 255,255 180" stroke="#14b8a6" stroke-width="4" fill="none" stroke-dasharray="8 6"/><text x="450" y="270" text-anchor="middle" fill="#475569">Reuse TCP/TLS connection → giảm handshake, latency và sockets.</text></svg><figcaption>Transport nên được reuse. Tạo Transport mới cho từng request phá vỡ connection pooling và làm tăng handshake/socket churn.</figcaption></figure>
-<h2 id="reuse">1. Reuse Client và Transport</h2>
-<pre><span class="code-label">go</span><code>var transport = &amp;http.Transport{
-    MaxIdleConns:        200,
-    MaxIdleConnsPerHost: 50,
-    IdleConnTimeout:     90 * time.Second,
-}
+        <path d="M255 140 L355 140" stroke="#38bdf8" stroke-width="5"/><path d="M545 140 L645 140" stroke="#38bdf8" stroke-width="5"/><path d="M645 180 C560 255,340 255,255 180" stroke="#14b8a6" stroke-width="4" fill="none" stroke-dasharray="8 6"/><text x="450" y="270" text-anchor="middle" fill="#475569">Reuse TCP/TLS connection → giảm handshake, latency và sockets.</text></svg><figcaption>Transport phải được khởi tạo một lần và tái sử dụng cho nhiều request đồng thời. Tạo Transport mới theo từng request phá hủy hoàn toàn connection pooling.</figcaption></figure>
+<h2 id="reuse">1. Reuse Client và cấu hình đúng MaxIdleConnsPerHost</h2>
+<p>Một cạm bẫy nổi tiếng trong <code>http.DefaultTransport</code> của Go là <code>MaxIdleConnsPerHost</code> mặc định chỉ bằng <strong>2</strong> (trong khi <code>MaxIdleConns</code> tổng là 100)! Khi một Go microservice gọi đồng thời 100 request/s tới đúng một downstream API nội bộ (chỉ 1 host), sau khi 100 request xong chỉ có đúng 2 kết nối TCP được giữ lại trong pool — 98 kết nối còn lại bị đóng bỏ ngay lập tức, tạo bão TCP/TLS handshake và hàng nghìn socket <code>TIME_WAIT</code>.</p>
+<pre><span class="code-label">go</span><code class="language-go">func newProductionHTTPClient() *http.Client {
+    base := http.DefaultTransport.(*http.Transport).Clone()
+    base.DialContext = (&amp;net.Dialer{
+        Timeout:   2 * time.Second,
+        KeepAlive: 30 * time.Second,
+    }).DialContext
+    base.MaxIdleConns = 256
+    base.MaxIdleConnsPerHost = 64  // Khắc phục mặc định = 2 của DefaultTransport!
+    base.MaxConnsPerHost = 128     // Chặn bão mở socket khi downstream chậm đột ngột
+    base.IdleConnTimeout = 45 * time.Second
+    base.TLSHandshakeTimeout = 3 * time.Second
+    base.ResponseHeaderTimeout = 5 * time.Second
+    base.ExpectContinueTimeout = 1 * time.Second
 
-var client = &amp;http.Client{
-    Transport: transport,
-    Timeout:   5 * time.Second,
+    return &amp;http.Client{
+        Transport: base,
+        Timeout:   8 * time.Second, // Trần an toàn cuối cùng (kết hợp ctx deadline per-call)
+    }
 }</code></pre>
-<p>Các con số trên chỉ là ví dụ. Pool sizing phải dựa trên concurrency, số host, latency và upstream behavior.</p>
-<div class="callout "><strong>Theo tài liệu net/http</strong>Transport cache connections để reuse và nên được tái sử dụng thay vì tạo theo từng request. Transport cũng an toàn cho concurrent use.</div>
-<h2 id="body">2. Response body và reuse</h2>
-<pre><span class="code-label">go</span><code>resp, err := client.Do(req)
-if err != nil { return err }
-defer resp.Body.Close()
+<p>Luôn dùng <code>http.DefaultTransport.(*http.Transport).Clone()</code> thay vì khởi tạo <code>&amp;http.Transport{}</code> rỗng, vì <code>Clone()</code> giữ nguyên các thiết lập hữu ích mặc định như <code>ProxyFromEnvironment</code> và <code>ForceAttemptHTTP2: true</code>.</p>
+<div class="callout "><strong>Theo tài liệu net/http</strong>Cả <code>http.Client</code> lẫn <code>http.Transport</code> đều an toàn cho concurrent use bởi nhiều goroutine cùng lúc và được thiết kế để sống xuyên suốt vòng đời ứng dụng.</div>
+<h2 id="body">2. Đọc cạn và đóng Response Body để giữ kết nối sống</h2>
+<pre><span class="code-label">go</span><code class="language-go">resp, err := client.Do(req)
+if err != nil {
+    return fmt.Errorf("outbound request: %w", err)
+}
+defer func() {
+    // Drain tối đa 32 KiB còn sót để HTTP/1.1 keep-alive quay về pool
+    _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 32&lt;&lt;10))
+    _ = resp.Body.Close()
+}()
 
-body, err := io.ReadAll(io.LimitReader(resp.Body, 1&lt;&lt;20))</code></pre>
-<p>Đóng body là bắt buộc về resource lifecycle. Với HTTP/1.x, việc đọc body đến EOF trong các trường hợp thích hợp còn giúp connection có cơ hội reuse.</p>
-<h2 id="saturation">3. Pool cũng là một resource limit</h2>
-<p>Nếu service tạo outbound concurrency lớn hơn khả năng downstream, chỉ tăng connection limit có thể chuyển bottleneck sang server kia. Hãy kết hợp pool policy với timeout, bounded concurrency và rate limit.</p>
-<h2 id="default">4. DefaultClient không phải sai, nhưng explicit policy tốt hơn</h2>
-<p>Library code thường nên nhận client từ caller để test và cấu hình. Application code production thường nên khai báo client theo dependency thay vì rải <code>http.Get</code> khắp codebase.</p>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Transport" target="_blank" rel="noreferrer">http.Transport</a></li><li><a href="https://pkg.go.dev/net/http#Client" target="_blank" rel="noreferrer">http.Client</a></li></ul></section>
+body, err := io.ReadAll(io.LimitReader(resp.Body, 1&lt;&lt;20))
+if err != nil {
+    return fmt.Errorf("read response body: %w", err)
+}</code></pre>
+<p>Nếu bạn chỉ giải mã một phần response hoặc thoát sớm khi thấy HTTP 4xx/5xx rồi gọi <code>resp.Body.Close()</code> mà chưa đọc tới <code>EOF</code>, Transport không thể chắc chắn còn bao nhiêu byte trên dây mạng của request cũ nên bắt buộc phải hủy bỏ kết nối TCP đó. Ngược lại, nếu response lớn hàng chục MB (như hủy tải file), bạn không nên đọc xả toàn bộ mà chỉ xả giới hạn nhỏ bằng <code>io.LimitReader</code> — đóng kết nối lúc đó rẻ hơn việc tải hết 50 MB rác.</p>
+<h2 id="tradeoffs">So sánh các tham số kiểm soát Connection Pool trên http.Transport</h2>
+<table><thead><tr><th>Tham số</th><th>Mặc định của Go</th><th>Tác động khi quá thấp</th><th>Tác động khi quá cao</th></tr></thead><tbody><tr><td><code>MaxIdleConnsPerHost</code></td><td><code>2</code> (DefaultTransport)</td><td>Đóng/mở TCP &amp; TLS liên tục, cạn ephemeral port</td><td>Giữ nhiều socket rỗi, tốn RAM và chiếm slot ở upstream LB</td></tr><tr><td><code>MaxConnsPerHost</code></td><td><code>0</code> (không giới hạn)</td><td>Request nội bộ phải xếp hàng chờ lâu dù downstream còn khỏe</td><td>Đánh sập downstream khi latency tăng (connection storm)</td></tr><tr><td><code>IdleConnTimeout</code></td><td><code>90s</code></td><td>Tạo lại kết nối thường xuyên khi traffic thưa</td><td>Dễ gặp lỗi <code>EOF</code> nếu lớn hơn idle timeout của ALB/Nginx upstream</td></tr><tr><td><code>ResponseHeaderTimeout</code></td><td><code>0</code> (vô hạn)</td><td>Cắt nhầm API nặng cần thời gian tính toán trước khi trả byte đầu</td><td>Goroutine bị giữ treo mãi nếu server nhận request rồi im lặng</td></tr></tbody></table>
+<h2 id="saturation">3. Pool cũng là một ranh giới bảo vệ downstream</h2>
+<p>Nếu service của bạn cho phép <code>MaxConnsPerHost: 0</code> (không giới hạn) và nhận burst 2.000 RPS trong khi downstream chỉ chịu nổi 200 concurrent request, việc mở 2.000 TCP connection mới cùng lúc chỉ làm downstream chết nhanh hơn. Kết hợp <code>MaxConnsPerHost</code> với <code>context.WithTimeout</code>, bulkhead (semaphore) và circuit breaker giúp fail-fast có kiểm soát.</p>
+<h2 id="default">4. Tránh rải http.DefaultClient khắp codebase</h2>
+<p><code>http.DefaultClient</code> có <code>Timeout: 0</code> (treo vô hạn) và dùng chung <code>DefaultTransport</code> toàn cục. Trong production, hãy inject một <code>*http.Client</code> (hoặc interface nhỏ như <code>Do(*http.Request) (*http.Response, error)</code>) vào từng outbound adapter để mỗi downstream có timeout, TLS config và metrics riêng, đồng thời dễ viết unit test với <code>httptest.NewServer</code>.</p>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Rò rỉ goroutine <code>readLoop</code> / <code>writeLoop</code> do tạo <code>http.Transport</code> mới mỗi request:</strong> Viết <code>client := &amp;http.Client{Transport: &amp;http.Transport{...}}</code> bên trong HTTP handler tạo ra một pool rỗi mới cho từng request; mỗi kết nối giữ 2 goroutine nền tồn tại suốt 90 giây (<code>IdleConnTimeout</code>), nhanh chóng đẩy goroutine lên hàng trăm nghìn và gây OOM. <em>Chẩn đoán:</em> pprof <code>/debug/pprof/goroutine</code> tràn ngập stack <code>net/http.(*persistConn).readLoop</code>. <em>Khắc phục:</em> tạo Transport một lần ở composition root và dùng lại; nếu bắt buộc tạo tạm trong test, gọi <code>transport.CloseIdleConnections()</code>.</li><li><strong>Cạn kiệt Ephemeral Port (<code>connect: cannot assign requested address</code>):</strong> Quên nâng <code>MaxIdleConnsPerHost</code> khỏi mức <code>2</code> khiến service ở 1.000 RPS đóng hàng trăm kết nối mỗi giây, lấp đầy khoảng ~28.000 port tạm của Linux bằng trạng thái <code>TIME_WAIT</code> trong vòng 60 giây. <em>Chẩn đoán:</em> <code>ss -tan state time-wait | wc -l</code> tăng vọt. <em>Khắc phục:</em> đặt <code>MaxIdleConnsPerHost</code> tương xứng với steady-state concurrency per host.</li><li><strong><code>http.Client.Timeout</code> xung đột khi stream response lớn:</strong> <code>Client.Timeout</code> bao gồm cả thời gian đọc xong toàn bộ <code>resp.Body</code>, nên nếu đặt <code>5s</code> trên client dùng chung cho cả API JSON và tải tệp 100 MB, quá trình <code>io.Copy</code> sẽ bị ngắt giữa chừng với lỗi <code>context deadline exceeded (Client.Timeout exceeded while reading body)</code>. <em>Khắc phục:</em> tách client chuyên dụng cho tải file (dùng <code>ResponseHeaderTimeout</code> + per-request context) khỏi client cho RPC ngắn.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Transport" target="_blank" rel="noreferrer">http.Transport</a></li><li><a href="https://pkg.go.dev/net/http#Client" target="_blank" rel="noreferrer">http.Client</a></li></ul></section>

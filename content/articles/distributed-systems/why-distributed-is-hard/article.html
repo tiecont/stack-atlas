@@ -1,1 +1,69 @@
-<p class="lead">Không phải vì có nhiều server, mà vì không thể biết chắc trạng thái của server khác. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="mot-process-vs-nhieu-process">Một process vs nhiều process</h2><p>Trong một process, function call hoặc thành công hoặc panic khá rõ. Qua network, timeout không cho bạn biết remote chưa nhận, đang xử lý hay đã xử lý xong nhưng response thất lạc.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="The uncertainty gap"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">The uncertainty gap</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Service A</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Network</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Service B</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Unknown State</text></svg><figcaption>Network biến failure thành kết quả mơ hồ.</figcaption></figure><h2 id="partial-failure">Partial failure</h2><p>Một node chết trong khi node khác vẫn sống. Một AZ mất route trong khi database vẫn hoạt động. Hệ thống distributed phải tiếp tục reasoning khi thế giới chỉ hỏng một phần.</p><h2 id="no-global-state">No global state</h2><p>Mỗi node chỉ biết local state + message đã quan sát. Hai node có thể có hai “sự thật” tạm thời khác nhau mà chưa node nào sai.</p><h2 id="muc-tieu-season">Mục tiêu season</h2><p>Không học thuật toán để thuộc lòng; mục tiêu là có vocabulary để hiểu Kafka, Redis Cluster, etcd, Postgres replication, Kubernetes control plane và microservices.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Timeout không nói được remote side effect.</li><li>Partial failure là trạng thái bình thường.</li><li>Distributed state luôn có độ trễ quan sát.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Không phải vì có nhiều server, mà vì không thể biết chắc trạng thái của server khác. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="mot-process-vs-nhieu-process">Một process vs nhiều process</h2>
+<p>Trong một process đơn lẻ, lời gọi hàm có ngữ nghĩa xác định: trả kết quả, trả error rõ ràng, hoặc làm cả process crash. Khi lời gọi vượt qua ranh giới mạng (RPC/HTTP), kết quả không còn nhị phân nữa mà xuất hiện trạng thái thứ ba: <strong>không xác định (indeterminate)</strong>. Nếu client bị timeout sau 2 giây, có bốn kịch bản hoàn toàn khác nhau nhưng biểu hiện giống hệt nhau ở phía caller: gói tin rơi trước khi tới server, server đang xếp hàng quá tải chưa kịp chạy, server đang chạy dở giữa chừng, hoặc server đã commit xuống database nhưng gói response bị rớt trên đường về.</p>
+<p>Vì không phân biệt được bốn kịch bản đó, mọi thiết kế phía trên mạng bất đồng bộ đều phải giả định rằng <em>một timeout có thể đã gây ra side effect</em>. Đây là lý do nguyên tắc cốt lõi của kỹ sư backend là không bao giờ xem lỗi mạng như "chưa có chuyện gì xảy ra", mà phải thiết kế cơ chế idempotency và trạng thái có thể đối soát (reconcile).</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="The uncertainty gap"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">The uncertainty gap</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Service A</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Network</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Service B</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Unknown State</text></svg><figcaption>Network biến failure thành kết quả mơ hồ.</figcaption></figure>
+
+<h2 id="partial-failure">Partial failure</h2>
+<p>Một process chết thì toàn bộ bộ nhớ dừng lại đồng loạt; nhưng trong hệ phân tán, sự cố hầu như luôn ở dạng <strong>hỏng một phần</strong>. Một availability zone mất route trong khi database primary vẫn khỏe; một node bị đĩa chậm (grey failure) khiến p99 tăng gấp 50 lần nhưng health check vẫn xanh; hoặc một worker bị GC pause 12 giây trong khi các node khác tưởng nó đã chết. Hệ thống phải tiếp tục giữ đúng invariant kinh doanh ngay giữa vùng xám đó thay vì đợi mọi thành phần cùng khỏe.</p>
+
+<h2 id="no-global-state">No global state</h2>
+<p>Không tồn tại "bức ảnh chụp tức thời toàn hệ thống" miễn phí. Mỗi node chỉ biết bộ nhớ cục bộ cộng với các message nó đã nhận qua một đường mạng có độ trễ không chặn trên. Tại cùng một thời điểm vật lý, node A có thể thấy đơn hàng đang <code>PENDING</code> trong khi node B đã thấy <code>PAID</code>, mà không node nào bị bug. Trong code production, ta phải mô hình hóa rõ sự bất định này thay vì gộp mọi lỗi thành <code>failed</code>:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">type Outcome int
+
+const (
+	OutcomeConfirmed Outcome = iota
+	OutcomeDefiniteFail
+	OutcomeUnknown
+)
+
+func ChargePayment(ctx context.Context, client PaymentClient, req ChargeReq) (Outcome, error) {
+	resp, err := client.Charge(ctx, req) // req.IdempotencyKey bat buoc phai on dinh
+	if err == nil &amp;&amp; resp.Status == "SUCCEEDED" {
+		return OutcomeConfirmed, nil
+	}
+	if errors.Is(err, ErrInsufficientFunds) || errors.Is(err, ErrInvalidCard) {
+		return OutcomeDefiniteFail, err
+	}
+	// Timeout, EOF, connection reset =&gt; KHONG duoc ket luan giao dich that bai
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {
+		return OutcomeUnknown, err
+	}
+	return OutcomeUnknown, err
+}</code></pre>
+
+<h2 id="muc-tieu-season">Mục tiêu season</h2>
+<p>Không học thuật toán để thuộc lòng; mục tiêu là có hệ quy chiếu thực chiến để đọc hiểu cách vận hành của Kafka, Redis Cluster, etcd, PostgreSQL replication, Kubernetes control plane và microservices. Bảng dưới đây tóm tắt sự thay đổi bản chất khi chuyển từ lời gọi cục bộ sang giao tiếp phân tán:</p>
+
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>In-Process Call</th><th>Synchronous RPC / HTTP</th><th>Async Message / Queue</th></tr>
+</thead>
+<tbody>
+<tr><td>Trạng thái lỗi</td><td>Xác định (return hoặc panic)</td><td>Mơ hồ khi timeout / reset</td><td>Tách rời gửi và xử lý</td></tr>
+<tr><td>Độ trễ</td><td>Nanosecond, ổn định</td><td>Millisecond + tail latency</td><td>Chấp nhận trễ, chống sốc tải</td></tr>
+<tr><td>Partial failure</td><td>Không có (cả process dừng)</td><td>Rất phổ biến, cần retry/budget</td><td>Consumer retry độc lập</td></tr>
+<tr><td>Đảm bảo an toàn</td><td>Mutex / local transaction</td><td>Idempotency + deadline + fencing</td><td>Outbox + idempotent consumer</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Phantom commit sau timeout:</strong> Payment gateway đã trừ tiền nhưng response rớt mạng; client thấy timeout rồi hiển thị "thất bại" và user bấm trả tiền lần hai. <em>Chẩn đoán:</em> đối chiếu log gateway với cột <code>status = FAILED</code> trong DB. <em>Khắc phục:</em> gắn <code>OutcomeUnknown</code>, chạy reconciliation worker query trạng thái bằng <code>idempotency_key</code> trước khi đánh dấu thất bại.</li>
+<li><strong>Grey failure (chết nửa vời):</strong> Một node bị đầy disk buffer hoặc packet loss 5%, không đủ sập liveness probe nhưng làm kéo dài tail latency cả cụm. <em>Chẩn đoán:</em> theo dõi p99 per-instance và tỷ lệ timeout theo upstream host thay vì chỉ nhìn metric trung bình. <em>Khắc phục:</em> outlier ejection tại load balancer kết hợp deadline nghiêm ngặt.</li>
+<li><strong>Asymmetric partition:</strong> Service A gọi được DB và B, nhưng B mất đường về A khiến cluster tưởng B đã chết. <em>Khắc phục:</em> không dựa vào kiểm tra đơn phương để quyết định quyền ghi; dùng quorum và fencing token ở lớp lưu trữ.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Timeout không chứng minh remote chưa thực thi side effect.</li>
+<li>Partial failure và grey failure là trạng thái vận hành bình thường.</li>
+<li>Không có global state tức thời; thiết kế phải phân tách lỗi xác định và lỗi bất định.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

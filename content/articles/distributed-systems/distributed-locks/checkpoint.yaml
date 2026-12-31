@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-13-distributed-locks
+article_slug: articles/distributed-systems/distributed-locks
+title: "Distributed Locks: khi nào dùng và khi nào tránh Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "safety-vs-liveness"
+    prompt: "When evaluating a distributed lock design, what is the precise distinction between Safety and Liveness?"
+    prompt_vi: "Khi đánh giá một thiết kế distributed lock, sự khác biệt chính xác giữa Safety và Liveness là gì?"
+    options:
+      - "Safety prevents two owners from causing conflicting side effects; Liveness ensures the lock is eventually granted or released"
+      - "Safety means the lock server never runs out of RAM; Liveness means HTTP health probes return 200 OK"
+      - "Safety means the critical section finishes within TTL; Liveness means all clients share one in-process mutex"
+      - "Safety applies strictly to Redis `SETNX` locks; Liveness applies strictly to PostgreSQL unique constraints"
+    options_vi:
+      - "Safety ngăn hai owner gây side effect xung đột; Liveness đảm bảo lock cuối cùng được cấp hoặc giải phóng"
+      - "Safety nghĩa là máy chủ lock không bao giờ tràn RAM; Liveness nghĩa là các HTTP health probe trả về 200 OK"
+      - "Safety nghĩa là vùng găng luôn chạy xong trong hạn TTL; Liveness nghĩa là mọi client dùng chung mutex trong một process"
+      - "Safety chỉ áp dụng cho lock `SETNX` của Redis; Liveness chỉ áp dụng cho ràng buộc unique trên PostgreSQL"
+    correct_index: 0
+    explanation: "Distributed lock reasoning separates Safety (mutual exclusion preventing conflicting side effects) from Liveness (eventual acquisition/release without permanent deadlock). A sound design explicitly states which guarantee holds under which failures."
+    explanation_vi: "Phân tích distributed lock tách bạch Safety (ngăn hai chủ đồng thời gây side effect xung đột) với Liveness (lock cuối cùng được cấp/nhả tránh deadlock vĩnh viễn). Thiết kế chuẩn phải nêu rõ tính chất nào được bảo đảm dưới giả định lỗi nào."
+  - id: q2
+    section_anchor: "lock-service-co-the-fail"
+    prompt: "Why can't a network-based distributed lock be treated as a drop-in equivalent to an in-process mutex when a client executes a critical section?"
+    prompt_vi: "Vì sao không thể coi một distributed lock qua mạng là bản thay thế tương đương với mutex trong bộ nhớ một process khi client thực thi vùng găng?"
+    options:
+      - "Because an in-process mutex requires a fencing token on every call, whereas a network lock freezes stale threads automatically"
+      - "Because network locks only fail when the database crashes and are unaffected by pauses inside the client process"
+      - "Because a lock holder can pause (GC stop) or lose network while the server expires its lease and grants the lock to another client"
+      - "Because `SETNX` followed by `TTL` automatically forms a distributed ACID transaction even across lock-server restarts"
+    options_vi:
+      - "Vì mutex trong process bắt buộc gắn fencing token ở mọi lệnh gọi, còn lock qua mạng tự đóng băng các luồng cũ"
+      - "Vì lock qua mạng chỉ lỗi khi database sập chứ không bị ảnh hưởng bởi việc tiến trình client bị tạm dừng"
+      - "Vì client giữ lock có thể bị pause (GC stop) hoặc mất mạng trong lúc server cho hết lease và cấp lock cho client khác"
+      - "Vì gọi `SETNX` rồi đặt `TTL` tự động tạo thành giao dịch ACID phân tán ngay cả khi máy chủ lock khởi động lại"
+    correct_index: 2
+    explanation: "Inside one OS process, threads share a single memory and crash domain. Across a network, process pauses and network partitions allow a lease to expire and be reassigned while the original owner is still alive and about to execute stale side effects."
+    explanation_vi: "Trong cùng một process, các luồng chia sẻ chung miền bộ nhớ và miền lỗi. Qua mạng, tiến trình bị dừng hoặc đứt mạng khiến lease hết hạn và được cấp cho bên khác trong khi chủ cũ vẫn còn sống và chuẩn bị thực thi side effect cũ."
+  - id: q3
+    section_anchor: "prefer-ownership-db-constraints"
+    prompt: "Your team needs to prevent duplicate billing runs and conflicting updates to an order row across multiple worker pods. According to the article's guidance, what should you evaluate FIRST—and what is mandatory if a distributed lock is truly unavoidable?"
+    prompt_vi: "Nhóm của bạn cần ngăn chạy trùng tác vụ tính tiền và ngăn cập nhật xung đột trên một dòng đơn hàng giữa nhiều pod worker. Theo hướng dẫn của bài viết, bạn nên ưu tiên giải pháp nào TRƯỚC TIÊN—và cần điều kiện bắt buộc gì nếu thực sự không tránh được việc dùng distributed lock?"
+    options:
+      - "Deploy a custom Redis `SETNX + TTL` lock wrapper around every SQL query first, and shrink its TTL to 500ms"
+      - "Avoid database constraints to save storage CPU and rely on HTTP readiness probes to select one active pod"
+      - "Use a distributed lock with no expiration TTL so Safety holds even if a worker pod crashes permanently"
+      - "Prefer DB unique constraints, CAS, or partition ownership first; if a lock is unavoidable, require lease + fencing + bounded work"
+    options_vi:
+      - "Tự viết lớp bọc lock Redis `SETNX + TTL` quanh mọi câu SQL trước tiên và rút ngắn TTL xuống 500ms"
+      - "Tránh dùng ràng buộc database để tiết kiệm CPU lưu trữ, dựa vào HTTP readiness probe để chọn một pod duy nhất"
+      - "Dùng distributed lock không đặt thời hạn TTL để bảo toàn Safety ngay cả khi pod worker bị crash vĩnh viễn"
+      - "Ưu tiên unique constraint, CAS hoặc partition ownership ở storage trước; nếu buộc dùng lock phải có lease + fencing + vùng găng giới hạn"
+    correct_index: 3
+    explanation: "Many problems blamed on \"needing a distributed lock\" are solved much more safely via storage/ownership primitives (unique constraints, CAS, queue partition ownership, fenced leader election). When a lock is truly required and stale owners can cause harm, lease + fencing token + bounded critical section are mandatory."
+    explanation_vi: "Nhiều bài toán tưởng cần distributed lock thực chất giải quyết an toàn và gọn hơn nhiều bằng primitive ở tầng storage/ownership (unique constraint, CAS, queue partition ownership, leader election có fencing). Nếu buộc dùng lock khi stale owner gây hại, phải có đủ lease + fencing token + bounded critical section."

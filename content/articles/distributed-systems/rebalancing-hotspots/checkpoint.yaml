@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-08-rebalancing-hotspots
+article_slug: articles/distributed-systems/rebalancing-hotspots
+title: "Rebalancing và Hot Partition Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "giai-phau-hotspot-va-rebalance"
+    prompt: "A Zipfian workload drives 45% of cluster traffic onto a single flash-sale SKU inventory counter (write-heavy) and a single celebrity profile page (read-heavy). Why can't adding 20 new sharded nodes solve this, and what distinct techniques mitigate each hotspot?"
+    prompt_vi: "Một workload theo phân phối Zipf dồn 45% lưu lượng cụm vào đúng một bộ đếm tồn kho flash sale (nặng ghi) và một trang hồ sơ người nổi tiếng (nặng đọc). Vì sao thêm 20 node sharded mới không giải quyết được vấn đề, và cần hai kỹ thuật riêng biệt nào cho từng loại hotspot?"
+    options:
+      - "Adding nodes fails because Consistent Hashing stops hashing after 10 nodes; fix both hotspots with a single global read-through cache"
+      - "Adding nodes fails because dynamic range splits only work on read keys; fix both hotspots by salting every key in the database with `K = 32`"
+      - "Adding nodes leaves a single atomic key hashed onto one shard; mitigate the read hotspot with multi-tier caching + `singleflight` request coalescing, and mitigate the write hotspot with selective Key Salting (`sku_99#0..K-1`, aggregating K sub-keys on read)"
+      - "Adding nodes slows down WAL streaming; fix the write hotspot with TTL caching and the read hotspot with key salting"
+    options_vi:
+      - "Thêm node thất bại vì Consistent Hashing ngừng băm khi quá 10 node; khắc phục cả hai hotspot bằng một lớp cache đọc duy nhất"
+      - "Thêm node thất bại vì dynamic range split chỉ hoạt động trên khóa đọc; khắc phục cả hai bằng cách gắn muối `K = 32` cho toàn bộ bảng"
+      - "Thêm node vẫn để nguyên một khóa nguyên tử rơi vào đúng một shard; xử lý read hotspot bằng multi-tier cache kết hợp `singleflight` gộp yêu cầu đồng thời, còn xử lý write hotspot bằng Key Salting chọn lọc (`sku_99#0..K-1`, gộp K nhánh con khi đọc)"
+      - "Thêm node làm chậm luồng WAL; khắc phục write hotspot bằng cache TTL và khắc phục read hotspot bằng key salting"
+    correct_index: 2
+    explanation: "A single hot key still lands on a single shard regardless of cluster size. Caching + `singleflight` absorbs read stampedes on hot profiles, while write hotspots require splitting writes across `K` salted sub-keys (`SaltedCounter`)—accepting scatter-gather summation on reads."
+    explanation_vi: "Một khóa đơn lẻ vẫn rơi vào đúng một shard bất kể cụm có bao nhiêu máy. Multi-tier cache + `singleflight` hấp thụ read hotspot cho hồ sơ nổi tiếng, còn write hotspot bắt buộc phải chia nhỏ tải ghi sang `K` khóa muối (`SaltedCounter`) và chấp nhận gộp `K` nhánh khi đọc."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During peak load, one shard node undergoes a 30-second JVM GC pause. The cluster's auto-rebalancer immediately marks it dead and streams hundreds of GB across remaining nodes with no bandwidth cap; meanwhile, an auto-range-splitter splits a hot time-series shard in half, yet 100% of writes still hit one shard. What two failure modes occurred?"
+    prompt_vi: "Trong giờ cao điểm, một shard node gặp JVM GC pause kéo dài 30 giây. Bộ auto-rebalance lập tức đánh dấu nó chết và stream hàng trăm GB dữ liệu sang các node còn lại không giới hạn băng thông; đồng thời bộ tự tách dải chia đôi shard time-series nóng nhưng 100% lệnh ghi vẫn đập vào một shard duy nhất. Hai failure mode nào đã xảy ra?"
+    options:
+      - "Rebalance Storm (thrashing) from missing hysteresis and unthrottled snapshot streaming that saturates disk IOPS/NIC, plus a futile range split on monotonically increasing timestamp keys where all new writes keep landing on the rightmost half"
+      - "Read stampede caused by `singleflight` coalescing and cache invalidation caused by TTL jitter"
+      - "Hybrid Fan-out overload on normal accounts and Tombstone resurrection on cold keys"
+      - "Quorum loss caused by selective salting and `SaltedCounter` integer overflow"
+    options_vi:
+      - "Rebalance Storm (thrashing) do thiếu độ trễ xác nhận (hysteresis) và stream snapshot không giới hạn băng thông làm bão hòa IOPS/NIC, cộng thêm việc tách dải (range split) vô ích trên khóa timestamp tăng dần khiến 100% lệnh ghi mới vẫn đập vào nửa bên phải"
+      - "Read stampede gây ra bởi cơ chế gộp yêu cầu `singleflight` và làm mất hiệu lực cache do TTL jitter"
+      - "Quá tải Hybrid Fan-out trên tài khoản thường và hồi sinh tombstone trên các khóa nguội"
+      - "Mất quorum do áp dụng salting chọn lọc và tràn số nguyên trên `SaltedCounter`"
+    correct_index: 0
+    explanation: "Triggering auto-rebalance immediately on transient GC flaps without hysteresis or IOPS/network caps causes cascading Rebalance Storms worse than the initial node stall. Splitting a monotonic timestamp range leaves every newer timestamp hitting the upper half—requiring hash/salted prefixes instead."
+    explanation_vi: "Kích hoạt auto-rebalance ngay khi node flap vì GC mà không có độ trễ xác nhận (hysteresis) hay trần băng thông/IOPS tạo ra Rebalance Storm còn tệ hơn mất 1 node. Tách dải trên khóa timestamp tăng dần vẫn đẩy 100% bản ghi mới vào nửa bên phải, đòi hỏi phải đổi sang khóa băm hoặc gắn muối."
+  - id: q3
+    section_anchor: "checklist-hotspot"
+    prompt: "A team proposes applying `K = 32` key salting uniformly across every key in a 500M-row table and setting rebalance streaming to 'unlimited speed' so migrations finish fast. Why are both operational choices dangerous?"
+    prompt_vi: "Một đội ngũ đề xuất gắn muối `K = 32` đồng loạt cho mọi khóa trong bảng 500 triệu dòng và đặt tốc độ stream rebalance ở mức 'không giới hạn' để di chuyển dữ liệu nhanh nhất. Vì sao cả hai quyết định vận hành này đều nguy hiểm?"
+    options:
+      - "Uniform salting prevents writing to multiple shards in parallel, and unlimited streaming skips the WAL/CDC catch-up phase"
+      - "Uniform `K = 32` salting turns every ordinary cold-key read into 32 parallel scatter-gather queries (salting must apply selectively only to detected hot keys), and unthrottled rebalancing saturates disk IOPS/NIC and wrecks user P99 SLA (must be capped, e.g., 30–50 MB/s per node, with hysteresis)"
+      - "Uniform salting breaks `singleflight` coalescing in Go, and unlimited streaming forces all queries to switch to Hybrid Fan-out"
+      - "Uniform `K = 32` salting violates Consistent Hashing ring order, and throttling below 1 GB/s prevents range splits from completing"
+    options_vi:
+      - "Gắn muối đồng loạt ngăn khả năng ghi song song sang nhiều shard, còn stream không giới hạn bỏ qua pha bắt kịp WAL/CDC"
+      - "Gắn muối `K = 32` đồng loạt biến mọi lệnh đọc khóa bình thường thành 32 truy vấn scatter-gather lãng phí (chỉ nên muối chọn lọc các khóa vượt ngưỡng nóng), còn rebalance không đặt trần băng thông sẽ bão hòa Disk IOPS/NIC làm vỡ P99 SLA của traffic thật (cần giới hạn ví dụ 30–50 MB/s mỗi node kèm hysteresis)"
+      - "Gắn muối đồng loạt làm gãy `singleflight` trong Go, còn stream không giới hạn ép mọi truy vấn chuyển sang Hybrid Fan-out"
+      - "Gắn muối `K = 32` làm hỏng thứ tự vòng Consistent Hashing, còn giới hạn tốc độ dưới 1 GB/s khiến range split không bao giờ xong"
+    correct_index: 1
+    explanation: "Salting multiplies read amplification by `K`, so it must be applied selectively to top-K hot keys identified by monitoring—never blindly across the whole keyspace. Likewise, capping background rebalance I/O (e.g., 30–50 MB/s/node) and requiring confirmation hysteresis protects foreground p99 latency."
+    explanation_vi: "Salting nhân khuếch đại tải đọc lên `K` lần nên chỉ áp dụng chọn lọc cho các khóa nóng đã nhận diện qua giám sát, tuyệt đối không muối mù quáng cả bảng. Tương tự, cố định trần băng thông/IOPS (ví dụ 30–50 MB/s mỗi node) và ngưỡng chờ hysteresis bảo vệ độ trễ p99 của traffic thật."

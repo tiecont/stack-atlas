@@ -1,1 +1,68 @@
-<p class="lead">Local ACID transaction dừng ở ranh giới database. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="hai-resources">Hai resources</h2><p>Write PostgreSQL rồi publish Kafka có cửa sổ failure giữa hai operation. Publish trước rồi DB cũng có cửa sổ ngược lại.</p><h2 id="outbox-intuition">Outbox intuition</h2><p>Ghi domain state và outbox row trong cùng DB transaction; một relay publish outbox ra broker và retry idempotently.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Transactional Outbox"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Transactional Outbox</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB Tx</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Domain Row</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Outbox Row</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Relay/Kafka</text></svg><figcaption>Atomic local commit trước, reliable async publish sau.</figcaption></figure><h2 id="saga-intuition">Saga intuition</h2><p>Nhiều service có thể dùng sequence local transactions + compensating actions thay vì giữ distributed lock lâu.</p><h2 id="dung-nhay-vao-2pc-mac-dinh">Đừng nhảy vào 2PC mặc định</h2><p>2PC có use case nhưng coordination/failure/recovery cost lớn. Chọn theo resources và guarantees thật sự cần.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Atomicity không tự vượt network boundary.</li><li>Outbox biến dual-write thành local transaction + relay.</li><li>Saga quản lý long-running business transaction.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Local ACID transaction dừng ở ranh giới database. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="hai-resources">Hai resources</h2>
+<p>Ngay khi một thao tác nghiệp vụ phải cập nhật đồng thời <strong>hai tài nguyên độc lập</strong> (ví dụ: ghi đơn hàng vào PostgreSQL rồi phát sự kiện sang Kafka, hoặc cập nhật DB rồi gọi HTTP sang Payment Service), local ACID transaction không còn bảo vệ được bạn nữa. Nếu ghi DB trước rồi mới publish Kafka, process có thể crash ngay sau bước <code>COMMIT</code> làm sự kiện mất hút vĩnh viễn. Đảo ngược thứ tự — publish Kafka trước rồi mới ghi DB — còn tệ hơn: nếu DB rollback do lỗi constraint hoặc mất kết nối, consumer đã nhận được sự kiện "đơn hàng thành công" của một đơn hàng không hề tồn tại. Bài toán kinh điển này gọi là <strong>Dual-Write Problem</strong>.</p>
+
+<h2 id="outbox-intuition">Outbox intuition</h2>
+<p><strong>Transactional Outbox</strong> loại bỏ hoàn toàn cửa sổ dual-write bằng cách kéo sự kiện về chung một ranh giới ACID duy nhất: trong cùng một PostgreSQL transaction, ứng dụng vừa ghi bản ghi domain (bảng <code>orders</code>) vừa chèn sự kiện vào bảng <code>outbox_events</code>. Nếu transaction rollback, cả hai cùng biến mất; nếu commit, cả hai chắc chắn tồn tại. Sau đó một tiến trình độc lập (<strong>Relay</strong> — đọc bằng polling <code>FOR UPDATE SKIP LOCKED</code> hoặc CDC đọc WAL như Debezium) sẽ đẩy sự kiện sang Kafka theo ngữ nghĩa <em>at-least-once</em>, còn phía consumer dùng bảng inbox (<code>event_id</code> làm khóa chính) để đảm bảo idempotency.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Transactional Outbox"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Transactional Outbox</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB Tx</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Domain Row</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Outbox Row</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Relay/Kafka</text></svg><figcaption>Atomic local commit trước, reliable async publish sau.</figcaption></figure>
+
+<h2 id="saga-intuition">Saga intuition</h2>
+<p>Khi một quy trình nghiệp vụ kéo dài qua nhiều microservice có database riêng (Đặt đơn → Giữ kho → Thu tiền → Giao vận), <strong>Saga</strong> chia nó thành chuỗi các local transaction ngắn hạn; nếu bước <code>k</code> thất bại, hệ thống chạy các <strong>compensating actions</strong> (hành động bù trừ như nhả kho, hoàn tiền) cho bước <code>k-1..1</code> thay vì giữ khóa xuyên dịch vụ. Điểm then chốt cần nhớ là Saga <em>không có Isolation</em> (ACD chứ không có I): người dùng khác có thể đọc thấy trạng thái dở dang giữa chừng, nên ta phải dùng <strong>Semantic Lock</strong> (gán trạng thái tường minh như <code>PENDING_RESERVATION</code>) và thiết kế bước xoay trục (Pivot Transaction) rõ ràng:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// 1) Atomic Local Tx + Outbox trong Order Service
+func CreateOrderWithOutbox(ctx context.Context, db *sql.DB, o Order, evtJSON []byte) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO orders(id, user_id, amount, status) VALUES ($1, $2, $3, 'PENDING_RESERVATION')`,
+		o.ID, o.UserID, o.Amount,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO outbox_events(id, aggregate_id, event_type, payload) VALUES ($1, $2, 'OrderCreated', $3)`,
+		uuid.NewString(), o.ID, evtJSON,
+	); err != nil {
+		return err
+	}
+	return tx.Commit() // Ca hai cung thanh cong hoac cung bien mat
+}</code></pre>
+
+<h2 id="dung-nhay-vao-2pc-mac-dinh">Đừng nhảy vào 2PC mặc định</h2>
+<p><strong>Two-Phase Commit (2PC / XA)</strong> có vẻ hấp dẫn vì hứa hẹn atomicity đồng bộ qua hai pha <em>Prepare</em> (khóa tài nguyên và hứa hẹn sẵn sàng commit) và <em>Commit</em>. Tuy nhiên, 2PC là <strong>giao thức chặn (blocking)</strong>: nếu coordinator chết đúng sau khi các participant đã trả <code>PREPARE OK</code>, mọi participant buộc phải giữ khóa dữ liệu vô thời hạn chờ quyết định của coordinator để không phá vỡ atomicity. Hơn nữa, 2PC không thể bao trùm các HTTP API bên ngoài (Stripe, ngân hàng). Vì thế trong kiến trúc microservice hiện đại, Outbox và Saga gần như luôn là lựa chọn ưu tiên trước khi cân nhắc 2PC.</p>
+
+<table>
+<thead>
+<tr><th>Mẫu thiết kế</th><th>Atomicity</th><th>Isolation</th><th>Availability khi 1 bên chậm</th><th>Độ phức tạp &amp; Trade-off</th></tr>
+</thead>
+<tbody>
+<tr><td>Dual-Write trực tiếp</td><td>Không (hỏng khi crash giữa chừng)</td><td>Không</td><td>Kém</td><td>Anti-pattern, tuyệt đối tránh ở dữ liệu lõi</td></tr>
+<tr><td>Transactional Outbox + Inbox</td><td>Eventual atomic (DB → Broker)</td><td>Local DB</td><td>Rất cao (tách nhịp sync/async)</td><td>Cần relay/CDC + consumer idempotent</td></tr>
+<tr><td>Saga (Orchestration / Choreography)</td><td>Eventual (qua hành động bù trừ)</td><td>Không (cần Semantic Lock)</td><td>Cao, không khóa chéo service</td><td>Phải viết logic bù trừ idempotent &amp; audit</td></tr>
+<tr><td>2PC / XA Transaction</td><td>Strong atomic đồng bộ</td><td>Strong (giữ lock suốt 2 pha)</td><td>Thấp (blocking khi coordinator chết)</td><td>Latency cao, giảm throughput, khó vận hành</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Khóa chết bảng dữ liệu do 2PC Coordinator crash:</strong> Coordinator gửi xong pha <code>PREPARE</code> tới DB A và DB B rồi bị sập ổ cứng; các transaction ở trạng thái <em>in-doubt</em> giữ row lock hàng giờ khiến toàn bộ traffic chạm các dòng đó bị treo timeout. <em>Chẩn đoán:</em> truy vấn bảng <code>pg_prepared_xacts</code> thấy giao dịch treo lâu bất thường. <em>Khắc phục:</em> chỉ dùng 2PC bên trong cùng một distributed SQL engine có Raft-backed coordinator (như Spanner/CockroachDB), không kéo XA qua microservice rời rạc.</li>
+<li><strong>Hành động bù trừ (Compensation) trong Saga bị lỗi hoặc thiếu idempotency:</strong> Bước thu tiền thất bại nên Saga kích hoạt hoàn kho, nhưng API hoàn kho bị timeout và retry 3 lần khiến số lượng tồn kho bị cộng thừa gấp 3. <em>Khắc phục:</em> mọi bước bù trừ trong Saga phải có tính <em>retriable &amp; idempotent</em> (gắn khóa <code>saga_id + step_name</code>) và đẩy vào Dead-Letter Queue có cảnh báo on-call nếu vượt ngưỡng retry.</li>
+<li><strong>Outbox relay phát trùng sự kiện khi crash trước lúc đánh dấu:</strong> Relay publish thành công vào Kafka nhưng chết ngay trước lệnh <code>UPDATE outbox_events SET published_at = now()</code>, khiến lần quét kế tiếp gửi lại sự kiện đó. <em>Khắc phục:</em> mặc định xem kênh outbox là <strong>at-least-once</strong> và bắt buộc consumer lọc trùng bằng bảng <code>processed_events(event_id PRIMARY KEY)</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Atomicity cục bộ dừng lại ở ranh giới một database; dual-write trực tiếp luôn tồn tại cửa sổ mất đồng bộ.</li>
+<li>Transactional Outbox + Idempotent Consumer giải quyết trọn vẹn bài toán đồng bộ DB và message broker.</li>
+<li>Saga thay thế khóa phân tán dài hạn bằng local transaction, semantic lock và compensating actions idempotent.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

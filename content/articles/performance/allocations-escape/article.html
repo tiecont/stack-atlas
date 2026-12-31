@@ -1,1 +1,140 @@
-<section id="inspect"><h2>Inspect</h2><pre><code>go build -gcflags=&quot;-m=2&quot; ./...</code></pre></section><section id="common-sources"><h2>Common sources</h2><ul><li>temporary buffers</li><li>string/[]byte conversion</li><li>interface boxing</li><li>closures</li><li>unbounded object creation</li></ul></section><section id="c-nh-b-o"><h2>Cảnh báo</h2><div class="callout warn">Đừng ép mọi thứ lên stack bằng mẹo khó đọc. Chỉ tối ưu allocation khi profile chứng minh nó đáng kể.</div></section>
+<p class="lead">Trong Go, cấp phát trên Stack gần như miễn phí và tự giải phóng ngay khi hàm trả về, còn cấp phát trên Heap đòi hỏi đồng bộ hóa <code>mallocgc</code> và tạo gánh nặng quét cho Garbage Collector. Hiểu cách trình biên dịch chạy Escape Analysis giúp bạn cắt giảm mạnh <code>allocs/op</code> trên hot path mà không hy sinh độ sáng sủa của mã.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Quyết định của Go Escape Analysis giữa Stack và Heap cùng 4 nguyên nhân chính gây escape">
+<defs>
+<marker id="arr-esc" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+<marker id="arr-esc-g" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#16a34a"/>
+</marker>
+<marker id="arr-esc-r" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#dc2626"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Go Escape Analysis: Stack (0 GC) vs Heap (GC Pressure)</text>
+<rect x="18" y="64" width="152" height="72" rx="9" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="94" y="88" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Go Compiler</text>
+<text x="94" y="106" text-anchor="middle" fill="#0369a1" font-size="9">go build -gcflags="-m=2"</text>
+<text x="94" y="122" text-anchor="middle" fill="#334155" font-size="9">Phân tích vòng đời biến</text>
+<rect x="214" y="38" width="174" height="54" rx="9" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="301" y="58" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Goroutine Stack</text>
+<text x="301" y="76" text-anchor="middle" fill="#15803d" font-size="9">Chết cùng stack frame, 0 GC</text>
+<rect x="214" y="108" width="174" height="58" rx="9" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+<text x="301" y="128" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Shared Heap</text>
+<text x="301" y="146" text-anchor="middle" fill="#991b1b" font-size="9">runtime.mallocgc + GC Scan</text>
+<rect x="418" y="38" width="204" height="128" rx="9" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="520" y="58" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">4 nguyên nhân Escape phổ biến</text>
+<text x="430" y="80" fill="#334155" font-size="9">1. Trả con trỏ ra khỏi hàm (&amp;v)</text>
+<text x="430" y="100" fill="#334155" font-size="9">2. Gán vào interface (any / fmt)</text>
+<text x="430" y="120" fill="#334155" font-size="9">3. Slice có len động / quá lớn</text>
+<text x="430" y="140" fill="#334155" font-size="9">4. Closure hoặc gửi qua channel</text>
+<text x="430" y="158" fill="#b45309" font-size="9">Giải pháp: pre-alloc, buffer reuse</text>
+<line x1="170" y1="88" x2="212" y2="68" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-esc-g)"/>
+<line x1="170" y1="112" x2="212" y2="134" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-esc-r)"/>
+<line x1="388" y1="137" x2="416" y2="112" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-esc)"/>
+<text x="320" y="186" text-anchor="middle" fill="#475569" font-size="9">Ghi nhớ: không phải cứ dùng con trỏ là chậm và không phải mọi biến giá trị đều nằm trên Stack</text>
+</svg>
+<figcaption>Trình biên dịch Go quyết định đặt biến trên Stack hay Heap lúc biên dịch dựa vào phạm vi tham chiếu (escape analysis).</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Cách Go quyết định Stack vs Heap và đọc cờ -gcflags="-m"</h2>
+<p>Ngôn ngữ Go không cho phép lập trình viên tự chọn <code>stack</code> hay <code>heap</code> như C/C++; thay vào đó, bộ <strong>Escape Analysis</strong> trong trình biên dịch chứng minh lúc compile-time xem một biến có thể tồn tại lâu hơn stack frame hiện tại hay không. Nếu không chứng minh được — chẳng hạn con trỏ được trả về, gán vào trường của struct đã escape, bọc vào interface <code>any</code> (như tham số <code>fmt.Sprintf</code>), bị closure bắt giữ hoặc slice tạo bằng biến kích thước động <code>make([]byte, n)</code> — biến sẽ "escape to heap".</p>
+<p>Bạn có thể soi trực tiếp quyết định của trình biên dịch bằng <code>go build -gcflags="-m=2" ./pkg/hotpath</code>. Trên các hot path đã được <code>pprof/allocs</code> xác nhận là nút thắt, bốn kỹ thuật hiệu quả và sạch nhất là: cấp phát trước dung lượng slice/map (<code>make([]T, 0, n)</code>), tái sử dụng bộ đệm ngắn hạn bằng <code>sync.Pool</code> hoặc truyền buffer từ caller (<code>dst = append(dst[:0], ...)</code>), dùng <code>strings.Builder</code> / <code>strconv.AppendInt</code> thay cho <code>fmt.Sprintf</code>, và hạn chế biến đổi qua lại <code>string</code> &harr; <code>[]byte</code> không cần thiết.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">So sánh các kỹ thuật giảm Allocation trên Hot Path</h2>
+<table>
+<thead>
+<tr>
+<th>Kỹ thuật</th>
+<th>Mức giảm Allocation</th>
+<th>Đánh đổi và phạm vi áp dụng</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Pre-allocation (<code>make([]T, 0, cap)</code>)</strong></td>
+<td>Loại bỏ 3–6 lần cấp phát + copy mảng khi <code>append</code> grow</td>
+<td>Code sạch, hầu như không có nhược điểm; áp dụng ở mọi nơi biết trước xấp xỉ kích thước</td>
+</tr>
+<tr>
+<td><strong><code>strings.Builder</code> + <code>strconv.Append*</code></strong></td>
+<td>Giảm từ 5–10 allocs xuống 1 alloc duy nhất</td>
+<td>Hơi dài hơn <code>fmt.Sprintf</code> một chút; rất đáng giá trong router, logger, key builder</td>
+</tr>
+<tr>
+<td><strong><code>sync.Pool</code> cho buffer lớn (<code>*bytes.Buffer</code>)</strong></td>
+<td>Tái sử dụng buffer giữa các request, giảm mạnh <code>alloc_space</code></td>
+<td>Bắt buộc gọi <code>Reset()</code> và loại bỏ buffer phình quá lớn trước khi <code>Put()</code> lại kẻo giữ RAM chết</td>
+</tr>
+<tr>
+<td><strong>Truyền slice đích (Caller-owned buffer)</strong></td>
+<td>Đạt 0 allocs/op trong vòng lặp nóng</td>
+<td>Đổi chữ ký API hàm; phù hợp thư viện nội bộ, parser, codec</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Tối ưu Hot Path với sync.Pool an toàn kích thước và strconv.Append</h2>
+<p>Mẫu hàm xây dựng payload key và buffer bên dưới loại bỏ boxing interface của <code>fmt.Sprintf</code> và chặn bẫy giữ buffer khổng lồ trong <code>sync.Pool</code>:</p>
+<pre><code class="language-go">package hotpath
+
+import (
+	"bytes"
+	"strconv"
+	"sync"
+)
+
+const maxPooledBufCap = 64 &lt;&lt; 10 // không trả buffer &gt; 64KB vào pool
+
+var bufPool = sync.Pool{
+	New: func() any { return bytes.NewBuffer(make([]byte, 0, 2048)) },
+}
+
+func BuildCacheKey(dst []byte, tenant string, orderID int64) []byte {
+	dst = append(dst[:0], "order:"...)
+	dst = append(dst, tenant...)
+	dst = append(dst, ':')
+	return strconv.AppendInt(dst, orderID, 10)
+}
+
+func WithPooledBuffer(fn func(b *bytes.Buffer) error) error {
+	buf := bufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() &lt;= maxPooledBufCap {
+			bufPool.Put(buf)
+		}
+	}()
+	return fn(buf)
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Bẫy tối ưu Allocation cần tránh</h2>
+<ul>
+<li><strong>Trả buffer khổng lồ về <code>sync.Pool</code> (Pool Pinning):</strong> Một request hiếm có payload 20 MB làm buffer phình lên 20 MB rồi được <code>Put()</code> lại vào <code>sync.Pool</code>; nếu mỗi P giữ một vài buffer như thế, tiến trình có thể bị OOM bất ngờ. Luôn kiểm tra <code>buf.Cap() &lt;= limit</code> trước khi <code>Put</code>.</li>
+<li><strong>Lạm dụng <code>unsafe.String</code> / <code>unsafe.Slice</code> để tránh copy <code>[]byte</code> &harr; <code>string</code>:</strong> Nếu mảng <code>[]byte</code> gốc bị ghi đè sau đó (ví dụ buffer từ <code>sync.Pool</code>), chuỗi Go sẽ bị biến đổi nội dung giữa chừng — tạo ra lỗi hỏng dữ liệu cực kỳ khó lần vết.</li>
+<li><strong>Nghĩ rằng truyền con trỏ <code>*Struct</code> luôn nhanh hơn truyền giá trị:</strong> Với struct nhỏ không chứa nhiều trường (vài chục byte), truyền giá trị giữ dữ liệu trên Stack và tránh heap escape, thường nhanh hơn truyền con trỏ.</li>
+<li><strong>Phá vỡ tính dễ đọc ở cold path:</strong> Bỏ hàng giờ viết lại hàm đọc file config lúc khởi động từ 4 allocs xuống 0 allocs không tạo bất kỳ lợi ích đo được nào cho người dùng.</li>
+</ul>
+<div class="callout warn"><strong>Đo bằng pprof trước khi soi <code>-gcflags="-m=2"</code></strong>Hầu hết các biến escape trong ứng dụng Go hoàn toàn vô hại. Chỉ mở escape analysis và áp dụng <code>sync.Pool</code> cho những hàm xuất hiện trong top 5 của <code>go tool pprof -alloc_space</code> hoặc <code>-alloc_objects</code>.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist giảm Allocation và Escape khoa học</h2>
+<ul class="checklist">
+<li>Xác định chính xác hàm nóng từ <code>pprof -alloc_space</code> và <code>-alloc_objects</code> trước khi viết lại mã.</li>
+<li>Kiểm tra hành vi escape bằng <code>go build -gcflags="-m=2"</code> và kiểm chứng kết quả qua <code>go test -bench=. -benchmem</code>.</li>
+<li>Ưu tiên các tối ưu sạch theo thứ tự: pre-allocate slice/map &rarr; thay <code>fmt.Sprintf</code> bằng <code>strconv</code>/<code>strings.Builder</code> &rarr; tái sử dụng buffer có giới hạn trần.</li>
+<li>Nếu dùng <code>sync.Pool</code>, luôn <code>Reset()</code> dữ liệu nhạy cảm, giới hạn <code>Cap()</code> trước khi <code>Put()</code> và chạy <code>go test -race</code> kiểm tra không dùng lại buffer sau khi trả.</li>
+</ul>
+</section>

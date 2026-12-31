@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-05-notification-service
+article_slug: articles/system-design/notification-service
+title: "Design Notification Service Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-phan-lan-uu-tien-va-luong-xu-ly"
+    prompt: "How does a multi-channel Notification Service (50M/day, 15k msg/s peak) respond to POST /v1/notifications in < 30ms while preventing duplicate sends and cross-priority congestion?"
+    prompt_vi: "Notification Service đa kênh (50 triệu/ngày, đỉnh 15k msg/s) trả kết quả POST /v1/notifications trong < 30ms mà vẫn chống gửi trùng và tránh nghẽn chéo giữa các độ ưu tiên bằng cách nào?"
+    options:
+      - "Call APNs/FCM/SES/Twilio SDKs synchronously inside the HTTP handler before returning 200 OK so callers get immediate delivery confirmation"
+      - "Push OTP, transactional, and marketing messages into one shared Kafka topic and render the latest unversioned template dynamically on every retry"
+      - "Skip persisting queued requests to PostgreSQL and let Channel Workers check User Preferences only after invoking external providers"
+      - "Validate producer dedup_key (UNIQUE), User Preferences/quiet hours, and pinned template_version, persist QUEUED returning 202 (< 30ms), isolate Kafka topics/workers per (priority, channel), and reconcile DELIVERED/BOUNCED via webhooks"
+    options_vi:
+      - "Gọi đồng bộ SDK của APNs/FCM/SES/Twilio ngay trong HTTP handler rồi mới trả 200 OK để service nguồn biết ngay trạng thái giao nhận"
+      - "Đẩy chung OTP, giao dịch và quảng cáo vào cùng một Kafka topic và render template mới nhất không gắn phiên bản ở mỗi lần retry"
+      - "Bỏ qua lưu trạng thái QUEUED xuống DB và để Channel Worker kiểm tra User Preferences sau khi đã gọi nhà cung cấp nhằm giảm độ trễ"
+      - "Kiểm tra dedup_key (UNIQUE), User Preferences/quiet hours và template_version cố định, lưu QUEUED rồi trả ngay 202 (< 30ms), tách topic/worker theo (priority, channel) và cập nhật DELIVERED/BOUNCED qua webhook"
+    correct_index: 3
+    explanation: "Checking dedup_key, preferences, quiet hours, and versioned templates upfront lets the API return 202 Accepted in < 30ms while guaranteeing retry consistency. Separate (priority, channel) Kafka topics/workers isolate traffic, and provider webhooks update final delivery/bounce states."
+    explanation_vi: "Kiểm tra sớm dedup_key, preferences, quiet hours và template_version cố định giúp API trả 202 Accepted dưới 30ms và giữ nội dung nhất quán khi retry. Tách topic/worker theo (priority, channel) tránh nghẽn chéo, còn webhook từ provider cập nhật DELIVERED/BOUNCED."
+  - id: q2
+    section_anchor: "su-co-thuc-te-va-cach-phong-thu"
+    prompt: "A 2M promo blast delays OTPs to 15 minutes, a worker OOMKills right after calling the SMS API (before saving SENT) causing duplicates, and dead addresses ruin email IP reputation. What fixes all three?"
+    prompt_vi: "Chiến dịch 2 triệu thông báo khuyến mãi làm OTP trễ 15 phút, worker OOMKill ngay sau lúc gọi SMS provider (trước khi ghi SENT) gây gửi lặp, và gửi vào địa chỉ hỏng làm khóa IP email. Giải pháp là gì?"
+    options:
+      - "Isolate P0 OTP topics, consumers, and provider pools; guard post-call duplicates via pre-send status/dedup_key/expires_at + frequency caps; and auto-suppress addresses on bounce/uninstalled webhooks"
+      - "Add more consumer threads to the single shared Kafka topic, keep retrying expired OTPs indefinitely, and ignore HTTP 429 Retry-After headers from providers"
+      - "Commit Kafka offsets before calling external provider APIs to prevent duplicates, and disable template versioning so messages are smaller"
+      - "Use one shared provider across all lanes to simplify contracts, throttle OTPs during campaigns, and purge hard-bounced emails manually once per quarter"
+    options_vi:
+      - "Tách hẳn topic, consumer group và kết nối provider cho P0 OTP; giảm gửi trùng sau crash bằng kiểm tra trạng thái/dedup_key/expires_at + frequency cap; và xử lý webhook bounce/uninstalled để đánh dấu suppressed ngay"
+      - "Tăng thêm số luồng consumer trên cùng topic dùng chung, tiếp tục retry OTP quá hạn vô thời hạn và bỏ qua header Retry-After khi provider trả 429"
+      - "Commit Kafka offset trước khi gọi API provider ngoài để tránh gửi lặp, và bỏ phiên bản hóa template để giảm dung lượng bản tin"
+      - "Dùng chung một nhà cung cấp cho mọi làn để tối giản hợp đồng, bóp tốc độ OTP khi bắn chiến dịch và dọn địa chỉ hard bounce thủ công mỗi quý"
+    correct_index: 0
+    explanation: "Full P0 isolation stops promo blasts from ever touching OTPs. Since notifications are at-least-once, pre-send state + dedup_key + expires_at + (user_id, template_id) frequency caps curb duplicates, while automated bounce/uninstall suppression protects IP reputation."
+    explanation_vi: "Cô lập hoàn toàn làn P0 giúp marketing blast không ảnh hưởng OTP. Do bản chất at-least-once, kiểm tra trạng thái, dedup_key, expires_at và frequency cap hạn chế gửi lặp, còn xử lý webhook bounce/uninstalled tự động bảo vệ uy tín domain/IP."
+  - id: q3
+    section_anchor: "phan-lop-slo-va-chinh-sach-retry-theo-lan"
+    prompt: "How should latency SLOs, retry windows, and provider failover policies differ across P0 (Auth/OTP), P1 (Transactional), and P2 (Promotional) lanes?"
+    prompt_vi: "Mục tiêu độ trễ SLO, cửa sổ retry và chiến lược failover nhà cung cấp cần phân biệt thế nào giữa làn P0 (Auth/OTP), P1 (Transactional) và P2 (Promotional)?"
+    options:
+      - "Apply uniform 6-hour exponential backoff and active-active dual SMS providers across P0 OTP, P1 receipts, and P2 weekly newsletters"
+      - "P0 OTP: p99 < 5s, max 2 retries in 60s (drop expired) with active-active dual SMS failover after 2s; P1 Tx: p99 < 30s, 6h backoff → DLQ + circuit breaker; P2 Promo: light retry, rate/budget cap on 1 low-cost provider"
+      - "P0 OTP queues on one cheap provider up to 1 hour, while P2 Promotional runs active-active multi-provider failover to finish campaigns fastest"
+      - "Drop P1 Transactional receipts after 2 seconds with no DLQ, and retry P2 Promotional campaigns for 7 days regardless of quiet hours"
+    options_vi:
+      - "Áp dụng đồng nhất exponential backoff 6 giờ và chạy active-active 2 nhà cung cấp SMS cho cả P0 OTP, P1 biên lai và P2 bản tin quảng cáo"
+      - "P0 OTP: p99 < 5s, tối đa 2 retry trong 60s (quá hạn bỏ) với active-active 2 SMS provider chuyển sau 2s; P1 Tx: p99 < 30s, backoff 6h → DLQ + circuit breaker; P2 Promo: retry nhẹ, rate/budget cap trên 1 provider giá rẻ"
+      - "P0 OTP xếp hàng trên 1 nhà cung cấp giá rẻ tới 1 giờ, còn P2 Promotional chạy active-active nhiều provider để bắn xong chiến dịch nhanh nhất"
+      - "Bỏ qua P1 Transactional sau 2 giây không cần DLQ, và retry P2 Promotional suốt 7 ngày bất kể quiet hours của người dùng"
+    correct_index: 1
+    explanation: "Expired OTPs are useless so P0 needs < 5s p99, active-active dual SMS switching at 2s, and hard 60s TTL drops; P1 receipts need durable 6h retries + DLQ + circuit breaker; and P2 optimizes cost with one low-cost provider plus rate/budget caps."
+    explanation_vi: "OTP quá 60s không còn giá trị nên P0 dùng active-active 2 provider chuyển nhanh sau 2s và drop khi quá hạn; P1 giao dịch dùng backoff 6h + DLQ + circuit breaker; còn P2 tối ưu chi phí với 1 provider rẻ có rate cap và trần ngân sách."

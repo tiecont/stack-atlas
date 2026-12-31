@@ -1,9 +1,114 @@
-<section id="mental-model"><h2>Mental model</h2><div class="diagram"><pre>Documents
-   |
-analyze text
-   |
-inverted index
-   |
-distributed shards
-   |
-search + scoring + aggregations</pre></div></section><section id="strengths"><h2>Strengths</h2><ul><li>full-text search</li><li>relevance scoring</li><li>aggregations</li><li>distributed indexing/search</li></ul></section><section id="boundary"><h2>Boundary</h2><div class="callout ">Source of truth transactional thường vẫn nằm ở database khác; Elasticsearch là read/search model trong nhiều hệ thống.</div></section>
+<p class="lead">Elasticsearch không phải là một phiên bản PostgreSQL chạy nhanh hơn; nó là một <strong>distributed search &amp; analytics engine</strong> xây trên Apache Lucene, tối ưu cho full-text search, relevance ranking và faceted aggregations với đánh đổi rõ ràng về durability và eventual consistency.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Luồng kiến trúc Elasticsearch với Source of Truth ở PostgreSQL và Search Index">
+    <defs>
+      <marker id="es-arr-1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Elasticsearch làm Read/Search Model tách biệt Source of Truth</text>
+    <rect x="20" y="54" width="120" height="58" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="80" y="79" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">PostgreSQL</text>
+    <text x="80" y="98" text-anchor="middle" fill="#334155" font-size="10">Source of Truth</text>
+    <rect x="180" y="54" width="125" height="58" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="242" y="79" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Outbox / Kafka</text>
+    <text x="242" y="98" text-anchor="middle" fill="#334155" font-size="10">Async Indexing</text>
+    <rect x="345" y="42" width="275" height="136" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="482" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Elasticsearch Cluster (Lucene Shards)</text>
+    <rect x="362" y="74" width="112" height="40" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="418" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Analyzer</text>
+    <text x="418" y="106" text-anchor="middle" fill="#334155" font-size="10">Text -&gt; Terms</text>
+    <rect x="492" y="74" width="112" height="40" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="548" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Inverted Index</text>
+    <text x="548" y="106" text-anchor="middle" fill="#334155" font-size="10">Shards + Replicas</text>
+    <rect x="362" y="128" width="242" height="36" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="483" y="150" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">BM25 Scoring + Filter Cache + Aggs</text>
+    <rect x="20" y="132" width="285" height="44" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="162" y="152" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Search API (Go Client)</text>
+    <text x="162" y="168" text-anchor="middle" fill="#334155" font-size="10">Full-text + Facets (Near Real-Time ~1s)</text>
+    <line x1="140" y1="83" x2="178" y2="83" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-1)"/>
+    <line x1="305" y1="83" x2="360" y2="94" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-1)"/>
+    <line x1="474" y1="94" x2="490" y2="94" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-1)"/>
+    <line x1="305" y1="154" x2="360" y2="148" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-1)"/>
+  </svg>
+  <figcaption>Elasticsearch phát huy tối đa sức mạnh khi đóng vai trò projection phục vụ truy vấn tìm kiếm, đồng bộ bất đồng bộ từ OLTP database.</figcaption>
+</figure>
+
+<section id="core-mental-model">
+  <h2>1. Mental Model: Từ Document đến Distributed Lucene</h2>
+  <p>Ở mức lõi, mỗi index trong Elasticsearch là một tập hợp logic các <strong>shards</strong>, và mỗi shard thực chất là một Apache Lucene instance độc lập. Khi bạn ghi một JSON document vào Elasticsearch, nó đi qua quá trình phân tích văn bản (analysis), ghi vào translog để phục hồi khi crash, đưa vào in-memory indexing buffer, và chỉ trở nên tìm kiếm được sau chu kỳ <code>refresh</code> (mặc định 1 giây). Chính cơ chế này tạo ra đặc tính <strong>Near Real-Time (NRT)</strong>.</p>
+  <p>Khác với B-Tree của PostgreSQL vốn tối ưu cho cập nhật tại chỗ (in-place/MVCC update) và giao dịch ACID xuyên nhiều bảng, Lucene lưu dữ liệu trong các <strong>immutable segments</strong>. Mọi thao tác <code>UPDATE</code> thực chất là đánh dấu document cũ là đã xóa (tombstone bitmap) và ghi một document mới hoàn toàn. Điều này làm full-text search và phân tán đọc cực nhanh, nhưng làm write-heavy update từng trường nhỏ và relational join trở nên đắt đỏ.</p>
+</section>
+
+<section id="trade-offs">
+  <h2>2. Khi nào dùng Elasticsearch vs PostgreSQL</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>PostgreSQL (OLTP Primary)</th>
+        <th>Elasticsearch (Search Engine)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>ACID &amp; Invariants</strong></td>
+        <td>Mạnh: transactions, foreign keys, unique constraints</td>
+        <td>Chỉ atomic ở mức single-document, không có multi-doc ACID</td>
+      </tr>
+      <tr>
+        <td><strong>Full-text &amp; Ranking</strong></td>
+        <td>Cơ bản với <code>tsvector</code>, khó scale hàng trăm triệu doc</td>
+        <td>Xuất sắc: BM25, fuzzy, synonyms, autocomplete, highlighting</td>
+      </tr>
+      <tr>
+        <td><strong>Faceted Aggregations</strong></td>
+        <td><code>GROUP BY</code> nhiều chiều chậm khi kết hợp filter động</td>
+        <td>Nhanh nhờ Doc Values và bitset filter cache trên nhiều shard</td>
+      </tr>
+      <tr>
+        <td><strong>Consistency</strong></td>
+        <td>Read-your-own-writes ngay lập tức sau COMMIT</td>
+        <td>Near real-time (~1s refresh lag) + replication lag giữa shard</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="index-document-example">
+  <h2>3. Mô hình Sync Document an toàn từ Go</h2>
+  <p>Trong hệ thống production, luôn gắn <code>version</code> tăng dần (ví dụ <code>updated_at</code> hoặc monotonic version từ PostgreSQL) với <code>version_type=external</code> khi index để tránh event đến trễ ghi đè dữ liệu mới hơn.</p>
+  <pre><code class="language-http">PUT /products_v1/_doc/prod_9821?version=42&amp;version_type=external
+Content-Type: application/json
+
+{
+  "product_id": "prod_9821",
+  "title": "Bàn phím cơ không dây Low-Profile",
+  "category": "electronics.peripherals",
+  "price_vnd": 2490000,
+  "in_stock": true,
+  "updated_at": "2026-09-23T08:15:00Z"
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các lỗi kiến trúc phổ biến trên Production</h2>
+  <ul>
+    <li><strong>Dùng Elasticsearch làm Primary Database:</strong> Khi gặp split-brain hoặc disk full, bạn không thể rebuild index từ đâu nếu thiếu source of truth bền vững.</li>
+    <li><strong>Dual-write trực tiếp từ HTTP handler:</strong> Ghi PostgreSQL thành công nhưng gọi Elasticsearch timeout gây lệch dữ liệu vĩnh viễn; hãy dùng Transactional Outbox hoặc CDC (Debezium).</li>
+    <li><strong>Gọi <code>?refresh=true</code> trên mọi request ghi:</strong> Tạo ra hàng nghìn segment nhỏ, đẩy IOPS và GC pause lên trần và làm sập cluster.</li>
+    <li><strong>Join nhiều entity kiểu SQL:</strong> Lạm dụng <code>nested</code> hoặc <code>has_parent</code> làm tăng mạnh heap usage; hãy denormalize document theo đúng query shape.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc cốt lõi</strong>Hãy thiết kế hệ thống sao cho bạn luôn có thể xóa sạch một index Elasticsearch và rebuild lại 100% từ PostgreSQL hoặc event log mà không mất dữ liệu nghiệp vụ.</div>
+
+<section id="checklist">
+  <h2>5. Checklist đánh giá trước khi đưa Elasticsearch vào hệ thống</h2>
+  <ul class="checklist">
+    <li>Đã xác định rõ hệ thống nào là Source of Truth và pipeline đồng bộ bất đồng bộ (Outbox/Kafka/CDC).</li>
+    <li>Document đã được denormalize phù hợp với truy vấn tìm kiếm, tránh join runtime.</li>
+    <li>Mọi thao tác index từ consumer đều hỗ trợ idempotency với <code>_id</code> cố định và <code>external</code> version.</li>
+    <li>UI/API chấp nhận độ trễ hiển thị Near Real-Time (1–5 giây) thay vì ép <code>refresh=wait_for</code> tràn lan.</li>
+  </ul>
+</section>

@@ -1,3 +1,155 @@
-<section id="sources"><h2>Sources</h2><ul><li>flags</li><li>environment variables</li><li>config files</li><li>secret injection</li></ul></section><section id="validate-early"><h2>Validate early</h2><pre><code>if cfg.HTTPPort &lt;= 0 {
-    return errors.New(&quot;invalid HTTP_PORT&quot;)
-}</code></pre></section><section id="rule"><h2>Rule</h2><p>Fail fast khi config sai thay vì chạy nửa vời rồi lỗi lúc có traffic.</p></section>
+<p class="lead">Tách cấu hình khỏi mã nguồn là nguyên tắc nền tảng của 12-Factor App, nhưng tách một cách tùy tiện qua hàng chục lời gọi <code>os.Getenv</code> rải rác lại tạo ra mìn nổ chậm trong production. Thiết kế cấu hình chuẩn cần ba trụ cột: thứ tự ưu tiên rõ ràng, schema có kiểu dữ liệu chặt chẽ, và kiểm định <strong>fail-fast</strong> trước khi mở cổng nhận traffic.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Luồng nạp cấu hình phân tầng qua schema validation fail-fast và cơ chế che giấu secret">
+<defs>
+<marker id="cfg-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="cfg-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="cfg-arr-rose" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#e11d48"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Config Precedence, Fail-Fast Validation &amp; Secret Redaction</text>
+<rect x="16" y="42" width="144" height="28" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>
+<text x="88" y="60" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">1. Code Defaults</text>
+<rect x="16" y="76" width="144" height="28" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+<text x="88" y="94" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2. Config File / CM</text>
+<rect x="16" y="110" width="144" height="28" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="88" y="128" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">3. Env Vars / Flags</text>
+<rect x="16" y="144" width="144" height="32" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="88" y="164" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">4. Secret Volume</text>
+<line x1="160" y1="112" x2="206" y2="112" stroke="#0284c7" stroke-width="2" marker-end="url(#cfg-arr-sky)"/>
+<rect x="212" y="66" width="160" height="92" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="2"/>
+<text x="292" y="90" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Typed Config Struct</text>
+<text x="292" y="109" text-anchor="middle" fill="#0369a1" font-size="10">Parse + Validate()</text>
+<rect x="228" y="122" width="128" height="24" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="292" y="138" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">errors.Join(all rules)</text>
+<line x1="372" y1="88" x2="430" y2="66" stroke="#e11d48" stroke-width="1.8" marker-end="url(#cfg-arr-rose)"/>
+<text x="398" y="68" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Invalid</text>
+<rect x="436" y="44" width="186" height="46" rx="8" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.5"/>
+<text x="529" y="64" text-anchor="middle" fill="#9f1239" font-size="10" font-weight="700">Fail Fast (Exit Code 1)</text>
+<text x="529" y="79" text-anchor="middle" fill="#881337" font-size="9">Never opens HTTP port</text>
+<line x1="372" y1="132" x2="430" y2="148" stroke="#0d9488" stroke-width="1.8" marker-end="url(#cfg-arr-teal)"/>
+<text x="398" y="152" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Valid</text>
+<rect x="436" y="114" width="186" height="68" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.8"/>
+<text x="529" y="136" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Immutable Runtime Cfg</text>
+<text x="529" y="153" text-anchor="middle" fill="#0f172a" font-size="9">Inject via constructors</text>
+<text x="529" y="169" text-anchor="middle" fill="#475569" font-size="9">Log sanitized (REDACTED)</text>
+</svg>
+<figcaption>Mọi nguồn cấu hình hội tụ vào một struct có kiểu dữ liệu chặt chẽ, kiểm định fail-fast trước khi lắng nghe kết nối và che giấu toàn bộ secrets khi ghi log.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-cau-hinh">Schema tập trung, Precedence và Tách biệt Secrets</h2>
+<p>Một service Go thường chạy qua nhiều môi trường như local, staging và production với cùng một artifact binary. Điều khác biệt duy nhất giữa các môi trường phải nằm ở tầng cấu hình. Thay vì cho phép từng package tự ý gọi <code>os.Getenv</code> hoặc giữ biến global <code>viper.GetString</code>, hãy parse toàn bộ cấu hình một lần duy nhất ở hàm khởi động thành một <code>Config</code> struct bất biến (immutable), rồi truyền đúng phần con cần thiết vào constructor của từng dependency.</p>
+<p>Thứ tự ưu tiên (precedence) cần nhất quán và được tài liệu hóa: giá trị mặc định an toàn trong code bị ghi đè bởi config file, tiếp đến là biến môi trường và cuối cùng là CLI flags. Với dữ liệu nhạy cảm như database DSN, API key hay khóa ký JWT, tránh nhúng thẳng trong ConfigMap hoặc in ra log; hãy nhận qua file mount từ Kubernetes Secret / Vault Agent (tmpfs) và bọc bằng kiểu dữ liệu riêng tự động che giấu khi định dạng log.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-nguon-config">So sánh các nguồn cấu hình trong Production</h2>
+<table>
+<thead>
+<tr><th>Nguồn cấu hình</th><th>Thứ tự ưu tiên</th><th>Khả năng xoay vòng (Rotation)</th><th>Trường hợp sử dụng tối ưu</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>CLI Flags</strong></td><td>Cao nhất</td><td>Phải restart tiến trình</td><td>Override cục bộ, chỉ định đường dẫn file config</td></tr>
+<tr><td><strong>Environment Variables</strong></td><td>Cao</td><td>Phải restart container</td><td>Tham số đơn giản theo môi trường (port, log level)</td></tr>
+<tr><td><strong>Config Files (YAML/TOML)</strong></td><td>Trung bình</td><td>Hỗ trợ reload nếu thiết kế atomic</td><td>Cấu hình cấu trúc phức tạp (routing, rate limit)</td></tr>
+<tr><td><strong>Mounted Secret Files</strong></td><td>Tách biệt cho secrets</td><td>Kubelet/Vault cập nhật file không cần rebuild</td><td>DB password, TLS private key, signing secret</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="validate-early-go">Validate Fail-Fast và Che Secrets bằng Go</h2>
+<p>Đoạn mã dưới đây dùng <code>errors.Join</code> để báo cáo đồng thời mọi trường cấu hình sai ngay khi boot, đồng thời dùng <code>slog.LogValuer</code> để ngăn việc vô tình in secret ra hệ thống log:</p>
+<pre><code class="language-go">package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// SecretString tự động ẩn giá trị khi bị log bởi fmt hoặc log/slog.
+type SecretString string
+
+func (SecretString) String() string              { return "[REDACTED]" }
+func (SecretString) LogValue() slog.Value        { return slog.StringValue("[REDACTED]") }
+func (s SecretString) UnsafeValue() string       { return string(s) }
+
+type Config struct {
+	HTTPPort        int
+	ShutdownTimeout time.Duration
+	DatabaseDSN     SecretString
+	MaxDBConns      int32
+}
+
+func Load() (Config, error) {
+	port, _ := strconv.Atoi(getEnv("HTTP_PORT", "8080"))
+	shutdown, err := time.ParseDuration(getEnv("SHUTDOWN_TIMEOUT", "15s"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid SHUTDOWN_TIMEOUT: %w", err)
+	}
+	dsnBytes, _ := os.ReadFile(os.Getenv("DB_DSN_FILE"))
+	dsn := strings.TrimSpace(string(dsnBytes))
+	if dsn == "" {
+		dsn = os.Getenv("DB_DSN")
+	}
+
+	cfg := Config{
+		HTTPPort:        port,
+		ShutdownTimeout: shutdown,
+		DatabaseDSN:     SecretString(dsn),
+		MaxDBConns:      25,
+	}
+	return cfg, cfg.Validate()
+}
+
+func (c Config) Validate() error {
+	var errs []error
+	if c.HTTPPort &lt; 1 || c.HTTPPort &gt; 65535 {
+		errs = append(errs, fmt.Errorf("HTTP_PORT out of range: %d", c.HTTPPort))
+	}
+	if c.ShutdownTimeout &lt; time.Second || c.ShutdownTimeout &gt; 2*time.Minute {
+		errs = append(errs, fmt.Errorf("SHUTDOWN_TIMEOUT invalid: %s", c.ShutdownTimeout))
+	}
+	if c.DatabaseDSN.UnsafeValue() == "" {
+		errs = append(errs, errors.New("DB_DSN or DB_DSN_FILE is required"))
+	}
+	return errors.Join(errs...)
+}
+
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp trong quản lý cấu hình</h2>
+<ul>
+<li><strong>Đọc <code>os.Getenv</code> trễ trong nhánh hiếm gặp:</strong> Service boot thành công nhưng sập sau 3 ngày khi lần đầu chạm vào luồng webhook bị thiếu biến môi trường ký HMAC.</li>
+<li><strong>Rò rỉ secret qua startup dump hoặc stack trace:</strong> In nguyên struct <code>cfg</code> bằng <code>%+v</code> hoặc <code>slog.Any("cfg", cfg)</code> đẩy mật khẩu database vào Elastic/Datadog.</li>
+<li><strong>Default nguy hiểm trong production:</strong> Đặt mặc định <code>DB_HOST=localhost</code> hoặc <code>AUTH_DISABLED=true</code> khiến môi trường staging/prod chạy âm thầm với hành vi sai lệch khi thiếu biến.</li>
+<li><strong>Hot-reload không đồng bộ:</strong> Ghi đè trực tiếp trường trong struct dùng chung khi handler đang đọc gây data race; nếu cần dynamic reload, phải hoán đổi snapshot bất biến qua <code>atomic.Pointer</code>.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo vận hành:</strong> Hãy để service crash ngay lập tức với thông điệp lỗi liệt kê đủ các trường thiếu hoặc sai định dạng lúc khởi động. Fail-fast giúp Kubernetes chặn rollout sớm trước khi pod mới nhận bất kỳ request thật nào.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-cau-hinh">Checklist thiết kế Configuration</h2>
+<ul class="checklist">
+<li>Tập trung toàn bộ việc đọc config vào một package duy nhất và truyền struct bất biến qua dependency injection.</li>
+<li>Kiểm định đầy đủ miền giá trị (port, duration, URL, pool size) bằng <code>errors.Join</code> trước khi mở socket.</li>
+<li>Bọc mọi credential trong kiểu dữ liệu redact sẵn cho cả <code>fmt.Stringer</code>, <code>json.Marshaler</code> và <code>slog.LogValuer</code>.</li>
+<li>Không bao giờ đặt giá trị mặc định nhạy cảm (secret, endpoint production) ngay trong mã nguồn.</li>
+<li>Viết unit test cho các case thiếu biến bắt buộc, sai kiểu duration và kiểm chứng output log không chứa secret.</li>
+</ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-07-consistent-hashing
+article_slug: articles/distributed-systems/consistent-hashing
+title: "Consistent Hashing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "vong-bam-va-virtual-nodes"
+    prompt: "Why does placing `V = 150` Virtual Nodes (vnodes) per physical server on a consistent hash ring dramatically outperform a basic `V = 1` ring in a 5–10 node cluster?"
+    prompt_vi: "Vì sao đặt `V = 150` Virtual Nodes (vnodes) cho mỗi máy vật lý trên vòng consistent hash vượt trội hơn hẳn vòng cơ bản `V = 1` trong một cụm 5–10 máy chủ?"
+    options:
+      - "`V = 150` lowers ring lookup complexity from `O(log M)` to `O(1)` and removes the need for an in-memory routing table"
+      - "Load skew drops as `1 / sqrt(V)` (< 8% at `V = 150`), weights are supported, and a failed node's load spreads cluster-wide"
+      - "`V = 150` hashes a single viral hot key across 150 different physical servers simultaneously to eliminate hotspots"
+      - "A `V = 1` ring remaps ~91% of all keys whenever one server joins, just like naive modulo `hash(key) % N`"
+    options_vi:
+      - "`V = 150` giảm độ phức tạp tra cứu vòng băm từ `O(log M)` xuống `O(1)` và loại bỏ bảng định tuyến trên RAM"
+      - "Độ lệch tải giảm theo `1 / sqrt(V)` (< 8% ở `V = 150`), dễ gán trọng số, và tải của máy chết được chia đều toàn cụm"
+      - "`V = 150` băm cùng một khóa viral nóng sang đồng thời 150 máy vật lý khác nhau để triệt tiêu hotspot"
+      - "Vòng `V = 1` phải di chuyển khoảng 91% số khóa mỗi khi thêm 1 máy giống hệt phép chia lấy dư `hash(key) % N`"
+    correct_index: 1
+    explanation: "A basic `V = 1` ring already moves only ~`1/N` keys, but suffers 25–50% (3–4x arc) imbalance in small clusters and dumps 100% of a failed node's load onto a single clockwise neighbor. Spreading `V = 150` vnodes drops skew by `1 / sqrt(V)` to < 8% and spreads failover load evenly."
+    explanation_vi: "Vòng `V = 1` đã giảm lượng khóa di chuyển xuống ~`1/N` nhưng lệch tải 25–50% (chênh cung 3–4 lần) ở cụm nhỏ và dồn 100% tải node chết lên một hàng xóm duy nhất. Rải `V = 150` vnode giảm độ lệch theo `1 / sqrt(V)` xuống dưới 8% và chia đều tải khi node chết ra toàn cụm."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A distributed storage service configured with `RF = 3` and `V = 150` vnodes loses all 3 copies of several keys when a single physical host crashes. Inspecting the Go `GetReplicas` code reveals it simply returned the next 3 entries on `r.ring` clockwise from `hash64(key)`. What bug caused the data loss?"
+    prompt_vi: "Một hệ lưu trữ phân tán cấu hình `RF = 3` và `V = 150` vnodes mất sạch cả 3 bản sao của nhiều khóa ngay khi chỉ một máy vật lý bị sập. Kiểm tra hàm `GetReplicas` bằng Go cho thấy code chỉ lấy 3 phần tử liên tiếp theo chiều kim đồng hồ trên `r.ring` từ `hash64(key)`. Lỗi nào đã gây mất dữ liệu?"
+    options:
+      - "Calling `sort.Search` on a `uint64` ring skipped wrapping around index `0` via modulo `len(r.ring)`"
+      - "Setting `V = 150` was too low; increasing vnodes to `V = 2048` prevents adjacent vnodes from sharing a host"
+      - "Consecutive ring vnodes can share one physical host; omitting `nodeID`/AZ deduplication placed multiple replicas on one machine"
+      - "Using `fnv.New64a()` caused every key in the cluster to collide onto the exact same position on `r.ring`"
+    options_vi:
+      - "Gọi `sort.Search` trên vòng `uint64` đã quên quay vòng về chỉ số `0` bằng phép chia lấy dư `len(r.ring)`"
+      - "Đặt `V = 150` là quá thấp; tăng lên `V = 2048` sẽ ngăn các vnode liền kề thuộc cùng một máy chủ"
+      - "Các vnode kề nhau trên vòng có thể cùng một máy vật lý; thiếu lọc trùng `nodeID`/AZ đã đặt nhiều bản sao lên cùng 1 máy"
+      - "Dùng hàm băm `fnv.New64a()` khiến mọi khóa trong cụm đều băm trùng vào cùng một vị trí trên `r.ring`"
+    correct_index: 2
+    explanation: "With hundreds of vnodes per host scattered across the ring, consecutive ring positions frequently map to the same physical host. `GetReplicas` must maintain a `seen` set of distinct physical hosts (and Availability Zones) so `RF = 3` spans 3 independent failure domains."
+    explanation_vi: "Khi mỗi máy có hàng trăm vnode rải khắp vòng tròn, các điểm liền kề rất hay thuộc cùng một máy vật lý. `GetReplicas` bắt buộc duy trì tập `seen` để lọc trùng `nodeID` (và Availability Zone), đảm bảo `RF = 3` nằm trên 3 miền lỗi độc lập."
+  - id: q3
+    section_anchor: "so-sanh-thuat-toan-bam-phan-tan"
+    prompt: "When choosing between `Ring + Virtual Nodes` and `Jump Consistent Hash`, and evaluating consistent hashing against a celebrity viral key, which operational limitation must an architect account for?"
+    prompt_vi: "Khi so sánh giữa `Ring + Virtual Nodes` và `Jump Consistent Hash`, đồng thời đánh giá consistent hashing trước một khóa viral cực nóng, kỹ sư kiến trúc phải tính đến giới hạn vận hành nào?"
+    options:
+      - "Jump Consistent Hash needs `O(N * V)` memory, whereas Ring + Virtual Nodes needs `O(1)` memory and splits hot keys automatically"
+      - "Raising vnodes to `V = 2048` in databases like Cassandra minimizes gossip table size and streaming repair sessions"
+      - "Consistent hashing automatically aligns Go (`FNV-1a`) and Java (`Murmur3`) client SDKs as long as `V >= 100`"
+      - "Jump Consistent Hash cannot remove arbitrary middle nodes, and no consistent hashing variant solves a single-key hotspot"
+    options_vi:
+      - "Jump Consistent Hash tốn bộ nhớ `O(N * V)`, trong khi Ring + Virtual Nodes tốn `O(1)` và tự chia khóa nóng ra mọi node"
+      - "Tăng vnodes lên `V = 2048` trên cơ sở dữ liệu như Cassandra giúp thu gọn tối đa bảng gossip và số phiên streaming repair"
+      - "Consistent hashing tự động đồng nhất đầu ra giữa SDK Go (`FNV-1a`) và SDK Java (`Murmur3`) miễn là đặt `V >= 100`"
+      - "Jump Consistent Hash không xóa tùy ý được node ở giữa, và không biến thể consistent hashing nào giải quyết được single-key hotspot"
+    correct_index: 3
+    explanation: "Jump Consistent Hash achieves `O(1)` memory and ultra-low skew but only maps to buckets `0..N-1` (no arbitrary middle-node removal). Excessive vnodes (`V = 2048`) bloat gossip/repair metadata, all client SDKs must share one deterministic hash+seed, and consistent hashing balances keyspace size—never a single viral key (every query to that key still lands on one owner unless mitigated via caching, salting, or Bounded-Load)."
+    explanation_vi: "Jump Consistent Hash đạt bộ nhớ `O(1)` và độ lệch cực thấp nhưng chỉ ánh xạ dải `0..N-1` (không xóa tùy ý node giữa). Quá nhiều vnode (`V = 2048`) làm phình bảng gossip/repair, mọi SDK phải thống nhất một hàm băm+seed, và consistent hashing chỉ cân bằng kích thước keyspace chứ không xử lý single-key hotspot (mọi truy vấn cùng khóa vẫn về 1 chủ sở hữu nếu không thêm cache, salting hay Bounded-Load)."

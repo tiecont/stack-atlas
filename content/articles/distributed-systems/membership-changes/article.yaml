@@ -7,16 +7,22 @@ category: consensus
 tags:
 - distributed-systems
 - consensus
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: consensus
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-consensus-coordination
+prerequisites:
+- season-21-consensus-coordination-07-log-matching
+related:
+- season-21-consensus-coordination-09-snapshots-compaction
+- season-21-consensus-coordination-10-lease-fencing
+checkpoint_id: articles/distributed-systems/membership-changes
 status: published
 url: /articles/distributed-systems/membership-changes/
 authors:
 - tiecont
 legacy_urls:
 - /season-21-consensus-coordination/08-membership-changes.html
+created_at: '2026-01-21'
+updated_at: '2026-12-12'
 schema_version: 1

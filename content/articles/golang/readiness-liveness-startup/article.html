@@ -1,1 +1,152 @@
-<section id="readiness"><h2>Readiness</h2><p>Có thể nhận traffic mới hay chưa?</p></section><section id="liveness"><h2>Liveness</h2><p>Process có bị kẹt đến mức cần restart không?</p></section><section id="startup"><h2>Startup</h2><p>Cho service chậm khởi động có thời gian warm-up mà không bị restart sớm.</p><div class="callout warn">Không biến liveness thành &#x27;mọi dependency đều phải sống&#x27;, nếu không dependency outage có thể tạo restart storm.</div></section>
+<p class="lead">Trên Kubernetes, health endpoint không phải chỉ là một route trả về <code>200 OK</code> cho có lệ. <strong>Startup</strong>, <strong>Readiness</strong> và <strong>Liveness</strong> là ba hợp đồng điều khiển vòng đời hoàn toàn khác nhau: cấu hình đúng giúp tự phục hồi và zero-downtime rollout; cấu hình sai — đặc biệt là kiểm tra dependency trong liveness — sẽ biến sự cố nhỏ thành cơn bão restart toàn cụm.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ phân tách hành vi giữa Startup Probe, Readiness Probe và Liveness Probe trên Kubernetes">
+<defs>
+<marker id="rl-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="rl-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="rl-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="rl-arr-rose" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#e11d48"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Kubernetes Health Probes: Startup vs Readiness vs Liveness</text>
+<rect x="16" y="64" width="128" height="68" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>
+<text x="80" y="86" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">1. /startupz</text>
+<text x="80" y="102" text-anchor="middle" fill="#0f172a" font-size="9">Warm-up / Cache</text>
+<text x="80" y="118" text-anchor="middle" fill="#475569" font-size="8">Shields liveness early</text>
+<line x1="144" y1="84" x2="196" y2="68" stroke="#0d9488" stroke-width="1.6" marker-end="url(#rl-arr-teal)"/>
+<line x1="144" y1="112" x2="196" y2="128" stroke="#0284c7" stroke-width="1.6" marker-end="url(#rl-arr-sky)"/>
+<text x="169" y="69" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Pass</text>
+<rect x="202" y="42" width="186" height="58" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.8"/>
+<text x="295" y="62" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">2. /readyz (Traffic Gate)</text>
+<text x="295" y="77" text-anchor="middle" fill="#0f172a" font-size="9">Not draining + Critical deps OK</text>
+<text x="295" y="91" text-anchor="middle" fill="#475569" font-size="8">Cached check (1-2s TTL)</text>
+<line x1="388" y1="71" x2="438" y2="71" stroke="#d97706" stroke-width="1.6" marker-end="url(#rl-arr-amber)"/>
+<text x="413" y="63" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">Fail</text>
+<rect x="444" y="44" width="178" height="54" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="533" y="66" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Remove from Service</text>
+<text x="533" y="82" text-anchor="middle" fill="#475569" font-size="9">Pod stays alive, no traffic</text>
+<rect x="202" y="114" width="186" height="62" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.8"/>
+<text x="295" y="134" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">3. /livez (Deadlock Check)</text>
+<text x="295" y="149" text-anchor="middle" fill="#0f172a" font-size="9">Process responsive locally</text>
+<text x="295" y="164" text-anchor="middle" fill="#9f1239" font-size="8" font-weight="700">NO external DB/API checks!</text>
+<line x1="388" y1="145" x2="438" y2="145" stroke="#e11d48" stroke-width="1.6" marker-end="url(#rl-arr-rose)"/>
+<text x="413" y="137" text-anchor="middle" fill="#9f1239" font-size="8" font-weight="700">Fail</text>
+<rect x="444" y="118" width="178" height="54" rx="8" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.6"/>
+<text x="533" y="140" text-anchor="middle" fill="#9f1239" font-size="10" font-weight="700">Kubelet Restarts Pod</text>
+<text x="533" y="156" text-anchor="middle" fill="#881337" font-size="9">SIGTERM -&gt; new container</text>
+</svg>
+<figcaption>Startup bảo vệ quá trình khởi động chậm, Readiness điều khiển định tuyến traffic, còn Liveness chỉ dùng để phát hiện tiến trình bị treo cục bộ và cần restart.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="phan-tach-ba-probe">Phân tách ý nghĩa vòng đời của ba loại Probe</h2>
+<p>Nhiều đội ngũ gộp chung một endpoint <code>/health</code> cho cả ba probe — đây là nguyên nhân phổ biến gây mất ổn định diện rộng. Mỗi probe trả lời một câu hỏi khác nhau cho kubelet: <strong>Startup Probe</strong> hỏi "ứng dụng đã hoàn tất khởi tạo ban đầu chưa?" và vô hiệu hóa liveness/readiness trong suốt pha warm-up (tải cache lớn, kết nối pool ban đầu) để tránh bị restart sớm.</p>
+<p><strong>Readiness Probe</strong> (<code>/readyz</code>) quyết định liệu Pod có nên nằm trong <code>EndpointSlice</code> để nhận traffic mới hay không. Nó phải trả <code>503</code> ngay khi tiến trình bắt đầu drain <code>SIGTERM</code>, hoặc khi một dependency cốt lõi mà service không thể phục vụ thiếu (ví dụ database chính) không truy cập được. Ngược lại, <strong>Liveness Probe</strong> (<code>/livez</code>) chỉ hỏi "tiến trình Go có bị kẹt không thể tự hồi phục (deadlock, vòng lặp chính đóng băng) để buộc phải restart hay không?". Nếu khởi động lại container không giải quyết được vấn đề — như khi PostgreSQL đang failover — thì tuyệt đối không được làm fail liveness.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-probes">So sánh Startup, Readiness và Liveness Probe</h2>
+<table>
+<thead>
+<tr><th>Loại Probe</th><th>Câu hỏi cốt lõi</th><th>Hành động khi Fail</th><th>Nên kiểm tra gì?</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Startup (<code>/startupz</code>)</strong></td><td>Quá trình khởi tạo đã xong chưa?</td><td>Giữ chờ tới ngưỡng <code>failureThreshold</code> rồi restart</td><td>Config đã nạp, cache khởi đầu xong, listener sẵn sàng</td></tr>
+<tr><td><strong>Readiness (<code>/readyz</code>)</strong></td><td>Pod có thể nhận request mới không?</td><td>Gỡ IP khỏi Service/Ingress; giữ Pod sống</td><td>Chưa <code>draining</code>, kết quả cached của dependency thiết yếu</td></tr>
+<tr><td><strong>Liveness (<code>/livez</code>)</strong></td><td>Tiến trình có bị kẹt cục bộ không?</td><td>Kubelet kill và restart container ngay</td><td>HTTP loop còn phản hồi, internal worker heartbeat còn cập nhật</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="health-handler-go">Thiết kế Health Handler với Cached Readiness Check</h2>
+<p>Thay vì chạy <code>db.PingContext</code> trực tiếp trên mỗi lần kubelet gọi <code>/readyz</code> (dễ tạo áp lực kết nối khi có hàng trăm pod), hãy cập nhật trạng thái dependency bằng một background loop có chu kỳ cố định và để handler đọc trạng thái nguyên tử (<code>atomic</code>):</p>
+<pre><code class="language-go">package health
+
+import (
+	"context"
+	"net/http"
+	"sync/atomic"
+	"time"
+)
+
+type Pinger interface {
+	PingContext(ctx context.Context) error
+}
+
+type Checker struct {
+	started  atomic.Bool
+	draining atomic.Bool
+	depReady atomic.Bool
+}
+
+func (c *Checker) MarkStarted()  { c.started.Store(true) }
+func (c *Checker) MarkDraining() { c.draining.Store(true) }
+
+// RunDependencyLoop kiểm tra DB định kỳ với timeout chặt thay vì ping trực tiếp trong HTTP probe.
+func (c *Checker) RunDependencyLoop(ctx context.Context, db Pinger, interval time.Duration) {
+	check := func() {
+		pingCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+		defer cancel()
+		c.depReady.Store(db.PingContext(pingCtx) == nil)
+	}
+	check()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case &lt;-ctx.Done():
+			return
+		case &lt;-ticker.C:
+			check()
+		}
+	}
+}
+
+func (c *Checker) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /startupz", func(w http.ResponseWriter, _ *http.Request) {
+		if !c.started.Load() {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !c.started.Load() || c.draining.Load() || !c.depReady.Load() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// Liveness cực nhẹ: chỉ phản ánh process còn xử lý được request, không gọi mạng.
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes phổ biến với Health Probes</h2>
+<ul>
+<li><strong>Đặt <code>db.Ping</code> hoặc gọi microservice khác trong <code>/livez</code>:</strong> Khi database failover mất 15 giây, toàn bộ pod đồng loạt fail liveness và restart, tạo cơn bão khởi tạo kết nối (thundering herd) đánh sập luôn database vừa hồi phục.</li>
+<li><strong>Readiness kiểm tra dependency không bắt buộc (non-critical):</strong> Ví dụ service vẫn phục vụ được khi Redis cache lỗi bằng cách fallback sang DB, nhưng lại cho <code>/readyz</code> trả <code>503</code> khiến toàn bộ API mất sạch endpoint phục vụ.</li>
+<li><strong>Thiếu <code>timeoutSeconds</code> tương xứng hoặc không cache trong <code>/readyz</code>:</strong> Khi DB chậm, các probe chồng chéo nhau tạo hàng trăm goroutine chờ lock, khiến chính health endpoint trở thành nguyên nhân cạn connection pool.</li>
+<li><strong>Liveness quá nhạy khi GC pause hoặc CPU throttling:</strong> Đặt <code>timeoutSeconds: 1</code> và <code>failureThreshold: 1</code> làm kubelet restart oan các pod đang chịu tải đột biến thay vì để autoscaler giãn tải.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc bất di bất dịch:</strong> Không bao giờ biến <code>/livez</code> thành bài kiểm tra "mọi dependency đều phải sống". Chỉ fail liveness khi bản thân tiến trình rơi vào trạng thái hỏng nội tại mà hành động <strong>restart container</strong> thực sự có thể chữa khỏi.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-probes">Checklist triển khai Health Endpoints</h2>
+<ul class="checklist">
+<li>Tách rõ ba đường dẫn <code>/startupz</code>, <code>/readyz</code> và <code>/livez</code> thay vì dùng chung một endpoint duy nhất.</li>
+<li>Giữ <code>/livez</code> thuần cục bộ, không phụ thuộc mạng hay trạng thái của database, Redis hoặc upstream API.</li>
+<li>Đảm bảo <code>/readyz</code> chuyển sang <code>503</code> ngay lập tức khi nhận <code>SIGTERM</code> và dùng kết quả kiểm tra dependency được cache với timeout ngắn.</li>
+<li>Cấu hình <code>startupProbe</code> với ngân sách đủ cho trường hợp khởi động chậm nhất thay vì kéo dài <code>initialDelaySeconds</code> cứng nhắc.</li>
+<li>Không ghi access log mức <code>INFO</code> cho mọi request probe mỗi 5 giây để tránh làm loãng log và đội chi phí lưu trữ.</li>
+</ul>
+</section>

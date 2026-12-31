@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go cho phép gắn method vào named type bằng receiver. Lựa chọn value receiver hay pointer receiver không nên bắt đầu từ câu “cái nào nhanh hơn”, mà từ semantics: method có mutate receiver không, type có identity không, copy có hợp lý không.</p><p>Pointer trong Go cho phép tham chiếu đến value khác nhưng không có pointer arithmetic thông thường như C.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go gắn hành vi vào named type bằng method receiver. Lựa chọn value receiver <code>(v T)</code> hay pointer receiver <code>(p *T)</code> nên dựa trên semantics: method có mutate trạng thái không, kiểu dữ liệu có identity hay chứa tài nguyên không thể copy như <code>sync.Mutex</code> không.</p><p>Pointer trong Go cho phép chia sẻ tham chiếu an toàn mà không có pointer arithmetic kiểu C, đồng thời quyết định trực tiếp method set để thỏa mãn interface.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,17 +6,58 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Value</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Receiver</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Behavior</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>type Counter struct { n int }
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">// Stateful type có mutex: nhất quán dùng pointer receiver
+type Counter struct {
+    mu sync.Mutex
+    n  int64
+}
 
 func (c *Counter) Inc() {
+    c.mu.Lock()
+    defer c.mu.Unlock()
     c.n++
 }
 
-func (c Counter) Value() int {
+func (c *Counter) Value() int64 {
+    c.mu.Lock()
+    defer c.mu.Unlock()
     return c.n
-}</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Pointer receiver có thể mutate value được trỏ tới và tránh copy receiver lớn. Value receiver làm việc trên copy của value, phù hợp với immutable-ish small value types. Method set cũng ảnh hưởng việc một type có satisfy interface hay không.</p><p>Compiler thường tự thêm lấy địa chỉ/dereference trong method call đơn giản, nhưng interface satisfaction vẫn tuân theo method set.</p><pre><span class="code-label">Example</span><code>var _ fmt.Stringer = (*MyType)(nil)
-// compile-time interface assertion</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Service/repository thường có pointer receiver vì giữ dependency và identity của object. Value object nhỏ như `Money` hoặc custom enum có thể hợp lý với value receiver nếu method không mutate state.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng pointer receiver khắp nơi chỉ vì thói quen.</li><li>Dùng value receiver cho type lớn rồi copy liên tục.</li><li>Không hiểu method set dẫn đến “T does not implement Interface (method has pointer receiver)”.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Chọn receiver theo semantics trước micro-optimization.</li><li>Pointer receiver thường dùng khi mutate hoặc type có identity.</li><li>Method set là kiến thức nền cho interface.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+}
+
+var _ fmt.Stringer = (*Counter)(nil) // compile-time assertion</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Method set của <code>*T</code> gồm cả value method lẫn pointer method; còn method set của <code>T</code> chỉ gồm value method. Khi gọi <code>x.Inc()</code> trên biến addressable <code>x</code>, compiler tự viết lại thành <code>(&amp;x).Inc()</code>; nhưng khi truyền <code>x</code> vào interface yêu cầu <code>Inc()</code>, compiler sẽ báo lỗi nếu <code>Inc</code> dùng pointer receiver.</p><p>Khi một type đã có một method bắt buộc dùng pointer receiver, hãy nhất quán dùng pointer receiver cho mọi method còn lại để tránh sai method set và tránh copy lock.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Tiêu chí</th>
+      <th>Value receiver <code>(v T)</code></th>
+      <th>Pointer receiver <code>(p *T)</code></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Khả năng mutate</td>
+      <td>Chỉ sửa bản sao cục bộ</td>
+      <td>Sửa trực tiếp struct gốc</td>
+    </tr>
+    <tr>
+      <td>Thỏa interface</td>
+      <td>Cả <code>T</code> và <code>*T</code></td>
+      <td>Chỉ <code>*T</code></td>
+    </tr>
+    <tr>
+      <td>Copy &amp; Escape</td>
+      <td>Copy trên stack, giữ ít heap alloc nếu nhỏ</td>
+      <td>Tránh copy struct lớn, dễ escape lên heap</td>
+    </tr>
+    <tr>
+      <td>Ví dụ tiêu biểu</td>
+      <td><code>time.Time</code>, <code>Money</code>, ID nhỏ</td>
+      <td>Service, Repo, struct chứa <code>sync.Mutex</code></td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Service, repository và HTTP server giữ dependency cùng lifecycle nên luôn dùng pointer receiver. Ngược lại, value object bất biến nhỏ như <code>Money</code> hay <code>Point</code> dùng value receiver để an toàn trước aliasing và ở lại trên stack.</p><div class="callout"><strong>Production note:</strong> Nếu pointer receiver cho phép gọi khi <code>p == nil</code> (ví dụ optional tree node), hãy ghi rõ trong doc comment và guard <code>if p == nil</code> ngay dòng đầu.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng pointer receiver theo thói quen cho mọi value object nhỏ.</li><li>Trộn lẫn value và pointer receiver trên struct có <code>sync.Mutex</code>.</li><li>Bất ngờ trước lỗi <code>T does not implement Interface (method has pointer receiver)</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Chọn receiver theo semantics trước micro-optimization và giữ nhất quán trên toàn type.</li><li>Method set là kiến thức nền để dùng interface không vấp lỗi compile.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Copy <code>sync.Mutex</code> qua value receiver:</strong> Viết <code>func (c Counter) Value()</code> sao chép trạng thái lock hiện tại, gây deadlock hoặc data race. <em>Chẩn đoán:</em> <code>go vet ./...</code> (<code>copylocks</code>) và <code>go test -race ./...</code>. <em>Khắc phục:</em> dùng nhất quán pointer receiver <code>(c *Counter)</code>.</li><li><strong>Nil pointer dereference panic từ dependency chưa wiring:</strong> Gọi method trên pointer <code>nil</code> chỉ nổ tại dòng đầu tiên đọc field <code>svc.repo</code>. <em>Khắc phục:</em> kiểm tra dependency khác <code>nil</code> trong constructor lúc startup.</li><li><strong>Heap allocation tăng vọt vì pointer receiver thừa:</strong> Lấy địa chỉ value object nhỏ đưa qua interface đẩy object lên heap và tăng tải GC. <em>Chẩn đoán:</em> <code>go build -gcflags=-m ./...</code> và benchmark <code>-benchmem</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

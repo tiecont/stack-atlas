@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-11-packages-modules-workspaces
+article_slug: articles/golang/packages-modules-workspaces
+title: "Packages, Modules và Workspaces Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "What distinguishes an 'internal/' directory from a 'cmd/' directory in Go's toolchain semantics?"
+    prompt_vi: "Điểm khác biệt cốt lõi giữa thư mục 'internal/' và thư mục 'cmd/' theo ngữ nghĩa của Go toolchain là gì?"
+    options:
+      - "The compiler strictly enforces 'internal/' (blocking imports outside its parent tree), whereas 'cmd/' is merely a layout convention"
+      - "Both internal/ and cmd/ are compiler-enforced keywords; packages placed under cmd/ cannot contain any _test.go unit tests"
+      - "internal/ excludes packages from 'go test ./...' execution while cmd/ automatically forces CGO_ENABLED=0 static linking on builds"
+      - "internal/ restricts imports only across different Git repositories, whereas any package inside the same module can import it freely"
+    options_vi:
+      - "Compiler cưỡng chế nghiêm ngặt 'internal/' (cấm import từ ngoài cây cha), còn 'cmd/' chỉ là quy ước bố trí cho main package"
+      - "Cả internal/ và cmd/ đều là từ khóa compiler cưỡng chế; package đặt dưới cmd/ không được phép chứa bất kỳ file _test.go nào"
+      - "internal/ loại trừ các package khỏi lệnh 'go test ./...' còn cmd/ tự động ép liên kết tĩnh CGO_ENABLED=0 khi build"
+      - "internal/ chỉ chặn import giữa các Git repository khác nhau, còn mọi package trong cùng một module vẫn import tự do"
+    correct_index: 0
+    explanation: "Go's toolchain encodes a special rule for any path element named 'internal': only code rooted at the parent of 'internal' can import it. This lets teams expose clean APIs without creating premature separate modules."
+    explanation_vi: "Go toolchain áp đặt quy tắc đặc biệt cho thư mục tên 'internal': chỉ code nằm trong cây thư mục cha của 'internal' mới được phép import. Nhờ đó team tạo được ranh giới đóng gói thật sự mà không phải tách module sớm."
+  - id: q2
+    section_anchor: s5
+    prompt: "A growing Go backend moves shared functions into a catch-all 'internal/utils' package while 'internal/order' and 'internal/httpapi' begin importing each other's types. Builds fail with 'import cycle not allowed'. What architectural mistake caused this?"
+    prompt_vi: "Một backend Go phình to dần, gom mọi hàm dùng chung vào 'internal/utils' còn 'internal/order' và 'internal/httpapi' bắt đầu import type của nhau. Quá trình build thất bại với 'import cycle not allowed'. Lỗi kiến trúc nào gây ra việc này?"
+    options:
+      - "Go permits import cycles between domain and transport only when both packages declare separate go.mod files linked via go.work"
+      - "Import cycles occur because Go compiles packages strictly in alphabetical directory order unless overridden inside go.mod"
+      - "Relocating every domain and HTTP struct into 'internal/utils' is the idiomatic pattern to resolve cycles between layers"
+      - "Blurred boundaries and domain importing transport created a cycle while 'utils' killed cohesion; packages need a one-way DAG"
+    options_vi:
+      - "Go chỉ cho phép import cycle giữa domain và transport khi hai package khai báo hai file go.mod tách biệt rồi nối qua go.work"
+      - "Import cycle xảy ra vì Go biên dịch các package đúng theo thứ tự bảng chữ cái trừ khi cấu hình lại thứ tự trong go.mod"
+      - "Chuyển toàn bộ struct domain và HTTP vào 'internal/utils' là mẫu chuẩn mực trong Go để phá vòng lặp giữa các tầng"
+      - "Ranh giới mờ và domain import ngược transport tạo vòng lặp còn 'utils' phá cohesion; package cần đồ thị phụ thuộc một chiều"
+    correct_index: 3
+    explanation: "Go intentionally forbids circular imports to enforce clean, acyclic dependency graphs. Keeping transport importing domain (never domain importing transport) and grouping helpers near the cohesive package that owns them prevents cycles and sprawling utils packages."
+    explanation_vi: "Go cố tình cấm circular import để ép đồ thị phụ thuộc luôn phi chu trình (DAG). Giữ chiều phụ thuộc transport → domain (không bao giờ ngược lại) và đặt helper gắn với đúng package sở hữu giúp tránh import cycle và bãi rác utils."
+  - id: q3
+    section_anchor: s3
+    prompt: "When managing a multi-service Go repository, what is the operational trade-off between a single Go module with internal/ packages versus splitting every folder into its own go.mod module?"
+    prompt_vi: "Khi quản lý repository Go gồm nhiều service, đánh đổi vận hành giữa dùng một Go module duy nhất kết hợp internal/ so với tách mỗi thư mục thành một go.mod riêng là gì?"
+    options:
+      - "A single go.mod forces every binary in cmd/ to compile and link unused dependencies from sibling cmd/ binaries into its executable"
+      - "Premature module splits multiply versioning friction; prefer one go.mod with internal/ and use go.work for multi-module local edits"
+      - "go.work replaces go.mod inside production CI pipelines so teams no longer require go.sum cryptographic checksum verification"
+      - "Creating a separate go.mod per directory is mandatory whenever a Go repository compiles more than one package main executable"
+    options_vi:
+      - "Một go.mod duy nhất buộc mọi binary trong cmd/ phải biên dịch và link toàn bộ dependency thừa của các binary cmd/ khác"
+      - "Tách module sớm nhân đôi chi phí versioning; nên ưu tiên một go.mod kèm internal/ và dùng go.work khi sửa nhiều module local"
+      - "go.work thay thế hoàn toàn go.mod trên CI production nên team không cần bước kiểm tra mã băm checksum go.sum nữa"
+      - "Bắt buộc phải tạo go.mod riêng cho từng thư mục mỗi khi một repository Go biên dịch nhiều hơn một executable package main"
+    correct_index: 1
+    explanation: "A module is a unit of versioning and release, not a folder-organization tool. One go.mod can hold many cmd/ binaries (the linker strips unreachable packages per binary), while go.work exists specifically for local multi-module editing."
+    explanation_vi: "Module là đơn vị quản lý phiên bản và dependency, không phải công cụ chia thư mục. Một go.mod chứa được nhiều binary trong cmd/ (linker chỉ gom package thực sự dùng), còn go.work chỉ dùng khi phát triển song song nhiều module local."

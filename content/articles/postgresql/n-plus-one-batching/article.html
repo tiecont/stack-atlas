@@ -1,4 +1,142 @@
-<p class="lead">N+1 thường không xuất hiện trong unit test với 3 rows. Nó bùng nổ khi endpoint trả 100 items và mỗi item gọi thêm một query.</p><h2 id="1-n-1-pattern">1. N+1 pattern</h2><pre><span class="code-label">go</span><code>jobs := repo.ListJobs(ctx)
-for _, j := range jobs {
-    j.Company = repo.FindCompany(ctx, j.CompanyID) // N queries
-}</code></pre><h2 id="2-batch-query">2. Batch query</h2><p>Thu company IDs rồi query một lần bằng <code>WHERE id = ANY($1)</code>, sau đó map theo ID.</p><h2 id="3-join-kh-ng-ph-i-l-c-n-o-c-ng-t-t-nh-t">3. JOIN không phải lúc nào cũng tốt nhất</h2><p>JOIN có thể duplicate rows với one-to-many. Có lúc hai query batched dễ kiểm soát hơn một giant join.</p><h2 id="4-observe-query-count">4. Observe query count</h2><p>Metrics/tracing cho database calls per request giúp phát hiện regression.</p><div class="callout "><strong>Heuristic</strong>Nếu query nằm trong loop theo số item từ DB, hãy dừng lại và hỏi liệu đây có phải N+1.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>N+1 là round-trip problem.</li><li>Batching thường giảm latency mạnh.</li><li>Đếm queries per request.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Refactor endpoint list 100 jobs + company info từ 101 queries xuống ≤2.</div>
+<p class="lead">Lỗi N+1 hiếm khi lộ diện trong unit test với 3 bản ghi. Nó bùng nổ ở production khi endpoint trả 100 jobs và mỗi phần tử gọi thêm một query riêng, đội network round-trip lên hàng trăm mili-giây và làm cạn connection pool.</p>
+
+<h2 id="1-n-1-pattern">1. N+1 pattern</h2>
+<p>Khi query nằm trong vòng lặp, độ trễ bị chi phối bởi số vòng mạng (RTT) và thời gian giữ connection. Với RTT 1ms, 101 query tuần tự tốn hơn 100ms chỉ cho mạng và giữ slot <code>pgxpool</code> lâu gấp hàng chục lần bình thường.</p>
+<pre><span class="code-label">go</span><code class="language-go">// Anti-pattern: 1 query lấy 100 jobs + 100 query lấy company
+jobs, err := repo.ListJobs(ctx, limit)
+for i := range jobs {
+    jobs[i].Company, err = repo.FindCompany(ctx, jobs[i].CompanyID)
+}</code></pre>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="So sánh timeline giữa truy vấn N+1 tuần tự và batching với ANY($1) hoặc pgx.Batch">
+    <defs>
+      <marker id="arr-n1" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-n1-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc"/>
+    <text x="360" y="26" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">N+1 tuần tự (1 + N RTT) vs Batch ANY($1) / pgx.Batch (2 RTT)</text>
+    <rect x="20" y="42" width="680" height="72" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+    <text x="34" y="62" fill="#991b1b" font-size="12" font-weight="800">N+1 Pattern: 101 round-trips (~150ms)</text>
+    <rect x="34" y="72" width="84" height="28" rx="6" fill="#fee2e2" stroke="#ef4444"/>
+    <text x="76" y="90" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">1. ListJobs</text>
+    <line x1="118" y1="86" x2="140" y2="86" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-n1-red)"/>
+    <rect x="144" y="72" width="74" height="28" rx="6" fill="#fecaca" stroke="#ef4444"/>
+    <text x="181" y="90" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">Co #1</text>
+    <line x1="218" y1="86" x2="240" y2="86" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-n1-red)"/>
+    <rect x="244" y="72" width="74" height="28" rx="6" fill="#fecaca" stroke="#ef4444"/>
+    <text x="281" y="90" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">Co #2</text>
+    <line x1="318" y1="86" x2="340" y2="86" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-n1-red)"/>
+    <rect x="344" y="72" width="74" height="28" rx="6" fill="#fecaca" stroke="#ef4444"/>
+    <text x="381" y="90" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">Co #3</text>
+    <line x1="418" y1="86" x2="466" y2="86" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 4"/>
+    <text x="442" y="80" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">...</text>
+    <rect x="472" y="72" width="84" height="28" rx="6" fill="#fecaca" stroke="#ef4444"/>
+    <text x="514" y="90" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="700">Co #100</text>
+    <text x="684" y="90" text-anchor="end" fill="#991b1b" font-size="11" font-weight="700">Pool bị giữ lâu</text>
+    <rect x="20" y="128" width="680" height="76" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+    <text x="34" y="148" fill="#166534" font-size="12" font-weight="800">Batched ANY($1) / pgx.Batch: 2 round-trips (~4ms)</text>
+    <rect x="34" y="158" width="118" height="32" rx="6" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="93" y="178" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">1. ListJobs (100)</text>
+    <line x1="152" y1="174" x2="184" y2="174" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-n1)"/>
+    <rect x="188" y="158" width="116" height="32" rx="6" fill="#e0f2fe" stroke="#38bdf8"/>
+    <text x="246" y="178" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Dedupe IDs (Go)</text>
+    <line x1="304" y1="174" x2="336" y2="174" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-n1)"/>
+    <rect x="340" y="158" width="176" height="32" rx="6" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="428" y="178" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">2. WHERE id = ANY($1)</text>
+    <line x1="516" y1="174" x2="548" y2="174" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-n1)"/>
+    <rect x="552" y="158" width="132" height="32" rx="6" fill="#f3e8ff" stroke="#c084fc"/>
+    <text x="618" y="178" text-anchor="middle" fill="#581c87" font-size="11" font-weight="700">Map Stitch O(N)</text>
+  </svg>
+  <figcaption>Gom khóa ngoại duy nhất với ANY($1) hoặc pipeline pgx.Batch cắt giảm 98% round-trip mạng.</figcaption>
+</figure>
+
+<h2 id="2-batch-query">2. Batch query</h2>
+<p>Thay vì tạo chuỗi <code>IN ($1, $2, ..., $N)</code> thay đổi theo độ dài mảng, hãy dùng <code>WHERE id = ANY($1::uuid[])</code> với một tham số mảng duy nhất, loại trùng ID trong Go rồi ghép bằng <code>map</code>. Khi cần chạy nhiều câu query độc lập trong một request, dùng <code>pgx.Batch</code> để pipeline tất cả trong một RTT.</p>
+<pre><span class="code-label">go</span><code class="language-go">ids := uniqueCompanyIDs(jobs)
+b := &amp;pgx.Batch{}
+b.Queue(`SELECT id, name FROM companies WHERE id = ANY($1::uuid[])`, ids)
+b.Queue(`SELECT job_id, tag FROM job_tags WHERE job_id = ANY($1::uuid[])`, jobIDs)
+br := pool.SendBatch(ctx, b)
+defer br.Close()
+// Đọc lần lượt br.Query() và map theo ID trong bộ nhớ Go</code></pre>
+
+<h2 id="3-join-kh-ng-ph-i-l-c-n-o-c-ng-t-t-nh-t">3. JOIN không phải lúc nào cũng tốt nhất</h2>
+<p>Với quan hệ 1-1 hoặc N-1, <code>INNER JOIN</code> rất gọn. Nhưng khi ghép nhiều quan hệ 1-nhiều (job có 10 tags và 5 benefits), một <code>LEFT JOIN</code> lớn tạo tích Đề-các nhân bản dữ liệu cha gấp 50 lần trên mạng và làm sai <code>LIMIT 50</code>. Tách thành 2–3 câu batch <code>ANY($1)</code> qua <code>pgx.Batch</code> giữ payload nhỏ và dễ kiểm soát bộ nhớ hơn.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Chiến lược</th>
+      <th>Số RTT</th>
+      <th>Nhân bản payload</th>
+      <th>Ổn định plan cache</th>
+      <th>Phù hợp nhất</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Vòng lặp N+1</td>
+      <td><code>1 + N</code></td>
+      <td>Không</td>
+      <td>Tốt</td>
+      <td>Tránh hoàn toàn</td>
+    </tr>
+    <tr>
+      <td><code>WHERE id = ANY($1)</code></td>
+      <td><code>2</code></td>
+      <td>Không</td>
+      <td>1 fingerprint cố định</td>
+      <td>Tải quan hệ 1-N / N-1 sau phân trang</td>
+    </tr>
+    <tr>
+      <td><code>pgx.Batch</code> pipeline</td>
+      <td><code>1</code> cho nhiều query</td>
+      <td>Không</td>
+      <td>Rất tốt</td>
+      <td>Gom nhiều query độc lập trong endpoint</td>
+    </tr>
+    <tr>
+      <td><code>SQL JOIN</code></td>
+      <td><code>1</code></td>
+      <td>Cao với multi 1-N</td>
+      <td>Tốt</td>
+      <td>Quan hệ 1-1, N-1 hoặc lọc bảng phụ</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-observe-query-count">4. Observe query count</h2>
+<p>Gắn <code>pgx.QueryTracer</code> hoặc OpenTelemetry để đếm số SQL query mỗi HTTP request và đặt cảnh báo CI/staging nếu endpoint danh sách vượt 5–10 query.</p>
+<div class="callout"><strong>Heuristic</strong>Bất kỳ lời gọi repository nào nằm trong vòng lặp <code>for</code> duyệt kết quả từ DB đều là tín hiệu đỏ của N+1.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Bão <code>ANY($1)</code> không giới hạn:</strong> Truyền 50.000 ID vào <code>ANY($1)</code> làm planner chuyển sang Seq Scan và ngốn RAM bộ đệm tham số. <em>Khắc phục:</em> chia chunk 500–1.000 ID và chặn cứng <code>page_size</code>. <em>Giám sát:</em> <code>db_batch_ids_size</code> và <code>pg_stat_statements.mean_exec_time</code>.</li>
+    <li><strong>Phình statement cache vì <code>IN ($1..$N)</code> động:</strong> Placeholder động sinh hàng nghìn query fingerprint khác nhau, đẩy bật cache <code>pgx</code> và làm nhiễu <code>pg_stat_statements</code>. <em>Khắc phục:</em> chuẩn hóa sang <code>= ANY($1)</code>. <em>Giám sát:</em> số lượng query riêng biệt trong <code>pg_stat_statements</code>.</li>
+    <li><strong>N+1 ẩn trong serializer gây cạn pool:</strong> Ở 100 RPS, 50 query ẩn giữ connection lâu gấp 10 lần, đẩy <code>pgxpool</code> vào hàng đợi chờ và timeout hàng loạt. <em>Khắc phục:</em> assert số query tối đa trong integration test. <em>Giám sát:</em> <code>http_request_db_queries_count</code> p99 và <code>pgxpool_acquire_duration_seconds</code>.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn">
+  <strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Không có query nào chạy trong vòng lặp theo số dòng trả về từ database.</li>
+    <li>Mọi truy vấn theo tập ID dùng <code>= ANY($1)</code> đã loại trùng và chia chunk tối đa 1.000 phần tử.</li>
+    <li>Endpoint tải nhiều bảng phụ dùng <code>pgx.Batch</code> và không bị tích Đề-các từ <code>JOIN</code>.</li>
+    <li>Đã có metric đếm số query mỗi request kèm cảnh báo p99 vượt ngưỡng.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://www.postgresql.org/docs/current/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME" target="_blank" rel="noopener">PostgreSQL ANY Comparisons</a></li>
+    <li><a href="https://pkg.go.dev/github.com/jackc/pgx/v5#Batch" target="_blank" rel="noopener">pgx/v5 Batch API</a></li>
+  </ul>
+</div>

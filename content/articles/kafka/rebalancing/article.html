@@ -1,1 +1,123 @@
-<p class="lead">Deploy một consumer có thể làm cả group phải phối hợp lại. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="vi-sao-rebalance-xay-ra">Vì sao rebalance xảy ra?</h2><p>Consumer join/leave, subscription hoặc topology thay đổi có thể làm assignment thay đổi. Trong lúc chuyển ownership, processing và commit phải tránh hai consumer cùng hiểu sai trạng thái.</p><h2 id="eager-vs-cooperative">Eager vs cooperative</h2><p>Eager rebalance thu hồi rộng rồi gán lại; cooperative strategy cố gắng chuyển dần partition để giảm disruption. Kafka mới còn có server-side consumer group protocol, nên cần kiểm tra broker/client capability.</p><h2 id="handler-dai-va-heartbeat">Handler dài và heartbeat</h2><p>Processing quá lâu trong poll loop có thể khiến membership gặp vấn đề tùy client/protocol. Tách fetch và bounded workers phải đi kèm commit semantics đúng.</p><h2 id="deploy-storm">Deploy storm</h2><p>Rolling deploy của hàng trăm consumer có thể tạo churn. Quan sát rebalance count/duration và tránh scaling flapping.</p><div class="callout note"><strong>2026 note</strong>Kafka 4.x tiếp tục chuyển group coordination về server-side protocol. Khi triển khai thực tế, đọc documentation đúng broker/client version.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Rebalance là ownership transition.</li><li>Cooperative/server-side protocols giảm disruption nhưng không xóa correctness concerns.</li><li>Đừng để autoscaling tạo rebalance storm.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Deploy một pod consumer hay cú chậm DB có thể buộc cả group chuyển giao partition. Nắm rõ Eager, Cooperative Sticky (KIP-429) và giao thức server-side KIP-848 trên Kafka 4.x giúp chấm dứt rebalance storm.</p>
+
+<h2 id="vi-sao-rebalance-xay-ra">Vì sao rebalance xảy ra?</h2>
+<p>Rebalance diễn ra khi consumer join/leave, quá hạn <code>session.timeout.ms</code>, vượt <code>max.poll.interval.ms</code> hoặc topic đổi số partition. Nếu không đồng bộ xả batch và commit offset lúc chuyển giao, hai consumer dễ hiểu lệch trạng thái và tạo duplicate.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="So sánh ba giao thức rebalance Kafka: Eager stop-the-world, Cooperative Sticky hai vòng và KIP-848 server-side không global barrier">
+<defs>
+<marker id="reb-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/></marker>
+<marker id="reb-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="reb-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#2563eb"/></marker>
+</defs>
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="21" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Ba thế hệ Consumer Rebalance Protocol trong Kafka</text>
+<rect x="14" y="30" width="692" height="54" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/>
+<text x="24" y="51" fill="#991b1b" font-size="10" font-weight="700">1. Eager (Classic)</text>
+<text x="24" y="67" fill="#7f1d1d" font-size="9">Stop-the-World</text>
+<rect x="142" y="38" width="114" height="38" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>
+<text x="199" y="54" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">C1: P0, P1</text>
+<text x="199" y="68" text-anchor="middle" fill="#475569" font-size="9">C2: P2, P3</text>
+<line x1="256" y1="57" x2="284" y2="57" stroke="#dc2626" stroke-width="1.6" marker-end="url(#reb-red)"/>
+<rect x="288" y="38" width="158" height="38" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+<text x="367" y="54" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">Thu hồi toàn bộ (Pause)</text>
+<text x="367" y="68" text-anchor="middle" fill="#7f1d1d" font-size="9">JoinGroup + SyncGroup</text>
+<line x1="446" y1="57" x2="474" y2="57" stroke="#dc2626" stroke-width="1.6" marker-end="url(#reb-red)"/>
+<rect x="478" y="38" width="218" height="38" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>
+<text x="587" y="54" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">C1(P0,P1) C2(P2) C3(P3)</text>
+<text x="587" y="68" text-anchor="middle" fill="#991b1b" font-size="9">Throughput = 0 suốt lúc chuyển</text>
+<rect x="14" y="92" width="692" height="54" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.2"/>
+<text x="24" y="113" fill="#0f766e" font-size="10" font-weight="700">2. Cooperative</text>
+<text x="24" y="129" fill="#115e59" font-size="9">KIP-429 (2 vòng)</text>
+<rect x="142" y="100" width="114" height="38" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.2"/>
+<text x="199" y="116" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">C1 giữ P0, P1</text>
+<text x="199" y="130" text-anchor="middle" fill="#475569" font-size="9">Đọc liên tục</text>
+<line x1="256" y1="119" x2="284" y2="119" stroke="#0d9488" stroke-width="1.6" marker-end="url(#reb-teal)"/>
+<rect x="288" y="100" width="158" height="38" rx="6" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.2"/>
+<text x="367" y="116" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Vòng 1: chỉ C2 nhả P3</text>
+<text x="367" y="130" text-anchor="middle" fill="#115e59" font-size="9">Vòng 2: gán P3 -&gt; C3</text>
+<line x1="446" y1="119" x2="474" y2="119" stroke="#0d9488" stroke-width="1.6" marker-end="url(#reb-teal)"/>
+<rect x="478" y="100" width="218" height="38" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.2"/>
+<text x="587" y="116" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Chỉ P3 tạm dừng ngắn</text>
+<text x="587" y="130" text-anchor="middle" fill="#0f766e" font-size="9">P0, P1, P2 không mất throughput</text>
+<rect x="14" y="154" width="692" height="54" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="24" y="175" fill="#1d4ed8" font-size="10" font-weight="700">3. KIP-848 (4.x)</text>
+<text x="24" y="191" fill="#1e40af" font-size="9">Server-Side</text>
+<rect x="142" y="162" width="114" height="38" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="199" y="178" text-anchor="middle" fill="#1d4ed8" font-size="9" font-weight="700">Coordinator</text>
+<text x="199" y="192" text-anchor="middle" fill="#475569" font-size="9">Tính trên Broker</text>
+<line x1="256" y1="181" x2="284" y2="181" stroke="#2563eb" stroke-width="1.6" marker-end="url(#reb-blue)"/>
+<rect x="288" y="162" width="158" height="38" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+<text x="367" y="178" text-anchor="middle" fill="#1d4ed8" font-size="9" font-weight="700">ConsumerGroupHeartbeat</text>
+<text x="367" y="192" text-anchor="middle" fill="#1e40af" font-size="9">Delta theo từng member</text>
+<line x1="446" y1="181" x2="474" y2="181" stroke="#2563eb" stroke-width="1.6" marker-end="url(#reb-blue)"/>
+<rect x="478" y="162" width="218" height="38" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+<text x="587" y="178" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Bỏ Global Sync Barrier</text>
+<text x="587" y="192" text-anchor="middle" fill="#1d4ed8" font-size="9">1 pod chậm không treo cả group</text>
+</svg>
+<figcaption>Tiến hóa từ Eager stop-the-world sang Cooperative Sticky (KIP-429) và KIP-848 server-side giúp thu hẹp bán kính gián đoạn khi thành viên thay đổi.</figcaption>
+</figure>
+
+<h2 id="eager-vs-cooperative">Eager vs cooperative</h2>
+<p><strong>Eager</strong> thu hồi toàn bộ partition và đồng bộ qua <code>JoinGroup</code>/<code>SyncGroup</code>, khiến throughput tụt về 0. <strong>Cooperative Sticky (KIP-429)</strong> tách 2 vòng: chỉ thu hồi đúng partition cần dời rồi gán lại, phần còn lại vẫn đọc bình thường. <strong>KIP-848</strong> (GA từ Kafka 4.0) đưa assignor lên broker qua <code>ConsumerGroupHeartbeat</code>, bỏ hoàn toàn global sync barrier.</p>
+
+<table>
+<thead>
+<tr><th>Giao thức Rebalance</th><th>Stop-the-World</th><th>Nơi tính Assignment</th><th>Ảnh hưởng khi 1 pod chậm</th><th>Phiên bản hỗ trợ</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Eager (Classic)</strong></td><td>Toàn bộ group</td><td>Client (Group Leader)</td><td>Treo toàn bộ group tới hết timeout</td><td>Mọi phiên bản Kafka</td></tr>
+<tr><td><strong>Cooperative Sticky (KIP-429)</strong></td><td>Chỉ partition bị chuyển</td><td>Client (Group Leader)</td><td>Vẫn cần đồng bộ barrier giữa các vòng</td><td>Kafka 2.4+</td></tr>
+<tr><td><strong>KIP-848 Consumer Protocol</strong></td><td>Không (từng member độc lập)</td><td>Server (Group Coordinator)</td><td>Cô lập tại member chậm, nhóm vẫn chạy</td><td>Kafka 4.0+ (GA)</td></tr>
+</tbody>
+</table>
+
+<h2 id="handler-dai-va-heartbeat">Handler dài và heartbeat</h2>
+<p>Heartbeat chạy nền (<code>heartbeat.interval.ms</code>, <code>session.timeout.ms</code>) chỉ chứng minh tiến trình còn sống, còn <code>max.poll.interval.ms</code> (mặc định 5 phút) kiểm tra vòng lặp xử lý có bị treo hay không. Khi một batch gặp DB chậm vượt quá giới hạn này, coordinator lập tức đá consumer khỏi group và thu hồi partition.</p>
+
+<pre><code class="language-go">// Xử lý chuyển giao partition an toàn với OnPartitionsRevoked trong franz-go
+client, err := kgo.NewClient(
+    kgo.SeedBrokers("kafka-1:9092", "kafka-2:9092"),
+    kgo.ConsumerGroup("shipment-sync"),
+    kgo.ConsumeTopics("shipments.events"),
+    kgo.DisableAutoCommit(),
+    kgo.Balancers(kgo.CooperativeStickyBalancer()),
+    kgo.RebalanceTimeout(60*time.Second),
+    kgo.OnPartitionsRevoked(func(ctx context.Context, cl *kgo.Client, revoked map[string][]int32) {
+        // Xả bộ đệm xử lý và commit đồng bộ TRƯỚC KHI trả quyền sở hữu partition
+        flushLocalBuffers(ctx, revoked)
+        if err := cl.CommitUncommittedOffsets(ctx); err != nil {
+            log.Printf("revoke commit failed: %v", err)
+        }
+    }),
+    kgo.OnPartitionsLost(func(_ context.Context, _ *kgo.Client, lost map[string][]int32) {
+        // Partition đã thuộc về member khác: hủy state local, không commit đè
+        discardLocalBuffers(lost)
+    }),
+)</code></pre>
+
+<h2 id="deploy-storm">Deploy storm</h2>
+<p>Rolling deploy nhiều pod chồng lên autoscaler (KEDA) co giãn quá nhạy tạo ra hàng loạt rebalance liên tiếp. Đặt <code>group.initial.rebalance.delay.ms=3000</code>, giới hạn tốc độ rollout, tăng <code>cooldownPeriod</code> và cân nhắc <code>group.instance.id</code> trên StatefulSet.</p>
+
+<div class="callout note"><strong>2026 note</strong>Kafka 4.x chuẩn hóa giao thức server-side (KIP-848); luôn kiểm tra tương thích giữa broker và phiên bản <code>franz-go</code> khi nâng cấp.</div>
+
+<div class="callout warn"><strong>Đừng bỏ qua <code>OnPartitionsRevoked</code> khi tắt auto-commit.</strong> Nhả partition khi chưa flush và commit đồng bộ sẽ khiến consumer mới đọc lại toàn bộ batch chưa kịp checkpoint.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production điển hình</h2>
+<ul>
+<li><strong>Rebalance storm vô tận do vượt <code>max.poll.interval.ms</code>:</strong> DB chậm khiến batch mất 6 phút → pod bị đá, các pod còn lại gánh thêm tải tiếp tục vượt ngưỡng kéo throughput về 0. <em>Khắc phục:</em> giảm <code>max.poll.records</code>, đặt timeout chặt hoặc <code>PauseFetchPartitions</code>. <em>Tín hiệu:</em> <code>rebalance-rate-per-hour</code>, <code>poll-idle-ratio-avg</code>, <code>NumGroupsRebalancing</code>.</li>
+<li><strong>Zombie commit (<code>ILLEGAL_GENERATION</code>) tạo duplicate diện rộng:</strong> Pod nhận <code>SIGTERM</code> nhưng commit muộn sau khi generation mới có hiệu lực nên bị từ chối. <em>Khắc phục:</em> dừng poll ngay khi <code>SIGTERM</code>, xả và <code>CommitUncommittedOffsets</code> trong <code>OnPartitionsRevoked</code> trước <code>Close()</code>. <em>Tín hiệu:</em> <code>kgo_commit_errors_total</code>, log <code>IllegalGenerationException</code>.</li>
+<li><strong>Flapping autoscaling chồng lên rolling deploy:</strong> KEDA scale down ngay khi CI/CD đang rollout 40 pod gây hàng chục rebalance nối tiếp. <em>Khắc phục:</em> bật <code>CooperativeSticky</code>/KIP-848, đặt KEDA <code>cooldownPeriod &gt;= 300s</code> và kiểm soát <code>maxSurge</code>. <em>Tín hiệu:</em> <code>rebalance-latency-avg</code>, <code>rebalance-total</code>, spike <code>kafka_consumergroup_lag</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Dùng <code>CooperativeStickyBalancer</code> trên Kafka 2.4–3.x và chuẩn bị lên KIP-848 trên Kafka 4.x.</li>
+<li>Cài đặt <code>OnPartitionsRevoked</code> để flush + commit đồng bộ và <code>OnPartitionsLost</code> để hủy state local.</li>
+<li>Giữ thời gian xử lý mỗi lô <code>PollRecords</code> nhỏ hơn nhiều so với <code>max.poll.interval.ms</code>.</li>
+<li>Debounce autoscaler và giới hạn tốc độ rolling deploy để tránh rebalance storm.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

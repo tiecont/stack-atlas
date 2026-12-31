@@ -1,7 +1,7 @@
 id: kubernetes-engineer
 title: Kubernetes Engineer
-description: Build a control-loop mental model, then practice workloads, networking, security and production
-  operations on a reproducible local cluster.
+description: Master Kubernetes control loops, workloads, networking, DevOps delivery, observability, SRE
+  reliability, hardening, and capacity planning for enterprise production clusters.
 status: published
 domain: kubernetes
 difficulty:
@@ -10,6 +10,7 @@ difficulty:
 modules:
 - id: k8s-foundations
   title: Kubernetes Foundations
+  group: Kubernetes Core
   order: 1
   domain: kubernetes
   category: orchestration
@@ -20,3 +21,101 @@ modules:
   - k8s-desired-state-reconciliation
   - k8s-kubectl-mental-model
   - k8s-local-kind-cluster
+- id: k8s-workloads-networking
+  title: Workloads, Networking & State
+  group: Kubernetes Core
+  order: 2
+  domain: kubernetes
+  category: orchestration
+  legacy_index_urls:
+  - /season-19-kubernetes-for-go-backend/index.html
+  article_ids:
+  - season-19-kubernetes-for-go-backend-02-pods-deployments
+  - season-19-kubernetes-for-go-backend-03-service-discovery
+  - season-19-kubernetes-for-go-backend-04-ingress-gateway
+  - season-19-kubernetes-for-go-backend-05-configmaps-secrets
+  - season-19-kubernetes-for-go-backend-06-requests-limits
+  - season-19-kubernetes-for-go-backend-11-stateful-workloads
+- id: k8s-lifecycle-rollouts
+  title: Lifecycle, Rollouts & Cluster Operations
+  group: Kubernetes Core
+  order: 3
+  domain: kubernetes
+  category: cluster-operations
+  article_ids:
+  - season-19-kubernetes-for-go-backend-07-readiness-liveness
+  - season-19-kubernetes-for-go-backend-08-graceful-termination
+  - season-19-kubernetes-for-go-backend-09-hpa-autoscaling
+  - season-19-kubernetes-for-go-backend-10-pdb-rollout
+  - season-19-kubernetes-for-go-backend-12-kubernetes-debugging
+  - season-19-kubernetes-for-go-backend-13-kubernetes-capstone
+- id: k8s-devops-delivery
+  title: Container Delivery, GitOps & Supply Chain
+  group: Cloud-Native Delivery
+  order: 4
+  domain: devops
+  category: platform-delivery
+  article_ids:
+  - docker-multistage-distroless
+  - ci-cd-pipeline-architecture
+  - gitops-progressive-delivery
+  - supply-chain-sbom-signing
+  - secrets-runtime-injection
+  - devops-platform-capstone
+- id: k8s-observability-telemetry
+  title: Production Observability & Telemetry
+  group: Production Operations
+  order: 5
+  domain: observability
+  category: observability
+  article_ids:
+  - season-15-observability-01-observability-mental-model
+  - season-15-observability-02-structured-logging
+  - season-15-observability-04-metrics-basics
+  - season-15-observability-07-prometheus-model
+  - season-15-observability-08-grafana-dashboards
+  - season-15-observability-09-distributed-tracing
+  - season-15-observability-10-opentelemetry
+  - season-15-observability-11-alerting-slo
+- id: k8s-reliability-sre
+  title: SRE Reliability & Traffic Resilience
+  group: Production Operations
+  order: 6
+  domain: reliability
+  category: reliability
+  article_ids:
+  - season-11-reliability-engineering-01-reliability-mental-model
+  - season-11-reliability-engineering-02-timeouts
+  - season-11-reliability-engineering-03-retry-backoff-jitter
+  - season-11-reliability-engineering-04-circuit-breaker
+  - season-11-reliability-engineering-05-bulkhead-isolation
+  - season-11-reliability-engineering-07-load-shedding
+  - season-11-reliability-engineering-10-health-degradation
+  - season-11-reliability-engineering-11-slo-error-budget
+- id: k8s-security-hardening
+  title: Cluster & Workload Security Hardening
+  group: Security & Platform Scale
+  order: 7
+  domain: security
+  category: security
+  article_ids:
+  - season-17-security-for-go-backend-01-security-mental-model
+  - season-17-security-for-go-backend-02-tls-https
+  - season-17-security-for-go-backend-06-authz-rbac-abac
+  - season-17-security-for-go-backend-08-ssrf-file-path
+  - season-17-security-for-go-backend-10-secrets-key-management
+  - season-17-security-for-go-backend-11-api-abuse-rate-limit
+  - season-17-security-for-go-backend-12-supply-chain
+- id: k8s-performance-capacity
+  title: Runtime Performance & Capacity Planning
+  group: Security & Platform Scale
+  order: 8
+  domain: performance
+  category: performance
+  article_ids:
+  - season-16-performance-engineering-01-performance-mental-model
+  - season-16-performance-engineering-03-load-testing
+  - season-16-performance-engineering-04-cpu-profiling
+  - season-16-performance-engineering-05-memory-profiling
+  - season-16-performance-engineering-09-gc-tuning
+  - season-16-performance-engineering-13-capacity-planning

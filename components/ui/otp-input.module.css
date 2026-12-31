@@ -1,0 +1,106 @@
+.container {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 16px);
+  background: var(--surface-raised);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.label {
+  color: var(--ink);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 700;
+}
+
+.slots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slot {
+  width: 44px;
+  height: 52px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--duration-fast, 140ms) ease,
+    background-color var(--duration-fast, 140ms) ease,
+    transform var(--duration-fast, 140ms) ease;
+}
+
+.slot:focus-visible {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: var(--focus-ring);
+}
+
+.slotComplete {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.slotError {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.mergedBanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 14px;
+  border: 1.5px solid var(--success-border);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--success-bg);
+  color: var(--success-fg);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 750;
+}
+
+.checkCircle {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--success-fg);
+  color: var(--success-bg);
+  font-size: 0.85rem;
+  font-weight: 900;
+}
+
+.timerPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 0.75rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.errorText {
+  margin: 0;
+  color: var(--danger-fg);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 650;
+}

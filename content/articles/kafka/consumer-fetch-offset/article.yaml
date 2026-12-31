@@ -7,16 +7,24 @@ category: stream-processing
 tags:
 - kafka
 - stream-processing
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: kafka-deep-dive
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: kafka-core-internals
+prerequisites:
+- season-09-kafka-deep-dive-06-idempotent-producer
+related:
+- season-09-kafka-deep-dive-08-consumer-groups
+- season-09-kafka-deep-dive-09-rebalancing
+exercises:
+- go-worker-pool
+checkpoint_id: articles/kafka/consumer-fetch-offset
 status: published
 url: /articles/kafka/consumer-fetch-offset/
 authors:
 - tiecont
 legacy_urls:
 - /season-09-kafka-deep-dive/07-consumer-fetch-offset.html
+created_at: '2025-09-17'
+updated_at: '2026-10-01'
 schema_version: 1

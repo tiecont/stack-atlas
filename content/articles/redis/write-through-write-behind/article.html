@@ -1,1 +1,78 @@
-<p class="lead">Read caching tương đối dễ. Write caching khó hơn vì bạn phải quyết định nơi nào được ghi trước và failure giữa hai bước có ý nghĩa gì.</p><h2 id="1-write-through">1. Write-through</h2><p>Application ghi qua một tầng cache/coordinator rồi dữ liệu được persist xuống origin theo semantics của system. Read sau write có thể dễ reason hơn nhưng write latency tăng.</p><h2 id="2-write-behind">2. Write-behind</h2><p>Write được chấp nhận ở cache/buffer trước rồi persist sau. Latency thấp nhưng durability và recovery phức tạp hơn rất nhiều.</p><h2 id="3-dual-write-nguy-hi-m">3. Dual-write nguy hiểm</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Dual write failure window"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Dual write failure window</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB write</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cache write</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Response</text></svg><figcaption>Nếu DB thành công nhưng cache write thất bại, hai copies diverge.</figcaption></figure><h2 id="4-backend-crud-th-ng-ch-n-n-gi-n">4. Backend CRUD thường chọn đơn giản</h2><p>Với PostgreSQL + Redis, cache-aside + invalidate thường dễ vận hành hơn tự xây write-behind.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Hai nơi ghi tạo partial failure.</li><li>Write-behind là durability problem, không chỉ optimization.</li><li>Ưu tiên đơn giản nếu requirement không cần write cache.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Mô tả failure modes khi update DB và Redis bằng hai network calls độc lập.</div>
+<p class="lead">Caching đường đọc tương đối dễ lý giải vì dữ liệu gốc không thay đổi. Caching đường ghi (<strong>Write-Through</strong> và <strong>Write-Behind</strong>) khó hơn nhiều bậc vì bạn phải quyết định nơi nào nhận quyền xác nhận ghi trước, điều gì xảy ra khi tiến trình crash đúng giữa hai hệ thống độc lập, và hệ thống có sẵn sàng đánh đổi độ bền (durability) để lấy tốc độ ghi hay không.</p>
+
+<h2 id="1-write-through">1. Write-Through: ghi đồng bộ qua lớp cache</h2>
+<p>Trong mô hình <strong>Write-Through</strong>, ứng dụng coi tầng cache (hoặc một repository wrapper đóng vai trò coordinator) là cửa ngõ duy nhất cho cả đọc lẫn ghi. Khi có lệnh cập nhật, coordinator ghi vào cache đồng thời đẩy ghi đồng bộ xuống PostgreSQL trước khi trả thành công cho caller. Lợi ích là cache luôn ấm ngay lập tức sau mỗi lần ghi, giúp các truy vấn đọc kế tiếp đạt hit ratio rất cao mà không phải chịu cold miss đầu tiên.</p>
+<p>Tuy nhiên, Write-Through trả hai cái giá rõ rệt: độ trễ đường ghi tăng lên bằng tổng độ trễ của cả Redis lẫn PostgreSQL (và bất kỳ sự chậm trễ nào của Redis đều trực tiếp chặn luồng ghi nghiệp vụ), đồng thời bộ nhớ Redis nhanh chóng bị nhồi đầy bởi dữ liệu mới tạo mà có thể không ai đọc tới trong nhiều ngày.</p>
+
+<h2 id="2-write-behind">2. Write-Behind (Write-Back): gom lô bất đồng bộ và bài toán độ bền</h2>
+<p>Trong <strong>Write-Behind</strong>, request ghi chỉ cần cập nhật vào bộ nhớ tốc độ cao (Redis Hash/Stream hoặc bộ đệm trong RAM) và trả HTTP 200 ngay cho người dùng. Một tiến trình nền (flusher worker) sẽ gom nhiều thay đổi lại theo lô (batch/coalescing) rồi mới ghi xuống PostgreSQL định kỳ mỗi vài giây. Cách này nén được 1000 lượt tăng bộ đếm lượt xem (view count) hoặc tọa độ vị trí thành đúng 1 câu lệnh <code>UPDATE</code> hàng loạt xuống DB.</p>
+<p>Bản chất của Write-Behind không còn là tối ưu cache đơn thuần mà là một <strong>bài toán độ bền (durability) và thứ tự ghi</strong>. Nếu node Redis mất điện trước khi worker kịp flush, toàn bộ dữ liệu chưa ghi xuống PostgreSQL biến mất vĩnh viễn trừ khi bạn cấu hình Redis AOF <code>appendfsync always</code> (lúc đó lợi thế tốc độ lại giảm mạnh) hoặc dùng durable stream như Kafka/Redis Streams.</p>
+
+<h2 id="3-dual-write-nguy-hi-m">3. Cửa sổ lỗi Dual-Write và cách thiết kế an toàn</h2>
+<p>Bất cứ khi nào ứng dụng Go gọi hai lệnh mạng độc lập tới PostgreSQL và Redis mà không có giao dịch phân tán (Redis không hỗ trợ 2PC với PostgreSQL), luôn tồn tại một cửa sổ lỗi giữa hai bước: DB commit xong nhưng lệnh ghi Redis timeout, hoặc ngược lại. Hai bản sao lập tức rẽ nhánh (diverge) và không có tín hiệu tự sửa nếu không có cơ chế đồng bộ.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Dual write failure window"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Dual write failure window</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB write</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Cache write</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Response</text></svg><figcaption>Nếu DB thành công nhưng cache write thất bại, hai copies diverge.</figcaption></figure>
+
+<p>Đoạn mã Go dưới đây minh họa pattern <strong>Write-Behind gom lô an toàn</strong> cho bộ đếm lượt xem (dữ liệu chấp nhận mất vài giây cuối nếu sự cố) bằng Redis Hash kết hợp đổi tên khóa nguyên tử <code>RENAME</code> để worker lấy đúng snapshot mà không làm mất lượt tăng đang đến đồng thời:</p>
+<pre><code class="language-go">// Đường ghi cực nhanh: tăng counter trực tiếp trên Redis Hash
+func (c *ViewCounter) IncrView(ctx context.Context, articleID string) error {
+	return c.rdb.HIncrBy(ctx, "views:dirty:active", articleID, 1).Err()
+}
+
+// Flusher nền: đổi tên khóa nguyên tử để tách lô cũ ra khỏi lưu lượng mới
+func (c *ViewCounter) FlushBatch(ctx context.Context) error {
+	flushKey := fmt.Sprintf("views:dirty:flush:%d", time.Now().UnixNano())
+	if err := c.rdb.Rename(ctx, "views:dirty:active", flushKey).Err(); err != nil {
+		if strings.Contains(err.Error(), "no such key") {
+			return nil // Không có dữ liệu mới
+		}
+		return err
+	}
+
+	deltas, err := c.rdb.HGetAll(ctx, flushKey).Result()
+	if err != nil {
+		return err
+	}
+	if err := c.repo.BulkAddViews(ctx, deltas); err != nil {
+		// Giữ lại flushKey để job cứu hộ thử lại, không xóa sớm
+		return fmt.Errorf("flush to postgres failed (key=%s): %w", flushKey, err)
+	}
+	return c.rdb.Unlink(ctx, flushKey).Err()
+}</code></pre>
+
+<h2 id="4-backend-crud-th-ng-ch-n-n-gi-n">4. So sánh ba chiến lược ghi trong backend Go + PostgreSQL</h2>
+<p>Với hầu hết dịch vụ CRUD trên PostgreSQL và Redis, <strong>Cache-Aside kết hợp xóa cache sau commit</strong> dễ lý giải và ít bẫy nhất. Chỉ nên chọn Write-Through cho dữ liệu đọc gần như ngay sau khi ghi có kích thước nhỏ, và chỉ chọn Write-Behind cho dữ liệu tần suất ghi rất cao chấp nhận độ bền mềm (telemetry, view counter, last-seen timestamp).</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Cache-Aside (Update DB → DEL)</th><th>Write-Through (DB + SET đồng bộ)</th><th>Write-Behind (Ghi Redis → Flush nền)</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Độ trễ đường ghi</strong></td><td>Thấp (DB + 1 lệnh DEL nhẹ)</td><td>Cao (DB + serialize + Redis SET)</td><td>Rất thấp (chỉ chạm Redis RAM)</td></tr>
+<tr><td><strong>Nguy cơ mất dữ liệu</strong></td><td>Không (PostgreSQL là gốc)</td><td>Không (nếu DB ghi thành công trước)</td><td>Cao nếu Redis crash trước khi flush</td></tr>
+<tr><td><strong>Độ tươi khi đọc ngay</strong></td><td>1 lần miss đầu tiên rồi ấm</td><td>Ấm ngay lập tức (hit 100% sau ghi)</td><td>Đọc từ Redis thấy ngay; DB bị trễ</td></tr>
+<tr><td><strong>Áp lực ghi xuống DB</strong></td><td>1 write app = 1 write DB</td><td>1 write app = 1 write DB</td><td>Nén mạnh (batch coalescing 10×–100×)</td></tr>
+<tr><td><strong>Trường hợp nên dùng</strong></td><td>Hồ sơ user, đơn hàng, tài khoản</td><td>Session bảo mật, cấu hình đọc dày</td><td>View counter, like, trạng thái online</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Mất giao dịch tài chính vì dùng Write-Behind sai ngữ cảnh:</strong> Áp dụng Write-Behind cho số dư ví hoặc tồn kho flash-sale để "giảm tải PostgreSQL"; khi instance Redis bị OOM hoặc failover sang replica trễ 200 ms, hàng trăm giao dịch đã trả HTTP 200 cho khách bốc hơi hoàn toàn. <em>Khắc phục:</em> cấm dùng Write-Behind cho dữ liệu không được phép mất (system-of-record); mọi giao dịch tài chính phải commit xuống PostgreSQL (hoặc durable log có <code>acks=all</code>) trước khi trả thành công.</li>
+<li><strong>Write-Through ghi đè ngược thứ tự (Out-of-Order Overwrite):</strong> Request 1 ghi <code>price=100</code> vào DB rồi bị pause GC 50 ms; Request 2 ghi <code>price=120</code> vào DB và <code>SET price=120</code> vào Redis xong trước; sau đó Request 1 tỉnh dậy thực hiện <code>SET price=100</code> đè ngược lên Redis. <em>Khắc phục:</em> gửi kèm số phiên bản tăng đơn điệu (<code>version</code>) và dùng Lua script chỉ cho phép <code>SET</code> nếu <code>new_version &gt; cached_version</code>, hoặc quay về lệnh <code>DEL</code> của Cache-Aside.</li>
+<li><strong>Hàng đợi Flush Write-Behind tắc nghẽn âm thầm khi DB chậm:</strong> PostgreSQL gặp lock contention khiến <code>BulkAddViews</code> lỗi liên tục; các khóa <code>views:dirty:flush:*</code> tích tụ trên Redis cho đến khi chạm <code>maxmemory</code> và bị chính chính sách eviction của Redis xóa sạch. <em>Khắc phục:</em> cô lập cụm Redis dành riêng cho Write-Behind với <code>noeviction</code>, đặt cảnh báo mạnh trên độ dài hàng đợi chưa flush và số lỗi flush liên tiếp.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>write_behind_backlog_keys</code>, độ tuổi của lô chưa flush cũ nhất (<code>flush_lag_seconds</code>), <code>flush_error_total</code>, độ trễ đường ghi p99 ở chế độ Write-Through và tỷ lệ lệch dữ liệu kiểm toán định kỳ giữa Redis với PostgreSQL.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Ranh giới độ bền:</strong> Write-Behind đánh đổi durability lấy thông lượng ghi. Chỉ sử dụng nó khi nghiệp vụ xác nhận bằng văn bản rằng mất dữ liệu trong cửa sổ vài giây cuối khi sự cố phần cứng là chấp nhận được.</div>
+<ul class="checklist">
+<li>Ưu tiên Cache-Aside (commit DB → delete cache) cho hệ thống CRUD chuẩn thay vì tự cài Write-Through hay Write-Behind phức tạp.</li>
+<li>Khi bắt buộc dùng Write-Through ở môi trường đồng thời cao, gắn số phiên bản đơn điệu (version check bằng Lua) để chặn ghi đè ngược thứ tự.</li>
+<li>Với Write-Behind, dùng cơ chế tách lô nguyên tử (<code>RENAME</code> hoặc Redis Streams Consumer Group) và giữ lô chưa flush cho tới khi DB commit xong.</li>
+<li>Giám sát sát độ trễ flush (<code>flush_lag_seconds</code>) và đảm bảo dữ liệu chưa flush không bao giờ bị chính sách eviction xóa nhầm.</li>
+</ul>

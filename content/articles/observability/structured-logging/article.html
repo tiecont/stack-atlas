@@ -1,5 +1,122 @@
-<section id="json-log"><h2>JSON log</h2><pre><code>logger.Info(&quot;payment failed&quot;,
-    &quot;order_id&quot;, orderID,
-    &quot;user_id&quot;, userID,
-    &quot;error&quot;, err,
-)</code></pre></section><section id="context-c-n-c"><h2>Context cần có</h2><ul><li>request id</li><li>trace id</li><li>service/version</li><li>tenant/user khi phù hợp</li><li>error classification</li><li>latency hoặc operation</li></ul></section><section id="anti-pattern"><h2>Anti-pattern</h2><p>Log một câu text dài không cấu trúc làm search, aggregation và alert khó hơn.</p></section>
+<p class="lead">Log dạng chuỗi tự do như <code>"Failed to charge order 9812 for user Minh: timeout"</code> có thể đọc nhanh lúc dev local, nhưng trở thành ác mộng khi production có 40 replica đổ ra 50.000 dòng mỗi giây. <strong>Structured logging</strong> xem log là bản ghi JSON giàu ngữ cảnh cho <em>máy đọc và truy vấn trước</em>, con người phân tích sau.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Pipeline Structured Logging từ Go log/slog JSON qua Collector loại bỏ PII tới Log Backend để lọc và thống kê">
+    <defs>
+      <marker id="arr-log" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="26" width="156" height="72" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="94" y="48" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go App (log/slog)</text>
+    <text x="94" y="65" text-anchor="middle" fill="#115e59" font-size="10">Canonical Wide Event</text>
+    <text x="94" y="81" text-anchor="middle" fill="#0f766e" font-size="9">JSON → stdout (non-block)</text>
+    <rect x="206" y="26" width="154" height="72" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="283" y="48" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Collector / FluentBit</text>
+    <text x="283" y="65" text-anchor="middle" fill="#78350f" font-size="10">Enrich Pod Metadata</text>
+    <text x="283" y="81" text-anchor="middle" fill="#78350f" font-size="9">Redact PII + Drop Debug</text>
+    <rect x="394" y="26" width="230" height="72" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="509" y="48" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Log Store (Loki / ClickHouse)</text>
+    <text x="509" y="65" text-anchor="middle" fill="#0369a1" font-size="10">Index Low-Card Labels</text>
+    <text x="509" y="81" text-anchor="middle" fill="#0369a1" font-size="9">Query: tenant_id &amp; error_class</text>
+    <line x1="172" y1="62" x2="204" y2="62" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-log)"/>
+    <line x1="360" y1="62" x2="392" y2="62" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-log)"/>
+    <rect x="16" y="120" width="608" height="62" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="320" y="140" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Cấu trúc một Canonical Log Line (1 dòng / request)</text>
+    <text x="320" y="159" text-anchor="middle" fill="#5b21b6" font-size="9">{"level":"ERROR","msg":"http_request","trace_id":"4bf9","route":"/v1/pay","status":502,"dur_ms":842}</text>
+  </svg>
+  <figcaption>Ghi log JSON ra stdout theo mẫu canonical wide event giúp giữ chi phí thấp nhưng vẫn đủ mọi thuộc tính cần thiết để lọc chính xác nguyên nhân sự cố.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Thiết kế Schema Log và mô hình Canonical Wide Event</h2>
+  <p>Sức mạnh của structured logging nằm ở tính <strong>nhất quán của cặp key-value</strong>. Thay vì phải viết biểu thức chính quy mong manh để tách số đơn hàng hay độ trễ ra khỏi một đoạn văn xuôi, công cụ truy vấn có thể lọc ngay <code>status &gt;= 500 AND error_class = "db_deadlock"</code> hoặc nhóm lỗi theo <code>service_version</code> trong vài giây. Mọi dòng log ở Go backend nên chuẩn hóa tập trường nền tảng: <code>time</code> (RFC3339 UTC), <code>level</code>, <code>msg</code> (cố định, không nội suy biến vào message), <code>service</code>, <code>version</code>, <code>request_id</code>, <code>trace_id</code>, <code>operation</code> và <code>duration_ms</code>.</p>
+  <p>Thay vì phát 12 dòng log rải rác cho mỗi HTTP request (“nhận request”, “xác thực xong”, “gọi DB”, “trả về 200”), mẫu <strong>Canonical Log Line (Wide Event)</strong> gom toàn bộ ngữ cảnh quan trọng (route, status, tenant, user, số truy vấn DB, độ trễ, nguyên nhân lỗi nếu có) vào <strong>một dòng JSON tổng hợp duy nhất</strong> khi request kết thúc. Cách này giảm 5–10 lần dung lượng log trong khi giữ lại đầy đủ dữ liệu để cắt lát theo nhiều chiều cùng lúc.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="logging-styles">So sánh các phong cách ghi Log trên Production</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Phong cách Log</th>
+        <th>Khả năng truy vấn &amp; lọc</th>
+        <th>Chi phí lưu trữ</th>
+        <th>Phù hợp nhất cho</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Unstructured Plain Text</strong></td>
+        <td>Kém (phụ thuộc regex dễ gãy khi đổi câu chữ)</td>
+        <td>Trung bình đến cao</td>
+        <td>Chỉ dùng in console khi debug nhanh cục bộ</td>
+      </tr>
+      <tr>
+        <td><strong>Multi-line JSON rải rác</strong></td>
+        <td>Tốt nhưng phải join nhiều dòng theo <code>trace_id</code></td>
+        <td>Cao (nhiều dòng thừa cho request thành công)</td>
+        <td>Ghi nhận các mốc bất thường hoặc lỗi riêng lẻ</td>
+      </tr>
+      <tr>
+        <td><strong>Canonical Wide Event JSON</strong></td>
+        <td>Xuất sắc (mọi trường nằm trên cùng một bản ghi)</td>
+        <td>Tối ưu (1 dòng/request + log lỗi bổ sung khi cần)</td>
+        <td><strong>Chuẩn khuyến nghị</strong> cho production HTTP/gRPC/Worker</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-slog">
+  <h2 id="go-slog-setup">Cấu hình <code>log/slog</code> chuẩn kèm lọc dữ liệu nhạy cảm</h2>
+  <p>Từ Go 1.21, thư viện chuẩn <code>log/slog</code> cung cấp JSON structured logger hiệu năng cao với zero-allocation trên đường nóng. Luôn cài <code>ReplaceAttr</code> để tự động ẩn khóa nhạy cảm và giữ trường <code>msg</code> cố định nhằm gom nhóm dễ dàng:</p>
+  <pre><code class="language-go">func NewLogger(service, version string) *slog.Logger {
+    opts := &amp;slog.HandlerOptions{
+        Level: slog.LevelInfo,
+        ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+            switch strings.ToLower(a.Key) {
+            case "password", "token", "authorization", "secret", "api_key":
+                return slog.String(a.Key, "[REDACTED]")
+            }
+            return a
+        },
+    }
+    base := slog.NewJSONHandler(os.Stdout, opts)
+    return slog.New(base).With("service", service, "version", version)
+}
+
+// Trong middleware hoàn tất request:
+logger.LogAttrs(ctx, level, "http_request",
+    slog.String("trace_id", traceID),
+    slog.String("request_id", reqID),
+    slog.String("route", routePattern),
+    slog.Int("status", statusCode),
+    slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+    slog.String("error_class", errClass),
+)</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Sai lầm phổ biến với Logging ở Production</h2>
+  <ul>
+    <li><strong>Log cùng một lỗi ở cả 3 tầng (repository → service → handler):</strong> tạo ra ba bản ghi <code>ERROR</code> trùng lặp cho một thất bại duy nhất, làm sai lệch biểu đồ đếm lỗi và ngập màn hình tìm kiếm. Quy tắc chuẩn: <em>wrap error ở tầng dưới, chỉ log một lần ở ranh giới trên cùng</em>.</li>
+    <li><strong>Dùng <code>fmt.Sprintf</code> nhồi biến vào <code>msg</code>:</strong> viết <code>logger.Error(fmt.Sprintf("order %s failed", id))</code> phá vỡ khả năng gom nhóm theo <code>msg</code>; luôn truyền <code>"order_id", id</code> làm thuộc tính riêng.</li>
+    <li><strong>Bật <code>DEBUG</code> toàn hệ thống hoặc ghi full request body:</strong> vừa làm tăng hóa đơn log hàng chục lần, vừa rò rỉ dữ liệu thẻ thanh toán/PII ra kho log tập trung.</li>
+    <li><strong>Đổi kiểu dữ liệu của cùng một key JSON:</strong> service A ghi <code>"user_id": 1234</code> (number), service B ghi <code>"user_id": "u_1234"</code> (string) khiến Elasticsearch/OpenSearch từ chối index toàn bộ tài liệu (mapping conflict).</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng ghi log ra file đĩa cục bộ rồi tự xoay file trong Go</strong>Ứng dụng cloud-native nên ghi JSON thẳng ra <code>stdout</code> (nhanh, không lo đầy đĩa container do quên rotate) và để agent nền tảng (FluentBit, Vector, OpenTelemetry Collector) thu thập, lọc và đẩy về log backend.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai Structured Logging</h2>
+  <ul class="checklist">
+    <li>Dùng <code>log/slog</code> với <code>JSONHandler</code> ghi ra <code>stdout</code>, chuẩn hóa khóa cố định giữa tất cả microservice.</li>
+    <li>Áp dụng Canonical Wide Event (1 dòng tổng hợp/request) và tuân thủ nguyên tắc “wrap lỗi, chỉ log một lần tại boundary”.</li>
+    <li>Tích hợp <code>ReplaceAttr</code> hoặc kiểu wrapper để redact mật khẩu, token, cookie và trường PII nhạy cảm.</li>
+    <li>Phân biệt chặt log level: <code>INFO</code> cho sự kiện nghiệp vụ/request quan trọng, <code>WARN</code> cho lỗi có thể tự phục hồi, <code>ERROR</code> cho thất bại cần điều tra.</li>
+    <li>Gắn <code>trace_id</code>, <code>request_id</code>, <code>service</code> và <code>version</code> vào mọi dòng log trong vòng đời request.</li>
+  </ul>
+</section>

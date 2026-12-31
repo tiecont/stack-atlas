@@ -1,1 +1,69 @@
-<p class="lead">Lock qua network không giống mutex trong process. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="lock-service-co-the-fail">Lock service có thể fail</h2><p>Client giữ lock có thể pause, mất network hoặc GC stop; lock server có thể expire lease và cấp lock cho client khác.</p><h2 id="safety-vs-liveness">Safety vs liveness</h2><p>Safety: không có hai owner gây side effect xung đột. Liveness: lock cuối cùng được cấp/giải phóng. Một design tốt phải nói rõ cái nào được đảm bảo dưới failure nào.</p><h2 id="prefer-ownership-db-constraints">Prefer ownership/DB constraints</h2><p>Nhiều bài toán có thể giải bằng unique constraint, compare-and-swap, queue partition ownership hoặc leader election đã có fencing thay vì lock tự chế.</p><h2 id="neu-buoc-dung">Nếu buộc dùng</h2><p>Dùng lease + fencing token + bounded critical section; không tin rằng “SETNX rồi TTL” tự biến thành transaction distributed hoàn hảo.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Distributed lock cần failure model.</li><li>Fencing quan trọng nếu stale owner gây hại.</li><li>Ưu tiên primitive mạnh ở storage khi có thể.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Lock qua network không giống mutex trong process. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="lock-service-co-the-fail">Lock service có thể fail</h2>
+<p>Một <code>sync.Mutex</code> trong bộ nhớ dùng chung hoạt động trên giả định toàn bộ các goroutine cùng sống và cùng chết trong một process. Khi bê khái niệm lock ra qua mạng, giả định đó hoàn toàn sụp đổ: client giữ lock có thể bị treo do GC stop-the-world 15 giây, nghẽn mạng hoặc swap đĩa; trong thời gian đó lock server hết TTL và cấp cùng ổ khóa cho Client 2. Ngoài ra, chính bản thân lock service cũng có thể failover: trong mô hình Redis Primary–Replica bất đồng bộ, nếu Client 1 vừa chiếm lock trên primary nhưng primary sập trước khi sao chép sang replica, replica mới thăng cấp sẽ cấp tiếp cùng ổ khóa cho Client 2.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="GC Pause làm mất hiệu lực Lease và vai trò của Fencing Token"><text x="360" y="20" text-anchor="middle" fill="#334155" font-size="15" font-weight="800">Tại sao Lease TTL không đủ: GC Pause &amp; Fencing Token ở Storage</text><line x1="108" y1="64" x2="700" y2="64" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/><line x1="108" y1="122" x2="700" y2="122" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/><line x1="108" y1="182" x2="700" y2="182" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/><rect x="16" y="46" width="84" height="36" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/><text x="58" y="69" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Client 1</text><rect x="16" y="104" width="84" height="36" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/><text x="58" y="127" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Client 2</text><rect x="16" y="164" width="84" height="36" rx="8" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.5"/><text x="58" y="187" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Storage</text><rect x="116" y="46" width="128" height="36" rx="8" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/><text x="180" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Acquire Lock</text><text x="180" y="76" text-anchor="middle" fill="#475569" font-size="10">token = 33 (TTL 10s)</text><rect x="260" y="46" width="174" height="36" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/><text x="347" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">GC Pause 15s!</text><text x="347" y="76" text-anchor="middle" fill="#475569" font-size="10">Lease hết hạn lúc t=10s</text><rect x="336" y="104" width="134" height="36" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/><text x="403" y="120" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Acquire Lock</text><text x="403" y="134" text-anchor="middle" fill="#475569" font-size="10">token = 34 (mới hơn)</text><path d="M470,122 L512,122 L512,158" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M507,154 L512,162 L517,154 Z" fill="#16a34a"/><rect x="454" y="164" width="118" height="36" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/><text x="513" y="180" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Write(34) OK</text><text x="513" y="194" text-anchor="middle" fill="#475569" font-size="10">last_token = 34</text><path d="M434,64 L644,64 L644,158" fill="none" stroke="#ef4444" stroke-width="2"/><path d="M639,154 L644,162 L649,154 Z" fill="#ef4444"/><text x="546" y="56" text-anchor="middle" fill="#ef4444" font-size="10" font-weight="700">Tỉnh dậy: Write(token=33)</text><rect x="586" y="164" width="118" height="36" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/><text x="645" y="180" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">REJECT (33 &lt; 34)</text><text x="645" y="194" text-anchor="middle" fill="#475569" font-size="10">Chặn ghi đè dữ liệu</text></svg><figcaption>Không có fencing token được kiểm tra ở storage, mọi distributed lock dựa vào TTL đều có thể bị phá vỡ bởi GC pause hoặc độ trễ mạng.</figcaption></figure>
+
+<h2 id="safety-vs-liveness">Safety vs liveness</h2>
+<p>Trước khi quyết định dùng distributed lock, hãy phân biệt rạch ròi hai mục đích (theo phân tích kinh điển của Martin Kleppmann): <strong>Lock cho hiệu năng (Efficiency)</strong> chỉ để tránh hai worker cùng làm một việc tốn CPU (ví dụ rebuild cache hoặc gửi một email nhắc nhở ít nghiêm trọng) — nếu lock vô tình rò rỉ làm chạy lặp 2 lần, bạn chỉ tốn thêm vài cent tài nguyên. Trái lại, <strong>Lock cho tính đúng đắn (Correctness)</strong> nhằm bảo vệ bất biến dữ liệu (trừ tiền, xuất kho, ghi đè file); lúc này nếu hai client cùng vào critical section, dữ liệu sẽ hỏng vĩnh viễn. Với mục đích Efficiency, một Redis lock đơn giản có thể chấp nhận được; với mục đích Correctness, <strong>bắt buộc phải có consensus lock sinh fencing token</strong> và storage kiểm tra token đó.</p>
+
+<h2 id="prefer-ownership-db-constraints">Prefer ownership/DB constraints</h2>
+<p>Trong 90% bài toán backend thực tế, bạn <strong>không cần distributed lock</strong>. Các công cụ nguyên thủy của database và message broker vừa đơn giản hơn vừa mạnh hơn về safety: dùng <code>UNIQUE</code> constraint để chặn tạo trùng, dùng optimistic locking (<code>WHERE version = $expected</code>) cho cập nhật trạng thái, dùng <code>SELECT ... FOR UPDATE SKIP LOCKED</code> để chia việc cho hàng đợi worker, hoặc dùng phân vùng Kafka (1 partition = 1 consumer owner) để tuần tự hóa theo <code>entity_id</code>.</p>
+
+<h2 id="neu-buoc-dung">Nếu buộc dùng</h2>
+<p>Khi thực sự cần lock ngắn hạn qua Redis cho bài toán Efficiency, luôn dùng giá trị ngẫu nhiên <code>ownerToken</code> để kiểm tra trước khi xóa bằng Lua script (tránh xóa nhầm lock của client khác sau khi mình hết TTL); còn khi cần Correctness, hãy dùng etcd lease kèm revision làm fencing token hoặc điều kiện nguyên tử trong PostgreSQL:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// 1) Giai phong Redis efficiency lock an toan bang Lua (chi xoa neu dung ownerToken)
+const unlockLua = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0`
+
+func ReleaseRedisLock(ctx context.Context, rdb *redis.Client, key, ownerToken string) error {
+	return rdb.Eval(ctx, unlockLua, []string{key}, ownerToken).Err()
+}
+
+// 2) Thuc te tot hon cho Correctness: dung DB SKIP LOCKED thay vi lock roi o ngoai
+const claimJobSQL = `
+UPDATE jobs
+SET status = 'running', owner = $1, fencing_epoch = fencing_epoch + 1, locked_until = now() + INTERVAL '30 seconds'
+WHERE id = (
+    SELECT id FROM jobs
+    WHERE status = 'queued' OR (status = 'running' AND locked_until &lt; now())
+    ORDER BY created_at
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+RETURNING id, fencing_epoch;`</code></pre>
+
+<table>
+<thead>
+<tr><th>Giải pháp</th><th>Đảm bảo Correctness?</th><th>Sinh Fencing Token?</th><th>Rủi ro chính</th><th>Mục đích khuyên dùng</th></tr>
+</thead>
+<tbody>
+<tr><td>Redis <code>SET NX EX</code> (1 node / Sentinel)</td><td>Không</td><td>Không</td><td>Mất lock khi async failover / GC pause</td><td>Efficiency (tránh chạy lặp tốn CPU)</td></tr>
+<tr><td>Redlock (nhiều Redis độc lập)</td><td>Tranh cãi (phụ thuộc đồng hồ)</td><td>Không</td><td>Clock jump + GC pause vẫn phá safety</td><td>Chỉ nên xem như efficiency nâng cao</td></tr>
+<tr><td>etcd / ZooKeeper Lease + Revision</td><td>Có (khi storage check token)</td><td>Có (<code>ModRevision</code> / zxid)</td><td>Cần vận hành cụm Raft/ZAB ổn định</td><td>Leader election, shard ownership</td></tr>
+<tr><td>DB Unique / CAS / <code>SKIP LOCKED</code></td><td>Có (nguyên tử tại storage)</td><td>Có (cột <code>version</code>/<code>epoch</code>)</td><td>Tải lock tập trung ở DB primary</td><td>Đa số nghiệp vụ OLTP &amp; job queue</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Xóa nhầm ổ khóa của người khác (Non-atomic <code>DEL</code>):</strong> Client 1 chạy quá TTL 5 giây, Redis tự xóa lock và cấp cho Client 2; 1 giây sau Client 1 chạy xong gọi thẳng <code>DEL lock_key</code>, vô tình gỡ mất lock đang thuộc về Client 2 và mở cửa cho Client 3 xông vào. <em>Chẩn đoán:</em> nhiều worker ghi đè dữ liệu đồng thời đúng lúc độ trễ xử lý vượt TTL. <em>Khắc phục:</em> luôn gán <code>ownerToken</code> ngẫu nhiên và giải phóng bằng Lua script compare-and-delete.</li>
+<li><strong>Mất lock khi Redis failover bất đồng bộ:</strong> Client 1 giữ lock trên Redis Primary; primary tắt đột ngột trước khi lệnh <code>SET</code> kịp đồng bộ sang Replica; Sentinel promote replica khiến Client 2 lấy được cùng ổ khóa. <em>Khắc phục:</em> không bao giờ dùng Redis async làm khóa bảo vệ tiền hoặc tồn kho; chuyển sang DB constraint hoặc etcd.</li>
+<li><strong>Lock không được gia hạn (watchdog) hoặc giữ quá lâu:</strong> Critical section gọi HTTP ngoài bị treo 60 giây trong khi lock TTL chỉ 10 giây; hoặc ngược lại đặt TTL 1 giờ khiến khi pod crash, tài nguyên bị khóa chết suốt 1 giờ. <em>Khắc phục:</em> không bao giờ ôm distributed lock xuyên qua lời gọi mạng không chặn trên; tách critical section cực ngắn và dùng DB state machine.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Phân biệt rõ Efficiency lock (chấp nhận sai số nhẹ) với Correctness lock (bắt buộc fencing token).</li>
+<li>Ưu tiên DB unique constraint, optimistic CAS, <code>SKIP LOCKED</code> hoặc partition ownership thay vì tự dựng lock ngoài.</li>
+<li>Nếu bắt buộc dùng Redis lock cho efficiency, luôn cài <code>ownerToken</code> + Lua unlock và giữ critical section cực ngắn.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

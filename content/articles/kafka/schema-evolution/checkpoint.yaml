@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-15-schema-evolution
+article_slug: articles/kafka/schema-evolution
+title: "Schema Evolution: event sống lâu hơn code Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: tai-sao-schema-kho
+    prompt: "Why is evolving an event schema on a Kafka topic fundamentally harder than changing an internal synchronous RPC method signature?"
+    prompt_vi: "Vì sao tiến hóa schema sự kiện trên Kafka topic về bản chất khó hơn so với đổi chữ ký hàm của một lời gọi RPC đồng bộ nội bộ?"
+    options:
+      - "Events outlive deployments: records emitted today stay in retained logs for consumers deployed weeks or months later"
+      - "Kafka brokers permanently lock a topic's JSON field layout after persisting the very first ProduceRequest"
+      - "Kafka prohibits two distinct consumer groups from deserializing the same topic using different schema versions"
+      - "Altering any JSON payload field automatically invalidates every partition's sparse .index and .timeindex files"
+    options_vi:
+      - "Sự kiện sống lâu hơn code: bản ghi phát hôm nay nằm lại trong log để các phiên bản consumer tuần/tháng sau đọc hoặc replay"
+      - "Broker Kafka khóa cứng vĩnh viễn danh sách trường JSON của topic ngay sau ProduceRequest đầu tiên"
+      - "Kafka cấm hai consumer group khác nhau giải mã cùng một topic bằng hai phiên bản schema khác nhau"
+      - "Sửa bất kỳ trường JSON nào trong payload đều tự làm hỏng tệp .index và .timeindex của mọi partition"
+    correct_index: 0
+    explanation: "Synchronous RPC couples two live deployments at one moment in time. Kafka events persist across retention windows and replays, so old and new producers and consumers inevitably overlap across teams and time."
+    explanation_vi: "RPC đồng bộ chỉ gắn hai phiên bản đang chạy tại cùng một thời điểm. Event trong Kafka tồn tại suốt cửa sổ retention và replay, nên producer và consumer ở nhiều phiên bản khác nhau luôn cùng tồn tại theo thời gian."
+  - id: q2
+    section_anchor: compatibility
+    prompt: "During a rolling deployment, a producer team directly renames total to total_cents and removes an existing field in-place on order.created without a transition phase. What failure follows?"
+    prompt_vi: "Trong một đợt rolling deploy, team producer đổi tên trực tiếp trường total thành total_cents và xóa ngay trường cũ trên order.created mà không có bước chuyển tiếp. Sự cố nào xảy ra?"
+    options:
+      - "Kafka brokers rewrite total_cents back to total transparently for consumer groups on older protocol versions"
+      - "Running consumers fall back to binary Protobuf decoding automatically to recover renamed numeric attributes"
+      - "Running consumers and historical replays break compatibility; additive optional fields should replace in-place renames"
+      - "KRaft controllers detect the schema break and roll back the producer deployment automatically during rollout"
+    options_vi:
+      - "Broker Kafka tự động ánh xạ ngược total_cents về total trong suốt cho các consumer group phiên bản cũ"
+      - "Các consumer đang chạy tự động chuyển sang giải mã Protobuf nhị phân để khôi phục trường số bị đổi tên"
+      - "Consumer cũ đang chạy và luồng replay bị vỡ tương thích; lẽ ra phải tiến hóa cộng thêm trường optional thay vì sửa/xóa trực tiếp"
+      - "KRaft controller phát hiện phá vỡ schema và tự động rollback bản phát hành của producer trong lúc rollout"
+    correct_index: 2
+    explanation: "In-place renames and removals are breaking changes across live rolling deployments and historical log replays. Additive evolution (adding optional fields with safe defaults before retiring legacy fields in a later phase) preserves compatibility."
+    explanation_vi: "Đổi tên hoặc xóa trực tiếp trường đang dùng là thay đổi phá vỡ contract khi nhiều phiên bản chạy song song hoặc khi replay log cũ. Tiến hóa an toàn phải mang tính additive (thêm trường optional trước, giữ tương thích cho tới khi mọi consumer nâng cấp xong)."
+  - id: q3
+    section_anchor: envelope
+    prompt: "When choosing serialization formats and designing an event envelope across multiple backend teams, what is the core architectural trade-off?"
+    prompt_vi: "Khi chọn định dạng tuần tự hóa và thiết kế event envelope dùng chung giữa nhiều team backend, đánh đổi kiến trúc cốt lõi là gì?"
+    options:
+      - "Wrap every domain event inside one untyped 'generic event' JSON blob so teams avoid defining event_type metadata"
+      - "JSON trades strict contracts for debuggability vs Protobuf/Avro tooling; either needs an explicit envelope (event_id, type, version)"
+      - "Protobuf eliminates the need for event_id and occurred_at fields because binary encoding guarantees idempotency"
+      - "Avro must be avoided whenever multiple consumer groups share a topic because it supports only single-reader decoding"
+    options_vi:
+      - "Nhét mọi sự kiện vào một 'generic event' JSON không định kiểu để các team khỏi phải khai báo event_type hay version"
+      - "JSON dễ debug nhưng lỏng contract so với Protobuf/Avro chặt tooling; cả hai đều cần envelope rõ (event_id, type, version)"
+      - "Protobuf loại bỏ hoàn toàn nhu cầu đặt event_id và occurred_at vì định dạng nhị phân tự đảm bảo idempotency"
+      - "Cần tránh dùng Avro khi nhiều consumer group đọc chung topic vì Avro chỉ hỗ trợ giải mã cho một reader duy nhất"
+    correct_index: 1
+    explanation: "Format choice balances human readability (JSON) against formal schema governance and compact wire formats (Protobuf/Avro). Regardless of format, avoid meaningless generic wrappers—include explicit event_id, event_type, occurred_at, aggregate key, and schema version metadata."
+    explanation_vi: "Chọn format là cân bằng giữa độ dễ debug (JSON) và governance/tương thích chặt chẽ (Protobuf/Avro). Bất kể chọn định dạng nào, đừng nhồi mọi thứ vào một generic event mơ hồ mà hãy chuẩn hóa envelope gồm event_id, event_type, occurred_at, aggregate key và version metadata."

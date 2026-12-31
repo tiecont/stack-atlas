@@ -8,8 +8,8 @@ import {
 test('validates the Kubernetes lab manifest inventory with the TypeScript validator', () => {
   const result = validateKubernetesManifests();
   assert.deepEqual(result.errors, []);
-  assert.equal(result.files.length, 4);
-  assert.equal(result.objects, 4);
+  assert.equal(result.files.length, 12);
+  assert.equal(result.objects, 18);
   assert.ok(result.files.every((file) => !file.endsWith('/version-matrix.yaml')));
 });
 

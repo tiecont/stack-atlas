@@ -6,16 +6,25 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-15-observability-09-distributed-tracing
+- season-15-observability-11-alerting-slo
+related:
+- season-19-kubernetes-for-go-backend-12-kubernetes-debugging
+- season-15-observability-10-opentelemetry
+labs:
+- otel-slo-burnrate
+checkpoint_id: articles/observability/observability-capstone
 status: published
 url: /articles/observability/observability-capstone/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/12-observability-capstone.html
+created_at: '2025-06-07'
+updated_at: '2026-10-13'
 schema_version: 1

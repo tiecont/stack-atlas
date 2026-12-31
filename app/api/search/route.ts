@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { searchCatalog, type SearchKind } from '@/lib/content/search';
+import { searchCatalog, type SearchKind, type SearchResult } from '@/lib/content/search';
 import {
   searchPublishedContent,
   type PublishedContentSearchItem,
@@ -31,37 +31,52 @@ export function createSearchHandler(searchArticles: PublishedSearch = searchPubl
       );
     }
 
-    try {
-      const articleResults =
-        requestedKind === 'topic' || requestedKind === 'path'
-          ? []
-          : (await searchArticles(normalizedQuery)).map(toSearchResult);
-      const taxonomyResults =
-        requestedKind === 'article'
-          ? []
-          : [...searchCatalog(normalizedQuery, 'topic'), ...searchCatalog(normalizedQuery, 'path')];
-      const results = [...articleResults, ...taxonomyResults]
-        .sort(
-          (left, right) =>
-            resultScore(right, normalizedQuery) - resultScore(left, normalizedQuery) ||
-            left.title.localeCompare(right.title),
-        )
-        .slice(0, 20);
+    const taxonomyResults: SearchResult[] =
+      requestedKind === 'article'
+        ? []
+        : requestedKind === 'topic'
+          ? searchCatalog(normalizedQuery, 'topic')
+          : requestedKind === 'path'
+            ? searchCatalog(normalizedQuery, 'path')
+            : [
+                ...searchCatalog(normalizedQuery, 'topic'),
+                ...searchCatalog(normalizedQuery, 'path'),
+              ];
 
-      return NextResponse.json(
-        { results },
-        { headers: { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' } },
-      );
-    } catch {
-      return NextResponse.json(
-        { error: 'Search is temporarily unavailable.' },
-        { status: 503, headers: { 'Cache-Control': 'no-store' } },
-      );
+    let articleResults: SearchResult[] = [];
+    let degraded = false;
+
+    if (requestedKind === 'all' || requestedKind === 'article') {
+      try {
+        articleResults = (await searchArticles(normalizedQuery)).map(toSearchResult);
+      } catch {
+        if (requestedKind === 'article' || taxonomyResults.length === 0) {
+          return NextResponse.json(
+            { error: 'Search is temporarily unavailable.' },
+            { status: 503, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        degraded = true;
+      }
     }
+
+    const results = [...articleResults, ...taxonomyResults]
+      .sort(
+        (left, right) =>
+          resultScore(right, normalizedQuery) - resultScore(left, normalizedQuery) ||
+          left.title.localeCompare(right.title),
+      )
+      .slice(0, 20);
+
+    return NextResponse.json(degraded ? { results, degraded: true } : { results }, {
+      headers: {
+        'Cache-Control': degraded ? 'no-store' : 'public, max-age=60, stale-while-revalidate=300',
+      },
+    });
   };
 }
 
-function toSearchResult(item: PublishedContentSearchItem) {
+function toSearchResult(item: PublishedContentSearchItem): SearchResult {
   return {
     id: item.contentKey.startsWith('article:')
       ? item.contentKey.slice('article:'.length)
@@ -69,7 +84,7 @@ function toSearchResult(item: PublishedContentSearchItem) {
     title: item.title,
     description: item.description,
     url: `/${item.slug}/`,
-    kind: 'article' as const,
+    kind: 'article',
     label: 'Article',
     domain: item.slug.split('/')[1],
   };

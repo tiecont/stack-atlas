@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-03-race-condition
+article_slug: articles/golang/race-condition
+title: "Race Condition Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s2
+    prompt: "Why can two goroutines running counter++ concurrently finish with counter == 1, and why does adding fmt.Println often make the bug seem to disappear?"
+    prompt_vi: "Vì sao hai goroutine cùng chạy counter++ có thể kết thúc với counter == 1, và vì sao thêm fmt.Println lại hay khiến lỗi trông như biến mất?"
+    options:
+      - "The compiler removes duplicate increments in anonymous goroutines unless fmt.Println forces heap escape"
+      - "fmt.Println emits a global CPU memory barrier that converts counter++ into a hardware atomic instruction"
+      - "Go schedules goroutines round-robin every 10ms, so printing yields before integer writes overlap"
+      - "counter++ is non-atomic load-add-store (lost update), and fmt.Println's internal I/O lock alters timing"
+    options_vi:
+      - "Trình biên dịch lược bỏ phép tăng trùng trong goroutine ẩn danh trừ khi fmt.Println ép thoát lên heap"
+      - "fmt.Println phát ra hardware memory barrier toàn cục biến counter++ thành lệnh atomic phần cứng"
+      - "Go lập lịch xoay vòng mỗi 10ms nên lệnh in luôn nhường CPU trước khi phép ghi đè xảy ra"
+      - "counter++ tách thành load-add-store gây mất cập nhật, còn lock I/O nội bộ của fmt.Println làm đổi timing"
+    correct_index: 3
+    explanation: "Both goroutines can load 0 before either stores 1 (a lost update without happens-before synchronization), while fmt.Println acquires internal I/O locks that shift goroutine timing and hide the buggy interleaving."
+    explanation_vi: "Cả hai goroutine có thể cùng đọc 0 trước khi bên nào ghi 1 (lost update), còn fmt.Println chứa khóa I/O nội bộ làm thay đổi nhịp lập lịch nên che giấu interleaving lỗi mà không sửa gốc."
+  - id: q2
+    section_anchor: s1
+    prompt: "A BalanceLedger locks Get() and Set() individually with a mutex. go test -race passes with zero warnings, yet concurrent withdrawals still overdraw accounts. Why?"
+    prompt_vi: "Một BalanceLedger khóa riêng lẻ từng hàm Get() và Set() bằng mutex. go test -race chạy hoàn toàn xanh, nhưng các lệnh rút tiền đồng thời vẫn làm âm số dư. Vì sao?"
+    options:
+      - "ThreadSanitizer ignores mutex-guarded int64 fields and instruments only maps and slice headers"
+      - "sync.Mutex enforces mutual exclusion only on one OS thread and breaks when GOMAXPROCS exceeds 1"
+      - "Separate locks prevent a data race, but a logical check-then-act race remains between Get() and Set()"
+      - "Go's race detector skips check-then-act tracking unless GORACE=halt_on_error=1 is configured"
+    options_vi:
+      - "ThreadSanitizer bỏ qua trường int64 có mutex và chỉ theo dõi map cùng phần header của slice"
+      - "sync.Mutex chỉ đảm bảo loại trừ lẫn nhau trong một OS thread và hỏng khi GOMAXPROCS lớn hơn 1"
+      - "Khóa tách rời loại được data race nhưng vẫn còn logical race (check-then-act) giữa Get() và Set()"
+      - "Race detector của Go tắt kiểm tra check-then-act nếu không cấu hình biến GORACE=halt_on_error=1"
+    correct_index: 2
+    explanation: "Individual locks eliminate unsynchronized memory access (data race), so -race stays silent; however, another goroutine can interleave between Get() and Set(), so checking and deducting must live inside one critical section."
+    explanation_vi: "Khóa riêng từng hàm loại bỏ data race nên -race không báo, nhưng goroutine khác vẫn chen vào giữa Get() và Set(); cần gộp cả bước kiểm tra số dư lẫn trừ tiền trong cùng một lần giữ lock."
+  - id: q3
+    section_anchor: s3
+    prompt: "Even though Go's -race detector reports zero false positives for data races, why do teams run go test -race -count=5 -shuffle=on ./... in CI and at most on a low-traffic canary pod instead of fleet-wide in production?"
+    prompt_vi: "Dù cờ -race của Go không báo dương tính giả cho data race, vì sao các đội chỉ chạy bắt buộc go test -race -count=5 -shuffle=on ./... trên CI và tối đa bật trên canary tải thấp thay vì toàn cụm production?"
+    options:
+      - "Binaries built with -race serialize every HTTP handler onto one OS thread, blocking concurrency"
+      - "Instrumentation adds ~2-10x CPU and 5-10x RAM overhead and only inspects executed code paths"
+      - "Enabling -race disables garbage collection during vector-clock tracking, guaranteeing rapid OOM"
+      - "The -race flag strips DWARF debug symbols and disables /debug/pprof endpoints across the binary"
+    options_vi:
+      - "Binary biên dịch với -race ép toàn bộ HTTP handler chạy tuần tự trên một OS thread duy nhất"
+      - "Instrumentation tốn thêm khoảng 2-10x CPU, 5-10x RAM và chỉ phát hiện race trên nhánh thực sự chạy"
+      - "Bật -race tắt bộ thu gom rác khi theo dõi vector clock khiến tiến trình chắc chắn bị OOM nhanh"
+      - "Cờ -race xóa toàn bộ DWARF debug symbol và làm vô hiệu hóa mọi endpoint /debug/pprof"
+    correct_index: 1
+    explanation: "ThreadSanitizer tracks vector clocks on every memory access at steep CPU (2-10x) and memory (5-10x) cost and only detects races along executed branches, making concurrent CI suites plus selective canary traffic the practical norm."
+    explanation_vi: "ThreadSanitizer theo dõi vector clock trên mọi thao tác đọc/ghi bộ nhớ với chi phí 2-10x CPU và 5-10x RAM đồng thời chỉ thấy nhánh thực sự chạy, nên chạy test đồng thời trên CI kèm canary tải thấp là lựa chọn thực tế."

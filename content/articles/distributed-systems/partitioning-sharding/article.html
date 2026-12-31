@@ -1,1 +1,69 @@
-<p class="lead">Scale data bằng cách chia ownership. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="range-vs-hash">Range vs hash</h2><p>Range partitioning tốt cho range scan nhưng dễ hotspot nếu key tăng tuần tự. Hash partitioning phân phối đều hơn nhưng range query khó hơn.</p><h2 id="shard-key">Shard key</h2><p>Shard key quyết định locality, fan-out query và hotspot. Đây thường là quyết định data model dài hạn.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Shard routing"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Shard routing</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Key</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hash/Range</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Shard A</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Shard B</text></svg><figcaption>Router phải biết dữ liệu thuộc shard nào.</figcaption></figure><h2 id="consistent-hashing">Consistent hashing</h2><p>Consistent hashing giảm lượng key phải di chuyển khi node membership thay đổi so với modulo đơn giản. Virtual nodes giúp cân bằng tốt hơn.</p><h2 id="rebalancing">Rebalancing</h2><p>Thêm shard không miễn phí: phải copy data, giữ consistency, throttle bandwidth và tránh overload source/target.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Shard key quyết định query shape.</li><li>Consistent hashing giảm remap khi membership đổi.</li><li>Rebalance là production workload thật.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Scale data bằng cách chia ownership. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="range-vs-hash">Range vs hash</h2>
+<p>Khi dung lượng lưu trữ hoặc thông lượng ghi vượt giới hạn một máy chủ đơn lẻ, bạn phải chia tập dữ liệu thành các mảnh độc lập gọi là <strong>partition (shard)</strong> sao cho mỗi mảnh có quyền sở hữu riêng. <strong>Range partitioning</strong> chia theo khoảng khóa liên tục (ví dụ theo ngày hoặc chữ cái đầu): cực kỳ hiệu quả cho truy vấn quét khoảng (<code>WHERE created_at BETWEEN ...</code>), nhưng rất dễ sinh hotspot khi mọi lệnh ghi mới đều dồn vào một mảnh ở đuôi thời gian. <strong>Hash partitioning</strong> băm khóa trước khi phân bổ để rải đều tải ghi qua mọi shard, đổi lại các truy vấn theo khoảng buộc phải quét đồng thời trên toàn bộ cụm (scatter–gather). Nhiều hệ thống hiện đại dùng khóa kết hợp <code>(hash_partition_key, range_clustering_key)</code> như <code>(tenant_id, created_at)</code> để gom cục bộ dữ liệu của cùng một khách hàng mà vẫn phân tán đều giữa các khách hàng.</p>
+
+<h2 id="shard-key">Shard key</h2>
+<p>Chọn <strong>shard key</strong> là quyết định kiến trúc có chi phí sửa đổi đắt nhất vì nó định hình truy vấn, giao dịch cục bộ và phân bổ tải trong nhiều năm. Một shard key tốt cần có độ phân giải (cardinality) cao, tần suất truy cập tương đối đều, và khớp với điều kiện lọc chính của 90% truy vấn OLTP để giữ transaction gói gọn trong một shard duy nhất. Nếu bạn phải đánh secondary index trên cột khác shard key, chỉ mục cục bộ (local index) sẽ ép lệnh đọc fan-out qua mọi shard, còn chỉ mục toàn cục (global index) lại biến lệnh ghi thành cập nhật xuyên shard bất đồng bộ.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Shard routing"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Shard routing</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Key</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hash/Range</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Shard A</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Shard B</text></svg><figcaption>Router phải biết dữ liệu thuộc shard nào.</figcaption></figure>
+
+<h2 id="consistent-hashing">Consistent hashing</h2>
+<p>Nếu dùng phép chia lấy dư <code>hash(key) % N</code>, mỗi lần thêm hoặc bớt 1 node (<code>N → N+1</code>) gần như toàn bộ key đều đổi chỗ, gây ra bão cache miss hoặc di chuyển dữ liệu khổng lồ. <strong>Consistent hashing</strong> ánh xạ cả node và key lên cùng một vòng tròn 32-bit; mỗi key thuộc về node đầu tiên gặp theo chiều kim đồng hồ. Khi thêm 1 node vào cụm N node, trung bình chỉ khoảng <code>1/(N+1)</code> lượng key phải dịch chuyển. Kết hợp thêm <strong>virtual nodes (vnodes)</strong> (ví dụ mỗi máy vật lý giữ 100–200 điểm trên vòng) giúp giảm độ lệch chuẩn tải giữa các máy và cho phép chia tải theo tỷ lệ cấu hình phần cứng:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">type HashRing struct {
+	vnodes int
+	hashes []uint32
+	owners map[uint32]string
+}
+
+func (r *HashRing) AddNode(node string) {
+	for i := 0; i &lt; r.vnodes; i++ {
+		h := crc32.ChecksumIEEE([]byte(fmt.Sprintf("%s#%d", node, i)))
+		r.hashes = append(r.hashes, h)
+		r.owners[h] = node
+	}
+	slices.Sort(r.hashes)
+}
+
+func (r *HashRing) Locate(key string) string {
+	h := crc32.ChecksumIEEE([]byte(key))
+	idx, _ := slices.BinarySearch(r.hashes, h)
+	if idx == len(r.hashes) {
+		idx = 0 // Vong tron khep kin quay ve vi tri dau
+	}
+	return r.owners[r.hashes[idx]]
+}</code></pre>
+
+<h2 id="rebalancing">Rebalancing</h2>
+<p>Trong thực tế database stateful (như Redis Cluster với 16.384 hash slots hay Vitess/CockroachDB), kỹ thuật phổ biến là tách <em>logical shards cố định</em> khỏi <em>physical nodes</em>. Rebalancing không hề miễn phí: phải snapshot dữ liệu cũ, stream delta ghi mới trong lúc sao chép, giới hạn băng thông (rate-limit I/O), rồi chuyển quyền sở hữu (cutover) sao cho không rơi hay nhân đôi ghi.</p>
+
+<table>
+<thead>
+<tr><th>Chiến lược chia mảnh</th><th>Phân phối tải ghi</th><th>Hỗ trợ Range Query</th><th>Lượng dữ liệu chuyển khi đổi N</th><th>Ứng dụng phổ biến</th></tr>
+</thead>
+<tbody>
+<tr><td><code>hash(key) % N</code></td><td>Đều</td><td>Không (scatter–gather)</td><td>Gần như 100% key bị remap</td><td>Chỉ hợp cụm tĩnh không đổi size</td></tr>
+<tr><td>Range Partitioning</td><td>Dễ hotspot ở khóa tăng dần</td><td>Rất tốt (1–2 shard)</td><td>Split/merge từng dải nóng</td><td>HBase, CockroachDB, TiKV</td></tr>
+<tr><td>Consistent Hash + Vnodes</td><td>Đều (độ lệch thấp)</td><td>Không</td><td>Xấp xỉ <code>K / N</code></td><td>Cassandra, Dynamo, CDN/Cache</td></tr>
+<tr><td>Fixed Logical Slots</td><td>Đều, quản trị minh bạch</td><td>Theo từng slot</td><td>Chuyển nguyên slot sang node mới</td><td>Redis Cluster (16384 slots), Kafka</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Hot-key / Celebrity shard saturation:</strong> Dù dùng hash đều, một tài khoản siêu lớn (flash sale hoặc người nổi tiếng) có thể đổ 40% toàn bộ lưu lượng vào duy nhất 1 shard trong cụm 32 shard. <em>Chẩn đoán:</em> đồ thị CPU/QPS per-shard lệch mạnh (max shard &gt; 5x median). <em>Khắc phục:</em> thêm salt hậu tố cho hot key (<code>key#0..15</code>) ở phía ghi và tổng hợp lại ở phía đọc, hoặc cô lập tenant lớn sang shard riêng.</li>
+<li><strong>Bùng nổ tail latency vì scatter–gather:</strong> Một truy vấn không chứa shard key buộc router gọi đồng thời cả 64 shard; chỉ cần 1 shard chậm GC, toàn bộ truy vấn kẹt theo p99 của 64 nút. <em>Khắc phục:</em> từ chối query thiếu shard key trên đường OLTP, đồng bộ sang search index/OLAP riêng cho truy vấn đa chiều.</li>
+<li><strong>Rebalance làm sập traffic live:</strong> Tự động rebalance ngay lúc cụm mất 1 node do quá tải khiến các node còn lại vừa gánh tải live vừa bơm hàng trăm GB snapshot, gây sập dây chuyền. <em>Khắc phục:</em> luôn đặt giới hạn băng thông rebalance (throttling) và bật chế độ duyệt thủ công/delay trước khi tự động di chuyển shard dung lượng lớn.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Shard key quyết định hình dạng truy vấn, phạm vi transaction và nguy cơ hotspot lâu dài.</li>
+<li>Consistent hashing cùng virtual nodes hoặc fixed logical slots giúp mở rộng cụm với chi phí remap tối thiểu.</li>
+<li>Rebalancing là một production workload thật, cần throttling và theo dõi I/O sát sao.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

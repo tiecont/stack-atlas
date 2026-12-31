@@ -1,3 +1,125 @@
-<section id="v-d-order"><h2>Ví dụ order</h2><div class="diagram"><pre>Order Service ----&gt; Payment Service
-      |
-      +-----------&gt; Inventory Service</pre></div><p>Nếu order đã ghi DB nhưng payment thất bại, hệ thống ở trạng thái nào?</p></section><section id="local-acid-kh-ng"><h2>Local ACID không đủ</h2><p>Mỗi service có transaction riêng. Không có rollback tự nhiên xuyên database hoặc service boundary.</p></section><section id="m-c-ti-u"><h2>Mục tiêu</h2><div class="callout ">Thường ta thiết kế consistency bằng state machine, message và compensation thay vì giả vờ có một transaction toàn cục.</div></section>
+<p class="lead">Trong kiến trúc Monolith dùng chung một PostgreSQL, <code>BEGIN ... COMMIT</code> giải quyết trọn vẹn tính nguyên tử (Atomicity) và cô lập (Isolation). Nhưng ngay khi nghiệp vụ chạm qua nhiều microservice và nhiều database độc lập, <strong>không còn một local ACID transaction nào đủ sức bao trùm toàn bộ luồng</strong>.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Bài toán Distributed Transaction khi Order Service gọi đồng thời Inventory và Payment trên ba cơ sở dữ liệu độc lập">
+    <defs>
+      <marker id="dtx-arr-1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Partial Failure xuyên Service Boundary: Không có Rollback tự động</text>
+    <rect x="20" y="62" width="144" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="92" y="86" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Order Service</text>
+    <text x="92" y="104" text-anchor="middle" fill="#0369a1" font-size="9">Local TX: COMMIT OK</text>
+    <text x="92" y="120" text-anchor="middle" fill="#334155" font-size="9">orders_db (Pending)</text>
+    <rect x="228" y="38" width="180" height="54" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="318" y="59" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Inventory Service</text>
+    <text x="318" y="77" text-anchor="middle" fill="#166534" font-size="9">Reserve Stock: COMMIT OK</text>
+    <rect x="228" y="110" width="180" height="54" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="318" y="131" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Payment Service</text>
+    <text x="318" y="149" text-anchor="middle" fill="#991b1b" font-size="9">TIMEOUT / 503 (Mơ hồ!)</text>
+    <rect x="444" y="48" width="178" height="104" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="533" y="72" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Trạng thái dở dang</text>
+    <text x="533" y="92" text-anchor="middle" fill="#334155" font-size="9">Order đã tạo nhưng</text>
+    <text x="533" y="108" text-anchor="middle" fill="#334155" font-size="9">hàng bị giữ kho &amp; chưa</text>
+    <text x="533" y="124" text-anchor="middle" fill="#334155" font-size="9">rõ thẻ đã bị trừ hay chưa</text>
+    <text x="533" y="142" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Cần State Machine + Saga</text>
+    <line x1="164" y1="86" x2="226" y2="66" stroke="#16a34a" stroke-width="2" marker-end="url(#dtx-arr-1)"/>
+    <line x1="164" y1="110" x2="226" y2="136" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#dtx-arr-1)"/>
+    <line x1="408" y1="66" x2="442" y2="86" stroke="#475569" stroke-width="1.5" marker-end="url(#dtx-arr-1)"/>
+    <line x1="408" y1="136" x2="442" y2="116" stroke="#dc2626" stroke-width="1.5" marker-end="url(#dtx-arr-1)"/>
+  </svg>
+  <figcaption>Mỗi microservice sở hữu transaction cục bộ riêng; khi một lời gọi mạng thất bại hoặc timeout, hệ thống rơi vào trạng thái bán hoàn tất đòi hỏi phục hồi ở tầng nghiệp vụ.</figcaption>
+</figure>
+
+<section id="why-acid-breaks">
+  <h2>1. Vì sao Local ACID không mở rộng qua ranh giới Service</h2>
+  <p>Trong một luồng đặt hàng tiêu chuẩn chạm qua ba dịch vụ độc lập (<code>Order</code>, <code>Inventory</code>, <code>Payment</code>), dữ liệu nằm trên ba cơ sở dữ liệu tách biệt (hoặc thậm chí khác công nghệ: PostgreSQL, Redis, và cổng thanh toán ngoài như Stripe). Khi <code>Order</code> đã <code>COMMIT</code> đơn hàng và <code>Inventory</code> đã giữ tồn kho, lời gọi mạng sang <code>Payment</code> có thể gặp <strong>partial failure</strong>: bị từ chối rõ ràng (thẻ hết hạn), bị crash tiến trình giữa chừng, hoặc tệ nhất là <strong>timeout không xác định</strong> (không biết PSP đã thu tiền hay chưa).</p>
+  <p>Tại thời điểm đó, không có lệnh <code>ROLLBACK</code> thần kỳ nào đảo ngược được các bản ghi đã commit trên các cơ sở dữ liệu khác. Ngoài ra, vì không có khóa cô lập toàn cục (Isolation), các giao dịch khác đã có thể nhìn thấy đơn hàng ở trạng thái trung gian (<strong>Dirty / Intermediate State Visibility</strong>). Giải pháp thực tế không phải cố mô phỏng ACID toàn cục bằng khóa phân tán đắt đỏ, mà là thiết kế tường minh bằng <strong>Explicit Business State Machine</strong>, <strong>Idempotency</strong>, <strong>Transactional Outbox</strong> và <strong>Compensating Actions</strong>.</p>
+</section>
+
+<section id="coordination-tradeoffs">
+  <h2>2. So sánh các mô hình xử lý Giao dịch Phân tán</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Mô hình</th>
+        <th>Mức đảm bảo Consistency</th>
+        <th>Ảnh hưởng Latency &amp; Availability</th>
+        <th>Phạm vi áp dụng chuẩn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Single Local ACID TX</strong></td>
+        <td>Strict ACID (Atomicity + Isolation)</td>
+        <td>Thấp nhất; không có network coordination</td>
+        <td>Mọi bất biến phải đúng tức thì — ưu tiên gom vào cùng Bounded Context</td>
+      </tr>
+      <tr>
+        <td><strong>2PC / XA Protocol</strong></td>
+        <td>Atomic xuyên nhiều DB nội bộ</td>
+        <td>Giữ lock qua mạng; blocking khi coordinator chết</td>
+        <td>Sharded DB nội bộ (Spanner/CockroachDB), tránh dùng xuyên microservices</td>
+      </tr>
+      <tr>
+        <td><strong>Outbox + Saga</strong></td>
+        <td>Eventual Consistency + Business Atomicity</td>
+        <td>Không giữ DB lock qua mạng; availability cao</td>
+        <td>Chuẩn mặc định cho workflow đa microservice và tích hợp bên thứ 3</td>
+      </tr>
+      <tr>
+        <td><strong>TCC (Try-Confirm-Cancel)</strong></td>
+        <td>Reserve tài nguyên trước, chốt sau</td>
+        <td>Độ phức tạp cao (mọi service phải cài 3 pha)</td>
+        <td>Tồn kho, hạn mức tín dụng, ví điện tử cần cô lập chặt hơn Saga thường</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="state-machine-code">
+  <h2>3. Biểu diễn Trạng thái Trung gian rõ ràng bằng Go State Machine</h2>
+  <p>Đừng chỉ lưu hai trạng thái <code>OPEN</code> và <code>DONE</code>; hãy tách rõ các trạng thái trung gian (<code>PENDING_INVENTORY</code>, <code>PENDING_PAYMENT</code>, <code>COMPENSATING</code>) để bất kỳ worker nào khởi động lại sau crash đều biết bước tiếp theo phải làm gì.</p>
+  <pre><code class="language-go">type OrderStatus string
+
+const (
+	StatusPending          OrderStatus = "PENDING"
+	StatusStockReserved    OrderStatus = "STOCK_RESERVED"
+	StatusPaymentPending   OrderStatus = "PAYMENT_PENDING"
+	StatusConfirmed        OrderStatus = "CONFIRMED"
+	StatusCompensating     OrderStatus = "COMPENSATING"
+	StatusCancelled        OrderStatus = "CANCELLED"
+)
+
+var allowedTransitions = map[OrderStatus][]OrderStatus{
+	StatusPending:        {StatusStockReserved, StatusCancelled},
+	StatusStockReserved:  {StatusPaymentPending, StatusCompensating},
+	StatusPaymentPending: {StatusConfirmed, StatusCompensating},
+	StatusCompensating:   {StatusCancelled},
+}
+
+func CanTransition(from, to OrderStatus) bool {
+	return slices.Contains(allowedTransitions[from], to)
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes phổ biến khi thiết kế Distributed Transaction</h2>
+  <ul>
+    <li><strong>Tách service quá sớm tạo Distributed Transaction nhân tạo:</strong> Nếu hai bảng luôn phải thay đổi đồng thời mạnh mẽ với nhau, có thể chúng vốn thuộc chung một Aggregate hoặc một Modular Monolith — đừng tự tạo bài toán phân tán không cần thiết.</li>
+    <li><strong>Giữ mở PostgreSQL Transaction trong lúc gọi HTTP/gRPC ra ngoài:</strong> Lời gọi Payment mất 8 giây sẽ khóa chặt kết nối DB và row lock suốt 8 giây, làm cạn connection pool toàn service khi có vài chục request đồng thời.</li>
+    <li><strong>Bỏ quên trạng thái mơ hồ (Ambiguous Timeout):</strong> Tự động đánh dấu <code>CANCELLED</code> ngay khi Payment HTTP timeout sẽ dẫn tới tình trạng hoàn kho cho khách trong khi cổng thanh toán thực tế đã trừ tiền thành công.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Quy tắc thiết kế số 1</strong>Cách tốt nhất để giải quyết Distributed Transaction là <em>tránh tạo ra nó nếu chưa thực sự cần tách database</em>. Khi bắt buộc phải vượt qua ranh giới service, hãy làm rõ từng trạng thái trung gian, tính idempotent và hành động bù trừ (compensation) ngay từ bản thiết kế.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Đánh giá Bài toán Giao dịch Phân tán</h2>
+  <ul class="checklist">
+    <li>Đã đánh giá xem các thực thể có thể nằm chung một Local ACID Transaction trước khi tách sang nhiều service chưa.</li>
+    <li>Mọi trạng thái trung gian (<code>PENDING</code>, <code>RESERVED</code>, <code>COMPENSATING</code>) được lưu bền vững trên DB và kiểm soát chuyển trạng thái đơn điệu.</li>
+    <li>Không bao giờ giữ DB transaction mở trong lúc gọi HTTP/gRPC/PSP qua mạng.</li>
+    <li>Xác định rõ chiến lược phục hồi (reconciliation/polling) cho các bước timeout không rõ kết quả.</li>
+  </ul>
+</section>

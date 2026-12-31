@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-12-reliability-capstone
+article_slug: articles/reliability/reliability-capstone
+title: "Capstone: Resilient Go API Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: composition-order
+    prompt: "In the Resilient Go Order API Capstone, what is the exact outer-to-inner middleware order for the Inbound Server Stack and the Outbound Dependency Wrapper?"
+    prompt_vi: "Trong bài Capstone Resilient Go Order API, thứ tự bọc từ ngoài vào trong chính xác của Inbound Server Stack và Outbound Dependency Wrapper là gì?"
+    options:
+      - "Inbound: Recovery -> Telemetry/TraceID -> Health Bypass -> Priority Load Shedding -> Per-Tenant Rate Limit -> End-to-End Timeout -> Auth/Idempotency -> Handler; Outbound: Retry Budget+Jitter -> Circuit Breaker -> Concurrency Bulkhead -> Per-Attempt Timeout -> Transport Pool"
+      - "Inbound: Auth -> JSON Parse -> Load Shedding -> Health Check -> Recovery; Outbound: Per-Attempt Timeout -> Retry -> Bulkhead -> Circuit Breaker"
+      - "Inbound: Rate Limit -> Recovery -> Load Shedding (including /healthz) -> Handler; Outbound: Circuit Breaker -> Transport -> Retry -> Timeout"
+      - "Inbound: Timeout -> Handler -> Idempotency -> Telemetry; Outbound: Bulkhead -> Timeout -> Circuit Breaker -> Unbounded Retry"
+    options_vi:
+      - "Inbound: Recovery -> Telemetry/TraceID -> Health Bypass -> Priority Load Shedding -> Per-Tenant Rate Limit -> End-to-End Timeout -> Auth/Idempotency -> Handler; Outbound: Retry Budget+Jitter -> Circuit Breaker -> Concurrency Bulkhead -> Per-Attempt Timeout -> Transport Pool"
+      - "Inbound: Auth -> JSON Parse -> Load Shedding -> Health Check -> Recovery; Outbound: Per-Attempt Timeout -> Retry -> Bulkhead -> Circuit Breaker"
+      - "Inbound: Rate Limit -> Recovery -> Load Shedding (gồm cả /healthz) -> Handler; Outbound: Circuit Breaker -> Transport -> Retry -> Timeout"
+      - "Inbound: Timeout -> Handler -> Idempotency -> Telemetry; Outbound: Bulkhead -> Timeout -> Circuit Breaker -> Retry vô hạn"
+    correct_index: 0
+    explanation: "Inbound places panic recovery, tracing, health bypass, and near-zero-cost load shedding outermost before expensive auth/DB checks. Outbound wraps per-attempt timeout inside bulkhead, bulkhead inside circuit breaker, and retry budget outermost (aborting on ErrOpenState)."
+    explanation_vi: "Tầng Inbound đặt Recovery, Telemetry, miễn trừ Health và Load Shedding chi phí ~0 ở ngoài cùng trước bước Auth/DB tốn kém. Tầng Outbound bọc Per-Attempt Timeout trong Bulkhead, Bulkhead trong Circuit Breaker, và Retry Budget ở ngoài cùng (ngừng ngay khi ErrOpenState)."
+  - id: q2
+    section_anchor: failure-matrix
+    prompt: "In the Resilient Go Order API handling Payment (critical), Inventory (critical), and Email Notification (non-critical), why must Email Notification be moved completely off the synchronous checkout path via Transactional Outbox + Kafka?"
+    prompt_vi: "Trong Resilient Go Order API xử lý Payment (cốt lõi), Inventory (cốt lõi) và Email Notification (không thiết yếu), vì sao Email Notification phải tách hẳn khỏi luồng checkout đồng bộ qua Transactional Outbox + Kafka?"
+    options:
+      - "Because Go cannot make more than two concurrent HTTP calls inside a single request handler"
+      - "Because Transactional Outbox allows skipping Idempotency Keys on the Payment API"
+      - "An SMTP/Email provider outage or latency spike can never stall or fail order checkout, while the Outbox guarantees notification events are durably persisted in the same DB transaction and delivered asynchronously once Email recovers"
+      - "Because Kafka automatically runs synchronous retries inside the user's HTTP timeout window"
+    options_vi:
+      - "Vì Go không thể thực hiện quá hai lời gọi HTTP đồng thời trong cùng một request handler"
+      - "Vì Transactional Outbox cho phép bỏ qua Idempotency Key trên API thanh toán Payment"
+      - "Sự cố sập hoặc chậm của nhà cung cấp SMTP/Email sẽ không bao giờ làm chậm hay hỏng luồng tạo đơn hàng, trong khi Transactional Outbox đảm bảo sự kiện gửi email được lưu bền vững trong cùng DB transaction và gửi bất đồng bộ khi Email hồi phục"
+      - "Vì Kafka tự động chạy retry đồng bộ ngay trong cửa sổ timeout HTTP của người dùng"
+    correct_index: 2
+    explanation: "Decoupling non-critical side effects (Email, Webhooks, Analytics) via Transactional Outbox + Kafka isolates the critical checkout path from third-party notification failures while preserving at-least-once delivery durability."
+    explanation_vi: "Tách các tác vụ phụ (Email, Webhook, Analytics) qua Transactional Outbox + Kafka cô lập hoàn toàn luồng checkout cốt lõi khỏi lỗi dịch vụ gửi thông báo mà vẫn bảo đảm tính bền vững không mất sự kiện."
+  - id: q3
+    section_anchor: observability-proof
+    prompt: "Before releasing the Resilient Go API to production, what Chaos Drill and quantitative pass criteria prove the resilience stack actually works under failure?"
+    prompt_vi: "Trước khi đưa Resilient Go API lên production, kịch bản Chaos Drill và tiêu chí nghiệm thu định lượng nào chứng minh toàn bộ lớp bảo vệ thực sự hoạt động đúng khi xảy ra sự cố?"
+    options:
+      - "Verify unit tests compile locally without running any fault injection because middleware code is deterministic"
+      - "Stop all Prometheus scraping during load tests so CPU overhead does not affect p99 latency"
+      - "Confirm that 100% of Payment requests succeed within 3,000ms by disabling the Payment circuit breaker during the drill"
+      - "Inject 3,000ms latency into Payment and fully blackhole Email via Toxiproxy/Chaos Mesh under 500 RPS k6 load, confirming non-Payment routes maintain >= 99.9% SLO availability, circuit_breaker_state/bulkhead/load_shed metrics fire properly, and pod memory stays below GOMEMLIMIT"
+    options_vi:
+      - "Chỉ cần xác nhận unit test biên dịch thành công trên máy local mà không cần tiêm lỗi vì code middleware mang tính tất định"
+      - "Tắt toàn bộ thu thập metric Prometheus trong lúc chạy load test để tránh ảnh hưởng độ trễ p99"
+      - "Xác nhận 100% request Payment thành công trong 3,000ms bằng cách tạm tắt circuit breaker của Payment khi diễn tập"
+      - "Tiêm độ trễ 3,000ms vào Payment và ngắt hoàn toàn Email bằng Toxiproxy/Chaos Mesh dưới tải k6 500 RPS, xác nhận các route không phụ thuộc Payment giữ nguyên SLO Availability >= 99.9%, các metric breaker/bulkhead/load_shed báo đúng và bộ nhớ Pod không vượt GOMEMLIMIT"
+    correct_index: 3
+    explanation: "Resilience mechanisms cannot be trusted until proven under realistic fault injection. Running k6 load while injecting 3s Payment latency + Email blackout verifies blast-radius containment (99.9%+ SLO on unrelated routes), bounded memory (< GOMEMLIMIT), and live Grafana observability."
+    explanation_vi: "Các cơ chế độ tin cậy chỉ đáng tin khi được kiểm chứng bằng tiêm lỗi thực tế. Chạy tải k6 500 RPS trong khi tiêm trễ 3,000ms vào Payment và ngắt Email xác minh đúng ranh giới cô lập (route khác giữ SLO >= 99.9%), bộ nhớ ổn định dưới GOMEMLIMIT và metric Grafana hiển thị đầy đủ."

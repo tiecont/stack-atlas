@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-testing-observability
+article_slug: articles/nestjs/nestjs-testing-observability
+title: "Testing Strategy và Observability Chuẩn Production cho NestJS Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: observability-pillars-comparison
+    prompt: "Why must HTTP Prometheus metrics normalize request paths into route templates (such as /v1/orders/:id) and collapse 404 paths into a single 'unmatched' label?"
+    prompt_vi: "Tại sao HTTP Prometheus metrics bắt buộc phải chuẩn hóa đường dẫn request thành route template (như /v1/orders/:id) và gộp mọi đường dẫn 404 vào một nhãn 'unmatched' duy nhất?"
+    options:
+      - "Because Prometheus rejects any label value containing forward slashes"
+      - "Because Express strips req.path before the response finish event fires"
+      - "To prevent unbounded high-cardinality time-series explosion from UUIDs or random bot-scanned 404 URLs that would exhaust pod RAM and TSDB memory"
+      - "Because OpenTelemetry cannot propagate traceparent headers unless route labels are shortened"
+    options_vi:
+      - "Vì Prometheus từ chối mọi giá trị nhãn có chứa dấu gạch chéo"
+      - "Vì Express xóa req.path trước khi sự kiện finish của response kích hoạt"
+      - "Để ngăn bùng nổ high-cardinality time-series từ UUID hoặc URL 404 ngẫu nhiên do bot quét, vốn có thể làm tràn RAM pod và bộ nhớ TSDB"
+      - "Vì OpenTelemetry không thể truyền header traceparent nếu nhãn route không được rút gọn"
+    correct_index: 2
+    explanation: "Putting raw URLs with UUIDs or arbitrary 404 paths into Prometheus labels creates unbounded metric series, causing memory exhaustion (OOMKill) in both the NestJS process and Prometheus."
+    explanation_vi: "Đưa raw URL chứa UUID hoặc đường dẫn 404 tùy ý vào nhãn Prometheus sẽ tạo ra số lượng series vô hạn, gây tràn bộ nhớ (OOMKill) ở cả tiến trình NestJS lẫn cụm Prometheus."
+  - id: q2
+    section_anchor: testing-trophy-nestjs
+    prompt: "Why should NestJS HTTP integration tests invoke the exact same configureHttp(app) helper used by main.ts instead of booting a bare TestingModule application?"
+    prompt_vi: "Tại sao các bài HTTP integration test trong NestJS nên gọi chính xác hàm configureHttp(app) giống như main.ts thay vì chỉ khởi chạy một TestingModule trần?"
+    options:
+      - "So tests exercise the real production ValidationPipe, global Exception Filter, middleware, and prefix wiring rather than giving false confidence against an unconfigured app"
+      - "Because TestingModule refuses to compile without SwaggerModule enabled"
+      - "Because supertest cannot send JSON bodies unless configureHttp binds TCP port 3000"
+      - "Because configureHttp automatically replaces PostgreSQL with an in-memory SQLite database"
+    options_vi:
+      - "Để bài test kiểm chứng đúng ValidationPipe, global Exception Filter, middleware và cấu hình prefix như production thay vì tạo sự tự tin giả trên một app chưa cấu hình"
+      - "Vì TestingModule từ chối biên dịch nếu không bật SwaggerModule"
+      - "Vì supertest không thể gửi JSON body nếu configureHttp không mở cổng TCP 3000"
+      - "Vì configureHttp tự động thay PostgreSQL bằng cơ sở dữ liệu SQLite trong bộ nhớ"
+    correct_index: 0
+    explanation: "Reusing configureHttp(app) ensures integration tests catch real regressions in validation flags, RFC 9457 error formatting, request-ID middleware, and security headers."
+    explanation_vi: "Tái sử dụng configureHttp(app) đảm bảo integration test bắt được mọi lỗi hồi quy thật ở cờ validation, định dạng lỗi RFC 9457, request-ID middleware và security headers."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "Why should a Kubernetes liveness probe (/health/live) on a NestJS API avoid querying PostgreSQL directly?"
+    prompt_vi: "Tại sao Kubernetes liveness probe (/health/live) trên một NestJS API nên tránh truy vấn trực tiếp vào PostgreSQL?"
+    options:
+      - "Because Kubernetes does not allow HTTP 200 responses on liveness endpoints"
+      - "Because querying PostgreSQL inside liveness disables OpenTelemetry span creation"
+      - "Because NestJS Terminus only supports checking Redis during liveness probes"
+      - "Because a brief database hiccup would cause Kubernetes to kill and restart all healthy API pods simultaneously, triggering a cascading restart storm instead of merely removing them from readiness traffic"
+    options_vi:
+      - "Vì Kubernetes không cho phép mã phản hồi HTTP 200 trên endpoint liveness"
+      - "Vì truy vấn PostgreSQL trong liveness sẽ vô hiệu hóa việc tạo span OpenTelemetry"
+      - "Vì NestJS Terminus chỉ hỗ trợ kiểm tra Redis trong liveness probe"
+      - "Vì một nhịp gián đoạn ngắn của database sẽ khiến Kubernetes đồng loạt giết và khởi động lại toàn bộ pod API khỏe mạnh, gây bão restart dây chuyền thay vì chỉ tạm gỡ khỏi readiness traffic"
+    correct_index: 3
+    explanation: "Liveness checks only whether the Node.js process is alive and unblocked; checking external dependencies belongs in the readiness probe (/health/ready) so DB blips do not cause a pod restart storm."
+    explanation_vi: "Liveness chỉ kiểm tra tiến trình Node.js còn sống và chưa treo; kiểm tra dependency ngoài thuộc về readiness probe (/health/ready) để sự cố tạm thời của DB không gây bão khởi động lại pod."

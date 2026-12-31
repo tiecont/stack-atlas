@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-03-clean-hexagonal
+article_slug: articles/architecture/clean-hexagonal
+title: "Clean và Hexagonal Architecture Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "co-che-ports-adapters"
+    prompt: "Under Hexagonal Architecture's Dependency Rule in Go, where should the InvoiceStore Outbound Port interface live, and what is its most practical day-to-day benefit?"
+    prompt_vi: "Theo Dependency Rule của Hexagonal Architecture trong Go, interface Outbound Port như InvoiceStore nên được định nghĩa ở đâu và mang lại giá trị thực tế lớn nhất nào hằng ngày?"
+    options:
+      - "Inside the PostgreSQL adapter package so the domain package can import database/sql types directly"
+      - "Inside a global shared interfaces repository so every microservice implements the exact same 25-method repository"
+      - "Inside the consuming domain package (billing) with zero infrastructure imports so outer adapters depend inward, enabling millisecond pure in-memory unit tests without booting a DB or HTTP server"
+      - "Inside cmd/server/main.go so that switching from PostgreSQL to MySQL every sprint requires zero code changes"
+    options_vi:
+      - "Bên trong package adapter PostgreSQL để package domain có thể import trực tiếp các kiểu dữ liệu của database/sql"
+      - "Bên trong một repository interface dùng chung toàn công ty để mọi microservice triển khai chung một repository 25 method"
+      - "Ngay tại package domain tiêu thụ (billing) không import hạ tầng để adapter vòng ngoài phụ thuộc ngược vào trong, cho phép unit test logic thuần trong vài mili-giây bằng stub in-memory không cần dựng DB hay HTTP server"
+      - "Bên trong cmd/server/main.go để việc chuyển đổi từ PostgreSQL sang MySQL mỗi sprint không cần sửa dòng code nào"
+    correct_index: 2
+    explanation: "Defining narrow consumer-side Ports inside the domain package inverts dependencies away from frameworks/drivers; in Go, the biggest practical payoff is ultra-fast deterministic unit testing of rich domain logic via in-memory fakes."
+    explanation_vi: "Đặt Port nhỏ gọn tại package domain tiêu thụ giúp đảo ngược chiều phụ thuộc khỏi framework/driver; trong Go, lợi ích thực tế lớn nhất là unit test logic nghiệp vụ siêu nhanh và tất định bằng fake in-memory."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go service adopting Hexagonal Architecture puts ORM struct tags and sql.NullString inside domain entities, grows its Repository port to 25 methods, and leaves a Use Case unable to run an atomic ACID transaction across two repositories. Which failure modes occurred?"
+    prompt_vi: "Một service Go áp dụng Hexagonal Architecture nhưng đặt tag ORM và sql.NullString vào struct domain, để Port Repository phình lên 25 method và khiến Use Case không thể điều phối ACID transaction nguyên tử xuyên hai repository. Những failure mode nào đã xảy ra?"
+    options:
+      - "Skipping HTTP middleware validation and forgetting to inject context.Context into cmd/server/main.go"
+      - "Infrastructure type leakage into domain, a God Interface port violating Interface Segregation, and an obscured transaction boundary needing a Unit of Work or transaction callback"
+      - "Using too few DTO mapping layers and failing to create separate presenters for read-only SQL reports"
+      - "Relying on in-memory stubs in unit tests instead of running Docker containers for every single rule check"
+    options_vi:
+      - "Bỏ qua bước kiểm tra tại HTTP middleware và quên truyền context.Context vào cmd/server/main.go"
+      - "Rò rỉ kiểu hạ tầng vào domain, Port phình to thành God Interface vi phạm Interface Segregation, và transaction boundary bị mờ nhạt do thiếu Unit of Work hoặc transaction callback"
+      - "Dùng quá ít lớp ánh xạ DTO và không tạo riêng các presenter cho luồng đọc báo cáo thuần SQL"
+      - "Dùng stub in-memory trong unit test thay vì khởi chạy Docker container cho mọi phép kiểm tra rule"
+    correct_index: 1
+    explanation: "Clean isolation collapses when SQL/HTTP types leak into domain structs, bloated 25-method interfaces make test fakes painful, and over-abstracted repositories break multi-table atomicity unless a clear Unit of Work or tx callback is provided."
+    explanation_vi: "Tính cô lập sụp đổ khi kiểu SQL/HTTP lọt vào struct domain, interface 25 method khiến mock/fake cồng kềnh, và tách repository quá sâu làm vỡ tính nguyên tử nhiều bảng nếu thiếu Unit of Work hoặc transaction callback rõ ràng."
+  - id: q3
+    section_anchor: "checklist-van-hanh"
+    prompt: "What pragmatic trade-off does the article advise for pure SQL reporting endpoints inside a service that uses Hexagonal Architecture for its core domain?"
+    prompt_vi: "Bài viết khuyến nghị đánh đổi thực dụng nào đối với các endpoint đọc báo cáo thuần SQL trong một service đang áp dụng Hexagonal Architecture cho core domain?"
+    options:
+      - "Wrap every SQL report in five layers of DTOs, interactors, presenters, and 1-to-1 interfaces to maintain uniform style"
+      - "Move all reporting SQL queries into the domain entity structs so they share the same ORM tags"
+      - "Disable integration tests for database adapters once in-memory unit tests pass for the core domain"
+      - "Let read-only reporting query handlers query PostgreSQL directly instead of forcing flat reads through empty abstraction layers"
+    options_vi:
+      - "Bọc mọi câu báo cáo SQL qua năm tầng DTO, interactor, presenter và interface 1-1 để giữ đồng nhất phong cách"
+      - "Đưa toàn bộ câu truy vấn báo cáo SQL vào trong struct entity domain để dùng chung tag ORM"
+      - "Tắt toàn bộ integration test cho adapter database ngay khi các unit test in-memory của core domain đã chạy xanh"
+      - "Cho phép query handler của luồng đọc báo cáo thuần SQL đọc trực tiếp PostgreSQL thay vì ép qua nhiều tầng abstraction rỗng"
+    correct_index: 3
+    explanation: "Hexagonal Architecture pays off on invariant-rich write domains with multiple I/O sources; bypassing ceremony for pure SQL read/reporting paths prevents over-abstraction boilerplate without risking domain invariants."
+    explanation_vi: "Hexagonal Architecture phát huy giá trị ở core domain nhiều invariant và nhiều nguồn I/O; cho phép luồng đọc báo cáo thuần SQL truy vấn trực tiếp giúp tránh boilerplate thừa mà không ảnh hưởng invariant nghiệp vụ."
