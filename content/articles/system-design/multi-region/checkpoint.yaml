@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-15-multi-region
+article_slug: articles/system-design/multi-region
+title: "Design Multi-region System Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "dinh-tuyen-read-your-writes-theo-lsn-bang-go"
+    prompt: "With 75–170ms cross-continent fiber RTT, how do Home-Region Partitioning and RegionRouter.SelectDB provide fast local writes (< 30ms), GDPR data residency, and Read-Your-Writes?"
+    prompt_vi: "Trước giới hạn RTT cáp quang xuyên lục địa 75–170ms, Home-Region Partitioning kết hợp RegionRouter.SelectDB đạt đồng thời ghi cục bộ < 30ms, lưu trú dữ liệu (GDPR) và Read-Your-Writes như thế nào?"
+    options:
+      - "Use cross-region synchronous quorum commits for every write across continents, and serve all subsequent reads from any lagging local replica"
+      - "Assign each user/tenant a Home Region for local writes (< 30ms, GDPR-safe), return X-Min-LSN after writes, and route reads in SelectDB to the home primary whenever localReplica.CurrentLSN < minLSN"
+      - "Accept concurrent uncoordinated writes in every region and reconcile conflicts later using client-side wall-clock timestamps"
+      - "Forward every read and write from EU and APAC synchronously to a single primary database in us-east so local read replicas are unnecessary"
+    options_vi:
+      - "Dùng đồng thuận đồng bộ xuyên lục địa cho mọi lệnh ghi, sau đó cho phép mọi lượt đọc chạy trên bất kỳ replica nội vùng nào bất kể độ trễ đồng bộ"
+      - "Gán cố định mỗi user/tenant vào một Home Region để ghi cục bộ (< 30ms, chuẩn GDPR), trả mốc X-Min-LSN sau ghi để SelectDB chuyển lượt đọc về Primary nếu localReplica.CurrentLSN < minLSN"
+      - "Cho phép ghi đồng thời không điều phối ở mọi region rồi giải quyết xung đột về sau dựa theo đồng hồ máy client"
+      - "Chuyển tiếp đồng bộ cả lệnh đọc lẫn ghi từ EU và APAC về duy nhất một Primary ở us-east để không cần duy trì read replica nội vùng"
+    correct_index: 1
+    explanation: "Home-Region geo-partitioning avoids > 100ms cross-continent write consensus and keeps tenant data in its legal region. Passing an X-Min-LSN watermark lets SelectDB read locally once caught up, or fall back to the home primary to guarantee Read-Your-Writes."
+    explanation_vi: "Home-Region Partitioning tránh độ trễ đồng thuận xuyên lục địa (> 100ms) và đáp ứng chuẩn chủ quyền dữ liệu. Mốc X-Min-LSN giúp SelectDB đọc tại replica nội vùng nếu đã bắt kịp hoặc chuyển về vùng chủ để bảo đảm Read-Your-Writes."
+  - id: q2
+    section_anchor: "su-co-nghiem-trong-va-bay-failover-xuyen-vung"
+    prompt: "Region A and Region B lose inter-region connectivity while both still take Internet traffic; Region B auto-promotes to Primary causing split-brain, and 300s DNS TTLs strand traffic on dead regions. What fixes this?"
+    prompt_vi: "Mạng nội bộ giữa Region A và Region B bị đứt trong khi cả hai vẫn nhận traffic Internet; Region B tự thăng cấp Primary gây split-brain, còn DNS TTL 300 giây làm kẹt traffic vào vùng chết. Cách phòng tránh là gì?"
+    options:
+      - "Auto-promote the standby after 5 seconds of missed heartbeat between the two regions, raise DNS TTL to 600s, and keep the standby idle until a real outage"
+      - "Rely solely on cold backups restored manually from S3 while keeping 300s DNS TTLs so browser caches absorb the transition"
+      - "Require a 3rd-region quorum witness / fencing epoch (no blind two-region promote) against split-brain, use Anycast edge IP or 30s DNS TTL + health checks, and run quarterly Game Day failover drills"
+      - "Let both regions accept independent writes during the partition and overwrite Region A's rows with Region B's timestamps once links recover"
+    options_vi:
+      - "Tự động thăng cấp standby sau 5 giây mất heartbeat giữa hai vùng, nâng DNS TTL lên 600 giây và giữ vùng dự phòng nhàn rỗi cho tới khi có sự cố thật"
+      - "Chỉ dựa vào khôi phục backup nguội thủ công từ S3 và giữ nguyên DNS TTL 300 giây để cache trình duyệt hấp thụ gián đoạn"
+      - "Bắt buộc có quorum witness vùng thứ 3 / fencing epoch (không promote mù giữa 2 vùng) chống split-brain, dùng Anycast edge IP hoặc DNS TTL 30s + health check chủ động, và diễn tập Game Day hàng quý"
+      - "Để cả hai vùng nhận ghi độc lập suốt thời gian chia cắt rồi ghi đè dữ liệu vùng A theo timestamp vùng B khi đường truyền nối lại"
+    correct_index: 2
+    explanation: "Blind two-region promotion creates unmergeable split-brain when inter-region links cut while ingress stays up; fencing epochs or a 3rd-region witness prevent it. Edge Anycast or 30s TTLs speed traffic shift, and quarterly Game Day drills prevent Cold Standby surprises."
+    explanation_vi: "Tự thăng cấp mù giữa hai vùng gây split-brain không thể tự hợp nhất nên bắt buộc dùng fencing epoch hoặc witness vùng thứ 3. Anycast hoặc hạ DNS TTL xuống 30s + health check tránh kẹt traffic, còn diễn tập Game Day định kỳ phá bẫy Cold Standby."
+  - id: q3
+    section_anchor: "so-sanh-4-kien-truc-multi-region"
+    prompt: "Why do chatty cross-region microservices fail in production, and what prerequisites must be settled before choosing a multi-region topology?"
+    prompt_vi: "Vì sao chatty microservices gọi nhiều RPC xuyên vùng thất bại trên production, và cần chốt điều kiện tiên quyết nào trước khi chọn mô hình multi-region?"
+    options:
+      - "Always start with Active-Active Multi-Master because CRDTs resolve all financial conflicts automatically and eliminate cross-region egress fees"
+      - "Host application services in Singapore calling 12 internal RPCs to US databases so operational tooling stays centralized in one region"
+      - "Run surviving regions at 95% steady CPU utilization and define RTO/RPO targets only after multi-region replication goes live"
+      - "Keep each region a self-contained cell (avoiding 12 cross-region RPCs adding > 2s latency and huge egress) with 40–50% N+1 headroom, and settle stale-read ms, residency, and RTO/RPO upfront—as Multi-AZ + cross-region backup is often 3x cheaper"
+    options_vi:
+      - "Luôn chọn Active-Active Multi-Master ngay từ đầu vì CRDT tự xử lý mọi xung đột tài chính và xóa bỏ hoàn toàn phí cross-region egress"
+      - "Đặt tầng ứng dụng ở Singapore nhưng gọi 12 RPC nội bộ sang DB ở Mỹ để tập trung vận hành dữ liệu tại một vùng duy nhất"
+      - "Vận hành các vùng sống sót ở mức 95% CPU thường trực và chỉ chốt mục tiêu RTO/RPO sau khi hệ thống multi-region đã chạy thật"
+      - "Thiết kế từng vùng như một cell khép kín (tránh 12 RPC xuyên vùng cộng dồn > 2s độ trễ và hóa đơn egress lớn) kèm 40–50% headroom N+1, và chốt rõ ngưỡng stale read, data residency, RTO/RPO trước—vì Multi-AZ + backup xuyên vùng thường đủ và rẻ hơn 3x"
+    correct_index: 3
+    explanation: "Sequential cross-continent RPCs turn 170ms RTT into multi-second latency and steep egress bills, so each region should be a self-contained cell with 40–50% headroom. Confirming RTO/RPO, stale-read bounds, and residency first prevents paying 3x cost when Multi-AZ suffices."
+    explanation_vi: "12 RPC xuyên lục địa đẩy độ trễ lên > 2 giây và hóa đơn egress khổng lồ, nên mỗi vùng cần hoạt động như một cell khép kín kèm 40–50% headroom. Chốt định lượng RTO/RPO, stale read và data residency trước giúp tránh tốn gấp 3 khi Multi-AZ kèm backup xuyên vùng đã đủ."

@@ -1,7 +1,170 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Ingress
-  |
-Go API Deployment -&gt; PostgreSQL
-  |
-Kafka
-  |
-Go Worker Deployment</pre></div></section><section id="requirements"><h2>Requirements</h2><ul><li>ConfigMap/Secret</li><li>requests/limits</li><li>readiness/liveness</li><li>HPA</li><li>PDB</li><li>graceful shutdown</li><li>metrics</li><li>rolling update</li></ul></section><section id="definition-of-done"><h2>Definition of done</h2><div class="callout ">Phải chứng minh scale down và rollout không làm mất request/job trong điều kiện bình thường.</div></section>
+<p class="lead">Bài Capstone này lắp ráp toàn bộ kiến trúc vận hành Kubernetes production cho một hệ thống thực tế gồm <strong>Go HTTP API</strong>, <strong>PostgreSQL Migration Job</strong> và <strong>Go Kafka Worker</strong> — đạt tiêu chuẩn Zero-Trust, Zero-Drop Rollout, Autoscaling theo lag và Observability đầy đủ.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc triển khai hoàn chỉnh Go API + Kafka Worker trên Kubernetes với Gateway, HPA, KEDA, PDB, ESO và NetworkPolicy">
+    <defs>
+      <marker id="k8s-arr-12" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Enterprise Kubernetes Topology: Go API + Outbox/Kafka + Go Worker</text>
+    <rect x="14" y="42" width="108" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="68" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Gateway TLS</text>
+    <text x="68" y="81" text-anchor="middle" fill="#0369a1" font-size="9">Block /metrics</text>
+    <rect x="146" y="38" width="152" height="66" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="222" y="57" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Go API Deployment</text>
+    <text x="222" y="73" text-anchor="middle" fill="#166534" font-size="9">HPA (3-15) · PDB · Probes</text>
+    <text x="222" y="89" text-anchor="middle" fill="#334155" font-size="9">Graceful 45s · GOMEMLIMIT</text>
+    <rect x="334" y="38" width="132" height="66" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="400" y="57" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">PostgreSQL</text>
+    <text x="400" y="73" text-anchor="middle" fill="#6b21a8" font-size="9">PreSync Migrate Job</text>
+    <text x="400" y="89" text-anchor="middle" fill="#334155" font-size="9">Pool Budget Capped</text>
+    <rect x="146" y="124" width="152" height="58" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="222" y="144" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kafka / Redpanda</text>
+    <text x="222" y="160" text-anchor="middle" fill="#92400e" font-size="9">12 Partitions · SASL/TLS</text>
+    <text x="222" y="174" text-anchor="middle" fill="#334155" font-size="9">+ DLQ Topic</text>
+    <rect x="334" y="124" width="156" height="58" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="412" y="144" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Go Worker Deployment</text>
+    <text x="412" y="160" text-anchor="middle" fill="#166534" font-size="9">KEDA Lag (2-12) · PDB</text>
+    <text x="412" y="174" text-anchor="middle" fill="#334155" font-size="9">Strict Egress NetPol</text>
+    <rect x="508" y="38" width="118" height="144" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="567" y="60" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Platform Ops</text>
+    <text x="567" y="84" text-anchor="middle" fill="#0284c7" font-size="9">ExternalSecrets</text>
+    <text x="567" y="106" text-anchor="middle" fill="#d97706" font-size="9">ServiceMonitor</text>
+    <text x="567" y="128" text-anchor="middle" fill="#9333ea" font-size="9">OTel Collector</text>
+    <text x="567" y="150" text-anchor="middle" fill="#dc2626" font-size="9">Zero-Trust NetPol</text>
+    <text x="567" y="170" text-anchor="middle" fill="#166534" font-size="9">ArgoCD GitOps</text>
+    <line x1="122" y1="71" x2="144" y2="71" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-12)"/>
+    <line x1="298" y1="71" x2="332" y2="71" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-12)"/>
+    <line x1="222" y1="104" x2="222" y2="122" stroke="#d97706" stroke-width="2" marker-end="url(#k8s-arr-12)"/>
+    <line x1="298" y1="153" x2="332" y2="153" stroke="#16a34a" stroke-width="2" marker-end="url(#k8s-arr-12)"/>
+  </svg>
+  <figcaption>Tách bạch triển khai API hướng người dùng và Worker xử lý bất đồng bộ với chiến lược autoscaling, bảo mật và mạng riêng biệt cho từng thành phần.</figcaption>
+</figure>
+
+<section id="workload-blueprint">
+  <h2>1. Thiết kế tổng thể hai Workload khác nhau trên cùng Cluster</h2>
+  <p>Một lỗi kiến trúc phổ biến là chạy cả HTTP server lẫn Kafka consumer trong cùng một Deployment: khi HTTP traffic tăng gấp 5 lần, HPA scale thêm Pod sẽ kích hoạt hàng loạt <strong>Kafka Consumer Group Rebalance</strong> không cần thiết; ngược lại khi Kafka lag tăng vọt, worker ăn sạch CPU và kéo p99 HTTP latency đi lên. Giải pháp chuẩn là tách hai Deployment độc lập dù có thể chia sẻ chung một Docker image (khác subcommand <code>api</code> vs <code>worker</code>):</p>
+  <ul>
+    <li><strong>Go API Deployment:</strong> Chạy sau Gateway TLS 1.3; bật <code>readinessProbe</code> (<code>/readyz</code>), <code>livenessProbe</code> (<code>/healthz</code>), <code>HPA</code> theo CPU/RPS (<code>minReplicas: 3, maxReplicas: 15</code>), <code>PDB</code> (<code>maxUnavailable: 1</code>), <code>RollingUpdate</code> (<code>maxUnavailable: 0, maxSurge: 1</code>), và <code>terminationGracePeriodSeconds: 45</code>.</li>
+    <li><strong>Go Worker Deployment:</strong> Không expose qua Gateway; mở riêng port quản trị <code>18081</code> cho <code>/healthz</code>, <code>/readyz</code> và Prometheus <code>/metrics</code>; scale bằng <strong>KEDA</strong> theo Kafka consumer lag với <code>maxReplicas: 12</code> (khớp đúng 12 partition của topic) và <code>terminationGracePeriodSeconds: 60</code> để hoàn tất batch hiện tại + commit offset sạch sẽ trước khi thoát.</li>
+    <li><strong>Pre-Upgrade Migration Job:</strong> Chạy qua Helm hook (<code>pre-upgrade</code>) / ArgoCD <code>PreSync</code> trước khi rollout Pod mới, sử dụng kết nối trực tiếp tới PostgreSQL với <code>backoffLimit: 2</code> và chỉ thực thi migration tương thích ngược (Expand-and-Contract).</li>
+  </ul>
+</section>
+
+<section id="component-contract">
+  <h2>2. Ma trận Kiểm soát Production cho từng thành phần</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Thành phần</th>
+        <th>Scaling &amp; Availability</th>
+        <th>Security &amp; NetworkPolicy</th>
+        <th>Verification Proof</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Go API</strong></td>
+        <td>HPA (3–15), PDB <code>maxUnavailable: 1</code>, Multi-AZ spread</td>
+        <td>Non-root, RO rootfs, Ingress chỉ từ Gateway, Egress tới PG/Kafka/DNS</td>
+        <td>k6 300 RPS trong suốt rollout -&gt; 0 lỗi 5xx</td>
+      </tr>
+      <tr>
+        <td><strong>Go Worker</strong></td>
+        <td>KEDA Kafka Lag (2–12), PDB <code>maxUnavailable: 1</code></td>
+        <td>Default-deny ingress (trừ Prometheus scrape), chặn <code>169.254.169.254</code></td>
+        <td>Kill pod giữa lúc ăn message -&gt; 0 job mất hoặc trùng side-effect</td>
+      </tr>
+      <tr>
+        <td><strong>Secrets &amp; Config</strong></td>
+        <td>ExternalSecrets Operator sync từ Vault/KMS</td>
+        <td>Mount tmpfs <code>0400</code>, RBAC least privilege</td>
+        <td>Không có secret thô trong Git hay env dump</td>
+      </tr>
+      <tr>
+        <td><strong>Observability</strong></td>
+        <td>ServiceMonitor + OTel Collector + Burn-rate Alerts</td>
+        <td>Endpoint <code>/metrics</code> chặn ở Edge, xác thực nội bộ</td>
+        <td>Trace xuyên suốt từ HTTP Request -&gt; Outbox -&gt; Kafka -&gt; Worker</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="netpol-keda-yaml">
+  <h2>3. Kết hợp Zero-Trust NetworkPolicy và KEDA ScaledObject cho Worker</h2>
+  <p>Khoá chặt egress của Worker chỉ được nói chuyện với Kafka, DNS và OTel Collector — chặn hoàn toàn Internet và Cloud Metadata IP (<code>169.254.169.254/32</code>).</p>
+  <pre><code class="language-yaml">apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: order-worker-scaler
+  namespace: orders
+spec:
+  scaleTargetRef:
+    name: order-worker
+  minReplicaCount: 2
+  maxReplicaCount: 12
+  cooldownPeriod: 300
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: redpanda.kafka.svc.cluster.local:9092
+        consumerGroup: order-worker-v1
+        topic: orders.events.v1
+        lagThreshold: "100"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-worker-zero-trust
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: order-worker
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 18081
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kafka
+      ports:
+        - protocol: TCP
+          port: 9092
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53</code></pre>
+</section>
+
+<section id="verification-drills">
+  <h2>4. Diễn tập kiểm chứng trước khi Go-Live (Game Days)</h2>
+  <ul>
+    <li><strong>Zero-Drop Rollout Drill:</strong> Chạy tải liên tục vào API trong khi nâng cấp image từ <code>v1</code> sang <code>v2</code>; xác nhận 0 lỗi 502/503, 0 kết nối bị reset đột ngột.</li>
+    <li><strong>Node Drain &amp; PDB Drill:</strong> Thực hiện <code>kubectl drain</code> một worker node; xác nhận PDB bảo vệ đủ replica phục vụ và Pod mới lên ở node khác mượt mà.</li>
+    <li><strong>Worker Scale-Down &amp; Lag Recovery Drill:</strong> Đẩy burst 10,000 events vào Kafka, quan sát KEDA scale worker lên 12, xử lý cạn lag rồi scale-down về 2 mà không để lại duplicate side-effect hay mất offset.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Definition of Done của Enterprise Deployment</strong>Một hệ thống Kubernetes chỉ thực sự "production-ready" khi bạn có thể chứng minh bằng dữ liệu thực tế rằng rollout, scale-down, node drain và một lỗi dependency cục bộ đều không gây mất request, mất job hay vi phạm SLO.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Go-Live Capstone Go API + Worker</h2>
+  <ul class="checklist">
+    <li>API và Worker tách Deployment riêng với cấu hình <code>requests/limits</code>, <code>GOMEMLIMIT</code>, Probes, HPA/KEDA và PDB độc lập.</li>
+    <li>Mọi manifest quản trị qua Helm/GitOps (ArgoCD), bí mật kéo qua ExternalSecrets và image ghim theo immutable digest.</li>
+    <li>Áp dụng Default-Deny <code>NetworkPolicy</code> và Pod Security Standards <code>restricted</code> (non-root, read-only rootfs, drop ALL capabilities).</li>
+    <li>Đã thiết lập dashboard Grafana + SLO multi-window burn-rate alerts cho API availability, p99 latency, Kafka lag và DLQ rate.</li>
+  </ul>
+</section>

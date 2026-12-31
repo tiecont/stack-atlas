@@ -1,0 +1,58 @@
+.wrapper {
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+}
+
+.svg {
+  transform: rotate(-90deg);
+  display: block;
+}
+
+.track {
+  fill: none;
+  stroke: var(--surface-soft);
+}
+
+.indicator {
+  fill: none;
+  stroke: var(--brand);
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--duration-base, 220ms) ease;
+}
+
+.toneSuccess {
+  stroke: var(--success-fg);
+}
+
+.toneAccent {
+  stroke: var(--accent);
+}
+
+.toneWarning {
+  stroke: var(--warning-fg);
+}
+
+.center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.valueText {
+  color: var(--ink);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.sublabel {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 650;
+  margin-top: 2px;
+}

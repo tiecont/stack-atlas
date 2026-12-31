@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-08-backpressure
+article_slug: articles/reliability/backpressure
+title: "Backpressure giữa các tầng Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: backpressure-mechanics
+    prompt: "Why does placing an unbounded in-memory queue (or `make(chan Job, 500_000)`) between a fast producer and a slower consumer fail to solve overload?"
+    prompt_vi: "Vì sao đặt một hàng đợi bộ nhớ không giới hạn (hoặc `make(chan Job, 500_000)`) giữa producer nhanh và consumer chậm không giải quyết được bài toán quá tải?"
+    options:
+      - "Go channels with buffer size > 10,000 automatically spill excess items to PostgreSQL on disk"
+      - "Large buffers speed up the slow consumer linearly by increasing Go scheduler preemption frequency"
+      - "Unbounded queues automatically emit HTTP 429 Retry-After responses back to upstream clients"
+      - "An unbounded or oversized buffer only masks saturation while causing bufferbloat (minutes of hidden internal latency) until RAM fills up and the container gets OOMKilled, losing all buffered jobs"
+    options_vi:
+      - "Go channel có buffer lớn hơn 10,000 tự động tràn các phần tử dư xuống đĩa trong PostgreSQL"
+      - "Buffer lớn giúp tăng tốc tuyến tính consumer chậm bằng cách tăng tần suất ngắt của Go scheduler"
+      - "Hàng đợi không giới hạn tự động gửi phản hồi HTTP 429 Retry-After ngược về client tầng trên"
+      - "Buffer không giới hạn hoặc quá lớn chỉ che giấu tình trạng bão hòa, gây bufferbloat (độ trễ nội bộ tăng lên hàng phút) cho tới khi tràn RAM khiến container bị OOMKill và mất sạch toàn bộ job trong bộ đệm"
+    correct_index: 3
+    explanation: "Buffers absorb brief bursts only; if average inflow exceeds outflow, any unbounded queue grows until OOMKill. Bounded buffers propagate backpressure upstream (slowing producers or returning 429/503 at the edge) while keeping queue latency observable and bounded."
+    explanation_vi: "Buffer chỉ hấp thụ được burst ngắn hạn; khi tốc độ vào lớn hơn tốc độ xử lý, hàng đợi không giới hạn sẽ phình tới lúc OOMKill. Buffer có giới hạn truyền tín hiệu backpressure ngược lên (làm chậm producer hoặc trả 429/503 ở edge) và giữ độ trễ trong tầm kiểm soát."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Kafka consumer loop calls `go handleMessage(msg)` for every polled record and commits offsets immediately; another consumer pauses processing a heavy batch for 7 minutes without calling Poll() (exceeding `max.poll.interval.ms = 5m`). What breaks in each case?"
+    prompt_vi: "Một vòng lặp Kafka consumer gọi `go handleMessage(msg)` cho từng bản ghi vừa poll và commit offset ngay; một consumer khác bị block xử lý lô nặng 7 phút mà không gọi Poll() (vượt `max.poll.interval.ms = 5m`). Điều gì bị phá vỡ trong từng trường hợp?"
+    options:
+      - "Spawning unlimited goroutines guarantees strict per-partition ordering, while exceeding max.poll.interval.ms pauses the Kafka broker globally"
+      - "Kafka automatically throttles Poll() whenever Go heap reaches 50%, so `go handleMessage` never leaks memory"
+      - "Unbounded `go handleMessage` breaks Kafka's pull-based backpressure, causes RAM exhaustion, and commits offsets before processing completes (data loss on crash); blocking past `max.poll.interval.ms` makes the broker declare the consumer dead, triggering a Rebalance Storm"
+      - "Exceeding max.poll.interval.ms safely deletes stale messages from the partition to prevent lag"
+    options_vi:
+      - "Spawn goroutine không giới hạn đảm bảo thứ tự nghiêm ngặt trong partition, còn vượt max.poll.interval.ms sẽ tạm dừng toàn bộ Kafka broker"
+      - "Kafka tự động bóp tốc độ Poll() mỗi khi Go heap đạt 50% nên `go handleMessage` không bao giờ gây tràn RAM"
+      - "Spawn `go handleMessage` không giới hạn phá vỡ hoàn toàn pull-based backpressure của Kafka, gây tràn RAM và commit offset trước khi xử lý xong (mất dữ liệu nếu crash); còn không gọi Poll() quá `max.poll.interval.ms` khiến broker tưởng consumer chết và kích hoạt Rebalance Storm liên tục"
+      - "Vượt quá max.poll.interval.ms sẽ tự động xóa an toàn các message cũ khỏi partition để giảm lag"
+    correct_index: 2
+    explanation: "Kafka's natural backpressure works because the consumer pulls only as fast as it processes. Unbounded goroutine fan-out destroys both backpressure and offset commit safety; meanwhile, slow batches must stay within max.poll.interval.ms (or use bounded pause/resume while keeping Poll() alive) to avoid rebalance storms."
+    explanation_vi: "Backpressure tự nhiên của Kafka dựa vào cơ chế pull đúng sức xử lý của consumer. Đẻ goroutine không giới hạn phá hỏng cả backpressure lẫn độ an toàn commit offset; còn xử lý batch chậm vượt max.poll.interval.ms mà không gọi Poll() sẽ gây bão rebalance liên tục."
+  - id: q3
+    section_anchor: backpressure-strategies
+    prompt: "When designing communication between services with different processing speeds, why is a Pull model (consumer requests bounded batches) generally safer for backpressure than an uncontrolled Push model?"
+    prompt_vi: "Khi thiết kế giao tiếp giữa các tầng có tốc độ xử lý chênh lệch, vì sao mô hình Pull (consumer chủ động yêu cầu đúng số batch đủ sức gánh) thường an toàn về backpressure hơn mô hình Push mù quáng?"
+    options:
+      - "Pull models eliminate network latency completely because consumers read local RAM directly from producers"
+      - "In a Pull model, each consumer controls its own intake rate based on available worker capacity and only pulls new work as prior work completes, whereas uncontrolled Push floods slow consumers unless explicit rejection (429/503) or flow-control credits are enforced"
+      - "Pull models never need dead-letter queues or offset commits when workers crash"
+      - "Push models cannot return HTTP 429 or 503 status codes under the HTTP/1.1 specification"
+    options_vi:
+      - "Mô hình Pull loại bỏ hoàn toàn độ trễ mạng vì consumer đọc trực tiếp từ RAM cục bộ của producer"
+      - "Trong mô hình Pull, mỗi consumer tự điều tiết lượng việc nhận vào theo đúng năng lực worker sẵn có và chỉ kéo tiếp khi việc cũ xong, còn Push mù quáng dội thẳng tải vào consumer chậm trừ khi có cơ chế từ chối rõ ràng (429/503) hoặc credit flow-control"
+      - "Mô hình Pull không bao giờ cần dead-letter queue hay commit offset khi worker bị crash"
+      - "Mô hình Push không thể trả về mã HTTP 429 hoặc 503 theo đặc tả của giao thức HTTP/1.1"
+    correct_index: 1
+    explanation: "Pull-based consumers (Kafka poll loops, bounded Go worker pools pulling from channels/queues) inherently couple consumption rate to actual processing throughput; at synchronous HTTP boundaries where Push is unavoidable, backpressure must be translated into fast 429/503 responses."
+    explanation_vi: "Consumer kiểu Pull (vòng lặp poll Kafka, bounded worker pool) tự động gắn tốc độ nhận việc với tốc độ xử lý thực tế; tại các biên HTTP đồng bộ buộc phải nhận Push, cần chuyển đổi backpressure thành mã từ chối nhanh 429/503."

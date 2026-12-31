@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-02-types-zero-values
+article_slug: articles/golang/types-zero-values
+title: "Types, Variables và Zero Value Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "How do Go's zero-value semantics behave for 'var items []string' versus 'var counts map[string]int' when accessed without calling make()?"
+    prompt_vi: "Ngữ nghĩa zero value của Go hoạt động ra sao với 'var items []string' so với 'var counts map[string]int' khi sử dụng mà chưa gọi make()?"
+    options:
+      - "Both nil slice and nil map lazily auto-allocate their backing storage on the first write or append operation without panicking"
+      - "Reading a missing key from a nil map panics with a nil-pointer dereference, while calling len() on a nil slice returns -1"
+      - "Both var items []string and []string{} encode identically to [] in encoding/json because both have zero length at runtime"
+      - "Nil slices safely allow len, range, and append (JSON null), whereas nil maps allow reads/delete safely but panic on writes"
+    options_vi:
+      - "Cả nil slice lẫn nil map đều tự động cấp phát lười vùng nhớ nền ngay ở thao tác ghi hoặc append đầu tiên mà không gây panic"
+      - "Đọc một key không tồn tại từ nil map gây panic dereference con trỏ nil, còn gọi len() trên nil slice trả về giá trị -1"
+      - "Cả var items []string và []string{} đều encode giống hệt nhau thành [] trong encoding/json vì cả hai cùng có độ dài bằng 0"
+      - "Nil slice hỗ trợ an toàn len, range, append (JSON ra null), còn nil map cho phép đọc/delete an toàn nhưng panic khi ghi"
+    correct_index: 3
+    explanation: "Go zeros all newly declared memory deterministically. For reference types the zero value is nil: append allocates for a nil slice (and json.Marshal emits null vs [] for []string{}), whereas assigning into a nil map triggers a runtime panic."
+    explanation_vi: "Go luôn khởi tạo vùng nhớ biến mới về zero bit. Với kiểu tham chiếu, zero value là nil: append tự cấp phát cho nil slice (và json.Marshal xuất null thay vì [] như []string{}), nhưng gán phần tử vào nil map sẽ gây panic ở runtime."
+  - id: q2
+    section_anchor: s5
+    prompt: "A service initializes '&http.Client{}' with default field values. During an upstream packet-drop outage, goroutines pile up in 'net/http.(*persistConn).roundTrip' until the pod exhausts file descriptors and OOMKills. Why did this happen?"
+    prompt_vi: "Một service khởi tạo '&http.Client{}' với các field mặc định. Khi upstream xảy ra packet drop, hàng nghìn goroutine bị kẹt tại 'net/http.(*persistConn).roundTrip' cho tới khi pod cạn file descriptor và bị OOMKill. Nguyên nhân là gì?"
+    options:
+      - "Zero-valued http.Client.Timeout (0) means no timeout at all (fail-open), leaving stalled upstream requests hanging forever"
+      - "A zero-valued http.Client disables HTTP keep-alive connection pooling and opens an unclosed TCP socket on every retry attempt"
+      - "Leaving http.Client.Timeout unset defaults it to 1 nanosecond, causing http.Transport to spin in an infinite retry loop"
+      - "Zero-value structs cannot be shared safely across goroutines because Go places them in uninitialized thread-local stack memory"
+    options_vi:
+      - "Giá trị zero của http.Client.Timeout (0) mang nghĩa không có timeout (fail-open), khiến request chờ upstream bị treo vĩnh viễn"
+      - "http.Client ở trạng thái zero value sẽ tắt cơ chế keep-alive pool và mở liên tục TCP socket không đóng ở mỗi lần retry"
+      - "Bỏ trống http.Client.Timeout khiến giá trị mặc định bằng 1 nano-giây, làm http.Transport quay trong vòng lặp retry vô hạn"
+      - "Struct zero value không thể chia sẻ an toàn giữa các goroutine vì Go đặt chúng trong vùng stack cục bộ chưa được khởi tạo"
+    correct_index: 0
+    explanation: "Zero values are not automatically fail-closed. In net/http, Timeout == 0 means wait forever, so upstream blackholing pins goroutines and sockets indefinitely unless a constructor explicitly sets Timeout, ReadHeaderTimeout, and IdleConnTimeout."
+    explanation_vi: "Zero value không tự động ở trạng thái an toàn (fail-closed). Trong net/http, Timeout == 0 nghĩa là chờ vô hạn, nên khi upstream mất gói tin, goroutine và socket sẽ bị giữ mãi nếu không khởi tạo tường minh Timeout, ReadHeaderTimeout và IdleConnTimeout."
+  - id: q3
+    section_anchor: s3
+    prompt: "An HTTP PATCH endpoint must distinguish three client states for 'daily_quota': omitted (keep existing), explicit 0 (disable quota), and positive integer. What is the key trade-off between using '*int64' versus an inline wrapper like 'sql.NullInt64' / 'Optional[int64]'?"
+    prompt_vi: "Một endpoint HTTP PATCH cần phân biệt 3 trạng thái của 'daily_quota': không gửi (giữ nguyên), gửi tường minh 0 (tắt quota), và số dương. Đánh đổi cốt lõi giữa dùng '*int64' so với wrapper inline như 'sql.NullInt64' / 'Optional[int64]' là gì?"
+    options:
+      - "Using plain int64 with the json omitempty tag already distinguishes omitted fields from explicit 0 without extra allocation"
+      - "*int64 cannot be unmarshaled by encoding/json from numeric JSON literals unless a custom UnmarshalJSON method is implemented"
+      - "Both separate unset from 0, but *int64 adds pointer chasing and GC scanning, while a Valid-flag wrapper stays inline on hot paths"
+      - "Inline wrapper structs carrying a Valid bool always escape to the heap and cannot be stored contiguously inside Go slices"
+    options_vi:
+      - "Dùng thẳng int64 kèm tag json omitempty đã đủ phân biệt trường bị bỏ trống với giá trị 0 tường minh mà không tốn thêm bộ nhớ"
+      - "*int64 không thể unmarshal trực tiếp từ số trong JSON bằng encoding/json nếu không cài đặt thêm phương thức UnmarshalJSON tùy chỉnh"
+      - "Cả hai đều tách unset khỏi 0, nhưng *int64 tăng pointer chasing và GC scan, còn wrapper cờ Valid nằm inline gọn trên hot path"
+      - "Struct wrapper inline có cờ bool Valid luôn bị escape lên heap và không thể lưu trữ liên tiếp bên trong slice của Go"
+    correct_index: 2
+    explanation: "Plain int64 collapses omitted and explicit 0 into the same zero value. Pointers (*int64) work cleanly for PATCH DTOs at modest GC/indirection cost, while value wrappers with a Valid flag stay inline in memory for SQL/hot-path workloads."
+    explanation_vi: "Kiểu int64 trực tiếp gộp cả trường bị bỏ trống lẫn giá trị 0 tường minh thành cùng một zero value. Con trỏ (*int64) rất gọn cho PATCH DTO dù tăng nhẹ chi phí GC/pointer chasing, còn wrapper có cờ Valid nằm inline trong bộ nhớ cho tầng persistence hoặc hot path."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-09-distributed-tracing
+article_slug: articles/observability/distributed-tracing
+title: "Distributed Tracing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "A Kafka consumer worker reads a batch of 50 order messages produced by 50 different upstream checkout requests. Why should the worker link those producer traces using OpenTelemetry Span Links instead of making all 50 producers parent spans of one trace?"
+    prompt_vi: "Một Kafka consumer worker đọc một batch 50 message đơn hàng từ 50 request checkout khác nhau. Vì sao worker nên nối các trace producer bằng OpenTelemetry Span Links thay vì gộp cả 50 producer thành parent span của cùng một trace?"
+    options:
+      - "Span Links compress trace_id from 128-bit down to 32-bit so Kafka headers stay under the broker size limit"
+      - "A span can only have one parent_span_id, and Span Links capture many-to-one fan-in causal references across traces without distorting a single trace timeline"
+      - "Span Links disable W3C traceparent propagation so downstream services start clean independent root spans"
+      - "OpenTelemetry prohibits creating child spans inside Kafka consumers when using tail-based sampling"
+    options_vi:
+      - "Span Links nén trace_id từ 128-bit xuống 32-bit để header Kafka không vượt giới hạn kích thước broker"
+      - "Mỗi span chỉ có một parent_span_id duy nhất, còn Span Links biểu diễn liên kết nhân quả nhiều-về-một giữa các trace mà không làm méo dòng thời gian của một trace đơn lẻ"
+      - "Span Links tắt lan truyền W3C traceparent để các service phía sau tạo root span mới độc lập"
+      - "OpenTelemetry cấm tạo child span trong Kafka consumer khi bật tail-based sampling"
+    correct_index: 1
+    explanation: "In OpenTelemetry's causal span tree, each span has at most one parent_span_id; Span Links cleanly represent asynchronous fan-in/batch relationships across multiple producer trace_ids without skewing a single request's waterfall timeline."
+    explanation_vi: "Trong cây span nhân quả của OpenTelemetry, mỗi span chỉ có tối đa một parent_span_id; Span Links biểu diễn gọn quan hệ fan-in/batch bất đồng bộ từ nhiều trace_id producer mà không làm méo biểu đồ thời gian của từng request."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After scaling an OpenTelemetry Collector deployment running the tail_sampling processor to 4 replicas behind a standard round-robin Service, engineers observe truncated traces and missed error traces. What is the root cause?"
+    prompt_vi: "Sau khi scale Deployment OpenTelemetry Collector chạy processor tail_sampling lên 4 replica phía sau một Service round-robin tiêu chuẩn, kỹ sư thấy trace bị cắt cụt và bỏ sót nhiều trace lỗi. Nguyên nhân gốc rễ là gì?"
+    options:
+      - "The tail_sampling processor only supports HTTP/1.1 receivers and drops gRPC OTLP spans when replicas exceed 2"
+      - "W3C traceparent headers expire after 100ms across multiple Collector hops"
+      - "Spans belonging to the same trace_id are scattered across different Collector pods, so no single Collector sees the complete trace to evaluate error/latency rules—requiring a traceID-aware loadbalancing exporter tier in front"
+      - "Round-robin Services strip db.statement attributes before forwarding batches to Tempo/Jaeger"
+    options_vi:
+      - "Processor tail_sampling chỉ hỗ trợ receiver HTTP/1.1 và đánh rơi span OTLP gRPC khi số replica vượt quá 2"
+      - "Header W3C traceparent hết hạn sau 100ms khi đi qua nhiều hop Collector"
+      - "Các span của cùng một trace_id bị chia rải rác sang nhiều pod Collector khác nhau nên không pod nào thấy đủ toàn bộ trace để đánh giá quy tắc lỗi/độ trễ; cần đặt tầng loadbalancing exporter định tuyến theo traceID phía trước"
+      - "Service round-robin xóa thuộc tính db.statement trước khi chuyển tiếp batch sang Tempo/Jaeger"
+    correct_index: 2
+    explanation: "Tail-based sampling is stateful per trace_id: every span of a trace must arrive at the same Collector instance (via a stateless gateway tier using the loadbalancing exporter keyed on traceID) before sampling decisions are evaluated."
+    explanation_vi: "Tail-based sampling có trạng thái theo trace_id: mọi span thuộc cùng một trace phải được định tuyến về cùng một pod Collector (qua tầng gateway dùng loadbalancing exporter theo traceID) thì quyết định giữ/bỏ mới chính xác."
+  - id: q3
+    section_anchor: "sampling-strategies"
+    prompt: "A platform configures tail-based sampling to keep 100% of error traces and 2% of successful traces, then computes the service error rate directly from stored traces in Tempo. Why is this metric severely misleading?"
+    prompt_vi: "Một nền tảng cấu hình tail-based sampling giữ 100% trace lỗi và 2% trace thành công, rồi tính tỷ lệ lỗi dịch vụ trực tiếp từ tập trace lưu trong Tempo. Vì sao con số metric này bị sai lệch nghiêm trọng?"
+    options:
+      - "Tempo automatically deduplicates identical error spans into a single count per minute"
+      - "Tail sampling drops the root span of every successful request, causing division-by-zero errors"
+      - "Trace storage timestamps are rounded to whole seconds, masking fast 5xx responses"
+      - "Keeping 100% of errors vs 2% of successes inflates the apparent error ratio by roughly 50x; RED metrics must be emitted directly by the app or computed by the Collector spanmetrics connector before tail sampling"
+    options_vi:
+      - "Tempo tự động gom trùng các span lỗi giống nhau thành một lần đếm mỗi phút"
+      - "Tail sampling loại bỏ root span của mọi request thành công nên phép chia bị lỗi chia cho 0"
+      - "Dấu thời gian trong kho lưu trace bị làm tròn theo giây nên che khuất các phản hồi 5xx nhanh"
+      - "Giữ 100% lỗi nhưng chỉ giữ 2% thành công làm phóng đại tỷ lệ lỗi lên khoảng 50 lần; RED metrics phải phát trực tiếp từ ứng dụng hoặc qua spanmetrics connector trước bước tail sampling"
+    correct_index: 3
+    explanation: "Biased sampling intentionally over-represents errors and slow outliers for debugging; deriving aggregate error rates from post-sampling traces distorts proportions by ~50x, so metrics must be measured on unsampled traffic prior to tail sampling."
+    explanation_vi: "Sampling có thiên lệch cố ý giữ đậm lỗi và tail latency để điều tra; tính tỷ lệ lỗi tổng hợp từ tập trace đã sample làm méo số liệu gấp ~50 lần, vì vậy RED metrics phải được tính trên lưu lượng chưa sample trước bước tail sampling."

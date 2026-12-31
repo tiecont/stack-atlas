@@ -1,2 +1,141 @@
-<section id="version-vars"><h2>Version vars</h2><pre><code>var version = &quot;dev&quot;
-var commit = &quot;unknown&quot;</code></pre></section><section id="build"><h2>Build</h2><pre><code>go build -trimpath   -ldflags &quot;-X main.version=v1.4.2 -X main.commit=abc123&quot;   ./cmd/api</code></pre></section><section id="why"><h2>Why</h2><p>Version metadata giúp incident response, rollback và trace artifact về source.</p></section>
+<p class="lead">Khi production gặp sự cố tăng đột biến latency lúc 2 giờ sáng, câu hỏi đầu tiên của đội on-call luôn là: <strong>binary đang chạy được biên dịch từ chính xác commit nào, dùng phiên bản Go nào và có thay đổi chưa commit hay không?</strong> Reproducible build và version metadata là cầu nối bắt buộc giữa tiến trình đang chạy và mã nguồn trong Git.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Quy trình reproducible Go build gắn metadata VCS và xuất ra telemetry phục vụ incident response">
+<defs>
+<marker id="br-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="br-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="br-arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Deterministic Go Build &amp; Version Provenance</text>
+<rect x="16" y="46" width="142" height="128" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="87" y="66" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pinned Inputs</text>
+<rect x="26" y="76" width="122" height="24" rx="5" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="87" y="92" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">Git Commit + Tag</text>
+<rect x="26" y="108" width="122" height="24" rx="5" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="87" y="124" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">go.mod + go.sum</text>
+<rect x="26" y="140" width="122" height="24" rx="5" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+<text x="87" y="156" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">Go Toolchain Ver</text>
+<line x1="158" y1="110" x2="196" y2="110" stroke="#0284c7" stroke-width="2" marker-end="url(#br-arr-sky)"/>
+<rect x="202" y="54" width="168" height="112" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="286" y="76" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">Reproducible Build</text>
+<text x="286" y="96" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">CGO_ENABLED=0</text>
+<text x="286" y="112" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">-trimpath -buildvcs=true</text>
+<text x="286" y="128" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">-ldflags "-s -w -X ..."</text>
+<rect x="218" y="138" width="136" height="20" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="286" y="151" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Same Input =&gt; Same SHA</text>
+<line x1="370" y1="84" x2="432" y2="66" stroke="#0d9488" stroke-width="1.6" marker-end="url(#br-arr-teal)"/>
+<line x1="370" y1="110" x2="432" y2="110" stroke="#9333ea" stroke-width="1.6" marker-end="url(#br-arr-purple)"/>
+<line x1="370" y1="136" x2="432" y2="154" stroke="#0d9488" stroke-width="1.6" marker-end="url(#br-arr-teal)"/>
+<rect x="438" y="44" width="184" height="36" rx="7" fill="#ffffff" stroke="#0d9488" stroke-width="1.4"/>
+<text x="530" y="66" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Startup JSON Log &amp; /version</text>
+<rect x="438" y="92" width="184" height="36" rx="7" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.4"/>
+<text x="530" y="114" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Metric: app_build_info{}</text>
+<rect x="438" y="140" width="184" height="36" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+<text x="530" y="162" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Trace &amp; Audit SBOM</text>
+</svg>
+<figcaption>Cố định toolchain, dependency checksum và cờ biên dịch giúp mọi lần build từ cùng commit tạo ra cùng SHA-256 và nhúng sẵn nguồn gốc vào binary.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="reproducible-build-mechanics">Cơ chế Reproducible Build và Embedded BuildInfo trong Go</h2>
+<p>Một bản build được gọi là <strong>reproducible</strong> khi biên dịch cùng một commit trên hai máy CI khác nhau ở hai thời điểm khác nhau vẫn sinh ra binary giống hệt từng byte (cùng mã băm SHA-256). Trong Go, công cụ biên dịch đã hỗ trợ rất tốt tính xác định (determinism), nhưng mặc định vẫn nhúng đường dẫn tuyệt đối của máy build (như <code>/home/runner/work/...</code>) vào stack trace và bảng symbol. Cờ <code>-trimpath</code> loại bỏ hoàn toàn đường dẫn cục bộ này, vừa bảo vệ thông tin hạ tầng vừa đảm bảo checksum nhất quán.</p>
+<p>Song song đó, Go tự động nhúng <strong>BuildInfo</strong> (gồm phiên bản Go, danh sách module + checksum, cờ biên dịch và metadata Git như <code>vcs.revision</code>, <code>vcs.time</code>, <code>vcs.modified</code>) trực tiếp vào binary khi biên dịch trong thư mục Git với <code>-buildvcs=true</code>. Kết hợp thêm cờ <code>-ldflags "-X ..."</code> cho semantic release tag (như <code>v1.14.2</code>) giúp bạn kiểm tra nguồn gốc cả khi chạy binary (qua <code>runtime/debug.ReadBuildInfo()</code>) lẫn từ bên ngoài bằng lệnh <code>go version -m ./api</code>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-ky-thuat-build">So sánh các kỹ thuật cố định Build và Metadata</h2>
+<table>
+<thead>
+<tr><th>Kỹ thuật / Cờ build</th><th>Vai trò chính</th><th>Ảnh hưởng tới Reproducibility</th><th>Lưu ý vận hành</th></tr>
+</thead>
+<tbody>
+<tr><td><strong><code>-trimpath</code></strong></td><td>Xóa đường dẫn tuyệt đối khỏi binary &amp; stack trace</td><td>Bắt buộc để khớp SHA giữa các máy build</td><td>Nên bật mặc định trong mọi pipeline CI</td></tr>
+<tr><td><strong><code>debug.ReadBuildInfo()</code></strong></td><td>Đọc Go version, module list, <code>vcs.revision</code></td><td>Xác định theo commit, không phụ thuộc timestamp</td><td>Cần thư mục <code>.git</code> khi build để có VCS info</td></tr>
+<tr><td><strong><code>-ldflags "-X pkg.Version=..."</code></strong></td><td>Tiêm release tag (SemVer) từ CI</td><td>Giữ deterministic nếu tránh tiêm wall-clock time</td><td>Không tiêm <code>date +%s</code> nếu cần bit-for-bit hash</td></tr>
+<tr><td><strong><code>-ldflags "-s -w"</code></strong></td><td>Bỏ symbol table và DWARF debug info</td><td>Giảm 20–30% kích thước binary</td><td>Không ảnh hưởng <code>pprof</code>, nhưng làm khó <code>dlv</code></td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="doc-build-metadata-go">Nhúng và đọc Version Metadata chuẩn Go</h2>
+<p>Kết hợp biến tiêm qua <code>-ldflags</code> với <code>runtime/debug.ReadBuildInfo()</code> để ngay cả bản build cục bộ không truyền <code>ldflags</code> vẫn có đầy đủ commit SHA và cờ phát hiện working tree bẩn:</p>
+<pre><code class="language-go">package buildinfo
+
+import (
+	"log/slog"
+	"runtime/debug"
+)
+
+// Gán lúc CI build:
+// go build -trimpath -buildvcs=true \
+//   -ldflags "-s -w -X example.com/app/internal/buildinfo.Version=v1.4.2" \
+//   -o bin/api ./cmd/api
+var Version = "dev"
+
+type Info struct {
+	Version   string `json:"version"`
+	Commit    string `json:"commit"`
+	CommitAt  string `json:"commit_at"`
+	GoVersion string `json:"go_version"`
+	Dirty     bool   `json:"dirty"`
+}
+
+func Read() Info {
+	info := Info{
+		Version:   Version,
+		Commit:    "unknown",
+		GoVersion: "unknown",
+	}
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return info
+	}
+	info.GoVersion = bi.GoVersion
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			info.Commit = s.Value
+		case "vcs.time":
+			info.CommitAt = s.Value
+		case "vcs.modified":
+			info.Dirty = s.Value == "true"
+		}
+	}
+	return info
+}
+
+func (i Info) LogAttr() slog.Attr {
+	return slog.Group("build",
+		slog.String("version", i.Version),
+		slog.String("commit", i.Commit),
+		slog.String("go_version", i.GoVersion),
+		slog.Bool("dirty", i.Dirty),
+	)
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp với Build và Metadata</h2>
+<ul>
+<li><strong>Tiêm timestamp hiện tại vào <code>-ldflags</code>:</strong> Dùng <code>-X main.buildTime=$(date -u)</code> khiến hai lần biên dịch cùng một commit cho ra hai binary hash khác nhau, phá vỡ cache container layer và xác minh reproducibility.</li>
+<li><strong>Docker context loại bỏ thư mục <code>.git</code>:</strong> File <code>.dockerignore</code> bỏ qua <code>.git</code> khiến <code>-buildvcs=true</code> không lấy được <code>vcs.revision</code>; khi đó cần truyền rõ <code>GIT_SHA</code> qua build-arg hoặc giữ metadata tối thiểu.</li>
+<li><strong>Không ghim phiên bản Go toolchain:</strong> Để <code>go.mod</code> thiếu chỉ thị <code>toolchain</code> hoặc dùng image <code>golang:latest</code> dẫn tới sai khác hành vi compiler/GC giữa máy dev và môi trường CI.</li>
+<li><strong>Biên dịch từ working tree bẩn (<code>dirty=true</code>):</strong> Chạy lệnh sinh code hoặc format ngay trên CI sau bước checkout khiến artifact production không khớp hoàn toàn với commit trên Git.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Thực hành vàng:</strong> Xuất metric gauge <code>app_build_info{version,commit,go_version} = 1</code> cùng dòng log khởi động đầu tiên. Trên Grafana, bạn có thể đối chiếu ngay thời điểm deploy commit mới với mọi đột biến về error rate hoặc bộ nhớ.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-build">Checklist cho Reproducible Build</h2>
+<ul class="checklist">
+<li>Ghim chính xác phiên bản <code>go</code> và <code>toolchain</code> trong <code>go.mod</code>, kết hợp <code>go.sum</code> và cờ <code>-mod=readonly</code> trên CI.</li>
+<li>Luôn biên dịch release binary với <code>CGO_ENABLED=0</code>, <code>-trimpath</code> và gắn version metadata xác định.</li>
+<li>Không nhúng thời gian thực (wall-clock timestamp) vào binary nếu cần kiểm chứng bit-for-bit reproducibility.</li>
+<li>Kiểm tra bằng <code>go version -m ./bin/api</code> trong CI để xác nhận commit SHA và <code>vcs.modified=false</code>.</li>
+<li>Công bố build metadata qua startup log, Prometheus <code>build_info</code> và OpenTelemetry resource attribute <code>service.version</code>.</li>
+</ul>
+</section>

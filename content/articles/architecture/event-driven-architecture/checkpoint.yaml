@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-08-event-driven-architecture
+article_slug: articles/architecture/event-driven-architecture
+title: "Event-driven Architecture Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "event-la-fact-khong-phai-rpc"
+    prompt: "Why should Event-driven Architecture producers publish immutable past-tense Domain Events (OrderCreated) via Transactional Outbox partitioned by AggregateID rather than imperative commands (SendOrderEmail) published directly after DB commit?"
+    prompt_vi: "Vì sao trong Event-driven Architecture, producer nên phát các Domain Event bất biến ở thì quá khứ (OrderCreated) qua Transactional Outbox với partition key là AggregateID thay vì gửi lệnh mệnh lệnh (SendOrderEmail) trực tiếp sau khi commit DB?"
+    options:
+      - "Because Kafka topics reject any JSON event name that uses an imperative verb in the event_type field"
+      - "Because publishing directly after DB commit guarantees exactly-once delivery across all downstream consumers without deduplication"
+      - "Because Transactional Outbox removes all schema, ordering, and semantic coupling between producer and consumer"
+      - "Because past-tense facts let new consumers subscribe without editing producer code, Outbox eliminates dual-write event loss on crashes, and AggregateID partitioning preserves per-entity order while consumers handle at-least-once duplicates idempotently"
+    options_vi:
+      - "Vì các topic Kafka tự động từ chối mọi tên sự kiện JSON dùng động từ mệnh lệnh trong trường event_type"
+      - "Vì publish trực tiếp sau khi commit DB sẽ đảm bảo phân phối đúng một lần (exactly-once) cho mọi consumer mà không cần chống trùng"
+      - "Vì Transactional Outbox xóa bỏ hoàn toàn mọi coupling về schema, thứ tự và ngữ nghĩa giữa producer và consumer"
+      - "Vì fact quá khứ cho phép thêm consumer mới mà không sửa mã producer, Outbox chặn lỗi mất sự kiện do dual-write khi crash, còn partition key theo AggregateID giữ đúng thứ tự từng thực thể trong khi consumer xử lý trùng lặp idempotent"
+    correct_index: 3
+    explanation: "Domain Events decouple producer ownership from downstream subscribers; Outbox closes the crash window between DB write and broker publish, AggregateID maintains per-aggregate ordering, and `consumer_dedupe` makes at-least-once consumption safe."
+    explanation_vi: "Domain Event tách rời quyền sở hữu giữa producer và các subscriber; Outbox khép khoảng trống crash giữa ghi DB và publish broker, AggregateID bảo toàn thứ tự theo thực thể, còn `consumer_dedupe` đảm bảo tiêu thụ an toàn trước phân phối at-least-once."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A single malformed message puts a Kafka consumer into an infinite crash-retry loop stalling an entire partition, while a producer field rename breaks three downstream services inside an 8-service event chain whose overall workflow state nobody can trace. Which failure modes are happening?"
+    prompt_vi: "Một bản tin sai định dạng làm consumer Kafka crash và retry vô tận gây tắc cả partition, trong khi producer đổi tên một trường làm gãy ba service hạ nguồn giữa chuỗi 8 service phản xạ event mà không ai biết quy trình đang tắc ở đâu. Những failure mode nào đang xảy ra?"
+    options:
+      - "A poison pill stalling the partition due to a missing Dead-Letter Queue (DLQ), a breaking schema change bypassing Schema Registry additive-only checks, and uncontrolled Event Pinball choreography"
+      - "Using Envelope metadata with EventID and SchemaVersion, which slowed down partition rebalancing"
+      - "Choosing Event-Carried State Transfer instead of synchronous HTTP polling inside the Order Service"
+      - "Attaching W3C traceparent headers to Kafka messages, which triggered infinite consumer deduplication skips"
+    options_vi:
+      - "Bản tin Poison Pill làm kẹt partition do thiếu Dead-Letter Queue (DLQ), thay đổi phá vỡ schema do bỏ qua Schema Registry với chính sách additive-only, và hiện tượng Event Pinball (choreography mất kiểm soát)"
+      - "Sử dụng Envelope chứa EventID và SchemaVersion khiến quá trình tái cân bằng partition bị chậm lại"
+      - "Chọn mô hình Event-Carried State Transfer thay vì gọi HTTP polling đồng bộ vào Order Service"
+      - "Đính kèm header W3C traceparent vào bản tin Kafka khiến consumer bỏ qua vô hạn mọi bản tin vì nhầm trùng lặp"
+    correct_index: 0
+    explanation: "EDA shifts runtime coupling into contract, ordering, and error-handling discipline: unrecoverable messages must route to an alerted DLQ, schemas must evolve backward-compatibly via Schema Registry, and long stateful workflows need explicit visibility instead of blind event pinball."
+    explanation_vi: "EDA chuyển coupling sang kỷ luật contract, thứ tự và xử lý lỗi: bản tin hỏng không thể phục hồi phải đẩy sang DLQ có cảnh báo, schema cần tiến hóa tương thích ngược qua Schema Registry, và quy trình dài cần trạng thái kiểm soát thay vì event pinball mù quáng."
+  - id: q3
+    section_anchor: "so-sanh-loai-event"
+    prompt: "What is the key architectural trade-off between Event Notification (sending only order_id + metadata) and Event-Carried State Transfer (embedding a snapshot of order state)?"
+    prompt_vi: "Đánh đổi kiến trúc cốt lõi giữa Event Notification (chỉ gửi order_id + metadata tối thiểu) và Event-Carried State Transfer (đính kèm snapshot trạng thái đơn hàng) là gì?"
+    options:
+      - "Event Notification guarantees zero schema coupling forever, while Event-Carried State Transfer requires consumers to block synchronously on producer databases"
+      - "Event Notification keeps payloads slim and lets consumers fetch the freshest state at the cost of callback API load on the producer, whereas Event-Carried State makes consumers autonomous without callbacks at the cost of larger payloads and stricter schema evolution"
+      - "Event-Carried State Transfer eliminates the need for consumer idempotency, while Event Notification cannot use Kafka partition keys"
+      - "Event Notification is actually Disguised RPC, while Event-Carried State Transfer is only valid inside a single-process Modular Monolith"
+    options_vi:
+      - "Event Notification đảm bảo không bao giờ phát sinh schema coupling, còn Event-Carried State Transfer buộc consumer phải đọc đồng bộ từ database của producer"
+      - "Event Notification giữ payload gọn và luôn lấy được dữ liệu mới nhất nhưng tạo tải callback API ngược về producer, còn Event-Carried State giúp consumer tự chủ không cần callback nhưng payload lớn hơn và đòi hỏi quản trị schema evolution chặt hơn"
+      - "Event-Carried State Transfer xóa bỏ nhu cầu idempotency ở consumer, còn Event Notification không dùng được Kafka partition key"
+      - "Event Notification thực chất là RPC trá hình, còn Event-Carried State Transfer chỉ hợp lệ bên trong Modular Monolith một tiến trình"
+    correct_index: 1
+    explanation: "Choosing between thin notifications and state-carrying events trades producer callback load and runtime coupling against larger event payloads and tighter contract governance."
+    explanation_vi: "Lựa chọn giữa thông báo mỏng và sự kiện mang trạng thái là sự đánh đổi giữa tải callback ngược lên producer (và phụ thuộc runtime) với kích thước payload lớn hơn cùng kỷ luật quản trị schema chặt chẽ hơn."

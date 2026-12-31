@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-modular-monolith-ddd
+article_slug: articles/nestjs/nestjs-modular-monolith-ddd
+title: "NestJS Modular Monolith với DDD: Bounded Context và Domain Events Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: bounded-context-nesting
+    prompt: "To preserve Bounded Context encapsulation in a NestJS Modular Monolith, what should BillingModule export for CredentialsModule to verify an organization's feature entitlement?"
+    prompt_vi: "Để bảo vệ tính đóng gói của Bounded Context trong một NestJS Modular Monolith, BillingModule nên export thành phần nào để CredentialsModule kiểm tra quyền sử dụng tính năng của một tổ chức?"
+    options:
+      - "Its internal BillingRepository so CredentialsModule can compose custom SQL queries"
+      - "Its raw PostgreSQL table schema and ORM entity classes"
+      - "A @Global() decorator on BillingModule exposing all internal providers"
+      - "A narrow Public Facade / Port service returning readonly DTOs while keeping repositories and aggregates private"
+    options_vi:
+      - "BillingRepository nội bộ để CredentialsModule tự ghép câu truy vấn SQL tùy ý"
+      - "Các lớp entity ORM và cấu trúc bảng PostgreSQL gốc của nó"
+      - "Gắn @Global() lên BillingModule để chia sẻ toàn bộ provider nội bộ"
+      - "Một Public Facade / Port hẹp trả về DTO chỉ đọc trong khi giữ hoàn toàn private phần repository và aggregate"
+    correct_index: 3
+    explanation: "Exporting a narrow facade/port lets BillingModule evolve its internal schema and invariants independently without breaking other modules."
+    explanation_vi: "Chỉ export một facade/port hẹp cho phép BillingModule thay đổi schema nội bộ và các invariant độc lập mà không làm hỏng các module khác."
+  - id: q2
+    section_anchor: cross-module-communication
+    prompt: "Why is the Transactional Outbox pattern preferred over in-memory @nestjs/event-emitter for critical cross-context reactions like issuing certificates or invoices?"
+    prompt_vi: "Tại sao mẫu Transactional Outbox được ưu tiên hơn @nestjs/event-emitter chạy trong bộ nhớ cho các phản ứng liên miền quan trọng như cấp chứng chỉ hay xuất hóa đơn?"
+    options:
+      - "Because the domain event is persisted atomically in the same database transaction as the aggregate state change, preventing event loss on process crashes"
+      - "Because Transactional Outbox eliminates the need for idempotent consumers"
+      - "Because @nestjs/event-emitter cannot pass TypeScript objects between modules"
+      - "Because Transactional Outbox runs synchronously inside the HTTP request with zero latency"
+    options_vi:
+      - "Vì domain event được lưu nguyên tử trong cùng transaction database với thay đổi trạng thái của aggregate, tránh mất sự kiện khi tiến trình crash"
+      - "Vì Transactional Outbox loại bỏ hoàn toàn nhu cầu xử lý idempotent ở phía consumer"
+      - "Vì @nestjs/event-emitter không thể truyền object TypeScript giữa các module"
+      - "Vì Transactional Outbox chạy đồng bộ ngay trong HTTP request với độ trễ bằng 0"
+    correct_index: 0
+    explanation: "Writing events into an outbox table inside the same DB transaction avoids the dual-write problem where a pod crashes after committing state but before delivering an in-memory event."
+    explanation_vi: "Ghi sự kiện vào bảng outbox trong cùng DB transaction tránh lỗi dual-write khi pod sập sau lúc commit dữ liệu nhưng trước lúc phát sự kiện trong bộ nhớ."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "Since an Outbox Relay provides at-least-once delivery semantics, what safeguard must every cross-context event consumer implement?"
+    prompt_vi: "Vì Outbox Relay đảm bảo ngữ nghĩa phân phối at-least-once, mỗi consumer xử lý sự kiện liên miền bắt buộc phải cài đặt chốt chặn nào?"
+    options:
+      - "Disable database transactions inside the event handler"
+      - "Idempotent handling deduplicated by eventId (or a unique business key) so redelivered events do not duplicate side effects"
+      - "Acknowledge the event before executing any business logic or database writes"
+      - "Switch the consumer provider to Scope.REQUEST"
+    options_vi:
+      - "Tắt database transaction bên trong event handler"
+      - "Xử lý idempotent khử trùng lặp theo eventId (hoặc khóa nghiệp vụ duy nhất) để sự kiện gửi lại không tạo tác dụng phụ lặp"
+      - "Xác nhận hoàn tất sự kiện trước khi chạy logic nghiệp vụ hoặc ghi database"
+      - "Chuyển consumer provider sang Scope.REQUEST"
+    correct_index: 1
+    explanation: "Under at-least-once delivery, transient failures or worker restarts cause duplicate event deliveries; deduplicating by eventId or unique domain keys guarantees effectively-once state changes."
+    explanation_vi: "Với at-least-once delivery, lỗi mạng tạm thời hoặc worker restart sẽ phát lại cùng một sự kiện; khử trùng lặp theo eventId hoặc khóa nghiệp vụ duy nhất đảm bảo trạng thái chỉ đổi đúng một lần."

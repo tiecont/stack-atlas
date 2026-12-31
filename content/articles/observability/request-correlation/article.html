@@ -1,9 +1,123 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>Client
-  |
-request-id=abc
-  v
-API -&gt; DB
- |
- +-&gt; gRPC -&gt; Payment
- |
- +-&gt; Kafka -&gt; Worker</pre></div></section><section id="propagation"><h2>Propagation</h2><p>Correlation id nên được đưa qua HTTP header, gRPC metadata hoặc message metadata khi phù hợp.</p></section><section id="kh-ng-thay-trace"><h2>Không thay trace</h2><p>Request ID hữu ích nhưng distributed tracing cung cấp parent/child relationship và timing chi tiết hơn.</p></section>
+<p class="lead">Một yêu cầu thanh toán từ ứng dụng di động có thể đi qua Ingress, API Gateway, 3 goroutine song song, một cuộc gọi gRPC sang Payment Service và một sự kiện Kafka tới Worker gửi hóa đơn. Thiếu cơ chế <strong>correlation propagation</strong> nhất quán, bạn sẽ đứng trước hàng triệu dòng log rời rạc mà không biết dòng nào thuộc cùng một giao dịch.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ lan truyền Request ID và W3C traceparent xuyên HTTP, gRPC, SQL comment và Kafka headers">
+    <defs>
+      <marker id="arr-cor" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="14" y="72" width="110" height="56" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="69" y="95" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Client / Edge</text>
+    <text x="69" y="111" text-anchor="middle" fill="#0369a1" font-size="10">Sanitize / Mint ID</text>
+    <rect x="166" y="64" width="146" height="72" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="239" y="86" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go Order API</text>
+    <text x="239" y="102" text-anchor="middle" fill="#115e59" font-size="10">ctx: req_id + trace</text>
+    <text x="239" y="118" text-anchor="middle" fill="#0f766e" font-size="9">Return X-Request-ID</text>
+    <rect x="386" y="16" width="238" height="46" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="505" y="36" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">PostgreSQL (SQLCommenter)</text>
+    <text x="505" y="51" text-anchor="middle" fill="#15803d" font-size="10">/* traceparent='00-4bf9...' */</text>
+    <rect x="386" y="77" width="238" height="46" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="505" y="97" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">gRPC Payment Service</text>
+    <text x="505" y="112" text-anchor="middle" fill="#5b21b6" font-size="10">Outgoing Metadata: x-request-id, trace</text>
+    <rect x="386" y="138" width="238" height="46" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="505" y="158" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Kafka Topic → Async Worker</text>
+    <text x="505" y="173" text-anchor="middle" fill="#78350f" font-size="10">Record Headers → Span Link / Child</text>
+    <line x1="124" y1="100" x2="164" y2="100" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-cor)"/>
+    <path d="M 312 82 L 348 82 L 348 39 L 384 39" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-cor)"/>
+    <line x1="312" y1="100" x2="384" y2="100" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-cor)"/>
+    <path d="M 312 118 L 348 118 L 348 161 L 384 161" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-cor)"/>
+  </svg>
+  <figcaption>Ngữ cảnh tương quan được sinh hoặc chuẩn hóa tại ranh giới đầu vào, lưu trong context.Context và lan truyền nhất quán qua HTTP, gRPC, SQL và Kafka headers.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Cơ chế lan truyền ngữ cảnh và giới hạn của Request ID</h2>
+  <p>Trong Go, <code>context.Context</code> là mạch máu mang ngữ cảnh tương quan xuyên qua mọi lớp hàm và goroutine con. Ở lớp nhập biên (edge gateway hoặc HTTP middleware đầu tiên), hệ thống tạo một <strong>Request ID</strong> mới (ví dụ UUIDv7 hoặc ULID) — hoặc chỉ chấp nhận <code>X-Request-ID</code> từ client sau khi kiểm tra định dạng ASCII ngắn gọn (chống log injection và DoS độ dài) — sau đó trả chính ID này trong response header để bộ phận hỗ trợ khách hàng có thể cung cấp mã lỗi chính xác khi người dùng báo sự cố.</p>
+  <p>Tuy nhiên, bất biến quan trọng cần hiểu rõ là <strong>Request ID không thể thay thế Distributed Tracing</strong>. Một chuỗi <code>request_id=abc</code> giúp gom toàn bộ log của một luồng lại thành một danh sách phẳng, nhưng nó không cho biết span nào là cha của span nào, hai cuộc gọi downstream chạy tuần tự hay song song, hay độ trễ 300ms nằm ở mạng hay ở câu lệnh khóa DB. Vì thế, production hiện đại dùng chuẩn <strong>W3C Trace Context</strong> (header <code>traceparent</code> chứa <code>trace-id</code> + <code>parent-span-id</code>) làm xương sống tương quan, kết hợp <code>X-Request-ID</code> ở biên người dùng.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="correlation-headers">So sánh Request ID, W3C Trace Context và Baggage</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế</th>
+        <th>Định dạng chuẩn</th>
+        <th>Thông tin mang theo</th>
+        <th>Vai trò &amp; Giới hạn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>X-Request-ID</code></strong></td>
+        <td>Không chuẩn hóa (UUID/ULID)</td>
+        <td>1 mã phẳng định danh request</td>
+        <td>Rất tiện hiển thị cho người dùng/support; không có cây cha-con</td>
+      </tr>
+      <tr>
+        <td><strong>W3C <code>traceparent</code></strong></td>
+        <td><code>00-&lt;traceID&gt;-&lt;spanID&gt;-&lt;flags&gt;</code></td>
+        <td>Trace ID, Parent Span ID, cờ sampling</td>
+        <td>Chuẩn công nghiệp cho HTTP, gRPC và Kafka để dựng cây nhân quả</td>
+      </tr>
+      <tr>
+        <td><strong>W3C <code>baggage</code></strong></td>
+        <td><code>key1=val1,key2=val2</code></td>
+        <td>Cặp ngữ cảnh nghiệp vụ (ví dụ <code>tenant_tier</code>)</td>
+        <td>Tiện lan truyền xuyên service nhưng <strong>cẩn thận lộ dữ liệu</strong> ra bên thứ ba</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-propagation">
+  <h2 id="go-context-propagation">Sinh, kiểm định và lan truyền Correlation ID trong Go</h2>
+  <p>Middleware biên xác thực định dạng <code>X-Request-ID</code>, gắn vào <code>context.Context</code>, trả lại trên response header, và helper gửi sang gRPC tự động chèn mã đó vào outgoing metadata:</p>
+  <pre><code class="language-go">type reqIDKey struct{}
+
+var validReqID = regexp.MustCompile(`^[a-zA-Z0-9._-]{8,64}$`)
+
+func RequestIDMiddleware(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        id := r.Header.Get("X-Request-ID")
+        if !validReqID.MatchString(id) {
+            id = uuid.NewString()
+        }
+        w.Header().Set("X-Request-ID", id)
+        ctx := context.WithValue(r.Context(), reqIDKey{}, id)
+        next.ServeHTTP(w, r.WithContext(ctx))
+    })
+}
+
+func WithOutgoingCorrelation(ctx context.Context) context.Context {
+    if id, ok := ctx.Value(reqIDKey{}).(string); ok &amp;&amp; id != "" {
+        return metadata.AppendToOutgoingContext(ctx, "x-request-id", id)
+    }
+    return ctx
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Đứt gãy tương quan hay gặp trong hệ thống phân tán</h2>
+  <ul>
+    <li><strong>Tạo <code>context.Background()</code> giữa chừng khi spawn goroutine nền:</strong> một hàm gửi email hoặc ghi audit tạo goroutine với <code>context.Background()</code> khiến toàn bộ <code>request_id</code> và <code>trace_id</code> biến mất sạch; hãy dùng <code>context.WithoutCancel(ctx)</code> (Go 1.21+) để giữ nguyên giá trị correlation mà không bị hủy theo HTTP request.</li>
+    <li><strong>Tin mù quáng vào <code>X-Request-ID</code> từ Internet:</strong> kẻ tấn công gửi chuỗi dài 10KB chứa ký tự điều khiển hoặc cố tình gửi trùng <code>X-Request-ID</code> cố định để trộn lẫn log của nhiều người dùng; luôn validate độ dài/ký tự hoặc ghi đè bằng ID do Edge sinh ra.</li>
+    <li><strong>Đứt mạch qua hàng đợi bất đồng bộ (Kafka/RabbitMQ):</strong> producer chỉ đẩy payload JSON mà quên chèn <code>traceparent</code> và <code>x-request-id</code> vào message headers, làm mọi worker consumer trông như một giao dịch mồ côi.</li>
+    <li><strong>Chuyển tiếp W3C <code>baggage</code> ra API bên thứ ba:</strong> gửi nhầm header <code>baggage</code> chứa thông tin nội bộ như <code>tenant_id</code> hay <code>canary_group</code> sang đối tác thanh toán ngoài công ty.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Giữ giá trị correlation khi tách tác vụ bất đồng bộ</strong>Trong Go 1.21+, dùng <code>context.WithoutCancel(r.Context())</code> thay vì <code>context.Background()</code> cho các tác vụ nền cần tiếp tục chạy sau khi HTTP response đã gửi xong, giúp log và trace phía sau vẫn nối liền mạch với request gốc.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai Request Correlation</h2>
+  <ul class="checklist">
+    <li>Sinh hoặc chuẩn hóa <code>X-Request-ID</code> tại edge/middleware đầu tiên và luôn echo lại qua response header cho client.</li>
+    <li>Truyền thống nhất <code>traceparent</code> và <code>X-Request-ID</code> trên tất cả HTTP client, gRPC interceptor và Kafka/queue producer/consumer.</li>
+    <li>Dùng <code>context.WithoutCancel(ctx)</code> cho background goroutine để bảo toàn metadata tương quan thay vì tạo <code>context.Background()</code>.</li>
+    <li>Tự động đính kèm <code>request_id</code> và <code>trace_id</code> vào mọi dòng <code>log/slog</code> bằng context-aware handler.</li>
+    <li>Không truyền <code>baggage</code> nội bộ ra ngoài ranh giới hệ thống khi gọi HTTP client tới bên thứ ba.</li>
+  </ul>
+</section>

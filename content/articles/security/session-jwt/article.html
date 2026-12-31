@@ -1,1 +1,136 @@
-<section id="stateful-session"><h2>Stateful session</h2><div class="diagram"><pre>Client -&gt; session id -&gt; Server/Redis session state</pre></div></section><section id="jwt"><h2>JWT</h2><div class="diagram"><pre>Client -&gt; signed token -&gt; API verifies signature + claims</pre></div></section><section id="trade-off"><h2>Trade-off</h2><p>JWT giảm lookup state cho mỗi request nhưng revocation, rotation và claim lifetime phải thiết kế rõ.</p></section>
+<p class="lead"><strong>JWT</strong> chỉ là định dạng dữ liệu có chữ ký mật mã, không phải phép màu tự động giải quyết authentication. Chọn nhầm giữa stateful session và stateless JWT — hoặc triển khai JWT không có chiến lược thu hồi và xoay khóa — sẽ khiến backend bất lực khi cần đá người dùng bị chiếm tài khoản ra khỏi hệ thống.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="So sánh luồng Stateful Session với Redis và Access JWT ngắn hạn kèm Refresh Token Rotation">
+    <defs>
+      <marker id="arr-jwt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="20" y="24" fill="#0c4a6e" font-size="11" font-weight="700">A. STATEFUL SESSION (Instant Revocation)</text>
+    <rect x="20" y="34" width="128" height="46" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="84" y="54" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Client Cookie</text>
+    <text x="84" y="69" text-anchor="middle" fill="#0369a1" font-size="10">Opaque sid (256-bit)</text>
+    <rect x="198" y="34" width="150" height="46" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="273" y="54" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go API Gateway</text>
+    <text x="273" y="69" text-anchor="middle" fill="#115e59" font-size="10">Hash(sid) Lookup</text>
+    <rect x="398" y="34" width="222" height="46" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="509" y="54" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Redis / DB Session Store</text>
+    <text x="509" y="69" text-anchor="middle" fill="#15803d" font-size="10">DEL key = Logout Immediately</text>
+    <line x1="148" y1="57" x2="196" y2="57" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-jwt)"/>
+    <line x1="348" y1="57" x2="396" y2="57" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-jwt)"/>
+    <line x1="20" y1="98" x2="620" y2="98" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="20" y="118" fill="#5b21b6" font-size="11" font-weight="700">B. SHORT-LIVED JWT (5-15m) + STATEFUL REFRESH ROTATION</text>
+    <rect x="20" y="128" width="128" height="52" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="84" y="149" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Client Tokens</text>
+    <text x="84" y="165" text-anchor="middle" fill="#5b21b6" font-size="10">Access JWT + Refresh</text>
+    <rect x="198" y="128" width="150" height="52" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="273" y="149" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Resource API</text>
+    <text x="273" y="165" text-anchor="middle" fill="#115e59" font-size="10">Local JWKS Verify</text>
+    <rect x="398" y="128" width="222" height="52" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="509" y="149" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Auth Server + Refresh DB</text>
+    <text x="509" y="165" text-anchor="middle" fill="#78350f" font-size="10">Rotate + Reuse Detection</text>
+    <line x1="148" y1="154" x2="196" y2="154" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-jwt)"/>
+    <line x1="348" y1="154" x2="396" y2="154" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-jwt)"/>
+    <text x="372" y="147" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">/refresh</text>
+  </svg>
+  <figcaption>Stateful session cho phép thu hồi tức thì qua kho tập trung; kiến trúc JWT sản xuất vẫn cần trạng thái ở tầng refresh token để thu hồi và phát hiện tái sử dụng token bị đánh cắp.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Cơ chế lõi và đánh đổi giữa State với Stateless</h2>
+  <p>Một <strong>stateful session</strong> chỉ gửi cho client một chuỗi định danh ngẫu nhiên vô nghĩa (opaque session ID, tối thiểu 128–256 bit entropy). Toàn bộ thông tin người dùng, vai trò và trạng thái hoạt động nằm ở server (Redis hoặc PostgreSQL). Khi người dùng bấm đăng xuất, đổi mật khẩu hay bị khóa tài khoản, server chỉ cần xóa bản ghi session và quyền truy cập chấm dứt ngay lập tức.</p>
+  <p>Ngược lại, <strong>JWT (JWS)</strong> đóng gói các claims (<code>sub</code>, <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>jti</code>) vào payload mã hóa Base64URL và ký bằng khóa bí mật (HMAC) hoặc khóa bất đối xứng (EdDSA/RS256/ES256). Bất kỳ service nào có public key (JWKS) đều xác minh được token cục bộ mà không gọi về Auth Server. Bất biến quan trọng: <strong>JWT đã ký thì không thể tự hết hiệu lực trước <code>exp</code></strong> trừ khi bạn xây thêm cơ chế kiểm tra trạng thái (denylist hoặc ngắn hạn kèm refresh token).</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="session-vs-jwt">So sánh mô hình Session và JWT ở Production</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>Stateful Session (Redis/DB)</th>
+        <th>Short-lived JWT + Refresh Rotation</th>
+        <th>Long-lived Stateless JWT</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Thu hồi tức thì</strong></td>
+        <td>Ngay lập tức (xóa key)</td>
+        <td>Chặn refresh ngay; access hết sau 5–15 phút</td>
+        <td><strong>Không thể</strong> nếu không có denylist</td>
+      </tr>
+      <tr>
+        <td><strong>Chi phí mỗi request</strong></td>
+        <td>1 lần lookup Redis/DB (~0.5–2ms)</td>
+        <td>Xác minh chữ ký cục bộ (không gọi mạng)</td>
+        <td>Xác minh chữ ký cục bộ</td>
+      </tr>
+      <tr>
+        <td><strong>Tính bảo mật payload</strong></td>
+        <td>Không lộ dữ liệu ra client</td>
+        <td>Payload đọc được rõ ràng (chỉ ký, không mã hóa)</td>
+        <td>Payload đọc được và dễ bị stale claims</td>
+      </tr>
+      <tr>
+        <td><strong>Phù hợp nhất cho</strong></td>
+        <td>Web app, BFF, admin portal nội bộ</td>
+        <td>Mobile app, kiến trúc multi-service quy mô lớn</td>
+        <td><strong>Không khuyến nghị</strong> cho user session</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-verify">
+  <h2 id="go-jwt-verify">Xác minh JWT an toàn trong Go</h2>
+  <p>Khi verify JWT, tuyệt đối không tin vào header <code>alg</code> do token tự khai báo. Hãy khóa cứng danh sách thuật toán cho phép, kiểm tra đầy đủ <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nbf</code> và cho phép một khoảng <code>leeway</code> nhỏ cho clock skew:</p>
+  <pre><code class="language-go">func VerifyAccessToken(raw string, jwks KeySet) (*AccessClaims, error) {
+    claims := &amp;AccessClaims{}
+    token, err := jwt.ParseWithClaims(
+        raw,
+        claims,
+        func(t *jwt.Token) (any, error) {
+            if t.Method.Alg() != jwt.SigningMethodEdDSA.Alg() {
+                return nil, fmt.Errorf("unexpected alg: %v", t.Header["alg"])
+            }
+            kid, _ := t.Header["kid"].(string)
+            return jwks.PublicKey(kid)
+        },
+        jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
+        jwt.WithIssuer("https://auth.example.com"),
+        jwt.WithAudience("orders-api"),
+        jwt.WithExpirationRequired(),
+        jwt.WithLeeway(30*time.Second),
+    )
+    if err != nil || !token.Valid {
+        return nil, errors.New("invalid access token")
+    }
+    return claims, nil
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Lỗ hổng kinh điển của Session và JWT</h2>
+  <ul>
+    <li><strong>Algorithm confusion (<code>alg=none</code> hoặc RS256 → HS256):</strong> parser không ép <code>WithValidMethods</code> chấp nhận token không chữ ký, hoặc dùng public key RSA làm secret HMAC để ký giả token hợp lệ.</li>
+    <li><strong>Lưu JWT trong <code>localStorage</code>:</strong> bất kỳ lỗ hổng XSS hoặc script bên thứ ba nào trên trang đều đọc được toàn bộ access và refresh token.</li>
+    <li><strong>Lưu session ID thô trong database:</strong> nếu Redis/DB bị đọc lén, attacker dùng trực tiếp session ID để chiếm phiên; hãy lưu <code>SHA-256(sessionID)</code> thay vì raw ID.</li>
+    <li><strong>Bỏ quên refresh token reuse detection:</strong> không phát hiện trường hợp một refresh token cũ đã xoay vòng lại bị gửi lên lần nữa, bỏ lỡ tín hiệu token đã bị đánh cắp.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng nhồi dữ liệu nhạy cảm vào JWT</strong>Payload của JWS chỉ được mã hóa Base64URL, ai cầm token cũng giải mã đọc được ngay lập tức. Không đặt PII nhạy cảm, bí mật nội bộ hay danh sách hàng trăm permission dễ lỗi thời vào trong claims.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist thiết kế Session &amp; JWT</h2>
+  <ul class="checklist">
+    <li>Chọn stateful session mặc định cho web app có BFF; chỉ dùng JWT khi thực sự cần xác minh phân tán qua nhiều service.</li>
+    <li>Giữ Access JWT ngắn hạn (5–15 phút), dùng khóa bất đối xứng (<code>EdDSA</code> hoặc <code>ES256</code>) và xoay khóa định kỳ qua <code>kid</code>/JWKS.</li>
+    <li>Bắt buộc Refresh Token Rotation và thu hồi toàn bộ token family ngay khi phát hiện refresh token cũ bị dùng lại.</li>
+    <li>Xoay session ID mới (session regeneration) ngay sau khi login hoặc nâng đặc quyền để chống Session Fixation.</li>
+    <li>Băm session ID và refresh token trước khi lưu vào Redis/PostgreSQL để giảm thiệt hại nếu lộ bản sao lưu.</li>
+  </ul>
+</section>

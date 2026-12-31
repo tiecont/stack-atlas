@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-10-consensus-problem
+article_slug: articles/distributed-systems/consensus-problem
+title: "Consensus: nhiều node đồng ý một lịch sử Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "majority-quorum"
+    prompt: "Why does a naive \"broadcast a proposal and count replies\" scheme fail to guarantee agreement on leader/log order under message delays and node crashes, whereas majority quorums in Raft/Paxos succeed?"
+    prompt_vi: "Vì sao cách làm ngây thơ \"broadcast đề xuất rồi đếm phản hồi\" không đảm bảo được đồng thuận về leader hoặc thứ tự log khi có trễ mạng và node crash, trong khi majority quorum trong Raft/Paxos lại giải quyết được?"
+    options:
+      - "Because majority quorum eliminates message retries and guarantees zero network delay between nodes"
+      - "Because majority quorum lets every node decide independently without exchanging votes with peers"
+      - "Because majority quorum requires only a single fixed coordinator node that never crashes"
+      - "Because any two majority quorums overlap by at least one node, preserving previously committed history"
+    options_vi:
+      - "Vì majority quorum loại bỏ hoàn toàn retry tin nhắn và đảm bảo độ trễ mạng bằng 0 giữa các node"
+      - "Vì majority quorum cho phép mỗi node tự quyết định độc lập mà không cần trao đổi phiếu bầu"
+      - "Vì majority quorum chỉ cần một node coordinator cố định không bao giờ bị crash"
+      - "Vì hai tập đa số bất kỳ luôn giao nhau ít nhất một node, đảm bảo quyết định mới bảo toàn lịch sử đã commit"
+    correct_index: 3
+    explanation: "Agreement under asynchronous timing and crashes requires overlapping decision sets. Majority quorums mathematically intersect, so every newly formed quorum encounters at least one node carrying the previously committed state."
+    explanation_vi: "Đồng thuận trong điều kiện trễ mạng và crash đòi hỏi các tập ra quyết định phải giao nhau. Majority quorum đảm bảo giao điểm toán học giữa mọi quyết định, giúp quorum mới luôn gặp ít nhất một node giữ lịch sử đã commit."
+  - id: q2
+    section_anchor: "terms-epochs"
+    prompt: "After a brief network stall, an old leader resumes sending replication commands while a newly elected leader is already committing entries. What mechanism in consensus protocols lets followers distinguish the two and reject the stale actor?"
+    prompt_vi: "Sau một đợt nghẽn mạng ngắn, một leader cũ tiếp tục gửi lệnh nhân bản trong khi một leader mới vừa được bầu đang commit các bản ghi mới. Cơ chế nào trong giao thức consensus giúp các follower phân biệt hai bên và bác bỏ stale actor?"
+    options:
+      - "Comparing each leader's IP address lexicographically and accepting commands from the lower address"
+      - "Polling the HTTP liveness endpoint of both leaders before applying any incoming log entry"
+      - "Monotonic generation numbers (terms / epochs) that let nodes identify and reject older leaders immediately"
+      - "Allowing both leaders to append entries in parallel and reconciling conflicts through client retries"
+    options_vi:
+      - "So sánh địa chỉ IP của hai leader theo thứ tự từ điển và chỉ nhận lệnh từ địa chỉ nhỏ hơn"
+      - "Gọi kiểm tra HTTP liveness endpoint của cả hai leader trước khi áp dụng từng dòng log đến"
+      - "Số thứ tự thế hệ tăng đơn điệu (terms / epochs) giúp các node lập tức nhận diện và bác bỏ leader cũ"
+      - "Cho phép cả hai leader ghi nối tiếp song song rồi hòa giải xung đột bằng cơ chế retry phía client"
+    correct_index: 2
+    explanation: "Agreement requires both majority quorum and monotonic generation numbers (terms/epochs). Observing a higher generation immediately invalidates stale leadership and prevents a delayed old actor from overwriting newer decisions."
+    explanation_vi: "Đồng thuận cần cả majority quorum lẫn số thế hệ tăng đơn điệu (terms/epochs). Khi thấy term cao hơn, các node lập tức vô hiệu hóa quyền leader cũ và chặn stale actor can thiệp vào quyết định mới."
+  - id: q3
+    section_anchor: "khong-can-tu-viet"
+    prompt: "Why does the article advise backend engineers NOT to hand-roll their own consensus engine, yet still treat understanding consensus as essential for daily production work?"
+    prompt_vi: "Vì sao bài viết khuyên backend engineer KHÔNG nên tự viết lại thuật toán consensus từ đầu, nhưng vẫn coi việc hiểu bản chất consensus là thiết yếu khi vận hành production?"
+    options:
+      - "Custom engines break on subtle failure timing, while understanding consensus guides safe use of etcd, KRaft, Consul, and DBs"
+      - "Consensus algorithms are proprietary and legally restricted to managed cloud database vendors"
+      - "Modern microservices stop relying on consensus once Kafka finishes migrating from ZooKeeper to KRaft"
+      - "Consensus operates strictly inside hardware switches and never affects application config stores or leader election"
+    options_vi:
+      - "Code tự viết dễ sai ở các kịch bản biên về lỗi, còn hiểu bản chất giúp suy luận đúng về etcd, KRaft, Consul và DB phân tán"
+      - "Các thuật toán đồng thuận đều là công nghệ độc quyền chỉ dành riêng cho nhà cung cấp cloud database"
+      - "Microservice hiện đại không còn phụ thuộc consensus sau khi Kafka hoàn tất chuyển từ ZooKeeper sang KRaft"
+      - "Consensus chỉ chạy trong switch phần cứng và không ảnh hưởng tới kho cấu hình hay bầu cử leader ứng dụng"
+    correct_index: 0
+    explanation: "Implementing fault-tolerant consensus safely across crash/recovery and partition timing edge cases is notoriously error-prone. Relying on battle-tested systems (etcd, KRaft, Consul) while understanding their quorum overlap and epoch rules prevents operational misconfigurations."
+    explanation_vi: "Tự viết consensus đúng đắn qua mọi tình huống biên của crash, recovery và partition cực kỳ rủi ro. Dùng các hệ thống đã kiểm chứng (etcd, KRaft, Consul) đồng thời nắm chắc cơ chế quorum overlap và epoch giúp tránh lỗi thiết kế và vận hành."

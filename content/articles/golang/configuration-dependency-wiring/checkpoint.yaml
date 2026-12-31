@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-06-configuration-dependency-wiring
+article_slug: articles/golang/configuration-dependency-wiring
+title: "Configuration và Dependency Wiring Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-composition-root
+    prompt: "Why should a Go HTTP service assemble its dependency graph inside a run(ctx context.Context, getenv func(string) string) error function invoked by main() rather than calling log.Fatal directly inside main()?"
+    prompt_vi: "Vì sao một Go HTTP service nên lắp ráp dependency graph trong hàm run(ctx context.Context, getenv func(string) string) error được gọi từ main() thay vì gọi log.Fatal trực tiếp trong main()?"
+    options:
+      - "Returning errors runs all deferred cleanups (like db.Close()) on failure and lets integration tests invoke startup with stub env vars"
+      - "Go prohibits calling signal.NotifyContext directly inside main() because the runtime reserves OS signals for package init() functions"
+      - "Passing os.Getenv as a function argument enables dynamic hot-reloading of environment variables while the process serves traffic"
+      - "Using a run() helper removes the need to validate configuration fields before calling http.Server.ListenAndServe on the port"
+    options_vi:
+      - "Trả error đảm bảo mọi lệnh defer (như db.Close()) đều chạy khi lỗi và giúp integration test gọi lại luồng boot với env giả lập"
+      - "Go cấm gọi signal.NotifyContext trực tiếp trong main() vì runtime dành riêng tín hiệu hệ điều hành cho các hàm init()"
+      - "Truyền os.Getenv như tham số hàm cho phép hot-reload biến môi trường động trong khi tiến trình đang phục vụ lưu lượng thật"
+      - "Dùng hàm run() giúp bỏ qua bước kiểm định các trường cấu hình trước khi gọi http.Server.ListenAndServe trên cổng HTTP"
+    correct_index: 0
+    explanation: "log.Fatal immediately invokes os.Exit(1), skipping every deferred cleanup such as closing DB pools or flushing telemetry. Extracting run(ctx, getenv) keeps os.Exit(1) strictly at the top-level main() edge and makes startup testable."
+    explanation_vi: "log.Fatal gọi thẳng os.Exit(1) nên bỏ qua toàn bộ defer đóng DB pool hoặc xả telemetry. Tách hàm run(ctx, getenv) giữ os.Exit(1) ở rìa ngoài cùng của main() và giúp kiểm thử quá trình khởi động dễ dàng."
+  - id: q2
+    section_anchor: 4-lifecycle-ownership
+    prompt: "A Go service opens its database pool inside package init() as a global var DB *sql.DB, and one feature handler also calls DB.Close() on a shutdown error. What two failure modes does this create?"
+    prompt_vi: "Một Go service mở database pool trong hàm init() dưới dạng biến toàn cục var DB *sql.DB, đồng thời một handler tính năng cũng tự gọi DB.Close() khi gặp lỗi shutdown. Thiết kế này gây ra hai lỗi nghiêm trọng nào?"
+    options:
+      - "The Go compiler refuses to link two packages that both reference an exported *sql.DB variable inside the same compiled binary"
+      - "go test fails without a local DB and breaks t.Parallel() isolation, while non-owner closing causes sql: database is closed on drain"
+      - "Package init() executes after main() returns, so HTTP handlers always observe a nil DB pointer on their first incoming request"
+      - "sql.DB connection pools ignore Close() calls unless invoked from the exact goroutine that previously called ListenAndServe"
+    options_vi:
+      - "Trình biên dịch Go sẽ từ chối liên kết hai package cùng tham chiếu một biến exported *sql.DB trong cùng một binary biên dịch"
+      - "go test hỏng khi thiếu DB cục bộ và phá vỡ t.Parallel(), còn việc đóng pool sai chủ sở hữu gây lỗi sql: database is closed khi drain"
+      - "Hàm init() của package chạy sau khi main() kết thúc nên các HTTP handler luôn nhận con trỏ DB bằng nil ở request đầu tiên"
+      - "Connection pool của sql.DB bỏ qua lời gọi Close() nếu không được gọi từ đúng goroutine trước đó đã gọi ListenAndServe"
+    correct_index: 1
+    explanation: "Side effects in init() break test isolation and parallel execution, and violating single lifecycle ownership ('whoever creates a resource closes it in LIFO order at the composition root') pulls the DB pool out from under draining requests."
+    explanation_vi: "Mở kết nối trong init() phá vỡ khả năng cô lập và chạy song song của test; còn vi phạm nguyên tắc một chủ sở hữu vòng đời (ai tạo ở composition root thì người đó đóng theo thứ tự LIFO) sẽ rút mất DB pool ngay dưới chân các request đang drain."
+  - id: q3
+    section_anchor: 3-constructor-explicit
+    prompt: "Why is manual constructor injection with small consumer-defined interfaces (e.g., NewUserService(repo UserStore, cost int)) generally favored over passing a monolithic Config struct or using a reflection-based DI container in Go?"
+    prompt_vi: "Vì sao constructor injection thủ công với interface nhỏ đặt ở bên tiêu thụ (ví dụ NewUserService(repo UserStore, cost int)) thường được ưu tiên hơn việc truyền cả struct Config khổng lồ hay dùng DI container bằng reflection trong Go?"
+    options:
+      - "Reflection-based DI containers cannot construct structs containing unexported fields or time.Duration values in Go binaries"
+      - "Consumer-defined interfaces automatically generate mock implementations during go test without requiring any test stub code"
+      - "Missing dependencies fail at compile time, unit tests stub only minimal methods, and unrelated config edits do not break tests"
+      - "Passing primitive config values like cost int allocates them on the static data segment instead of on the Go heap"
+    options_vi:
+      - "DI container dùng reflection không thể khởi tạo struct chứa trường unexported hoặc giá trị kiểu time.Duration trong binary Go"
+      - "Interface định nghĩa ở bên tiêu thụ tự động sinh sẵn mock implementation khi chạy go test mà không cần viết bất kỳ mã stub nào"
+      - "Thiếu dependency báo lỗi ngay lúc biên dịch, unit test chỉ cần stub vài method tối thiểu, và sửa config khác không làm vỡ test"
+      - "Truyền các tham số config nguyên thủy như cost int giúp cấp phát chúng ở vùng dữ liệu tĩnh thay vì trên Go heap"
+    correct_index: 2
+    explanation: "Explicit constructors with narrow consumer-side interfaces leverage Go's static type checker to verify the dependency graph at compile time, minimize coupling, and make unit testing a service straightforward without booting the whole app."
+    explanation_vi: "Constructor tường minh kết hợp interface hẹp phía consumer tận dụng compiler của Go để kiểm tra dependency graph ngay lúc build, giảm khớp nối chặt và cho phép unit test từng service mà không phải khởi động cả ứng dụng."

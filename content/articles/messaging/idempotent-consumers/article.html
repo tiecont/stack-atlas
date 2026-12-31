@@ -1,5 +1,97 @@
-<p class="lead">Nếu delivery là at-least-once, idempotency là kỹ năng cốt lõi. “Consumer code chạy lại được” không có nghĩa side effect tự nhiên idempotent.</p><h2 id="1-natural-idempotency">1. Natural idempotency</h2><p><code>SET status = approved</code> có thể idempotent hơn <code>balance = balance + 100</code>.</p><h2 id="2-dedup-table">2. Dedup table</h2><pre><span class="code-label">sql</span><code>BEGIN;
-INSERT INTO processed_messages(id) VALUES ($1)
-ON CONFLICT DO NOTHING;
--- nếu insert thành công thì apply business mutation
-COMMIT;</code></pre><h2 id="3-unique-business-key">3. Unique business key</h2><p>Unique constraint trên payment reference/order action đôi khi vừa bảo vệ invariant vừa làm dedup.</p><h2 id="4-external-side-effects">4. External side effects</h2><p>Với provider hỗ trợ idempotency key, dùng stable message/business ID. Nếu provider không hỗ trợ, cần workflow state và reconciliation.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Thiết kế side effect để repeat-safe.</li><li>Dedup và business mutation nên atomic khi có thể.</li><li>External APIs cần idempotency contract riêng.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế idempotent consumer cho GenerateInvoice với PostgreSQL.</div>
+<p class="lead">Khi tầng truyền tải đảm bảo at-least-once, idempotency là năng lực bắt buộc của consumer. Chạy lại hàm xử lý không văng lỗi là chưa đủ; toàn bộ side effect lên DB và API ngoài phải an toàn khi lặp lại.</p>
+
+<h2 id="1-natural-idempotency">1. Natural idempotency</h2>
+<p>Phép gán có điều kiện như <code>UPDATE orders SET status = 'PAID' WHERE id = $1 AND status = 'PENDING'</code> an toàn tự nhiên khi lặp lại, trái ngược với phép cộng dồn <code>balance = balance + 100</code> dễ hạch toán kép. Chuyển được logic từ delta sang state transition luôn giảm mạnh rủi ro.</p>
+
+<h2 id="2-dedup-table">2. Dedup table</h2>
+<p>Với tác vụ không tự idempotent, chuẩn production trên PostgreSQL là chèn <code>event_id</code> vào bảng <code>processed_messages</code> trong <strong>cùng một transaction</strong> với lệnh cập nhật nghiệp vụ. Nhờ khóa chính và row-lock của PostgreSQL, hai worker nhận trùng cùng mili-giây cũng chỉ có đúng một worker nhận <code>RowsAffected == 1</code>.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Atomic dedup table in PostgreSQL transaction"><defs><marker id="arr-idem" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#0284c7"/></marker></defs><rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc" stroke="#e2e8f0"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Atomic Deduplication trong PostgreSQL Transaction</text><rect x="18" y="82" width="114" height="58" rx="10" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/><text x="75" y="107" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Message</text><text x="75" y="125" text-anchor="middle" fill="#334155" font-size="11">event_id</text><line x1="132" y1="111" x2="162" y2="111" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-idem)"/><rect x="170" y="48" width="236" height="132" rx="12" fill="#f3e8ff" stroke="#a855f7" stroke-width="1.5"/><text x="288" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">BEGIN PostgreSQL TX</text><rect x="184" y="82" width="208" height="44" rx="8" fill="#ffffff" stroke="#c084fc"/><text x="288" y="101" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">INSERT processed_messages</text><text x="288" y="117" text-anchor="middle" fill="#475569" font-size="10">ON CONFLICT DO NOTHING</text><text x="288" y="158" text-anchor="middle" fill="#6b21a8" font-size="11" font-weight="700">Kiểm tra RowsAffected()</text><path d="M406 94 L466 76" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-idem)"/><path d="M406 130 L466 150" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-idem)"/><rect x="474" y="46" width="228" height="58" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/><text x="588" y="71" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">1 row (Mới): Apply Mutation</text><text x="588" y="89" text-anchor="middle" fill="#334155" font-size="11">UPDATE state -&gt; COMMIT -&gt; ACK</text><rect x="474" y="120" width="228" height="58" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/><text x="588" y="145" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">0 rows (Trùng): Skip</text><text x="588" y="163" text-anchor="middle" fill="#334155" font-size="11">COMMIT rỗng -&gt; ACK an toàn</text></svg><figcaption>Gộp kiểm tra trùng lặp và cập nhật nghiệp vụ vào cùng một transaction triệt tiêu race condition.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">func CreditWallet(ctx context.Context, db *sql.DB, ev WalletCredited) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil { return err }
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO processed_messages (consumer, event_id) VALUES ('wallet', $1)
+		 ON CONFLICT (consumer, event_id) DO NOTHING`, ev.EventID)
+	if err != nil { return err }
+	if n, _ := res.RowsAffected(); n == 0 {
+		return tx.Commit() // Đã xử lý trước đó: bỏ qua và ACK
+	}
+	_, err = tx.ExecContext(ctx,
+		`UPDATE wallets SET balance_cents = balance_cents + $1 WHERE user_id = $2`,
+		ev.AmountCents, ev.UserID)
+	if err != nil { return err }
+	return tx.Commit()
+}</code></pre>
+
+<h2 id="3-unique-business-key">3. Unique business key</h2>
+<p>Dedup theo <code>event_id</code> chỉ chặn broker redelivery. Nếu producer gửi hai <code>event_id</code> khác nhau cho cùng một đơn hàng, <strong>unique business constraint</strong> như <code>UNIQUE (order_id, entry_type)</code> mới là hàng rào cuối cùng bảo vệ sổ cái.</p>
+
+<h2 id="4-external-side-effects">4. External side effects</h2>
+<p>Truyền <code>Idempotency-Key</code> quyết định từ <code>event_id</code> tới cổng thanh toán hoặc email provider. Nếu đối tác không hỗ trợ, dùng state machine cục bộ (<code>PENDING</code> -&gt; <code>SENT</code>) kết hợp job đối soát định kỳ.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Kỹ thuật</th>
+      <th>Atomic DB</th>
+      <th>Chặn đổi ID</th>
+      <th>Chi phí</th>
+      <th>Giới hạn chính</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Natural state guard</td>
+      <td>Có</td>
+      <td>Có</td>
+      <td>Không thêm bảng</td>
+      <td>Không dùng được cho cộng/trừ</td>
+    </tr>
+    <tr>
+      <td>PG <code>processed_messages</code></td>
+      <td>Có</td>
+      <td>Không</td>
+      <td>Tăng theo lưu lượng</td>
+      <td>Cần partition theo ngày để dọn</td>
+    </tr>
+    <tr>
+      <td>Unique business key</td>
+      <td>Có</td>
+      <td>Có</td>
+      <td>1 unique index</td>
+      <td>Cần khóa nghiệp vụ rõ ràng</td>
+    </tr>
+    <tr>
+      <td>Redis <code>SETNX</code></td>
+      <td>Không</td>
+      <td>Không</td>
+      <td>Tốn RAM + TTL</td>
+      <td>Lệch dữ liệu khi crash giữa chừng</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Dùng Redis SETNX tách rời khỏi DB gây mất giao dịch</h3>
+  <p><strong>Nguyên nhân:</strong> Ghi khóa Redis xong rồi DB commit timeout; lần retry sau thấy khóa đã có trên Redis nên bỏ qua vĩnh viễn đơn hàng. <strong>Khắc phục:</strong> Gộp dedup vào cùng transaction PostgreSQL. <strong>Tín hiệu giám sát:</strong> <code>dedup_cache_mismatch_total</code> và <code>ledger_reconciliation_diff_cents</code>.</p>
+
+  <h3>5.2. Bảng processed_messages phình vô hạn làm nghẽn ghi</h3>
+  <p><strong>Nguyên nhân:</strong> Lưu 400 triệu dòng không partition khiến B-tree vượt RAM và autovacuum kẹt I/O. <strong>Khắc phục:</strong> Partition bảng theo ngày và <code>DROP</code> partition cũ ngoài cửa sổ retention + DLQ. <strong>Tín hiệu giám sát:</strong> <code>pg_table_size_bytes</code> và <code>pg_stat_user_tables_n_dead_tup</code>.</p>
+
+  <h3>5.3. Check-then-act bằng SELECT trước INSERT tạo race condition</h3>
+  <p><strong>Nguyên nhân:</strong> Hai worker chạy trùng cùng lúc đều <code>SELECT</code> thấy rỗng rồi đồng thời gọi API trừ tiền. <strong>Khắc phục:</strong> Dùng <code>INSERT ... ON CONFLICT DO NOTHING</code> hoặc khóa trạng thái <code>PENDING</code> trước khi gọi ngoài. <strong>Tín hiệu giám sát:</strong> <code>pg_unique_violation_total</code> và <code>external_duplicate_request_total</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí kiểm duyệt tính idempotent của consumer trên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Gộp ghi <code>processed_messages</code> và thay đổi nghiệp vụ vào cùng DB transaction; không dùng Redis độc lập làm dedup chính.</li>
+    <li>Đặt unique constraint theo khóa nghiệp vụ (<code>order_id</code>, <code>invoice_no</code>) ở các bảng tài chính và tồn kho.</li>
+    <li>Thiết lập partition/dọn dẹp bảng dedup dài hơn thời gian lưu trữ log và cửa sổ redrive DLQ.</li>
+    <li>Viết test gửi lặp cùng payload song song trên nhiều goroutine để chứng minh kết quả cuối cùng bất biến.</li>
+  </ul>

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseAllDocuments } from 'yaml';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const MANIFEST_ROOT = path.join(ROOT, 'labs/kubernetes');
+const MANIFEST_ROOT = path.join(ROOT, 'labs');
 const WORKLOAD_KINDS = new Set([
   'Pod',
   'Deployment',
@@ -154,7 +154,8 @@ function findManifestFiles(directory = MANIFEST_ROOT): string[] {
 
       const relativePath = path.relative(MANIFEST_ROOT, fullPath).split(path.sep).join('/');
       const isKindConfig = entry.name === 'kind-config.yaml';
-      const isManifest = relativePath.split('/').includes('manifests');
+      const segments = relativePath.split('/');
+      const isManifest = segments.includes('manifests') || segments.includes('k8s');
       return isKindConfig || isManifest ? [fullPath] : [];
     })
     .sort();
@@ -252,21 +253,54 @@ export function runValidator(args: string[]): number {
 
   const validation = validateKubernetesManifests();
   if (options.serverSide) {
-    for (const file of validation.files) {
-      if (path.basename(file) === 'kind-config.yaml') continue;
-      const result = spawnSync(
-        options.kubectl,
-        ['--context', options.context, 'apply', '--server-side', '--dry-run=server', '-f', file],
-        { cwd: ROOT, encoding: 'utf8' },
-      );
-      if (result.status !== 0) {
-        const relativePath = path.relative(ROOT, file).split(path.sep).join('/');
-        const output = [result.stdout, result.stderr]
-          .filter((part): part is string => !!part)
-          .join('')
-          .trimEnd();
-        validation.errors.push(
-          `${relativePath}: API-server dry-run failed:${output ? `\n${output}` : ''}`,
+    const createdNamespaceFiles: string[] = [];
+    try {
+      for (const file of validation.files) {
+        if (path.basename(file) !== '00-namespace.yaml') continue;
+        const exists = spawnSync(
+          options.kubectl,
+          ['--context', options.context, 'get', '-f', file],
+          {
+            cwd: ROOT,
+            encoding: 'utf8',
+          },
+        );
+        if (exists.status !== 0) {
+          const applied = spawnSync(
+            options.kubectl,
+            ['--context', options.context, 'apply', '-f', file],
+            { cwd: ROOT, encoding: 'utf8' },
+          );
+          if (applied.status === 0) {
+            createdNamespaceFiles.push(file);
+          }
+        }
+      }
+
+      for (const file of validation.files) {
+        if (path.basename(file) === 'kind-config.yaml') continue;
+        const result = spawnSync(
+          options.kubectl,
+          ['--context', options.context, 'apply', '--server-side', '--dry-run=server', '-f', file],
+          { cwd: ROOT, encoding: 'utf8' },
+        );
+        if (result.status !== 0) {
+          const relativePath = path.relative(ROOT, file).split(path.sep).join('/');
+          const output = [result.stdout, result.stderr]
+            .filter((part): part is string => !!part)
+            .join('')
+            .trimEnd();
+          validation.errors.push(
+            `${relativePath}: API-server dry-run failed:${output ? `\n${output}` : ''}`,
+          );
+        }
+      }
+    } finally {
+      for (const file of createdNamespaceFiles) {
+        spawnSync(
+          options.kubectl,
+          ['--context', options.context, 'delete', '--ignore-not-found=true', '-f', file],
+          { cwd: ROOT, encoding: 'utf8' },
         );
       }
     }

@@ -1,1 +1,105 @@
-<p class="lead">Không phải mọi cache incident đều là “Redis chậm”. Có những pattern đến từ miss traffic, expiration pattern hoặc phân phối key không đều.</p><h2 id="1-penetration">1. Penetration</h2><p>Request cho key không tồn tại liên tục đi xuyên cache xuống DB. Negative caching hoặc validation có thể giảm load.</p><h2 id="2-avalanche">2. Avalanche</h2><p>Nhiều key expire gần nhau hoặc Redis cluster mất khả dụng làm lượng lớn traffic đổ xuống database.</p><h2 id="3-hot-key">3. Hot key</h2><p>Một key nhận phần lớn traffic có thể saturate một Redis shard hoặc network path dù tổng QPS chưa cao.</p><h2 id="4-metrics-tr-c-thu-t-ng">4. Metrics trước thuật ngữ</h2><div class="callout note"><strong>Observe</strong>Theo dõi hit ratio, miss rate, origin QPS, command latency, evictions, memory và traffic theo key pattern. Tên pattern chỉ giúp giao tiếp; metrics mới giúp chẩn đoán.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Negative caching giúp nonexistent-key traffic.</li><li>Expiration distribution ảnh hưởng avalanche.</li><li>Hot key là skew problem.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế dashboard tối thiểu để phát hiện cache avalanche.</div>
+<p class="lead">Không phải mọi sự cố cache đều bắt nguồn từ việc “Redis bị chậm”. Phần lớn sự cố nặng nề nhất trên production lại xảy ra khi chính Redis vẫn khỏe hoặc đang chạy đúng cấu hình, nhưng mẫu lưu lượng đầu vào rơi vào một trong ba hình thái kinh điển: <strong>Cache Penetration</strong> (xuyên thủng cache), <strong>Cache Avalanche</strong> (tuyết lở hết hạn/sập cụm) và <strong>Hot Key</strong> (lệch tải cực độ vào một vài khóa).</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="So sánh trực quan ba mô hình sự cố Cache Penetration, Cache Avalanche và Hot Key">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Ba Failure Pattern kinh điển của hệ thống Cache</text>
+<rect x="20" y="42" width="214" height="162" rx="10" fill="#fff7ed" stroke="#fb923c" stroke-width="1.5"/>
+<text x="127" y="62" text-anchor="middle" fill="#9a3412" font-size="12" font-weight="800">1. Penetration</text>
+<rect x="44" y="76" width="166" height="26" rx="6" fill="#ffedd5" stroke="#fdba74"/>
+<text x="127" y="93" text-anchor="middle" fill="#7c2d12" font-size="10" font-weight="700">GET id=-999 (không tồn tại)</text>
+<line x1="127" y1="102" x2="127" y2="146" stroke="#ea580c" stroke-width="2.5" stroke-dasharray="5 3"/>
+<rect x="44" y="148" width="166" height="26" rx="6" fill="#fee2e2" stroke="#f87171"/>
+<text x="127" y="165" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Xuyên qua Redis → Đập DB</text>
+<text x="127" y="194" text-anchor="middle" fill="#475569" font-size="9">Chặn: Validation, Negative Cache, Bloom</text>
+<rect x="253" y="42" width="214" height="162" rx="10" fill="#fef2f2" stroke="#f87171" stroke-width="1.5"/>
+<text x="360" y="62" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="800">2. Avalanche</text>
+<rect x="275" y="76" width="52" height="24" rx="5" fill="#fecaca" stroke="#ef4444"/>
+<rect x="334" y="76" width="52" height="24" rx="5" fill="#fecaca" stroke="#ef4444"/>
+<rect x="393" y="76" width="52" height="24" rx="5" fill="#fecaca" stroke="#ef4444"/>
+<text x="301" y="92" text-anchor="middle" fill="#7f1d1d" font-size="9" font-weight="700">K1 exp</text>
+<text x="360" y="92" text-anchor="middle" fill="#7f1d1d" font-size="9" font-weight="700">K2 exp</text>
+<text x="419" y="92" text-anchor="middle" fill="#7f1d1d" font-size="9" font-weight="700">K3 exp</text>
+<line x1="301" y1="100" x2="360" y2="146" stroke="#dc2626" stroke-width="2.5"/>
+<line x1="360" y1="100" x2="360" y2="146" stroke="#dc2626" stroke-width="2.5"/>
+<line x1="419" y1="100" x2="360" y2="146" stroke="#dc2626" stroke-width="2.5"/>
+<rect x="277" y="148" width="166" height="26" rx="6" fill="#dc2626"/>
+<text x="360" y="165" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">Toàn bộ DB bão hòa</text>
+<text x="360" y="194" text-anchor="middle" fill="#475569" font-size="9">Chặn: Jitter, HA Cluster, Shed Load</text>
+<rect x="486" y="42" width="214" height="162" rx="10" fill="#f3e8ff" stroke="#a855f7" stroke-width="1.5"/>
+<text x="593" y="62" text-anchor="middle" fill="#6b21a8" font-size="12" font-weight="800">3. Hot Key Skew</text>
+<rect x="506" y="76" width="174" height="26" rx="6" fill="#e9d5ff" stroke="#c084fc"/>
+<text x="593" y="93" text-anchor="middle" fill="#581c87" font-size="10" font-weight="700">80% QPS → key "flash:sale:1"</text>
+<line x1="593" y1="102" x2="544" y2="146" stroke="#9333ea" stroke-width="3"/>
+<rect x="506" y="148" width="78" height="26" rx="6" fill="#dc2626"/>
+<text x="545" y="165" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="700">Shard 1: 100%</text>
+<rect x="596" y="148" width="84" height="26" rx="6" fill="#dcfce7" stroke="#4ade80"/>
+<text x="638" y="165" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">Shard 2..N: 8%</text>
+<text x="593" y="194" text-anchor="middle" fill="#475569" font-size="9">Chặn: L1 Local Cache, Key Replicas</text>
+</svg>
+<figcaption>Mỗi mô hình tạo dấu vết khác nhau trên metric: Penetration làm tăng miss không hit nổi; Avalanche làm sụt hit ratio diện rộng; Hot Key làm 1 shard bão hòa cục bộ.</figcaption>
+</figure>
+
+<h2 id="1-penetration">1. Cache Penetration: tấn công hoặc bug truy vấn khóa rỗng</h2>
+<p><strong>Penetration</strong> xảy ra khi lưu lượng lớn liên tục truy vấn các định danh không hề tồn tại trong cả Redis lẫn PostgreSQL (do crawler quét ID ngẫu nhiên, bot tấn công DDoS tầng ứng dụng, hoặc bug mobile client gửi ID đã bị xóa). Vì PostgreSQL trả về <code>sql.ErrNoRows</code> nên cache thường không lưu gì cả, dẫn tới 100% request đều xuyên thẳng xuống database.</p>
+<p>Cách phòng thủ theo chiều sâu gồm ba lớp: (1) <strong>kiểm tra định dạng chặt</strong> ở API gateway/handler (chặn ID âm, sai định dạng UUID/ULID trước khi chạm cache), (2) <strong>Negative Caching</strong> lưu giá trị đánh dấu rỗng với TTL ngắn 15–60 giây, và (3) với không gian khóa ngẫu nhiên cực lớn (kẻ tấn công gửi hàng triệu ID giả khác nhau mỗi phút khiến negative cache bị tràn RAM), dùng thêm <strong>Bloom Filter</strong> ở tầng đầu vào để loại bỏ ngay 99% khóa chắc chắn không tồn tại.</p>
+
+<h2 id="2-avalanche">2. Cache Avalanche: sụp đổ diện rộng</h2>
+<p>Khác với Stampede (chỉ 1 khóa nóng hết hạn), <strong>Avalanche</strong> là sự cố quy mô lớn khi hàng trăm nghìn khóa cùng hết hạn tại một thời điểm (vì được nạp hàng loạt cùng TTL cố định) hoặc toàn bộ cụm Redis bị mất kết nối/khởi động lại trắng. Lưu lượng tổng đổ dồn xuống PostgreSQL vượt xa sức chứa tối đa. Phòng thủ đòi hỏi bốn biện pháp kết hợp: rải <strong>TTL jitter</strong> 10–20%, triển khai Redis có High Availability (Sentinel hoặc Cluster trải đa Availability Zone), áp <strong>circuit breaker + concurrency limiter</strong> chặn dòng fallback không giết chết DB, và hỗ trợ <strong>degraded response</strong> (trả dữ liệu stale hoặc tắt tính năng phụ) khi DB quá tải.</p>
+
+<h2 id="3-hot-key">3. Hot Key: nghẽn cục bộ một shard hoặc băng thông NIC</h2>
+<p>Trên Redis Cluster 12 shard, một khóa duy nhất (như kết quả bốc thăm hoặc sản phẩm livestream 100.000 người cùng xem) luôn được băm vào đúng một hash slot thuộc về duy nhất 1 shard. Nếu giá trị khóa nặng 15 KB và nhận 80.000 RPS, chỉ riêng một khóa đó đã nuốt <code>1.2 GB/s</code> băng thông mạng (~9.6 Gbps) và đánh sập CPU đơn luồng của shard đó dù 11 shard còn lại nhàn rỗi ở mức 5% CPU.</p>
+<p>Cách triệt tiêu Hot Key hiệu quả nhất trong Go là kết hợp <strong>L1 in-process local cache với TTL cực ngắn (2–5 giây)</strong> cho tập khóa nóng phát hiện động, hoặc <strong>phân bản khóa (Key Salting / Replicated Keys)</strong> bằng cách ghi cùng giá trị lên <code>N</code> khóa con trải đều các shard rồi đọc ngẫu nhiên một bản sao:</p>
+<pre><code class="language-go">// Kỹ thuật Key Salting: trải 1 hot key ra N shard khác nhau trên Redis Cluster
+const hotKeyReplicas = 8
+
+func (c *HotCache) SetReplicated(ctx context.Context, baseKey string, val []byte, ttl time.Duration) error {
+	pipe := c.rdb.Pipeline()
+	for i := 0; i &lt; hotKeyReplicas; i++ {
+		subKey := fmt.Sprintf("%s:rep:%d", baseKey, i)
+		jitter := time.Duration(rand.IntN(15)) * time.Second
+		pipe.Set(ctx, subKey, val, ttl+jitter)
+	}
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+func (c *HotCache) GetReplicated(ctx context.Context, baseKey string) ([]byte, error) {
+	subKey := fmt.Sprintf("%s:rep:%d", baseKey, rand.IntN(hotKeyReplicas))
+	return c.rdb.Get(ctx, subKey).Bytes()
+}</code></pre>
+
+<h2 id="4-metrics-tr-c-thu-t-ng">4. Nhận diện qua Metrics trước khi gắn nhãn thuật ngữ</h2>
+<div class="callout note"><strong>Observe:</strong> Thuật ngữ chỉ giúp team giao tiếp nhanh trong lúc xử lý sự cố; chính bộ chỉ số định lượng mới chứng minh bạn đang đối mặt với hình thái nào để chọn đúng cách dập lửa.</div>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Hình thái sự cố</th><th>Dấu hiệu trên Redis Metrics</th><th>Dấu hiệu trên PostgreSQL &amp; App</th><th>Biện pháp xử lý tức thì</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Penetration</strong></td><td>Miss rate tăng mạnh; <code>used_memory</code> và CPU Redis bình thường</td><td>DB QPS tăng vọt với tỷ lệ lớn truy vấn trả <code>0 rows</code></td><td>Bật Negative Cache TTL ngắn, lọc input ở WAF/API, thêm Bloom Filter</td></tr>
+<tr><td><strong>Avalanche</strong></td><td><code>expired_keys</code> tăng đột biến hoặc Redis timeout/rớt kết nối</td><td>Hit ratio tụt thẳng đứng về 0%; DB connection pool cạn sạch</td><td>Kích hoạt load shedding / fallback limiter, phục hồi HA, rải lại TTL jitter</td></tr>
+<tr><td><strong>Hot Key</strong></td><td>Hit ratio rất cao (&gt;95%) nhưng 1 shard chạm 100% CPU hoặc nghẽn NIC</td><td>DB nhàn rỗi; p99 latency của Redis tăng cao ở đúng 1 shard</td><td>Bật L1 Local Cache TTL 3–5s hoặc nhân bản khóa sang nhiều shard</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Negative Caching biến thành tấn công ngập RAM (OOM):</strong> Lưu sentinel <code>__NF__</code> với TTL 10 phút cho mọi ID không tồn tại mà không giới hạn định dạng hoặc không phân nhóm RAM. Kẻ tấn công bắn 5 triệu UUID ngẫu nhiên trong 2 phút nhồi đầy Redis, ép <code>allkeys-lru</code> đuổi sạch các khóa người dùng hợp lệ đang nóng. <em>Khắc phục:</em> đặt TTL negative cache thật ngắn (15–30 giây), validate chặt đầu vào, và dùng chính sách <code>allkeys-lfu</code> (giữ khóa có tần suất truy cập cao thay vì khóa mới tạo 1 lần).</li>
+<li><strong>Phát hiện Hot Key quá muộn vì chỉ nhìn trung bình toàn cụm:</strong> Dashboard Grafana chỉ vẽ trung bình CPU của 12 shard (<code>avg(redis_cpu_usage) = 16%</code>) nên không bắn cảnh báo trong khi Shard #4 đã kẹt ở 99% CPU gây timeout diện rộng. <em>Khắc phục:</em> luôn cảnh báo theo <code>max()</code> trên từng shard riêng lẻ, và chạy <code>redis-cli --hotkeys</code> (khi bật <code>allkeys-lfu</code>) hoặc theo dõi bằng Top-K / Count-Min Sketch ngay trong client Go.</li>
+<li><strong>Bloom Filter bị lệch dữ liệu khi tạo mới hoặc xóa bản ghi:</strong> Quên cập nhật Bloom Filter khi có user mới đăng ký dẫn đến false negative (trả 404 sai cho user thật vừa tạo). <em>Khắc phục:</em> chỉ dùng Bloom Filter khi đảm bảo đồng bộ ghi qua luồng tin cậy (hoặc chấp nhận xây dựng lại định kỳ với bộ đếm đúp / Cuckoo Filter) và chỉ kích hoạt chặn cho tập dữ liệu có thể kiểm chứng.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>max by (shard) (redis_cpu_utilization)</code>, <code>rate(redis_net_output_bytes_total[1m])</code> từng shard, tỷ lệ truy vấn DB trả về 0 dòng (<code>db_not_found_total</code>), <code>expired_keys</code>, <code>evicted_keys</code> và độ lệch hit ratio theo nhóm prefix khóa.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Nguyên tắc chẩn đoán nhanh:</strong> Luôn vẽ biểu đồ <code>max</code> theo từng Redis shard thay vì chỉ vẽ trung bình toàn cụm, và đối chiếu đồng thời 3 đường cong: <code>cache_hit_ratio</code>, <code>db_not_found_rate</code> và <code>redis_shard_cpu_max</code>.</div>
+<ul class="checklist">
+<li>Validate đầu vào chặt ở tầng handler và bật Negative Caching TTL ngắn (15–30 giây) để ngăn Cache Penetration.</li>
+<li>Chọn chính sách eviction <code>allkeys-lfu</code> thay vì <code>allkeys-lru</code> cho cụm cache dễ bị quét khóa một lần (scan-resistant).</li>
+<li>Rải TTL jitter và đặt giới hạn fallback xuống PostgreSQL để sống sót qua Cache Avalanche.</li>
+<li>Dùng L1 local cache TTL ngắn (2–5 giây) hoặc Key Salting để giải tỏa nghẽn băng thông/CPU cho Hot Key trên Redis Cluster.</li>
+</ul>

@@ -6,16 +6,27 @@ domain: networking
 category: networking
 tags:
 - networking
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: networking-with-go
-prerequisites: []
-related: []
+- path_id: linux-devops-platform
+  module_id: platform-network-protocols
+- path_id: security-observability-engineer
+  module_id: network-edge-defense
+prerequisites:
+- season-04-networking-with-go-11-tls-https
+related:
+- season-14-grpc-with-go-01-grpc-mental-model
+- season-04-networking-with-go-13-streaming-sse-websocket
+- season-04-networking-with-go-14-reverse-proxy-gateway
+checkpoint_id: articles/networking/http2-multiplexing
 status: published
 url: /articles/networking/http2-multiplexing/
 authors:
 - tiecont
 legacy_urls:
 - /season-04-networking-with-go/12-http2-multiplexing.html
+created_at: '2026-02-17'
+updated_at: '2026-09-20'
 schema_version: 1

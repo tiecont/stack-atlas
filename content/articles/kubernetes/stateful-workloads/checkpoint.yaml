@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-11-stateful-workloads
+article_slug: articles/kubernetes/stateful-workloads
+title: "Stateful Workloads và Persistent Storage Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "stateful-mechanics"
+    prompt: "What three guarantees does a Kubernetes StatefulSet provide, and what critical database duties does it NOT handle automatically?"
+    prompt_vi: "StatefulSet trong Kubernetes cung cấp ba bảo đảm cốt lõi nào, và những nhiệm vụ cơ sở dữ liệu sống còn nào mà nó KHÔNG tự động đảm nhiệm?"
+    options:
+      - "It automatically performs PostgreSQL primary election, WAL lag checks, PITR backups, and zero-split-brain failover"
+      - "It spawns anonymous interchangeable Pods sharing one ReadWriteMany volume and scales all replicas simultaneously"
+      - "It provides stable ordinal identity (pg-0, pg-1) with per-pod Headless DNS, per-ordinal PVCs via volumeClaimTemplates that reattach on restart, and ordered lifecycle—but does NOT handle primary/replica roles, WAL replication, safe failover, or PITR backups"
+      - "It immediately starts a replacement pg-0 on another node the second a worker node loses network connectivity"
+    options_vi:
+      - "Tự động bầu Primary cho PostgreSQL, kiểm tra độ trễ WAL, sao lưu PITR và thực hiện failover không split-brain"
+      - "Sinh các Pod vô danh thay thế lẫn nhau dùng chung một volume ReadWriteMany và khởi chạy song song mọi replica"
+      - "Cung cấp định danh ordinal ổn định (pg-0, pg-1) kèm DNS riêng qua Headless Service, PVC riêng qua volumeClaimTemplates tự gắn lại khi tạo mới và vòng đời theo thứ tự—nhưng KHÔNG hiểu Leader/Primary, không xử lý WAL replication, failover hay sao lưu PITR"
+      - "Lập tức khởi chạy bản pg-0 thay thế trên node khác ngay giây đầu tiên node cũ mất kết nối mạng"
+    correct_index: 2
+    explanation: "StatefulSet solves stable ordinal identity, persistent PVC reattachment, and ordered startup/teardown, whereas database HA (replication, leader election, failover, WAL PITR) belongs to a Managed DB or specialized Operator (CNPG, Strimzi, ECK)."
+    explanation_vi: "StatefulSet giải quyết định danh ordinal, gắn lại đúng PVC và thứ tự khởi tạo/thu gọn, còn toàn bộ nghiệp vụ HA cơ sở dữ liệu (replication, failover, WAL PITR) thuộc về Managed DB hoặc Operator chuyên biệt (CNPG, Strimzi, ECK)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Three incidents strike a StatefulSet database: (1) after a node hangs silently, pg-0 stays stuck Terminating and refuses to reschedule; (2) a new replica stays Pending because its EBS disk landed in az-1 while the Pod can only schedule in az-2; (3) an accidental helm uninstall wipes the cloud disk. What caused each?"
+    prompt_vi: "Ba sự cố xảy ra với database trên StatefulSet: (1) khi một node treo không phản hồi, pg-0 kẹt mãi Terminating không tự tạo lại ở node khác; (2) replica mới kẹt Pending vì ổ EBS tạo ở az-1 còn Pod chỉ còn chỗ ở az-2; (3) helm uninstall nhầm xóa sạch ổ đĩa cloud. Nguyên nhân của từng lỗi là gì?"
+    options:
+      - "Enabling allowVolumeExpansion: true froze pg-0 on the dead node, and WaitForFirstConsumer created EBS in the wrong AZ"
+      - "StatefulSet blocks rescheduling pg-0 without node fencing to prevent split-brain / Volume Multi-Attach corruption; volumeBindingMode: Immediate bound the PVC before Pod placement (use WaitForFirstConsumer); and reclaimPolicy: Delete wiped the disk on PVC deletion (use Retain + offsite backups)"
+      - "Using an Operator like CloudNativePG forces volumeBindingMode: Immediate and disables reclaimPolicy: Retain"
+      - "Missing podAntiAffinity let Kubernetes attach the same ReadWriteOnce EBS volume concurrently to two primary Pods"
+    options_vi:
+      - "Bật allowVolumeExpansion: true làm khóa pg-0 trên node chết, còn WaitForFirstConsumer cấp đĩa EBS sai vùng AZ"
+      - "StatefulSet chủ đích không tạo lại pg-0 khi chưa xác nhận fencing node cũ để tránh split-brain / Volume Multi-Attach; volumeBindingMode: Immediate cấp đĩa trước khi xếp lịch Pod gây lệch AZ (dùng WaitForFirstConsumer); và reclaimPolicy: Delete xóa luôn đĩa vật lý khi xóa PVC (dùng Retain + offsite backup)"
+      - "Dùng Operator như CloudNativePG tự động ép volumeBindingMode: Immediate và vô hiệu hóa reclaimPolicy: Retain"
+      - "Thiếu podAntiAffinity khiến Kubernetes gắn đồng thời cùng một ổ EBS ReadWriteOnce lên hai Pod primary một lúc"
+    correct_index: 1
+    explanation: "StatefulSet favors preventing split-brain over blind rescheduling during node partitions, and production StorageClasses must configure volumeBindingMode: WaitForFirstConsumer, reclaimPolicy: Retain, encryption at rest, and allowVolumeExpansion: true."
+    explanation_vi: "StatefulSet đặt ưu tiên hàng đầu là chống split-brain khi node mất kết nối, còn StorageClass production bắt buộc cấu hình volumeBindingMode: WaitForFirstConsumer, reclaimPolicy: Retain, mã hóa at-rest và allowVolumeExpansion: true."
+  - id: q3
+    section_anchor: "build-vs-managed"
+    prompt: "When comparing Managed Cloud DB (RDS/Cloud SQL) vs. a Kubernetes Operator (CNPG/Strimzi/ECK) vs. a raw self-written StatefulSet, which decision rule best fits production backend teams?"
+    prompt_vi: "Khi cân nhắc giữa Managed Cloud DB (RDS/Cloud SQL), Database Operator (CNPG/Strimzi/ECK) và raw StatefulSet tự viết, nguyên tắc lựa chọn nào phù hợp nhất cho đội ngũ backend ở production?"
+    options:
+      - "Always run production PostgreSQL on raw StatefulSet YAML because getting it up in 10 minutes means HA and major upgrades are trivial"
+      - "Never use Managed Cloud DBs with Kubernetes because Pods cannot keep stable connections to external RDS/Cloud SQL instances"
+      - "Deploy a raw StatefulSet with reclaimPolicy: Delete and Immediate binding whenever on-prem compliance is needed"
+      - "Default to Managed Cloud DB for small-to-medium teams to offload DB pager burden; adopt a mature Operator (CNPG/Strimzi/ECK) with WaitForFirstConsumer, Retain, multi-AZ anti-affinity, quorum PDBs, and restore drills when on-prem/multi-cloud/residency requires in-cluster DBs"
+    options_vi:
+      - "Luôn chạy PostgreSQL production bằng raw StatefulSet YAML vì dựng xong trong 10 phút chứng tỏ HA và nâng cấp major rất đơn giản"
+      - "Không bao giờ dùng Managed Cloud DB cùng Kubernetes vì các Pod không thể giữ kết nối ổn định ra RDS/Cloud SQL bên ngoài"
+      - "Triển khai raw StatefulSet với reclaimPolicy: Delete và chế độ Immediate bất cứ khi nào có yêu cầu on-prem"
+      - "Mặc định chọn Managed Cloud DB cho đội ngũ nhỏ-vừa để tránh gánh nặng trực pager DB; dùng Operator trưởng thành (CNPG/Strimzi/ECK) kèm WaitForFirstConsumer, Retain, anti-affinity đa AZ, PDB theo quorum và diễn tập restore khi yêu cầu on-prem/multi-cloud/data residency"
+    correct_index: 3
+    explanation: "Booting PostgreSQL on a raw StatefulSet takes 10 minutes, but split-brain-safe failover, WAL PITR archiving, regular restore drills, and zero-downtime major upgrades carry high operational burden—delegate them to a Managed DB or mature Operator."
+    explanation_vi: "Dựng PostgreSQL trên raw StatefulSet chỉ tốn 10 phút nhưng vận hành failover không split-brain, WAL archiving PITR, kiểm thử restore định kỳ và nâng cấp major không downtime đòi hỏi đầu tư kỹ thuật nghiêm túc—hãy chọn Managed DB hoặc Operator trưởng thành."

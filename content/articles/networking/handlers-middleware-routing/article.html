@@ -1,25 +1,75 @@
-<p class="lead">Một HTTP backend Go tốt thường là pipeline của <code>http.Handler</code>. Middleware chỉ là function nhận handler và trả về handler mới.</p>
-<h2 id="handler">1. Handler là interface rất nhỏ</h2>
-<pre><span class="code-label">go</span><code>type Handler interface {
+<p class="lead">Một HTTP backend Go chuẩn mực được tổ chức thành pipeline các <code>http.Handler</code> ghép lồng nhau. Middleware không cần phép thuật của framework: nó chỉ là một hàm thuần nhận vào một <code>http.Handler</code> và trả về một <code>http.Handler</code> mới bao bọc hành vi trước và sau khi xử lý request.</p>
+<h2 id="handler">1. Handler là interface tối giản nhưng cực kỳ mạnh</h2>
+<pre><span class="code-label">go</span><code class="language-go">type Handler interface {
     ServeHTTP(ResponseWriter, *Request)
 }</code></pre>
-<p>Sự đơn giản này cho phép router, auth, logging, metrics và business handler compose với nhau.</p>
-<h2 id="middleware">2. Middleware chain</h2>
-<pre><span class="code-label">go</span><code>func logging(next http.Handler) http.Handler {
-    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        start := time.Now()
-        next.ServeHTTP(w, r)
-        log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
-    })
+<p>Chính vì <code>http.Handler</code> chỉ có duy nhất một phương thức, mọi tầng — từ router <code>http.ServeMux</code>, middleware xác thực, logging, metrics, rate limiting cho tới domain handler — đều nói chung một giao ước. Bạn có thể lắp ráp, thay thế và unit test từng mắt xích độc lập mà không bị khóa chặt vào một framework độc quyền.</p>
+<h2 id="middleware">2. Middleware chain và bắt Status Code chuẩn xác</h2>
+<p>Để access log và Prometheus metrics ghi nhận đúng HTTP status code và số byte đã gửi, middleware thường bọc <code>http.ResponseWriter</code>. Tuy nhiên cần lưu ý nếu handler con dùng <code>http.Flusher</code> (cho SSE) hoặc <code>http.ResponseController</code>, struct bọc phải cài đặt phương thức <code>Unwrap() http.ResponseWriter</code> để không vô tình làm gãy các interface mở rộng của thư viện chuẩn:</p>
+<pre><span class="code-label">go</span><code class="language-go">type statusRecorder struct {
+    http.ResponseWriter
+    status int
+    bytes  int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+    if sr.status == 0 {
+        sr.status = code
+        sr.ResponseWriter.WriteHeader(code)
+    }
+}
+
+func (sr *statusRecorder) Write(b []byte) (int, error) {
+    if sr.status == 0 {
+        sr.WriteHeader(http.StatusOK)
+    }
+    n, err := sr.ResponseWriter.Write(b)
+    sr.bytes += n
+    return n, err
+}
+
+func (sr *statusRecorder) Unwrap() http.ResponseWriter { return sr.ResponseWriter }
+
+func logging(logger *slog.Logger) func(http.Handler) http.Handler {
+    return func(next http.Handler) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            start := time.Now()
+            rec := &amp;statusRecorder{ResponseWriter: w}
+            next.ServeHTTP(rec, r)
+            status := rec.status
+            if status == 0 {
+                status = http.StatusOK
+            }
+            logger.InfoContext(r.Context(), "http_request",
+                "method", r.Method,
+                "pattern", r.Pattern,
+                "status", status,
+                "bytes", rec.bytes,
+                "duration_ms", time.Since(start).Milliseconds(),
+            )
+        })
+    }
 }</code></pre>
-<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="HTTP middleware pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">HTTP middleware pipeline</text><path d="M185 137.5 C215 137.5,205 137.5,235 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M385 137.5 C415 137.5,405 137.5,435 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M585 137.5 C615 137.5,605 137.5,635 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="35" y="105" width="150" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="110.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Request</text><rect x="235" y="105" width="150" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="310.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Auth</text><rect x="435" y="105" width="150" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="510.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Tracing</text><rect x="635" y="105" width="150" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="710.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Handler</text></svg><figcaption>Middleware nên thêm cross-cutting behavior; business logic vẫn nên nằm trong service/domain boundary rõ ràng.</figcaption></figure>
+<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="HTTP middleware pipeline"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">HTTP middleware pipeline</text><path d="M185 137.5 C215 137.5,205 137.5,235 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M385 137.5 C415 137.5,405 137.5,435 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M585 137.5 C615 137.5,605 137.5,635 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="35" y="105" width="150" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="110.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Request</text><rect x="235" y="105" width="150" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="310.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Auth</text><rect x="435" y="105" width="150" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="510.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Tracing</text><rect x="635" y="105" width="150" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="710.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Handler</text></svg><figcaption>Thứ tự xếp lớp middleware quyết định trực tiếp độ an toàn và tính quan sát của toàn bộ dịch vụ.</figcaption></figure>
 <h2 id="context">3. Request context là lifecycle signal</h2>
-<p><code>r.Context()</code> bị cancel khi request bị hủy hoặc server-side lifecycle kết thúc phù hợp. Hãy truyền nó xuống DB/HTTP call thay vì tạo <code>context.Background()</code> giữa request path.</p>
-<pre><span class="code-label">go</span><code>func handle(w http.ResponseWriter, r *http.Request) {
-    user, err := repo.FindUser(r.Context(), r.PathValue("id"))
-    // ...
+<p><code>r.Context()</code> bị hủy tự động khi client đóng kết nối, khi HTTP/2 stream nhận <code>RST_STREAM</code> hoặc khi <code>ServeHTTP</code> kết thúc. Hãy luôn truyền <code>r.Context()</code> xuyên suốt xuống truy vấn SQL, Redis và outbound HTTP call để hủy bỏ công việc thừa khi người dùng đã rời đi — tuyệt đối không thay bằng <code>context.Background()</code> giữa đường xử lý request.</p>
+<pre><span class="code-label">go</span><code class="language-go">type ctxKey int
+
+const principalKey ctxKey = iota
+
+func handleGetUser(repo UserRepo) http.HandlerFunc {
+    return func(w http.ResponseWriter, r *http.Request) {
+        user, err := repo.FindUser(r.Context(), r.PathValue("id"))
+        if err != nil {
+            writeDomainError(w, err)
+            return
+        }
+        writeJSON(w, http.StatusOK, user)
+    }
 }</code></pre>
-<div class="callout warn"><strong>Context không phải túi đựng dependency</strong>Dùng context cho cancellation, deadline và request-scoped metadata nhỏ. Đừng nhét database client hay service container vào context.</div>
-<h2 id="boundaries">4. Middleware nào nên có?</h2>
-<ul><li>Request ID / tracing.</li><li>Authentication / authorization boundary phù hợp.</li><li>Access log và metrics.</li><li>Recovery ở process boundary.</li><li>Rate limit nếu thuộc trách nhiệm service.</li></ul>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Handler" target="_blank" rel="noreferrer">http.Handler</a></li><li><a href="https://pkg.go.dev/context" target="_blank" rel="noreferrer">context package</a></li></ul></section>
+<div class="callout warn"><strong>Context không phải túi đựng dependency</strong>Chỉ đặt cancellation, deadline và metadata nhỏ gắn liền với request (trace span, request ID, authenticated principal) vào context bằng kiểu key unexported riêng. Các dependency như DB pool, logger gốc hay repository phải được truyền tường minh qua constructor hoặc struct handler.</div>
+<h2 id="boundaries">4. Thứ tự middleware và đánh đổi thiết kế</h2>
+<ul><li><strong>Ngoài cùng:</strong> Request ID / OpenTelemetry tracing và Panic Recovery (để mọi lỗi tầng trong đều có trace ID và không đánh sập tiến trình).</li><li><strong>Lớp quan sát &amp; bảo vệ:</strong> Structured Access Log, Prometheus Metrics (dùng <code>r.Pattern</code> thay vì <code>r.URL.Path</code> để chống bùng nổ cardinality), Rate Limit và Body size cap.</li><li><strong>Lớp bảo mật:</strong> Authentication (giải mã JWT/session gắn principal vào context) chạy trước Authorization ở từng route cụ thể.</li></ul>
+<table><thead><tr><th>Lựa chọn kiến trúc</th><th>Cách dùng trong Go</th><th>Ưu điểm</th><th>Nhược điểm / Cạm bẫy</th></tr></thead><tbody><tr><td><code>http.Handler</code> chuẩn + <code>ServeMux</code> (Go 1.22+)</td><td><code>func(http.Handler) http.Handler</code></td><td>Không phụ thuộc ngoài, tương thích 100% ecosystem Go</td><td>Thiếu helper bind/validate sẵn, phải viết hàm tiện ích nhỏ</td></tr><tr><td>Router nhẹ tương thích chuẩn (chi)</td><td>Nhóm route <code>r.Group</code> với middleware theo nhánh</td><td>Gọn khi chia route public vs admin, vẫn dùng <code>http.Handler</code></td><td>Thêm một dependency nhẹ</td></tr><tr><td>Framework custom context (Gin/Echo/Fiber)</td><td><code>func(*gin.Context)</code></td><td>Tiện ích sẵn cho prototype nhanh</td><td>Tách khỏi <code>http.Handler</code> chuẩn; Fiber dùng fasthttp không hỗ trợ HTTP/2 chuẩn</td></tr></tbody></table>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Bùng nổ High-Cardinality Metrics do gắn <code>r.URL.Path</code> làm label:</strong> Nếu middleware đo latency đẩy trực tiếp <code>/users/981234</code> vào Prometheus thay vì mẫu route <code>/users/{id}</code> (<code>r.Pattern</code> trên Go 1.23+), hàng triệu user ID khác nhau sẽ làm Prometheus OOMKill. <em>Chẩn đoán:</em> số time-series tăng vọt không dừng trên metric <code>http_request_duration_seconds</code>. <em>Khắc phục:</em> chỉ dùng route template (<code>r.Pattern</code>) hoặc nhóm mọi đường dẫn không khớp về nhãn <code>unmatched</code>.</li><li><strong>Bọc <code>ResponseWriter</code> làm mất <code>http.Flusher</code> / <code>http.Hijacker</code>:</strong> Middleware logging tự viết nhúng <code>http.ResponseWriter</code> nhưng quên triển khai <code>Unwrap()</code> khiến endpoint SSE hoặc WebSocket phía sau đột ngột báo lỗi type assertion thất bại. <em>Khắc phục:</em> luôn cài đặt <code>Unwrap() http.ResponseWriter</code> và dùng <code>http.NewResponseController(w)</code> trong handler.</li><li><strong>Thứ tự Recovery sai hoặc ghi đè response sau khi đã gửi header:</strong> Nếu Panic Recovery đặt bên trong Access Log, panic có thể bị nuốt mà không ghi log 500 hoặc ghi hai lần <code>WriteHeader</code> (cảnh báo <code>http: superfluous response.WriteHeader call</code>). <em>Khắc phục:</em> đặt Access Log bọc ngoài Recovery để log luôn thấy status 500 cuối cùng, và tuyệt đối không ghi tiếp vào <code>w</code> sau khi đã trả lỗi.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Handler" target="_blank" rel="noreferrer">http.Handler</a></li><li><a href="https://pkg.go.dev/context" target="_blank" rel="noreferrer">context package</a></li></ul></section>

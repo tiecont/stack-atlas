@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import type { ContentRevisionDiff } from '@/lib/api/client';
 import styles from '../admin-content.module.css';
 import {
   createAdminContentService,
@@ -11,6 +12,7 @@ import {
 import { AdminContentError } from './admin-content-error';
 import { ContentStatusLabel } from './content-status';
 import { RevisionRows } from './admin-content-detail';
+import { RevisionDiffPanel } from './admin-content-publishing-workflow';
 
 const service = createAdminContentService();
 
@@ -24,6 +26,11 @@ export function AdminContentRevisions({ contentId }: { contentId: string }) {
   }>();
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [fromRevisionId, setFromRevisionId] = useState('');
+  const [toRevisionId, setToRevisionId] = useState('');
+  const [diff, setDiff] = useState<ContentRevisionDiff | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<unknown | null>(null);
   const requestKey = `${contentId}:${refreshKey}`;
   const currentResult = result?.key === requestKey ? result : undefined;
   const item = currentResult?.item ?? null;
@@ -86,6 +93,21 @@ export function AdminContentRevisions({ contentId }: { contentId: string }) {
     }
   }
 
+  async function runDiff() {
+    if (!fromRevisionId || !toRevisionId || fromRevisionId === toRevisionId) return;
+    setDiffLoading(true);
+    setDiffError(null);
+    try {
+      const resultDiff = await service.diffRevisions(contentId, fromRevisionId, toRevisionId);
+      setDiff(resultDiff);
+    } catch (cause) {
+      setDiffError(cause);
+      setDiff(null);
+    } finally {
+      setDiffLoading(false);
+    }
+  }
+
   if (loading) {
     return (
       <div aria-busy="true" className={styles.loadingState} role="status">
@@ -123,6 +145,56 @@ export function AdminContentRevisions({ contentId }: { contentId: string }) {
         <h2>Revisions</h2>
         <span className={styles.revisionMeta}>{revisions.length} loaded</span>
       </div>
+      {revisions.length >= 2 && (
+        <div className={styles.workflowToolbar}>
+          <label className={styles.fieldLabel} htmlFor="rev-diff-from">
+            From revision
+            <select
+              className={styles.select}
+              id="rev-diff-from"
+              onChange={(event) => setFromRevisionId(event.target.value)}
+              value={fromRevisionId}
+            >
+              <option value="">Select baseline…</option>
+              {revisions.map((rev) => (
+                <option key={rev.revisionId} value={rev.revisionId}>
+                  R{rev.revisionNumber}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.fieldLabel} htmlFor="rev-diff-to">
+            To revision
+            <select
+              className={styles.select}
+              id="rev-diff-to"
+              onChange={(event) => setToRevisionId(event.target.value)}
+              value={toRevisionId}
+            >
+              <option value="">Select target…</option>
+              {revisions.map((rev) => (
+                <option key={rev.revisionId} value={rev.revisionId}>
+                  R{rev.revisionNumber}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className={styles.workflowActions}>
+            <button
+              className={styles.secondaryButton}
+              disabled={
+                diffLoading || !fromRevisionId || !toRevisionId || fromRevisionId === toRevisionId
+              }
+              onClick={() => void runDiff()}
+              type="button"
+            >
+              {diffLoading ? 'Comparing…' : 'Compare revisions'}
+            </button>
+          </div>
+        </div>
+      )}
+      {diffError ? <AdminContentError action="compare revisions" error={diffError} /> : null}
+      {diff && <RevisionDiffPanel diff={diff} />}
       <RevisionRows revisions={revisions} />
       {error && <AdminContentError action="read more revisions" error={error} onRetry={loadMore} />}
       {nextCursor && (

@@ -6,16 +6,27 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: architecture-patterns
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-architecture-patterns
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-architecture-ddd
+prerequisites:
+- season-23-architecture-patterns-03-clean-hexagonal
+related:
+- season-13-microservices-architecture-02-service-boundaries
+- season-23-architecture-patterns-05-aggregate-invariants
+- season-23-architecture-patterns-06-cqrs
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/ddd-bounded-context
 status: published
 url: /articles/architecture/ddd-bounded-context/
 authors:
 - tiecont
 legacy_urls:
 - /season-23-architecture-patterns/04-ddd-bounded-context.html
+created_at: '2026-04-06'
+updated_at: '2026-10-12'
 schema_version: 1

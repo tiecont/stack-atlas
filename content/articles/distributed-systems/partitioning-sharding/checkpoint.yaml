@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-09-partitioning-sharding
+article_slug: articles/distributed-systems/partitioning-sharding
+title: "Partitioning, Sharding và Consistent Hashing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "range-vs-hash"
+    prompt: "What is the fundamental trade-off between Range Partitioning and Hash Partitioning when distributing a large dataset across shards?"
+    prompt_vi: "Đánh đổi cốt lõi giữa Range Partitioning và Hash Partitioning khi phân mảnh tập dữ liệu lớn qua nhiều shard là gì?"
+    options:
+      - "Range partitioning preserves key order for efficient range scans but risks write hotspots on sequentially increasing keys, whereas hash partitioning distributes keys evenly across shards at the cost of making range queries scatter across shards"
+      - "Range partitioning eliminates all hotspots automatically, whereas hash partitioning guarantees single-shard sequential range scans"
+      - "Range partitioning requires Consistent Hashing virtual nodes, whereas hash partitioning only works with modulo `N`"
+      - "Hash partitioning eliminates the need for a shard router, whereas range partitioning prevents adding new shards online"
+    options_vi:
+      - "Range partitioning giữ thứ tự khóa giúp quét khoảng (range scan) hiệu quả nhưng dễ tạo hotspot khi khóa tăng tuần tự, còn hash partitioning phân phối đều hơn nhưng khiến truy vấn theo khoảng phải quét phân tán nhiều shard"
+      - "Range partitioning tự động triệt tiêu mọi hotspot, còn hash partitioning đảm bảo truy vấn khoảng tuần tự chỉ chạm một shard"
+      - "Range partitioning bắt buộc dùng virtual nodes của Consistent Hashing, còn hash partitioning chỉ hoạt động với phép chia lấy dư modulo `N`"
+      - "Hash partitioning loại bỏ nhu cầu dùng router định tuyến shard, còn range partitioning không cho phép thêm shard trực tuyến"
+    correct_index: 0
+    explanation: "Range partitioning keeps adjacent keys together for efficient range scans, but monotonically increasing keys (such as timestamps or auto-IDs) concentrate all new writes onto the latest shard. Hash partitioning spreads writes uniformly across shards, but adjacent keys land on different shards, making range scans expensive."
+    explanation_vi: "Range partitioning giữ các khóa liền kề cùng một chỗ giúp range scan nhanh, nhưng khóa tăng tuần tự (như timestamp hay ID tự tăng) sẽ dồn mọi lệnh ghi mới vào shard cuối. Hash partitioning trải tải đều hơn nhưng các khóa liền kề nằm rải rác ở nhiều shard, làm range query kém hiệu quả."
+  - id: q2
+    section_anchor: "shard-key"
+    prompt: "After sharding an e-commerce database by `order_id`, latency on the user's 'My Orders' page (`WHERE user_id = ?`) spikes dramatically as the cluster grows from 4 to 32 shards. Why did this happen?"
+    prompt_vi: "Sau khi shard cơ sở dữ liệu thương mại điện tử theo `order_id`, độ trễ trang 'Đơn hàng của tôi' (`WHERE user_id = ?`) tăng vọt khi cụm mở rộng từ 4 lên 32 shard. Vì sao hiện tượng này xảy ra?"
+    options:
+      - "Because Consistent Hashing cannot route queries once a cluster exceeds 16 shards"
+      - "Because sharding by `order_id` broke data locality for `user_id` lookups, forcing the router to perform a 32-shard fan-out (scatter-gather) query on every page load"
+      - "Because hash partitioning automatically converts every `WHERE user_id = ?` lookup into a full range rebalancing job"
+      - "Because routers only support range partitioning when querying secondary attributes"
+    options_vi:
+      - "Vì Consistent Hashing không thể định tuyến truy vấn khi cụm vượt quá 16 shard"
+      - "Vì chọn shard key là `order_id` đã phá vỡ tính cục bộ dữ liệu cho truy vấn theo `user_id`, buộc router phải thực hiện truy vấn fan-out (quét tán xạ) tới cả 32 shard cho mỗi lần tải trang"
+      - "Vì hash partitioning tự động biến mọi truy vấn `WHERE user_id = ?` thành tác vụ rebalance toàn dải khóa"
+      - "Vì router chỉ hỗ trợ range partitioning khi truy vấn các thuộc tính phụ"
+    correct_index: 1
+    explanation: "The shard key is a long-term data-modeling decision that dictates query shape, locality, hotspots, and fan-out. When the primary access pattern filters by `user_id` rather than `order_id`, every lookup misses single-shard routing and fans out across all 32 shards."
+    explanation_vi: "Shard key là quyết định mô hình dữ liệu dài hạn quy định trực tiếp hình thái truy vấn, tính cục bộ, hotspot và mức độ fan-out. Khi luồng đọc chính lọc theo `user_id` thay vì `order_id`, router không thể đi thẳng một shard mà phải fan-out sang toàn bộ 32 shard."
+  - id: q3
+    section_anchor: "consistent-hashing"
+    prompt: "Why do production sharded stores pair Consistent Hashing with Virtual Nodes (vnodes) instead of simple `hash(key) % N`, and what operational mindset is still required when adding a shard?"
+    prompt_vi: "Vì sao các hệ lưu trữ phân mảnh trong production kết hợp Consistent Hashing với Virtual Nodes (vnodes) thay vì phép `hash(key) % N` đơn giản, và vẫn cần tư duy vận hành nào khi thêm shard mới?"
+    options:
+      - "Consistent Hashing moves 100% of keys on every node change to guarantee freshness, and rebalancing requires zero network bandwidth"
+      - "Virtual Nodes eliminate the need to copy any existing data onto the newly added shard during rebalancing"
+      - "Consistent Hashing minimizes key remapping when membership changes and Virtual Nodes smooth load distribution across nodes, yet rebalancing remains a real production workload requiring data copy, consistency preservation, and bandwidth throttling"
+      - "Simple `hash(key) % N` only supports range scans, whereas Virtual Nodes convert hash partitions into ordered B-trees"
+    options_vi:
+      - "Consistent Hashing di chuyển 100% khóa mỗi khi đổi node để đảm bảo dữ liệu tươi mới, còn rebalance không tốn băng thông mạng"
+      - "Virtual Nodes loại bỏ hoàn toàn việc phải sao chép dữ liệu cũ sang shard mới trong lúc rebalance"
+      - "Consistent Hashing giảm mạnh lượng khóa phải di chuyển khi membership đổi và Virtual Nodes giúp cân bằng tải giữa các node, nhưng rebalance vẫn là một production workload thực thụ cần sao chép dữ liệu, giữ consistency và giới hạn băng thông"
+      - "Phép `hash(key) % N` chỉ hỗ trợ range scan, còn Virtual Nodes chuyển các phân vùng băm thành cây B-tree có thứ tự"
+    correct_index: 2
+    explanation: "With `hash(key) % N`, changing `N` remaps nearly all keys; Consistent Hashing restricts movement to only the affected ring segments, and Virtual Nodes prevent uneven ring arcs across physical machines. Even so, adding a shard is never free—copying data safely requires consistency controls and throttling so source/target nodes aren't overloaded."
+    explanation_vi: "Với `hash(key) % N`, đổi `N` làm ánh xạ lại gần như toàn bộ khóa; Consistent Hashing giới hạn dữ liệu phải chuyển đúng phần cung bị ảnh hưởng, còn Virtual Nodes làm phẳng độ chênh tải giữa các máy. Tuy nhiên thêm shard không hề miễn phí — việc copy dữ liệu vẫn phải giữ consistency và throttle băng thông để không làm quá tải nguồn/đích."

@@ -1,30 +1,52 @@
-<p class="lead">Không phải HTTP response nào cũng là JSON được tạo xong rồi gửi một lần. Go cho phép stream dữ liệu dần; từ đó ta có SSE, downloads lớn và các kiểu realtime communication khác.</p>
-<h2 id="stream">1. Streaming response</h2>
-<pre><span class="code-label">go</span><code>func stream(w http.ResponseWriter, r *http.Request) {
-    flusher, ok := w.(http.Flusher)
-    if !ok {
-        http.Error(w, "streaming unsupported", 500)
-        return
-    }
+<p class="lead">Không phải mọi HTTP response đều là một cục JSON ngắn gửi xong rồi đóng ngay. Go cho phép đẩy từng phần dữ liệu theo thời gian thực qua chunked streaming, Server-Sent Events (SSE) hoặc nâng cấp kết nối sang WebSocket — mỗi mô hình mang theo một bộ thách thức riêng về buffer, backpressure và graceful shutdown.</p>
+<h2 id="stream">1. Streaming response và ResponseController trong Go hiện đại</h2>
+<p>Mặc định, <code>http.ResponseWriter</code> buffer dữ liệu để tối ưu syscall trước khi đẩy ra socket. Để client nhận được từng mảnh ngay lập tức (như stream token từ LLM, log build CI hoặc xuất tệp CSV lớn), bạn phải gọi <code>Flush()</code>. Từ Go 1.20+, hãy dùng <code>http.NewResponseController(w)</code> thay vì ép kiểu trực tiếp <code>w.(http.Flusher)</code> vì nó tự động <code>Unwrap()</code> xuyên qua các middleware bọc response writer và cho phép gỡ <code>WriteDeadline</code> riêng cho endpoint streaming:</p>
+<pre><span class="code-label">go</span><code class="language-go">func streamEvents(w http.ResponseWriter, r *http.Request) {
+    rc := http.NewResponseController(w)
+    // Tắt WriteTimeout cứng của server cho kết nối streaming này
+    _ = rc.SetWriteDeadline(time.Time{})
 
-    for i := 0; i &lt; 5; i++ {
-        fmt.Fprintf(w, "chunk %d\n", i)
-        flusher.Flush()
-        time.Sleep(time.Second)
+    w.Header().Set("Content-Type", "text/event-stream")
+    w.Header().Set("Cache-Control", "no-cache")
+    w.Header().Set("X-Accel-Buffering", "no") // Tắt proxy buffering trên Nginx
+
+    keepalive := time.NewTicker(15 * time.Second)
+    defer keepalive.Stop()
+
+    sub := broker.Subscribe(r.Context(), r.PathValue("topic"))
+    for {
+        select {
+        case &lt;-r.Context().Done():
+            return // Client đã ngắt kết nối hoặc server đang shutdown
+        case &lt;-keepalive.C:
+            if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil {
+                return
+            }
+            if err := rc.Flush(); err != nil {
+                return
+            }
+        case evt, ok := &lt;-sub:
+            if !ok {
+                return
+            }
+            if _, err := fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", evt.ID, evt.Type, evt.JSON); err != nil {
+                return
+            }
+            if err := rc.Flush(); err != nil {
+                return
+            }
+        }
     }
 }</code></pre>
-<h2 id="sse">2. Server-Sent Events</h2>
-<p>SSE dùng HTTP response lâu dài để server đẩy text events xuống client. Nó phù hợp khi data chủ yếu đi một chiều server → browser và bạn muốn semantics đơn giản hơn WebSocket.</p>
-<pre><span class="code-label">go</span><code>w.Header().Set("Content-Type", "text/event-stream")
-w.Header().Set("Cache-Control", "no-cache")
-
-fmt.Fprintf(w, "event: update\n")
-fmt.Fprintf(w, "data: %s\n\n", payload)
-flusher.Flush()</code></pre>
+<h2 id="sse">2. Server-Sent Events (SSE)</h2>
+<p>SSE chạy hoàn toàn trên HTTP chuẩn (hỗ trợ cả HTTP/2 multiplexing, cookie/Bearer auth và proxy doanh nghiệp thân thiện) để server đẩy sự kiện text một chiều xuống client. Trình duyệt có sẵn API <code>EventSource</code> tự động reconnect kèm header <code>Last-Event-ID</code> giúp server phát bù các sự kiện bị lỡ trong khoảng mất mạng.</p>
 <h2 id="ws">3. WebSocket</h2>
-<p>WebSocket tạo kênh bidirectional lâu dài và có framing riêng. Standard library Go cung cấp các primitives HTTP/network cần thiết nhưng application thường dùng một WebSocket implementation/library chuyên dụng thay vì tự viết frame protocol.</p>
-<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="Chọn communication model"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Chọn communication model</text><path d="M220 137.5 C250 137.5,245 137.5,275 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M445 137.5 C475 137.5,470 137.5,500 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M670 137.5 C700 137.5,695 137.5,725 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="50" y="105" width="170" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="135.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">REST JSON</text><rect x="275" y="105" width="170" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="360.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Streaming</text><rect x="500" y="105" width="170" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="585.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">SSE</text><rect x="725" y="105" width="130" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="790.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">WebSocket</text></svg><figcaption>Chọn protocol theo direction, message rate, intermediaries, reconnect semantics và operational complexity.</figcaption></figure>
-<h2 id="lifecycle">4. Long-lived connection cần lifecycle rõ ràng</h2>
-<ul><li>Heartbeat/idle policy.</li><li>Backpressure khi client đọc chậm.</li><li>Cancellation khi client disconnect.</li><li>Connection limit và memory per connection.</li><li>Graceful shutdown.</li></ul>
-<div class="callout warn"><strong>Realtime không chỉ là syntax</strong>10.000 connection idle và 10.000 connection đẩy 100 message/s là hai workload hoàn toàn khác nhau. Capacity planning phải dựa trên traffic thật.</div>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Flusher" target="_blank" rel="noreferrer">http.Flusher</a></li><li><a href="https://pkg.go.dev/net/http" target="_blank" rel="noreferrer">net/http</a></li></ul></section>
+<p>WebSocket khởi đầu bằng HTTP/1.1 <code>Upgrade: websocket</code> rồi chuyển đổi TCP socket thành kênh <strong>song công toàn phần (full-duplex)</strong> với framing riêng cho cả text lẫn binary. Thư viện chuẩn Go cung cấp <code>http.Hijacker</code> nhưng ở production bạn nên dùng thư viện hoàn chỉnh (như <code>github.com/coder/websocket</code> hoặc <code>gorilla/websocket</code>) có sẵn xử lý ping/pong, close handshake, giới hạn kích thước khung và nén per-message.</p>
+<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="Chọn communication model"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Chọn communication model</text><path d="M220 137.5 C250 137.5,245 137.5,275 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M445 137.5 C475 137.5,470 137.5,500 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M670 137.5 C700 137.5,695 137.5,725 137.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="50" y="105" width="170" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="135.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">REST JSON</text><rect x="275" y="105" width="170" height="65" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="360.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Streaming</text><rect x="500" y="105" width="170" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="585.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">SSE</text><rect x="725" y="105" width="130" height="65" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="790.0" y="142.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">WebSocket</text></svg><figcaption>Chọn mô hình giao tiếp theo chiều dữ liệu, tần suất bản tin, khả năng đi qua proxy/CDN và độ phức tạp vận hành.</figcaption></figure>
+<h2 id="tradeoffs">So sánh Chunked Streaming, SSE và WebSocket</h2>
+<table><thead><tr><th>Mô hình</th><th>Chiều giao tiếp</th><th>Hoạt động qua HTTP/2 &amp; Proxy</th><th>Use case phù hợp nhất</th></tr></thead><tbody><tr><td>Chunked HTTP Streaming</td><td>Server → Client (1 chiều)</td><td>Tốt; cần tắt proxy response buffering</td><td>Xuất file lớn, NDJSON stream, AI token streaming</td></tr><tr><td>Server-Sent Events (SSE)</td><td>Server → Client (text UTF-8)</td><td>Rất tốt trên HTTP/2 (không bị giới hạn 6 tab HTTP/1.1)</td><td>Live feed, thông báo, tiến độ job, ticker chứng khoán</td></tr><tr><td>WebSocket</td><td>Hai chiều song song (text &amp; binary)</td><td>Chạy trên TCP/Upgrade riêng; nhiều CDN/LB cần cấu hình riêng</td><td>Chat thời gian thực, game, collaborative editor, terminal</td></tr><tr><td>gRPC Bidirectional Stream</td><td>Hai chiều trên HTTP/2 frames</td><td>Chuẩn cho microservice-to-microservice; browser cần gRPC-Web</td><td>Đồng bộ dữ liệu tốc độ cao giữa các dịch vụ backend</td></tr></tbody></table>
+<h2 id="lifecycle">4. Long-lived connection cần lifecycle và backpressure rõ ràng</h2>
+<ul><li><strong>Heartbeat / Ping-Pong định kỳ:</strong> Giữ kết nối không bị idle timeout của ALB/Cloudflare (thường 60–100s) cắt mất, đồng thời phát hiện sớm client chết ngầm.</li><li><strong>Backpressure cho slow consumer:</strong> Mỗi subscriber phải có bounded channel (ví dụ buffer 64 sự kiện); khi một client mạng yếu không đọc kịp và buffer đầy, phải <em>drop</em> hoặc ngắt riêng client đó thay vì làm block toàn bộ fan-out broker!</li><li><strong>Cancellation &amp; Graceful Shutdown:</strong> Gắn <code>BaseContext</code> của server để khi nhận <code>SIGTERM</code>, toàn bộ vòng lặp SSE/WebSocket nhận tín hiệu đóng lịch sự kèm thông báo reconnect với jitter.</li></ul>
+<div class="callout warn"><strong>Realtime không chỉ là cú pháp</strong>10.000 kết nối idle tốn vài trăm MB RAM, nhưng 10.000 kết nối cùng đẩy 50 sự kiện/s đòi hỏi 500.000 lần ghi/s — thiết kế fan-out, serialization một lần rồi broadcast và giới hạn kết nối per-user mới là phần quyết định sống còn.</div>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Một Slow Consumer làm đóng băng toàn bộ phòng chat/broker:</strong> Broker duyệt qua slice các subscriber và gửi đồng bộ vào unbuffered channel (hoặc ghi thẳng vào <code>net.Conn</code>) của từng client; một client mất kết nối mạng di động làm <code>Write</code> block hàng chục giây, kéo chết tất cả client khỏe khác. <em>Khắc phục:</em> cấp bounded outbound channel riêng cho từng client và dùng <code>select { case ch &lt;- msg: default: disconnectSlowClient() }</code>.</li><li><strong>Client không thấy sự kiện cho tới khi kết nối đóng (Proxy Buffering):</strong> Nginx, Envoy hoặc middleware gzip nén tích lũy đủ 4–32 KB mới đẩy ra mạng, biến SSE thành response treo im lặng. <em>Chẩn đoán:</em> gọi trực tiếp vào Go Pod thì thấy sự kiện ngay, đi qua Ingress thì mất tích. <em>Khắc phục:</em> gửi header <code>X-Accel-Buffering: no</code>, bỏ qua middleware nén gzip cho đường dẫn <code>text/event-stream</code> và cấu hình <code>proxy_buffering off</code>.</li><li><strong>Thundering Herd khi deploy lại server Realtime:</strong> 50.000 kết nối WebSocket/SSE bị ngắt đồng loạt lúc rolling update và tất cả client đồng thời kết nối lại đúng giây thứ 0, làm quá tải bước xác thực JWT/DB. <em>Khắc phục:</em> đóng kết nối rải dần (staggered drain) khi shutdown và bắt buộc client dùng exponential backoff có random jitter khi reconnect.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Flusher" target="_blank" rel="noreferrer">http.Flusher</a></li><li><a href="https://pkg.go.dev/net/http" target="_blank" rel="noreferrer">net/http</a></li></ul></section>

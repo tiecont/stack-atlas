@@ -85,9 +85,7 @@ test('lab guides and example downloads expose only registered public files', asy
   const privateLabFile = await request.get('/labs/kubernetes-foundations/files/Makefile');
   expect(privateLabFile.status()).toBe(404);
 
-  const privateExampleFile = await request.get(
-    '/examples/atlas-demo-api/files/cmd/server/main_test.go',
-  );
+  const privateExampleFile = await request.get('/examples/go-outbox-kafka-relay/files/Makefile');
   expect(privateExampleFile.status()).toBe(404);
 
   const legacyLabGuide = await request.get('/labs/kubernetes/01-foundations/README.md');
@@ -153,9 +151,11 @@ test('auth screens, metadata endpoints, health, and not-found route respond', as
   expect(learnerAdminRoute.status()).toBe(404);
 });
 
-test('home hero links to Go IDE and theme toggle persists dark/light mode', async ({ page }) => {
+test('home hero links to Practice IDE and theme toggle persists dark/light mode', async ({
+  page,
+}) => {
   await page.goto('/');
-  const ideLink = page.getByRole('link', { name: /Open Go IDE/ });
+  const ideLink = page.getByRole('link', { name: /Open Practice IDE/ });
   await expect(ideLink).toHaveAttribute('href', '/practice/');
 
   const toggle = page.locator('[data-theme-toggle]');
@@ -165,4 +165,32 @@ test('home hero links to Go IDE and theme toggle persists dark/light mode', asyn
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('inline SVG diagram block and LEARN-001 comprehension checkpoint render and complete cleanly', async ({
+  page,
+}) => {
+  await page.goto('/articles/architecture/control-plane-diagram/');
+  await expect(
+    page.getByRole('heading', { name: 'Control Plane Architecture Diagram' }),
+  ).toBeVisible();
+  await expect(page.locator('figure.content-diagram svg[role="img"]')).toHaveAttribute(
+    'aria-label',
+    'Control plane topology diagram',
+  );
+  await expect(page.getByText('Inline architecture SVG')).toBeVisible();
+
+  const checkpoint = page.locator('section.checkpoint-card');
+  await expect(checkpoint.getByRole('heading', { name: 'Knowledge Checkpoint' })).toBeVisible();
+  await checkpoint
+    .getByLabel('Understanding invariants, failure modes, and verifiable production trade-offs')
+    .check();
+  await checkpoint
+    .getByLabel(
+      'Apply the pattern in a sandboxed exercise or lab and revisit via spaced repetition',
+    )
+    .check();
+  await checkpoint.getByRole('button', { name: 'Verify understanding' }).click();
+  await expect(checkpoint.getByText(/Checkpoint passed!/)).toBeVisible();
+  await expect(checkpoint.getByText('CHECKPOINT PASSED', { exact: true })).toBeVisible();
 });

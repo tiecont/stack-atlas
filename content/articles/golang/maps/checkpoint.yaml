@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-05-maps
+article_slug: articles/golang/maps
+title: "Maps và Set-like Data Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "Why does 'byRoute[\"/health\"].Hits++' fail to compile when 'byRoute' has type 'map[string]Stats', and what invariant underlies Go map element access?"
+    prompt_vi: "Vì sao câu lệnh 'byRoute[\"/health\"].Hits++' không biên dịch được khi 'byRoute' có kiểu 'map[string]Stats', và bất biến nào của map trong Go đứng sau quy tắc này?"
+    options:
+      - "Struct values stored inside a Go map become immutable constants once inserted unless the struct implements comparable"
+      - "Go forbids incrementing integer fields on values retrieved from maps because missing keys return a nil struct pointer"
+      - "Map keys of type string cannot be paired with mutable struct values unless pre-sized via make(map[string]Stats, n)"
+      - "Map values are unaddressable because growth/rehashing relocates entries; read, modify, and reassign the struct (or store *Stats)"
+    options_vi:
+      - "Struct value lưu bên trong Go map trở thành hằng số bất biến sau khi chèn trừ khi struct cài đặt interface comparable"
+      - "Go cấm tăng giá trị trường số nguyên trên phần tử lấy từ map vì key không tồn tại sẽ trả về con trỏ struct nil"
+      - "Map có key kiểu string không thể ghép với struct value có thể sửa đổi trừ khi đã pre-size bằng make(map[string]Stats, n)"
+      - "Giá trị trong map không addressable vì mở rộng/rehash sẽ di dời entry; phải đọc ra, sửa rồi gán lại cả struct (hoặc lưu *Stats)"
+    correct_index: 3
+    explanation: "Because a map may relocate its buckets during growth, taking the address of m[k] would create dangling pointers. Therefore Go makes map values unaddressable: updating a struct value requires s := m[k]; s.Hits++; m[k] = s (or storing *Stats)."
+    explanation_vi: "Do map có thể di chuyển bucket sang vùng nhớ mới khi mở rộng, lấy địa chỉ của m[k] sẽ tạo ra con trỏ lơ lửng. Vì vậy Go quy định phần tử map không addressable: muốn sửa struct value phải đọc ra, cập nhật rồi gán lại cả entry (hoặc lưu *Stats)."
+  - id: q2
+    section_anchor: s5
+    prompt: "An HTTP API wraps every handler in panic-recovery middleware, yet under concurrent load the entire Go process terminates abruptly with 'fatal error: concurrent map read and map write'. Why didn't recover() save the process?"
+    prompt_vi: "Một HTTP API đã bọc mọi handler bằng middleware recover panic, nhưng dưới tải đồng thời cả tiến trình Go vẫn chết đột ngột với 'fatal error: concurrent map read and map write'. Vì sao recover() không cứu được tiến trình?"
+    options:
+      - "HTTP recovery middleware runs on a separate goroutine from the request handler, so it cannot intercept panics thrown inside handlers"
+      - "Built-in Go maps only throw fatal errors when two writers collide simultaneously; one reader alongside one writer is always safe"
+      - "Unsynchronized map read/write triggers an unrecoverable runtime fatal throw; synchronize with sync.RWMutex or atomic.Pointer swaps"
+      - "defer recover() only intercepts map concurrency panics when the map was initialized with make() rather than a composite literal"
+    options_vi:
+      - "Middleware recover của HTTP chạy trên goroutine tách biệt với request handler nên không thể chặn bất kỳ panic nào từ handler"
+      - "Map built-in của Go chỉ throw fatal error khi có hai writer ghi đè đồng thời; một reader chạy song song một writer luôn an toàn"
+      - "Đọc/ghi map thiếu đồng bộ gây runtime fatal throw không thể recover(); phải đồng bộ bằng sync.RWMutex hoặc đổi snapshot atomic.Pointer"
+      - "defer recover() chỉ bắt được panic đồng thời của map khi map được khởi tạo bằng make() thay vì composite literal"
+    correct_index: 2
+    explanation: "The Go runtime detects unsynchronized concurrent map mutation and executes a fatal throw to prevent silent memory corruption—bypassing defer/recover completely. Catch these bugs early with 'go test -race ./...' and synchronize all shared read/write access."
+    explanation_vi: "Go runtime phát hiện sửa đổi map đồng thời thiếu đồng bộ và gọi fatal throw nhằm ngăn hỏng bộ nhớ âm thầm, bỏ qua hoàn toàn cơ chế defer/recover. Cần phát hiện sớm bằng 'go test -race ./...' và đồng bộ hóa mọi truy cập read/write dùng chung."
+  - id: q3
+    section_anchor: s3
+    prompt: "When choosing between 'map[K]V + sync.RWMutex', 'sync.Map', and 'map[K]struct{}' for backend services, which trade-off accurately guides the selection?"
+    prompt_vi: "Khi lựa chọn giữa 'map[K]V + sync.RWMutex', 'sync.Map' và 'map[K]struct{}' trong backend, nguyên tắc đánh đổi nào sau đây là chính xác?"
+    options:
+      - "Use map+RWMutex for general caches, sync.Map only for write-once/read-heavy stable keys, and map[K]struct{} for 0-byte sets"
+      - "Always replace map[K]V + sync.RWMutex with sync.Map in concurrent services because sync.Map uses less RAM and enforces compile-time types"
+      - "Prefer map[string]bool over map[string]struct{} for million-entry sets because bool values pack into key hash bits at zero extra memory"
+      - "Call delete() or clear() on a giant map after traffic spikes so the Go runtime immediately shrinks the bucket array and returns RSS to the OS"
+    options_vi:
+      - "Dùng map+RWMutex cho cache chung, chỉ dùng sync.Map khi key ghi 1 lần đọc cực nhiều, và map[K]struct{} cho set 0 byte"
+      - "Luôn thay map[K]V + sync.RWMutex bằng sync.Map ở mọi service đồng thời vì sync.Map tốn ít RAM hơn và kiểm tra kiểu lúc biên dịch"
+      - "Ưu tiên map[string]bool hơn map[string]struct{} cho set triệu phần tử vì bool được nén vào bit hash của key không tốn thêm RAM"
+      - "Gọi delete() hoặc clear() trên map lớn sau đỉnh tải để Go runtime lập tức thu nhỏ mảng bucket và trả RSS ngay về cho OS"
+    correct_index: 0
+    explanation: "sync.Map maintains two internal tables plus atomic pointers and interface boxing, winning mainly under high-contention read-mostly workloads with stable keys. Plain map + RWMutex is simpler, typed, and leaner for typical caches; map[K]struct{} eliminates value storage for sets."
+    explanation_vi: "sync.Map duy trì hai bảng nội bộ kèm atomic pointer và boxing, chủ yếu vượt trội ở workload đọc cực nhiều với tập key ổn định trên máy nhiều core. Map thường + RWMutex gọn, có kiểu tĩnh và nhẹ hơn cho cache thông thường; map[K]struct{} bỏ hoàn toàn dung lượng value cho set."

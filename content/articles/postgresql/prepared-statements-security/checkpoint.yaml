@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-16-prepared-statements-security
+article_slug: articles/postgresql/prepared-statements-security
+title: "Prepared Statements và SQL Security Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-placeholders
+    prompt: "Why does PostgreSQL's Extended Query Protocol (Parse -> Bind -> Execute) with $1 placeholders stop SQL injection for filter values, yet still leave dynamic ORDER BY vulnerable without an allowlist?"
+    prompt_vi: "Vì sao Extended Query Protocol (Parse -> Bind -> Execute) với placeholder $1 chặn SQL injection cho giá trị lọc, nhưng ORDER BY động vẫn có thể dính lỗ hổng nếu thiếu allowlist?"
+    options:
+      - "ORDER BY clauses silently fall back to Simple Protocol text interpolation even when the rest of the statement uses $1."
+      - "Bind parameters prevent injection only for integers; string parameters in $1 still require manual single-quote escaping in Go."
+      - "PostgreSQL accepts $1 as a dynamic ORDER BY column identifier only when the connecting DB role holds SUPERUSER privileges."
+      - "Parse fixes the SQL syntax before values arrive separately in Bind, whereas column names and ASC/DESC cannot be $1 parameters and require a static allowlist."
+    options_vi:
+      - "Mệnh đề ORDER BY âm thầm rơi về ghép chuỗi Simple Protocol ngay cả khi phần còn lại của câu SQL dùng placeholder $1."
+      - "Tham số Bind chỉ chống injection cho kiểu số nguyên; chuỗi truyền vào $1 vẫn bắt buộc phải tự escape dấu nháy đơn ở Go."
+      - "PostgreSQL chỉ chấp nhận $1 làm tên cột động trong ORDER BY khi DB role đang kết nối có đặc quyền SUPERUSER."
+      - "Pha Parse cố định cú pháp SQL trước khi giá trị gửi riêng ở khung Bind, còn tên cột và hướng ASC/DESC không dùng được $1 nên phải qua allowlist hằng số."
+    correct_index: 3
+    explanation: "Separating Parse and Bind ensures bound values are never interpreted as SQL syntax. However, SQL placeholders cannot represent identifiers or keywords, so dynamic sort columns must map through a static server-side allowlist."
+    explanation_vi: "Tách pha Parse và Bind đảm bảo giá trị người dùng không bao giờ đổi được cú pháp SQL. Nhưng placeholder không thay được tên cột/từ khóa ASC/DESC, nên ORDER BY động bắt buộc ánh xạ qua map allowlist cố định."
+  - id: q2
+    section_anchor: 3-prepared-statement-lifecycle
+    prompt: "A multi-tenant query runs fast right after pod startup, but after 5 executions it suddenly slows down 100× for a skewed large tenant while max_exec_time spikes in pg_stat_statements. What prepared-statement behavior caused this?"
+    prompt_vi: "Một truy vấn đa tenant chạy nhanh ngay sau khi pod khởi động, nhưng sau 5 lần chạy đột ngột chậm gấp 100 lần cho một tenant lớn lệch phân bố kèm max_exec_time tăng vọt. Cơ chế prepared statement nào gây ra?"
+    options:
+      - "After 5 custom plans, PostgreSQL switched to a generic plan ignoring tenant-specific MCV stats; verify and apply plan_cache_mode = force_custom_plan."
+      - "After 5 executions, pgx automatically downgrades cached prepared statements from binary encoding to SimpleProtocol text mode."
+      - "PostgreSQL evicts the tenant's composite B-tree index from shared_buffers after a prepared statement executes 5 times."
+      - "PgBouncer switches the backend from transaction pooling to session pooling on the 6th run of any named prepared statement."
+    options_vi:
+      - "Sau 5 lần chạy custom plan, PostgreSQL chuyển sang generic plan bỏ qua thống kê MCV riêng của tenant lớn; cần kiểm chứng và đặt force_custom_plan."
+      - "Sau 5 lần thực thi, pgx tự động hạ cấp prepared statement được cache từ giao thức nhị phân xuống chế độ text SimpleProtocol."
+      - "PostgreSQL đẩy composite B-tree index của tenant ra khỏi shared_buffers sau khi một prepared statement chạy đủ 5 lần."
+      - "PgBouncer chuyển kết nối backend từ transaction pooling sang session pooling ở lần chạy thứ 6 của mỗi prepared statement."
+    correct_index: 0
+    explanation: "With plan_cache_mode = auto, PostgreSQL generates 5 custom plans and may switch to a cached generic plan afterward. On skewed multi-tenant distributions, the generic plan ignores per-tenant MCV statistics and can regress 100×."
+    explanation_vi: "Ở chế độ plan_cache_mode = auto, PostgreSQL chạy 5 custom plan rồi cân nhắc đổi sang generic plan dùng chung. Với dữ liệu đa tenant lệch mạnh, generic plan bỏ qua thống kê MCV riêng và có thể chậm gấp trăm lần."
+  - id: q3
+    section_anchor: 4-least-privilege
+    prompt: "Why is parameterized SQL considered only a baseline, and how should PostgreSQL roles be structured for a production Go service?"
+    prompt_vi: "Vì sao truy vấn tham số hóa chỉ là lớp nền bảo mật tối thiểu, và cần phân quyền role PostgreSQL ra sao cho Go service production?"
+    options:
+      - "Make the runtime Go role table owner so pgx can repair missing columns automatically if a deploy skips a migration."
+      - "Grant SUPERUSER to the Go app role while forbidding dynamic ORDER BY clauses so attackers cannot invoke DDL commands."
+      - "Split runtime and migration roles: grant the app role only DML on business tables (no DDL/owner/SUPERUSER) and set a role-level statement_timeout."
+      - "Share one single DB role across all microservices and BI tools so pg_stat_activity consolidates every session under one user."
+    options_vi:
+      - "Đặt role runtime Go làm chủ sở hữu bảng để pgx tự động sửa cột thiếu nếu một đợt deploy vô tình bỏ sót migration."
+      - "Cấp quyền SUPERUSER cho role ứng dụng Go nhưng cấm toàn bộ mệnh đề ORDER BY động để kẻ tấn công không gọi được DDL."
+      - "Tách role runtime khỏi role migration: chỉ cấp quyền DML trên bảng nghiệp vụ cho app role (không DDL/owner/SUPERUSER) và gắn statement_timeout cấp role."
+      - "Dùng chung một DB role duy nhất cho mọi microservice và công cụ BI để pg_stat_activity gom tất cả phiên về một user."
+    correct_index: 2
+    explanation: "Least privilege caps blast radius if an injection or bug ever bypasses an unguarded dynamic clause: removing DDL/owner/superuser privileges from the runtime role and enforcing role-level statement_timeout contain both security and DoS risks."
+    explanation_vi: "Đặc quyền tối thiểu giới hạn bán kính thiệt hại nếu xảy ra lỗi ở nhánh SQL động: tước quyền DDL/owner/superuser khỏi role chạy app và gắn statement_timeout cấp role chặn cả leo thang đặc quyền lẫn truy vấn DoS."

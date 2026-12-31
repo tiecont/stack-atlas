@@ -13,21 +13,27 @@ difficulty: beginner
 learning_paths:
 - path_id: kubernetes-engineer
   module_id: k8s-foundations
+- path_id: linux-devops-platform
+  module_id: platform-k8s-runtime
 prerequisites:
 - k8s-kubectl-mental-model
 related:
 - k8s-kubernetes-architecture
 - k8s-kubernetes-api-objects
+- season-19-kubernetes-for-go-backend-12-kubernetes-debugging
 labs:
 - kubernetes-cluster
-review:
-  kubernetes_baseline: '1.37'
-  last_reviewed: '2026-09-23'
-kubernetes:
-  min_version: '1.37'
-  feature_state: stable
+checkpoint_id: articles/kubernetes/local-kind-cluster
 status: published
 url: /articles/kubernetes/local-kind-cluster/
 authors:
 - tiecont
+kubernetes:
+  min_version: '1.37'
+  feature_state: stable
+review:
+  kubernetes_baseline: '1.37'
+  last_reviewed: '2026-09-23'
+created_at: '2025-07-01'
+updated_at: '2026-11-10'
 schema_version: 1

@@ -1,5 +1,127 @@
-<section id="observability-l-g"><h2>Observability là gì</h2><p>Monitoring trả lời câu hỏi đã biết. Observability giúp điều tra cả những failure chưa dự đoán trước bằng telemetry đủ giàu context.</p></section><section id="ba-t-n-hi-u-ch-nh"><h2>Ba tín hiệu chính</h2><div class="diagram"><pre>Request
-  |
-  +--&gt; Logs   : chuyện gì đã xảy ra?
-  +--&gt; Metrics: xu hướng và mức độ?
-  +--&gt; Traces : request đi qua đâu?</pre></div></section><section id="m-c-ti-u"><h2>Mục tiêu</h2><div class="callout ">Telemetry phải giúp ra quyết định vận hành, không phải chỉ tạo thêm dữ liệu để lưu.</div></section>
+<p class="lead">Khi dịch vụ production đột ngột chậm hoặc trả lỗi 500 lúc 2 giờ sáng, SSH vào từng container để <code>grep</code> file log vừa chậm, vừa nguy hiểm và gần như bất lực trước kiến trúc microservice. <strong>Observability</strong> là năng lực trả lời những câu hỏi bạn <em>chưa từng dự đoán trước</em> về trạng thái bên trong hệ thống, hoàn toàn dựa trên dữ liệu telemetry phát ra bên ngoài.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ ba tín hiệu observability gồm Metrics, Traces và Structured Logs liên kết qua trace_id để điều tra sự cố">
+    <defs>
+      <marker id="arr-omm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="66" width="136" height="68" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="84" y="92" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go Service</text>
+    <text x="84" y="108" text-anchor="middle" fill="#115e59" font-size="10">Request Context</text>
+    <text x="84" y="123" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">trace_id = 4bf9...</text>
+    <rect x="206" y="16" width="210" height="48" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="311" y="36" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">1. Metrics (Aggregated)</text>
+    <text x="311" y="52" text-anchor="middle" fill="#0369a1" font-size="10">Rate, Error %, p99 — Alert &amp; Trend</text>
+    <rect x="206" y="76" width="210" height="48" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="311" y="96" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">2. Traces (Causal Tree)</text>
+    <text x="311" y="112" text-anchor="middle" fill="#5b21b6" font-size="10">API → DB → gRPC — Where is it slow?</text>
+    <rect x="206" y="136" width="210" height="48" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="311" y="156" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">3. Structured Logs (Detail)</text>
+    <text x="311" y="172" text-anchor="middle" fill="#78350f" font-size="9.5">tenant, order_id, err — Why fail?</text>
+    <rect x="462" y="42" width="162" height="116" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="543" y="66" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Incident Workflow</text>
+    <text x="543" y="88" text-anchor="middle" fill="#15803d" font-size="10">Metric báo triệu chứng</text>
+    <text x="543" y="106" text-anchor="middle" fill="#15803d" font-size="10">↓ Exemplar / trace_id</text>
+    <text x="543" y="124" text-anchor="middle" fill="#15803d" font-size="10">Trace khoanh vùng hop</text>
+    <text x="543" y="142" text-anchor="middle" fill="#15803d" font-size="10">↓ Log giải thích gốc rễ</text>
+    <path d="M 152 84 L 180 84 L 180 40 L 204 40" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-omm)"/>
+    <line x1="152" y1="100" x2="204" y2="100" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-omm)"/>
+    <path d="M 152 116 L 180 116 L 180 160 L 204 160" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-omm)"/>
+    <line x1="416" y1="40" x2="460" y2="78" stroke="#0284c7" stroke-width="1.4" marker-end="url(#arr-omm)"/>
+    <line x1="416" y1="100" x2="460" y2="100" stroke="#7c3aed" stroke-width="1.4" marker-end="url(#arr-omm)"/>
+    <line x1="416" y1="160" x2="460" y2="124" stroke="#d97706" stroke-width="1.4" marker-end="url(#arr-omm)"/>
+  </svg>
+  <figcaption>Ba tín hiệu không đứng rời rạc: Metrics phát hiện bất thường ở quy mô lớn, Traces chỉ rõ mắt xích nghẽn theo chuỗi nhân quả, còn Structured Logs cung cấp ngữ cảnh chi tiết qua cùng trace_id.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Khác biệt giữa Monitoring và Observability</h2>
+  <p><strong>Monitoring</strong> kiểm tra các kịch bản lỗi bạn đã biết trước (<em>known unknowns</em>): CPU có vượt 85% không, đĩa có sắp đầy không, endpoint <code>/healthz</code> có trả 200 không. Monitoring rất cần thiết cho cảnh báo cơ bản, nhưng nó bó tay khi gặp sự cố mới lạ kiểu “tại sao chỉ các khách hàng gói Enterprise ở khu vực Singapore gọi thanh toán bằng thẻ Visa mới bị timeout p99 tăng gấp 10 lần sau bản deploy v2.14?”.</p>
+  <p><strong>Observability</strong> giải quyết nhóm câu hỏi chưa dự đoán trước (<em>unknown unknowns</em>) bằng cách phát ra telemetry có cấu trúc và liên kết chặt chẽ nhau. Bất biến thiết kế quan trọng là <strong>correlation</strong>: chỉ gom cả Logs, Metrics và Traces vào ba công cụ rời rạc mà không gắn chung <code>service.name</code>, <code>version</code> và <code>trace_id</code> sẽ tạo ra “ba ốc đảo dữ liệu” thay vì khả năng điều tra nhanh.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="three-signals-matrix">So sánh vai trò và đặc tính của 3 tín hiệu Telemetry</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tín hiệu</th>
+        <th>Câu hỏi trả lời tốt nhất</th>
+        <th>Cardinality phù hợp</th>
+        <th>Chi phí &amp; Vai trò trong sự cố</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Metrics</strong></td>
+        <td>Hệ thống có đang hỏng? Mức độ và xu hướng ra sao?</td>
+        <td>Thấp (<code>route</code>, <code>status</code>, <code>service</code>)</td>
+        <td>Rẻ nhất; dùng cho SLO alert, dashboard và autoscaling</td>
+      </tr>
+      <tr>
+        <td><strong>Traces</strong></td>
+        <td>Request đi qua dịch vụ nào và nghẽn ở span nào?</td>
+        <td>Cao (<code>trace_id</code>, <code>span_id</code>, <code>tenant_id</code>)</td>
+        <td>Trung bình (cần sampling); định vị bottleneck đa dịch vụ</td>
+      </tr>
+      <tr>
+        <td><strong>Structured Logs</strong></td>
+        <td>Chính xác lỗi gì đã xảy ra với bản ghi/ngữ cảnh nào?</td>
+        <td>Rất cao (<code>order_id</code>, <code>error</code>, <code>user_id</code>)</td>
+        <td>Đắt nhất nếu log thừa; giải mã nguyên nhân gốc rễ</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-example">
+  <h2 id="go-correlated-telemetry">Phát đủ ba tín hiệu liên kết nhau trong một Go Handler</h2>
+  <p>Bằng cách dùng <code>context.Context</code> mang span hiện tại, handler vừa đo metric độ trễ, vừa ghi trạng thái span, vừa đính kèm <code>trace_id</code> vào dòng log cấu trúc khi gặp lỗi:</p>
+  <pre><code class="language-go">func (h *OrderHandler) Checkout(w http.ResponseWriter, r *http.Request) {
+    start := time.Now()
+    ctx, span := h.tracer.Start(r.Context(), "order.checkout")
+    defer span.End()
+
+    err := h.svc.ProcessOrder(ctx, r.Header.Get("X-Tenant-ID"))
+    status := "200"
+    if err != nil {
+        status = "500"
+        span.RecordError(err)
+        span.SetStatus(codes.Error, "checkout failed")
+        h.logger.ErrorContext(ctx, "checkout failed",
+            "trace_id", span.SpanContext().TraceID().String(),
+            "route", "/v1/checkout",
+            "error_class", classifyError(err),
+            "err", err,
+        )
+    }
+    h.httpDuration.WithLabelValues("/v1/checkout", status).Observe(time.Since(start).Seconds())
+    writeResult(w, err)
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Sai lầm phổ biến làm Telemetry tốn tiền nhưng vô dụng</h2>
+  <ul>
+    <li><strong>Thu thập dữ liệu không gắn với quyết định vận hành:</strong> sinh hàng trăm GB log <code>INFO "entered function X"</code> mỗi ngày làm đội hóa đơn lưu trữ nhưng không có <code>trace_id</code> hay mã lỗi để lọc khi sự cố xảy ra.</li>
+    <li><strong>Nhồi nhãn high-cardinality vào Metrics:</strong> đặt <code>user_id</code> hoặc <code>order_id</code> làm label Prometheus khiến số time-series phình nổ và đánh sập hệ thống giám sát.</li>
+    <li><strong>Chỉ nhìn tài nguyên hạ tầng mà bỏ qua triệu chứng người dùng:</strong> CPU chỉ 30% nhưng DB connection pool cạn kiệt làm 25% request checkout timeout mà không có metric/alert nào báo động.</li>
+    <li><strong>Thiếu chuẩn đặt tên thống nhất giữa các service:</strong> service A log trường <code>traceId</code>, service B dùng <code>trace_id</code>, service C dùng <code>req_id</code> khiến truy vấn xuyên dịch vụ bị đứt gãy.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Bắt đầu từ câu hỏi vận hành trước khi gắn SDK</strong>Trước khi thêm một metric hay log mới, hãy tự hỏi: “Nếu con số này tăng gấp 5 lần lúc 3 giờ sáng, người trực on-call sẽ làm gì tiếp theo?”. Telemetry chỉ có giá trị khi giúp rút ngắn thời gian phát hiện (MTTD) và khoanh vùng nguyên nhân (MTTR).</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist xây dựng nền tảng Observability</h2>
+  <ul class="checklist">
+    <li>Chuẩn hóa semantic attribute chung cho toàn bộ service: <code>service.name</code>, <code>service.version</code>, <code>env</code>, <code>trace_id</code>.</li>
+    <li>Đảm bảo mọi luồng điều tra đi trơn tru theo chuỗi: Metric alert → Exemplar / Trace → Structured Log chi tiết.</li>
+    <li>Giữ label của metric ở cardinality thấp; đẩy <code>user_id</code>, <code>order_id</code>, payload context vào trace attribute và structured log.</li>
+    <li>Thiết kế telemetry xoay quanh trải nghiệm người dùng (error rate, tail latency, business outcome) song song với sức khỏe tài nguyên.</li>
+    <li>Định kỳ kiểm thử khả năng quan sát qua sự cố giả lập (game day) thay vì chờ outage thật mới biết mình bị mù tín hiệu.</li>
+  </ul>
+</section>

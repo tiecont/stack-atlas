@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-06-atomic
+article_slug: articles/golang/atomic
+title: "Atomic Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "When a background goroutine builds a new immutable AppConfig and publishes it with s.cfg.Store(next) on an atomic.Pointer[AppConfig], what guarantee does the Go Memory Model give readers calling s.cfg.Load()?"
+    prompt_vi: "Khi một goroutine nền tạo struct AppConfig bất biến mới rồi công bố bằng s.cfg.Store(next) trên atomic.Pointer[AppConfig], Go Memory Model đảm bảo gì cho các reader gọi s.cfg.Load()?"
+    options:
+      - "Sequential consistency ensures every field write before Store(next) happens-before a Load() observing it"
+      - "Only the pointer bits are synchronized; readers still need a sync.RWMutex to read fields of *AppConfig"
+      - "Visibility holds only on x86-64; ARM64 readers may observe partial structs without runtime.Gosched()"
+      - "Store(next) automatically deep-copies AppConfig per reader so later edits to next remain isolated"
+    options_vi:
+      - "Tính nhất quán tuần tự đảm bảo mọi phép ghi field trước Store(next) đều happens-before lệnh Load() thấy nó"
+      - "Chỉ bản thân địa chỉ con trỏ được đồng bộ; reader vẫn phải lấy sync.RWMutex trước khi đọc field của *AppConfig"
+      - "Tính nhìn thấy chỉ đảm bảo trên x86-64; trên ARM64 reader có thể thấy struct dở dang nếu thiếu runtime.Gosched()"
+      - "Store(next) tự động deep-copy AppConfig cho từng reader nên các chỉnh sửa sau đó lên next vẫn cách ly"
+    correct_index: 0
+    explanation: "All sync/atomic operations in Go are sequentially consistent: when an atomic load observes a pointer stored by another goroutine, all memory writes prior to Store() are guaranteed visible—provided the published struct stays immutable."
+    explanation_vi: "Mọi phép toán sync/atomic trong Go đều sequentially consistent: khi Load() nhìn thấy con trỏ do Store() ghi, mọi phép ghi bộ nhớ trước Store() đều chắc chắn hiển thị, với điều kiện struct đã công bố luôn bất biến."
+  - id: q2
+    section_anchor: s4
+    prompt: "A metrics struct places four hot atomic.Uint64 counters back-to-back. Although each worker updates a different counter, CPU profiling shows heavy stalls on atomic instructions as -cpu increases. What causes this?"
+    prompt_vi: "Một struct metrics đặt bốn bộ đếm atomic.Uint64 nóng sát nhau. Dù mỗi worker chỉ tăng một bộ đếm khác nhau, CPU profile vẫn báo kẹt nặng ở lệnh atomic khi tăng -cpu. Nguyên nhân là gì?"
+    options:
+      - "Go's atomic.Uint64 acquires one process-wide runtime mutex whenever a struct holds over two counters"
+      - "Adjacent 8-byte atomic counters trigger unaligned 32-bit hardware faults on 64-bit Linux kernels"
+      - "False sharing on the same 64-byte CPU cache line; separate hot counters with padding or sharding"
+      - "Compare-and-swap loops automatically spill variables onto the heap once a struct exceeds 32 bytes"
+    options_vi:
+      - "atomic.Uint64 của Go lấy chung một mutex toàn tiến trình mỗi khi một struct có hơn hai bộ đếm"
+      - "Các bộ đếm atomic 8 byte đặt cạnh nhau kích hoạt lỗi alignment 32-bit trên nhân Linux 64-bit"
+      - "False sharing trên cùng một CPU cache line 64 byte; cần tách counter nóng bằng padding hoặc sharding"
+      - "Vòng lặp Compare-and-Swap tự động đẩy biến lên heap ngay khi kích thước struct vượt quá 32 byte"
+    correct_index: 2
+    explanation: "CPU cache coherence operates on 64-byte cache lines; placing independent hot counters adjacent puts them on one line so core A's increment invalidates core B's cache. Padding (e.g., _ [56]byte) or per-stripe sharding resolves it."
+    explanation_vi: "Cache CPU đồng bộ nhất quán theo dòng 64 byte; đặt các counter nóng liền kề khiến lệnh tăng ở nhân A vô hiệu hóa cache của nhân B. Thêm padding (như _ [56]byte) hoặc sharding sẽ khắc phục."
+  - id: q3
+    section_anchor: s5
+    prompt: "When should you choose sync.Mutex instead of sync/atomic and Compare-And-Swap (CAS) loops?"
+    prompt_vi: "Khi nào bạn nên chọn sync.Mutex thay vì sync/atomic và vòng lặp Compare-And-Swap (CAS)?"
+    options:
+      - "Whenever toggling a single lifecycle flag like draining atomic.Bool across HTTP handlers"
+      - "When an invariant spans multiple fields or heavy write contention makes CAS loops spin away CPU"
+      - "Whenever reading an immutable configuration struct swapped once every five minutes by a reloader"
+      - "Whenever building for 64-bit Linux servers because atomic.Int64 only optimizes 32-bit CPUs"
+    options_vi:
+      - "Mỗi khi bật tắt một cờ trạng thái lifecycle đơn lẻ như draining atomic.Bool giữa các HTTP handler"
+      - "Khi bất biến bao gồm nhiều trường hoặc tranh chấp ghi cao khiến vòng lặp CAS spin tốn CPU hơn mutex"
+      - "Mỗi khi đọc một struct cấu hình bất biến chỉ được thay mới mỗi năm phút một lần"
+      - "Mỗi khi biên dịch cho máy chủ Linux 64-bit vì atomic.Int64 chỉ tối ưu riêng cho CPU 32-bit"
+    correct_index: 1
+    explanation: "Atomics update only one independent word at a time; multi-field invariants (such as deducting balance and bumping version together) expose intermediate states across two atomics, and contended CAS loops waste CPU spinning."
+    explanation_vi: "Atomic chỉ bảo vệ đúng một word độc lập; invariant nhiều field (như trừ balance và tăng version đồng thời) sẽ hở trạng thái nửa vời nếu dùng hai lệnh atomic, còn CAS tranh chấp ghi dày đặc sẽ spin đốt CPU."

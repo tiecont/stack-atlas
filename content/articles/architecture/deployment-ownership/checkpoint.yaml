@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-10-deployment-ownership
+article_slug: articles/architecture/deployment-ownership
+title: "Independent Deployment và Team Ownership Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "quyen-so-huu-va-conway"
+    prompt: "How does Conway's Law explain why migrating to Kubernetes microservices still suffers slow release bottlenecks when an organization keeps separate DBA, manual QA, and Ops deploy-approval teams?"
+    prompt_vi: "Định luật Conway giải thích như thế nào việc một tổ chức đã chạy microservices trên Kubernetes nhưng vẫn nghẽn release khi giữ riêng các team DBA, QA thủ công và Ops nắm quyền bấm nút deploy?"
+    options:
+      - "Because Kubernetes schedules pods according to team boundaries rather than node CPU and memory capacity"
+      - "Because manual QA teams cannot execute HTTP calls against services that expose a /readyz health endpoint"
+      - "Because software systems mirror organizational communication structures; layer-siloed teams force cross-team handoffs on every change, whereas autonomy requires single-team full-lifecycle ownership ('you build it, you run it') from code and schema to SLOs and on-call"
+      - "Because Conway's Law prohibits deploying a service more than once per week when databases require schema migrations"
+    options_vi:
+      - "Vì Kubernetes lập lịch pod dựa trên ranh giới đội ngũ thay vì tài nguyên CPU và bộ nhớ của node"
+      - "Vì team QA thủ công không thể gửi yêu cầu HTTP tới các service có mở endpoint sức khỏe /readyz"
+      - "Vì hệ thống phần mềm luôn phản chiếu cấu trúc giao tiếp tổ chức; chia team theo tầng kỹ thuật tạo ra handoff chờ đợi cho từng thay đổi, còn autonomy đòi hỏi một team sở hữu trọn vòng đời ('you build it, you run it') từ code, schema đến SLO và on-call"
+      - "Vì Định luật Conway cấm triển khai một service nhiều hơn một lần mỗi tuần nếu có kèm migration schema database"
+    correct_index: 2
+    explanation: "Infrastructure alone cannot deliver independent deployment if org silos require handoffs across DBA, QA, and Ops; aligning each service to one autonomous team accountable for code, migrations, CI/CD, and on-call aligns incentives with reliability."
+    explanation_vi: "Hạ tầng Kubernetes không tự mang lại independent deployment nếu tổ chức vẫn chia cắt theo tầng DBA, QA, Ops; giao trọn vòng đời service (code, migration, CI/CD, SLO, on-call) cho một team duy nhất mới tạo động lực thực sự cho độ ổn định và tốc độ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A small bug in Service A blocks weekend release for 5 other services, a minor update to an internal domain SDK forces 10 repositories to rebuild simultaneously, and an older service goes unpatched after its original team disbanded. Which hidden couplings broke autonomy?"
+    prompt_vi: "Một lỗi nhỏ ở Service A chặn lịch phát hành cuối tuần của 5 service khác, bản cập nhật nhỏ của SDK domain nội bộ ép 10 repo phải rebuild cùng lúc, và một service cũ không ai vá bảo mật sau khi team cũ giải tán. Những coupling ẩn nào đã phá hỏng autonomy?"
+    options:
+      - "Using per-service DORA metrics and isolating graceful drain flags inside each service binary"
+      - "Running automated contract tests in CI and limiting shared libraries strictly to thin telemetry/auth utilities"
+      - "Maintaining independent database schemas and canary rollback pipelines for each team"
+      - "A shared release train, a fat shared domain library enforcing lockstep upgrades, and an orphaned service lacking a single accountable owner"
+    options_vi:
+      - "Đo chỉ số DORA riêng cho từng service và tách biệt cờ graceful drain bên trong từng binary dịch vụ"
+      - "Chạy contract test tự động trong CI và giới hạn thư viện dùng chung chỉ chứa tiện ích telemetry/auth mỏng"
+      - "Duy trì schema database độc lập và pipeline canary rollback riêng cho từng team"
+      - "Lịch phát hành chung (shared release train), thư viện domain dùng chung ép nâng cấp đồng loạt và service mồ côi (orphaned service) không còn team chịu trách nhiệm"
+    correct_index: 3
+    explanation: "Batch release trains, shared domain SDKs, centralized manual CAB gates, and orphaned services silently destroy independent deployment even when services live in separate repositories."
+    explanation_vi: "Shared release train, thư viện chia sẻ chứa domain model, cổng duyệt thủ công tập trung và service mồ côi âm thầm triệt tiêu independent deployment dù các service đã tách thành nhiều repo riêng."
+  - id: q3
+    section_anchor: "so-sanh-mo-hinh-to-chuc"
+    prompt: "When replacing a centralized Change Advisory Board (CAB) gate with independent daily deployments, what platform and service capabilities must be in place to keep changes safe?"
+    prompt_vi: "Khi thay thế cổng phê duyệt thủ công tập trung (CAB) bằng triển khai độc lập nhiều lần mỗi ngày, những năng lực nền tảng và dịch vụ nào bắt buộc phải có để đảm bảo an toàn?"
+    options:
+      - "Self-service CI/CD with automated contract tests, backward-compatible migrations, graceful drain (/readyz returning 503 during rollout), fast canary rollbacks, and per-service DORA metrics"
+      - "A weekly batch freeze window where all teams merge code together and test manually on a single shared staging DB"
+      - "Removing all automated testing in CI so developers can push images directly to production without health probes"
+      - "Requiring three peer teams to sign off in a synchronous meeting before any minor patch can ship"
+    options_vi:
+      - "Nền tảng CI/CD tự phục vụ với contract test tự động, migration tương thích ngược, graceful drain (/readyz trả 503 khi tắt), canary rollback nhanh và đo chỉ số DORA riêng từng service"
+      - "Cửa sổ đóng băng mã nguồn hằng tuần để mọi team gộp chung bản phát hành và kiểm thử thủ công trên một staging DB dùng chung"
+      - "Loại bỏ kiểm thử tự động trong CI để lập trình viên đẩy thẳng image lên production mà không cần health probe"
+      - "Bắt buộc họp xác nhận với ba team liên quan trước khi được phép phát hành bất kỳ bản vá nhỏ nào"
+    correct_index: 0
+    explanation: "Replacing manual approval gates safely requires automated verification (contract tests, backward-compatible migrations), zero-downtime service lifecycle hooks (graceful drain + canary rollback), and visibility via per-service DORA metrics."
+    explanation_vi: "Thay thế cổng duyệt thủ công an toàn đòi hỏi tự động hóa kiểm chứng (contract test, migration tương thích ngược), cơ chế vòng đời zero-downtime (graceful drain + canary rollback) và theo dõi chỉ số DORA theo từng service."

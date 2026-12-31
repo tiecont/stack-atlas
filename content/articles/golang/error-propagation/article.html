@@ -1,14 +1,82 @@
-<h2 id="s1">1. Concurrent code cần error semantics rõ ràng</h2><p class="lead">Khi 10 goroutine chạy cùng lúc và 1 cái lỗi, bạn cần quyết định: dừng tất cả, tiếp tục phần còn lại, hay gom toàn bộ lỗi?</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Error propagation">
+<h2 id="s1">1. Concurrent code cần Error Semantics rõ ràng ngay từ đầu</h2>
+<p class="lead">Khi một yêu cầu kích hoạt 10 goroutine chạy song song và 1 nhánh trả về lỗi, hệ thống không thể hành xử mơ hồ: bạn phải chọn rõ ngữ nghĩa giữa dừng sớm (fail-fast), gom toàn bộ lỗi (collect-all) hay chấp nhận thành công một phần (best-effort).</p>
+<p>Nhiều sự cố Go bắt nguồn từ việc ghi lỗi vào biến chung thiếu đồng bộ (data race) hoặc đẩy lỗi vào unbuffered channel chỉ đọc 1 lần khiến các goroutine lỗi còn lại leak vĩnh viễn.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Error propagation">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Error propagation</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Task A/B/C</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">errgroup</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Caller</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Lỗi đầu tiên có thể cancel các sibling task.</text></svg><figcaption>Lỗi đầu tiên có thể cancel các sibling task.</figcaption></figure><h2 id="s2">2. errgroup</h2><pre><span class="code-label">Go</span><code>g, ctx := errgroup.WithContext(ctx)
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Lỗi đầu tiên có thể cancel các sibling task.</text></svg><figcaption>Lỗi đầu tiên có thể cancel các sibling task.</figcaption></figure>
 
-g.Go(func() error { return fetchA(ctx) })
-g.Go(func() error { return fetchB(ctx) })
+<h2 id="s2">2. Fail-Fast với <code>errgroup.WithContext</code> và <code>SetLimit</code></h2>
+<p><code>golang.org/x/sync/errgroup</code> là chuẩn mực cho <strong>first error wins</strong>: lỗi đầu tiên tự động hủy <code>gCtx</code> báo các sibling dừng sớm, và <code>g.Wait()</code> đợi mọi goroutine thoát xong mới trả lỗi. Dùng thêm <code>g.SetLimit(n)</code> để chặn mức concurrency.</p>
+<pre><span class="code-label">go</span><code class="language-go">func loadCheckout(ctx context.Context, userID string) (CheckoutView, error) {
+    var (
+        profile UserProfile
+        balance WalletBalance
+    )
+    g, gCtx := errgroup.WithContext(ctx)
+    g.SetLimit(4)
 
-if err := g.Wait(); err != nil {
-    return err
-}</code></pre><h2 id="s3">3. Cancel sibling tasks</h2><p>Với <code>errgroup.WithContext</code>, khi một task trả lỗi, context được cancel để task khác có cơ hội dừng sớm.</p><h2 id="s4">4. Khi cần collect all errors</h2><p>Không phải lúc nào “first error wins” cũng đúng. Batch validation có thể cần gom lỗi theo item. Khi đó dùng result struct chứa value + error hoặc một aggregator riêng.</p><h2 id="s5">5. Error propagation là thiết kế API</h2><div class="callout note"><strong>Câu hỏi cần trả lời</strong>Lỗi nào retryable? task nào độc lập? có partial success không? cancellation có phải lỗi không? Khi semantics rõ, code concurrent sẽ dễ reasoning hơn nhiều.</div>
+    g.Go(func() error {
+        var err error
+        profile, err = fetchProfile(gCtx, userID)
+        return err
+    })
+    g.Go(func() error {
+        var err error
+        balance, err = fetchWallet(gCtx, userID)
+        return err
+    })
+
+    if err := g.Wait(); err != nil {
+        return CheckoutView{}, fmt.Errorf("load checkout: %w", err)
+    }
+    // Chú ý: sau g.Wait(), dùng lại ctx gốc chứ KHÔNG dùng gCtx!
+    return CheckoutView{Profile: profile, Balance: balance}, nil
+}</code></pre>
+
+<h2 id="s3">3. Hủy sibling task đúng cách để tránh chờ vô ích</h2>
+<p><code>errgroup.WithContext</code> chỉ đóng <code>gCtx.Done()</code>; từng hàm trong <code>g.Go</code> phải truyền <code>gCtx</code> xuống DB/HTTP client, nếu không <code>g.Wait()</code> vẫn phải chờ task chậm nhất chạy xong. Trong production, hãy bảo đảm mọi vòng lặp nặng CPU, phép gửi/nhận channel và cuộc gọi RPC downstream đều theo dõi <code>&lt;-gCtx.Done()</code> trong nhánh <code>select</code>, đồng thời đo metric tỷ lệ hủy sớm và p99 thời gian thoát của <code>g.Wait()</code> để sớm phát hiện nhánh bỏ quên cancellation khiến goroutine rò rỉ dưới tải cao.</p>
+
+<h2 id="s4">4. Khi cần thu thập toàn bộ lỗi (Collect-All với <code>errors.Join</code>)</h2>
+<p>Với batch validation hoặc dọn nhiều tài nguyên độc lập, cấp phát trước <code>errs := make([]error, len(items))</code> để mỗi goroutine ghi vào chỉ số riêng rồi gộp bằng <code>errors.Join(errs...)</code> (giữ nguyên <code>errors.Is</code>/<code>errors.As</code>).</p>
+<pre><span class="code-label">go</span><code class="language-go">func validateBatch(ctx context.Context, items []Item) error {
+    errs := make([]error, len(items))
+    var wg sync.WaitGroup
+    for i, it := range items {
+        wg.Add(1)
+        go func(idx int, item Item) {
+            defer wg.Done()
+            if err := checkItem(ctx, item); err != nil {
+                errs[idx] = fmt.Errorf("item %s: %w", item.ID, err)
+            }
+        }(i, it)
+    }
+    wg.Wait()
+    return errors.Join(errs...)
+}</code></pre>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Mô hình gom lỗi</th><th>Bảo toàn mọi lỗi</th><th>Tự cancel sibling</th><th>Phù hợp nhất cho</th></tr></thead>
+<tbody>
+<tr><td><code>errgroup.WithContext</code></td><td>Chỉ giữ lỗi đầu tiên</td><td>Có</td><td>Fan-out gọi phụ thuộc bắt buộc trong 1 request</td></tr>
+<tr><td>Slice <code>[]error</code> + <code>errors.Join</code></td><td>Có, giữ nguyên <code>Is/As</code></td><td>Không (tự quyết định)</td><td>Batch validation, cleanup đa tài nguyên độc lập</td></tr>
+<tr><td>Kênh <code>chan Result</code> (buffered)</td><td>Có, xử lý theo stream</td><td>Tự hủy qua <code>cancel()</code></td><td>Pipeline dài hạn hoặc cần phản hồi từng phần</td></tr>
+<tr><td>Best-effort (log/metric phụ)</td><td>Chỉ trả lỗi lõi</td><td>Không cho nhánh phụ</td><td>Trang chủ có widget gợi ý/khuyến mãi tùy chọn</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Error propagation là quyết định thiết kế API</h2>
+<div class="callout note"><strong>Câu hỏi bắt buộc trước khi code</strong>Lỗi nào có thể retry? Nhánh nào là bắt buộc hay tùy chọn (cho phép partial success)? Lỗi <code>context.Canceled</code> sinh ra do nhánh khác lỗi có bị ghi nhầm thành nguyên nhân gốc không? Trả lời rõ những câu hỏi này giúp code concurrent dễ kiểm thử và dễ điều tra sự cố.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Tái sử dụng <code>gCtx</code> sau <code>g.Wait()</code>:</strong> <code>gCtx</code> luôn bị hủy ngay khi <code>g.Wait()</code> kết thúc kể cả lúc thành công. Tránh shadow biến <code>ctx</code> gốc; luôn đặt tên riêng là <code>gCtx</code>.</li>
+<li><strong>Panic trong <code>g.Go</code> làm crash toàn binary:</strong> <code>errgroup</code> không tự gọi <code>recover()</code>. Bọc wrapper chuyển panic kèm stack trace thành <code>error</code> khi xử lý đầu vào không tin cậy.</li>
+<li><strong>Lỗi <code>context.Canceled</code> hệ quả ghi đè lỗi gốc:</strong> Khi tự gom lỗi qua channel mà không khóa lỗi đầu tiên, lỗi cancel từ sibling có thể che mất lỗi SQL timeout gốc.</li>
+</ul>
+</section>

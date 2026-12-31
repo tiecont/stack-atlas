@@ -1,1 +1,60 @@
-<p class="lead">Ngay cả ngày bình thường, consistency thường đổi lấy latency. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="p-a-c-else-l-c">P-A/C, Else L/C</h2><p>PACELC mở rộng góc nhìn: nếu Partition thì Availability hay Consistency; Else, khi hệ thống bình thường, ưu tiên Latency hay Consistency.</p><h2 id="cross-region-write">Cross-region write</h2><p>Sync replicate Singapore ↔ US trước ACK tăng durability/consistency nhưng write latency chịu speed-of-light + network tail.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Cross-region sync"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Cross-region sync</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client SG</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">SG Leader</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">US Replica</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">ACK</text></svg><figcaption>Coordination distance xuất hiện trực tiếp trong latency.</figcaption></figure><h2 id="local-first">Local-first</h2><p>Acknowledge local rồi async replicate giảm latency nhưng tăng window dữ liệu chưa xuất hiện/được bảo vệ ở region khác.</p><h2 id="design-question">Design question</h2><p>Hỏi “request này có cần coordinate với remote region trên critical path không?” thường hữu ích hơn tranh luận abstract về CAP.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Không partition vẫn có latency/consistency trade-off.</li><li>Geography là architecture constraint.</li><li>Critical-path coordination quyết định latency floor.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Ngay cả ngày bình thường, consistency thường đổi lấy latency. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="p-a-c-else-l-c">P-A/C, Else L/C</h2>
+<p>Điểm mù lớn nhất của CAP là nó chỉ mô tả tình huống bất thường khi mạng bị chia cắt (Partition) — vốn chỉ chiếm tỷ lệ thời gian rất nhỏ trong năm. Daniel Abadi đề xuất định lý <strong>PACELC</strong> để hoàn thiện bức tranh: <em>Nếu có Partition (P)</em>, hệ thống đánh đổi Availability (A) hay Consistency (C); <em>Ngược lại (Else - E)</em>, ngay cả trong 99.9% thời gian mạng hoàn toàn khỏe mạnh, hệ thống vẫn liên tục phải đánh đổi giữa <strong>Latency (L)</strong> và <strong>Consistency (C)</strong>. Muốn mọi bản sao đồng nhất trước khi xác nhận với người dùng, bạn bắt buộc phải trả chi phí vòng lặp mạng (round-trip) trên critical path.</p>
+
+<h2 id="cross-region-write">Cross-region write</h2>
+<p>Vật lý đặt ra sàn độ trễ không thể phá vỡ bằng tối ưu phần mềm: tốc độ ánh sáng trong cáp quang kết hợp định tuyến mạng thực tế tạo ra RTT khoảng 70ms giữa Singapore và Tokyo, hoặc 220–250ms giữa Singapore và bờ Đông nước Mỹ (US-East). Nếu bạn cấu hình đồng bộ ghi (synchronous replication hoặc multi-region Raft quorum) giữa Singapore và US trước khi trả ACK cho client, p50 write latency của API lập tức bị ghim trên ngưỡng 230ms — và khi thêm jitter mạng hoặc gói tin truyền lại, p99 dễ dàng vượt quá 500ms.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Cross-region sync"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Cross-region sync</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client SG</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">SG Leader</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">US Replica</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">ACK</text></svg><figcaption>Coordination distance xuất hiện trực tiếp trong latency.</figcaption></figure>
+
+<h2 id="local-first">Local-first</h2>
+<p>Chế độ ưu tiên <strong>EL</strong> (Else-Latency) chọn xác nhận cục bộ (local ACK) ngay trong cùng region (RTT chỉ 1–2ms giữa các AZ) rồi mới replicate bất đồng bộ sang region khác. Người dùng cảm nhận API phản hồi tức thì, nhưng đánh đổi bằng một cửa sổ RPO (Recovery Point Objective): nếu cả region chính đột ngột mất điện trước khi log kịp sao chép sang region dự phòng, các giao dịch đã ACK trong vài trăm mili-giây cuối cùng có thể bị mất.</p>
+
+<h2 id="design-question">Design question</h2>
+<p>Thay vì tranh luận trừu tượng "cả hệ thống chọn L hay C", hãy đặt câu hỏi ở mức <em>từng giao dịch</em>: "Thao tác này có cần đợi xác nhận từ remote region ngay trên critical path không?" Trong PostgreSQL, bạn hoàn toàn có thể tinh chỉnh <code>synchronous_commit</code> theo từng transaction để cân bằng giữa E-C và E-L ngay trên cùng một cụm:</p>
+
+<pre><span class="code-label">sql</span><code class="language-sql">-- Cau hinh cum: 1 standby dong bo cung region, 1 standby du phong khac region
+-- synchronous_standby_names = 'FIRST 1 (sg_az2_standby, us_dr_standby)'
+
+-- 1) Giao dich tai chinh (E-C): doi standby ap dung xong WAL truoc khi tra ACK
+BEGIN;
+SET LOCAL synchronous_commit = 'remote_apply';
+UPDATE wallets SET balance = balance - 500000 WHERE account_id = $1 AND balance &gt;= 500000;
+COMMIT;
+
+-- 2) Ghi log hoat dong / telemetry (E-L): commit cuc bo, bo qua round-trip standby
+BEGIN;
+SET LOCAL synchronous_commit = 'local';
+INSERT INTO user_audit_events(user_id, action, created_at) VALUES ($1, 'VIEW_ITEM', now());
+COMMIT;</code></pre>
+
+<table>
+<thead>
+<tr><th>Phân loại PACELC</th><th>Khi có Partition (P)</th><th>Khi bình thường (E)</th><th>Hệ thống tiêu biểu</th><th>Đặc điểm vận hành</th></tr>
+</thead>
+<tbody>
+<tr><td>PA / EL</td><td>Ưu tiên Availability</td><td>Ưu tiên Latency</td><td>Cassandra, DynamoDB mặc định</td><td>Ghi/đọc rất nhanh, chịu đứt mạng, chấp nhận stale</td></tr>
+<tr><td>PC / EC</td><td>Ưu tiên Consistency</td><td>Ưu tiên Consistency</td><td>Spanner, CockroachDB, etcd</td><td>Đúng dữ liệu tuyệt đối, latency chịu sàn RTT quorum</td></tr>
+<tr><td>PC / EL</td><td>Ưu tiên Consistency</td><td>Ưu tiên Latency</td><td>Yahoo PNUTS, read-replica async</td><td>Ghi chuẩn theo leader, đọc cục bộ nhanh nhưng có thể lag</td></tr>
+<tr><td>PA / EC</td><td>Ưu tiên Availability</td><td>Ưu tiên Consistency</td><td>MongoDB (cấu hình tùy chỉnh)</td><td>Bình thường đọc/ghi nhất quán, partition tùy nhánh</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Cạn kiệt connection pool do WAN jitter trên đường sync (E-C):</strong> Đường truyền liên region đột ngột tăng RTT từ 70ms lên 600ms; mỗi transaction giữ connection lâu gấp 8 lần làm API hết slot kết nối và trả 503 hàng loạt. <em>Chẩn đoán:</em> biểu đồ <code>db_wait_event = SyncRep</code> tăng vọt song song với connection pool saturation. <em>Khắc phục:</em> đặt quorum đồng bộ trong nội bộ các AZ cùng region (RTT &lt; 2ms), chỉ dùng async replication cho DR xuyên lục địa trừ khi tuân thủ pháp lý bắt buộc RPO=0.</li>
+<li><strong>Mất giao dịch đã ACK khi chuyển vùng (Failover trên E-L):</strong> Region chính sập hoàn toàn; standby ở region dự phòng trễ 3 giây nên các đơn hàng vừa tạo mất tích dù khách hàng đã thấy màn hình thành công. <em>Khắc phục:</em> áp <code>remote_write</code>/<code>on</code> cho giao dịch cốt lõi và lưu bản sao idempotent event ở hàng đợi độc lập để đối soát.</li>
+<li><strong>Vô tình kéo cross-region hop vào vòng lặp N+1:</strong> Một endpoint gọi 15 truy vấn tuần tự tới leader đặt ở region khác biến 70ms RTT thành hơn 1 giây chờ. <em>Khắc phục:</em> gom batch query, đặt dữ liệu gần người dùng theo mô hình data residency (geo-partitioning).</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Ngay cả khi không có partition, consistency vẫn luôn đổi lấy latency theo định luật vật lý của mạng.</li>
+<li>Địa lý (geo-distribution) là ràng buộc kiến trúc trực tiếp quyết định ngưỡng sàn p50/p99.</li>
+<li>Nên chọn E-C hay E-L ở cấp từng loại giao dịch thay vì ép chung một cấu hình cho toàn bộ hệ thống.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

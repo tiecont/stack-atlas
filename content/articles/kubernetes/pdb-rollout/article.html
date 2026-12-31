@@ -1,3 +1,133 @@
-<section id="pdb"><h2>PDB</h2><p>PodDisruptionBudget giới hạn số pod có thể bị voluntary disruption cùng lúc.</p></section><section id="rollout"><h2>Rollout</h2><div class="diagram"><pre>old pods: ██████████
-new pods:      ██
-then gradually replace while keeping enough ready capacity</pre></div></section><section id="capacity"><h2>Capacity</h2><p>maxSurge/maxUnavailable phải phù hợp headroom cluster và SLO.</p></section>
+<p class="lead"><strong>Rolling Update</strong> quyết định cách phiên bản mới thay thế phiên bản cũ khi bạn deploy, còn <strong>PodDisruptionBudget (PDB)</strong> là hợp đồng bảo vệ dịch vụ khỏi bị tắt đồng loạt trong các sự kiện bảo trì chủ động như nâng cấp cluster hay <code>kubectl drain</code>.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Minh họa Rolling Update với maxSurge=25% maxUnavailable=0 kết hợp PodDisruptionBudget minAvailable=2">
+    <defs>
+      <marker id="k8s-arr-9" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Zero-Downtime Rollout (maxUnavailable: 0, maxSurge: 25%) + PDB Protection</text>
+    <rect x="20" y="46" width="286" height="130" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="163" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Deployment RollingUpdate (4 Replicas)</text>
+    <text x="34" y="92" fill="#334155" font-size="10" font-weight="700">Bước 1:</text>
+    <rect x="86" y="79" width="36" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="104" y="93" text-anchor="middle" fill="#0f172a" font-size="9">v1</text>
+    <rect x="128" y="79" width="36" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="146" y="93" text-anchor="middle" fill="#0f172a" font-size="9">v1</text>
+    <rect x="170" y="79" width="36" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="188" y="93" text-anchor="middle" fill="#0f172a" font-size="9">v1</text>
+    <rect x="212" y="79" width="36" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="230" y="93" text-anchor="middle" fill="#0f172a" font-size="9">v1</text>
+    <rect x="254" y="79" width="36" height="20" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="272" y="93" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">+v2</text>
+    <text x="34" y="126" fill="#334155" font-size="10" font-weight="700">Bước 2:</text>
+    <rect x="86" y="113" width="36" height="20" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="104" y="127" text-anchor="middle" fill="#166534" font-size="9">v2</text>
+    <rect x="128" y="113" width="36" height="20" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="146" y="127" text-anchor="middle" fill="#166534" font-size="9">v2</text>
+    <rect x="170" y="113" width="36" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="188" y="127" text-anchor="middle" fill="#0f172a" font-size="9">v1</text>
+    <rect x="212" y="113" width="36" height="20" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="230" y="127" text-anchor="middle" fill="#0f172a" font-size="9">v1</text>
+    <text x="163" y="158" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">Luôn giữ &gt;= 100% Ready Capacity!</text>
+    <rect x="334" y="46" width="286" height="130" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="477" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">PodDisruptionBudget (PDB)</text>
+    <text x="477" y="88" text-anchor="middle" fill="#334155" font-size="10">Bảo vệ trước Voluntary Disruptions:</text>
+    <text x="477" y="106" text-anchor="middle" fill="#92400e" font-size="10">Node Drain · Upgrade · Autoscaler Down</text>
+    <rect x="358" y="120" width="238" height="40" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1"/>
+    <text x="477" y="137" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">maxUnavailable: 1 (hoặc minAvailable: 75%)</text>
+    <text x="477" y="152" text-anchor="middle" fill="#991b1b" font-size="9">BẪY: replicas=1 + minAvailable=1 -&gt; Khóa drain!</text>
+  </svg>
+  <figcaption>Rolling Update chỉ thay phiên bản mới sau khi Pod mới đạt Ready; PDB ngăn Eviction API trục xuất cùng lúc quá nhiều Pod khi nâng cấp Node.</figcaption>
+</figure>
+
+<section id="rollout-pdb-mechanics">
+  <h2>1. Sự khác biệt giữa Voluntary và Involuntary Disruption</h2>
+  <p>Trong vận hành cluster, Pod có thể biến mất do hai nguyên nhân: <strong>Involuntary Disruption</strong> (máy chủ chết phần cứng, OOMKill, mất điện AZ — PDB không thể ngăn được, chỉ có multi-AZ replicas mới cứu được) và <strong>Voluntary Disruption</strong> (nâng cấp phiên bản Kubernetes, <code>kubectl drain</code> bảo trì OS, Cluster Autoscaler thu hồi node dư). <strong>PodDisruptionBudget (PDB)</strong> kiểm soát Eviction API để đảm bảo trong mọi Voluntary Disruption, số lượng Pod khỏe mạnh không bao giờ rơi xuống dưới ngưỡng cam kết.</p>
+  <p>Với <strong>Rolling Update</strong> trên Deployment, hai tham số vàng là <code>maxSurge</code> (số Pod được tạo vượt trội tạm thời so với <code>replicas</code>) và <code>maxUnavailable</code> (số Pod được phép thiếu trong lúc cập nhật). Cho các API nhạy cảm SLO, đặt <code>maxUnavailable: 0</code> và <code>maxSurge: 25%</code> (hoặc <code>1</code>) đảm bảo Kubernetes phải chờ Pod mới hoàn toàn pass <strong>Readiness Probe</strong> (và <code>minReadySeconds</code>) trước khi bắt đầu terminate bất kỳ Pod cũ nào.</p>
+</section>
+
+<section id="strategy-tradeoffs">
+  <h2>2. So sánh các Cấu hình Rollout &amp; PDB</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cấu hình</th>
+        <th>Ưu điểm</th>
+        <th>Đánh đổi cần lưu ý</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>maxUnavailable: 0, maxSurge: 25%</code></td>
+        <td>Không bao giờ giảm công suất phục vụ khi deploy</td>
+        <td>Cần cluster có đủ CPU/RAM trống để chứa thêm 25% Pod tạm thời</td>
+      </tr>
+      <tr>
+        <td><code>maxUnavailable: 25%, maxSurge: 0</code></td>
+        <td>Không cần thêm headroom tài nguyên trên Node</td>
+        <td>Giảm ngay 25% capacity lúc deploy — rủi ro nếu đang ở giờ cao điểm</td>
+      </tr>
+      <tr>
+        <td><code>PDB: maxUnavailable: 1</code></td>
+        <td>Tự thích ứng tốt khi HPA thay đổi số lượng replica</td>
+        <td>Dễ hiểu và an toàn cho hầu hết Deployment có <code>minReplicas &gt;= 2</code></td>
+      </tr>
+      <tr>
+        <td><code>PDB: minAvailable: 100%</code></td>
+        <td>Chặn mọi lệnh drain voluntary</td>
+        <td><strong>Anti-pattern:</strong> Làm treo vĩnh viễn quá trình nâng cấp Node/Cluster!</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="pdb-rollout-yaml">
+  <h2>3. Manifest chuẩn cho Rolling Update + PDB + <code>minReadySeconds</code></h2>
+  <p>Thêm <code>minReadySeconds: 10</code> giúp Deployment chờ Pod mới ổn định 10 giây sau khi Ready rồi mới tắt Pod cũ, phát hiện sớm các lỗi crash sau khi vừa nhận traffic thật.</p>
+  <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-api
+spec:
+  replicas: 4
+  minReadySeconds: 10
+  progressDeadlineSeconds: 300
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-api-pdb
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-api</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các sự cố thực tế với PDB và Rollout</h2>
+  <ul>
+    <li><strong>Deadlock nâng cấp Node vì PDB sai (<code>disruptionsAllowed: 0</code>):</strong> Gắn PDB <code>minAvailable: 2</code> lên một Deployment chỉ có 2 replicas (hoặc <code>minAvailable: 1</code> lên 1 replica) khiến mọi lệnh <code>kubectl drain</code> bị chặn vô thời hạn.</li>
+    <li><strong>Pod bị hỏng (CrashLoopBackOff) chặn luôn Node Drain:</strong> Trước khi có <code>unhealthyPodEvictionPolicy: AlwaysAllow</code> (Kubernetes 1.27+), một Pod bị lỗi vĩnh viễn vẫn bị PDB giữ lại không cho drain node. Hãy bật <code>AlwaysAllow</code> cho workload stateless.</li>
+    <li><strong>Breaking API/Schema Change trong Rolling Update:</strong> Trong suốt quá trình rollout, <strong>phiên bản <code>v1</code> và <code>v2</code> cùng tồn tại và dùng chung 1 database</strong>. Nếu migration xóa cột hoặc đổi JSON payload không tương thích ngược, các Pod <code>v1</code> đang chạy sẽ nổ lỗi 500 hàng loạt. Luôn áp dụng mô hình Expand-and-Contract.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Kiểm tra PDB trước khi bảo trì</strong>Chạy <code>kubectl get pdb -A</code> để kiểm tra cột <code>ALLOWED DISRUPTIONS</code>: bất kỳ PDB nào hiển thị <code>0</code> trên dịch vụ bình thường sẽ làm nghẽn Cluster Autoscaler và quá trình vá bảo mật định kỳ cho Node.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho PDB &amp; Rolling Update</h2>
+  <ul class="checklist">
+    <li>Đặt <code>maxUnavailable: 0</code>, <code>maxSurge &gt;= 1</code>, <code>minReadySeconds &gt;= 10</code> và <code>progressDeadlineSeconds</code> trên các Deployment trọng yếu.</li>
+    <li>Mọi dịch vụ production chạy &gt;= 2 replicas đều có PDB tương ứng với <code>ALLOWED DISRUPTIONS &gt;= 1</code>.</li>
+    <li>Khai báo <code>unhealthyPodEvictionPolicy: AlwaysAllow</code> trên PDB cho stateless API để Pod lỗi không khóa quá trình drain node.</li>
+    <li>Mọi thay đổi DB schema và API contract đều tương thích ngược giữa phiên bản N và N-1 trong lúc rollout.</li>
+  </ul>
+</section>

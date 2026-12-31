@@ -1,33 +1,58 @@
-<p class="lead"><code>net/http</code> đủ mạnh để xây nhiều backend service mà không cần framework. Học nó trước giúp bạn biết framework đang thêm ergonomics gì và runtime behavior nào vẫn thuộc standard library.</p>
+<p class="lead"><code>net/http</code> trong thư viện chuẩn Go đủ mạnh, ổn định và nhanh để vận hành hàng loạt production API mà không cần kéo thêm web framework. Học rõ <code>http.Server</code> và <code>http.ServeMux</code> trước giúp bạn hiểu chính xác tầng runtime hành xử ra sao với timeout, concurrency và graceful shutdown.</p>
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Vòng đời HTTP request trong net/http.Server: TCP Listener, ReadHeaderTimeout, ServeMux Routing, Concurrent Handler Goroutines và Graceful Shutdown"><text x="360" y="26" text-anchor="middle" fill="#334155" font-size="15" font-weight="800">Kiến trúc Production net/http.Server trong Go</text><rect x="20" y="60" width="136" height="68" rx="12" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="2"/><text x="88" y="88" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">net.Listener</text><text x="88" y="108" text-anchor="middle" fill="#475569" font-size="11">TCP Accept + TLS</text><line x1="156" y1="94" x2="184" y2="94" stroke="#0284c7" stroke-width="2.5"/><path d="M184 88 L194 94 L184 100 Z" fill="#0284c7"/><rect x="194" y="60" width="150" height="68" rx="12" fill="#fef3c7" stroke="#fcd34d" stroke-width="2"/><text x="269" y="86" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">http.Server Guard</text><text x="269" y="104" text-anchor="middle" fill="#475569" font-size="10">ReadHeader / Write / Idle</text><text x="269" y="118" text-anchor="middle" fill="#64748b" font-size="10">MaxHeaderBytes</text><line x1="344" y1="94" x2="372" y2="94" stroke="#0284c7" stroke-width="2.5"/><path d="M372 88 L382 94 L372 100 Z" fill="#0284c7"/><rect x="382" y="60" width="142" height="68" rx="12" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="2"/><text x="453" y="88" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">ServeMux (1.22+)</text><text x="453" y="108" text-anchor="middle" fill="#475569" font-size="11">Method + {wildcard}</text><line x1="524" y1="94" x2="552" y2="94" stroke="#0284c7" stroke-width="2.5"/><path d="M552 88 L562 94 L552 100 Z" fill="#0284c7"/><rect x="562" y="60" width="138" height="68" rx="12" fill="#dcfce7" stroke="#86efac" stroke-width="2"/><text x="631" y="88" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Handler Goroutine</text><text x="631" y="108" text-anchor="middle" fill="#475569" font-size="11">r.Context() + Pool</text><rect x="148" y="154" width="424" height="44" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/><text x="360" y="180" text-anchor="middle" fill="#334155" font-size="12" font-weight="700">SIGTERM → srv.Shutdown(ctx): Đóng Listener + Chờ In-Flight Drain + Đóng Idle Conns</text></svg><figcaption>Một production HTTP server bằng thư viện chuẩn cần đủ ba mảnh ghép: ServeMux rõ ràng, tập timeout bảo vệ socket và đường shutdown có giới hạn thời gian.</figcaption></figure>
 <h2 id="mux">1. ServeMux và route hiện đại</h2>
-<p>Từ Go 1.22, <code>ServeMux</code> hỗ trợ method matching và wildcard path patterns. Bạn có thể viết route khá rõ ràng chỉ với standard library.</p>
-<pre><span class="code-label">go</span><code>mux := http.NewServeMux()
+<p>Từ Go 1.22 trở đi, <code>http.ServeMux</code> hỗ trợ khớp HTTP method trực tiếp, wildcard path parameter (<code>{id}</code>, <code>{path...}</code>) và tự động trả về <code>405 Method Not Allowed</code> kèm header <code>Allow</code> khi path đúng nhưng sai method. Khi hai pattern trùng độ ưu tiên và gây mơ hồ, <code>ServeMux</code> panic ngay lúc khởi động để bắt lỗi cấu hình định tuyến trước khi nhận traffic thật.</p>
+<pre><span class="code-label">go</span><code class="language-go">mux := http.NewServeMux()
 
-mux.HandleFunc("GET /users/{id}", func(w http.ResponseWriter, r *http.Request) {
+mux.HandleFunc("GET /v1/users/{id}", func(w http.ResponseWriter, r *http.Request) {
     id := r.PathValue("id")
-    fmt.Fprintf(w, "user=%s", id)
-})</code></pre>
-<h2 id="server">2. Dùng http.Server thay vì chỉ gọi helper mặc định</h2>
-<pre><span class="code-label">go</span><code>srv := &amp;http.Server{
+    w.Header().Set("Content-Type", "application/json")
+    fmt.Fprintf(w, `{"user_id":%q}`, id)
+})
+
+mux.HandleFunc("POST /v1/orders", createOrderHandler)
+mux.HandleFunc("GET /health/ready", readyHandler)</code></pre>
+<h2 id="server">2. Dùng http.Server cấu hình đầy đủ thay vì http.ListenAndServe</h2>
+<p>Hàm tiện ích <code>http.ListenAndServe(":8080", mux)</code> tạo một <code>http.Server</code> với mọi timeout đều bằng <code>0</code> (chờ vô hạn) và dùng <code>http.DefaultServeMux</code> toàn cục (dễ bị rò rỉ endpoint <code>/debug/pprof</code> nếu một package nào đó vô tình import <code>net/http/pprof</code>!). Ở production, bạn luôn phải khởi tạo <code>*http.Server</code> tường minh cùng bộ timeout bảo vệ từng giai đoạn kết nối:</p>
+<pre><span class="code-label">go</span><code class="language-go">srv := &amp;http.Server{
     Addr:              ":8080",
-    Handler:           mux,
-    ReadHeaderTimeout: 5 * time.Second,
-    IdleTimeout:       60 * time.Second,
+    Handler:           http.TimeoutHandler(rootHandler, 10*time.Second, `{"error":"timeout"}`),
+    ReadHeaderTimeout: 5 * time.Second,  // Chống Slowloris khi gửi header nhỏ giọt
+    ReadTimeout:       15 * time.Second, // Giới hạn tổng thời gian đọc header + body
+    WriteTimeout:      15 * time.Second, // Cẩn thận: đặt 0 hoặc dùng ResponseController nếu có SSE
+    IdleTimeout:       65 * time.Second, // Nên lớn hơn idle timeout của ALB/Nginx (vd 60s)
+    MaxHeaderBytes:    64 &lt;&lt; 10,         // Giới hạn kích thước header 64 KiB
+    BaseContext:       func(net.Listener) context.Context { return appCtx },
 }
 
-if err := srv.ListenAndServe(); err != nil &amp;&amp; err != http.ErrServerClosed {
+if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
     log.Fatal(err)
 }</code></pre>
-<p>Server production cần policy về thời gian chờ và lifecycle. Không nên coi default là thiết kế đầy đủ cho mọi workload.</p>
-<h2 id="concurrency">3. Handler chạy concurrent</h2>
-<p><code>net/http</code> phục vụ các connection/request concurrently. Điều này có nghĩa mọi shared state mà handler truy cập phải an toàn cho concurrent access.</p>
-<div class="callout "><strong>Liên kết Season 03</strong>Nếu handler cùng sửa map, cache local hoặc counters, kiến thức Mutex/Atomic/Race Condition của Season 03 quay trở lại ngay tại đây.</div>
-<h2 id="shutdown">4. Graceful shutdown</h2>
-<pre><span class="code-label">go</span><code>ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-defer cancel()
+<h2 id="tradeoffs">Bảng đối chiếu các Timeout của http.Server</h2>
+<table><thead><tr><th>Tham số <code>http.Server</code></th><th>Phạm vi áp dụng</th><th>Giá trị gợi ý (REST API)</th><th>Lưu ý đặc biệt</th></tr></thead><tbody><tr><td><code>ReadHeaderTimeout</code></td><td>Từ khi mở kết nối tới khi đọc xong HTTP headers</td><td><code>2s–5s</code></td><td>Bắt buộc phải đặt; tuyến phòng thủ chính chống Slowloris</td></tr><tr><td><code>ReadTimeout</code></td><td>Toàn bộ quá trình đọc header và request body</td><td><code>10s–30s</code></td><td>Cần nới rộng hoặc override per-request cho endpoint upload file lớn</td></tr><tr><td><code>WriteTimeout</code></td><td>Từ khi đọc xong header tới khi ghi xong response</td><td><code>10s–30s</code></td><td>Gây đứt kết nối SSE/streaming nếu đặt cứng; ưu tiên <code>http.ResponseController</code></td></tr><tr><td><code>IdleTimeout</code></td><td>Thời gian giữ TCP keep-alive rỗi giữa hai request</td><td><code>60s–120s</code></td><td>Phải cao hơn idle timeout phía Load Balancer để tránh lỗi 502 race</td></tr></tbody></table>
+<h2 id="concurrency">3. Handler chạy concurrent và cách ly trạng thái</h2>
+<p><code>net/http</code> chạy mỗi kết nối TCP (và mỗi HTTP/2 stream) trong một goroutine riêng biệt. Mọi biến chia sẻ mà handler đọc/ghi — như map cache cục bộ, bộ đếm in-memory, slice config động — đều bắt buộc phải đồng bộ hóa bằng <code>sync.Mutex</code>, <code>sync.RWMutex</code> hoặc <code>atomic</code>. Ngược lại, <code>*sql.DB</code>, <code>*http.Client</code> và <code>*slog.Logger</code> đều được thiết kế an toàn cho concurrent access.</p>
+<div class="callout "><strong>Liên kết Season 03</strong>Nếu hai request đồng thời ghi vào cùng một <code>map[string]int</code> trong handler mà không có khóa bảo vệ, Go runtime sẽ ném <code>fatal error: concurrent map writes</code> — lỗi không thể <code>recover()</code> được và làm sập ngay cả process!</div>
+<h2 id="shutdown">4. Graceful shutdown theo đúng trình tự</h2>
+<pre><span class="code-label">go</span><code class="language-go">ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+defer stop()
 
-if err := srv.Shutdown(ctx); err != nil {
-    log.Printf("shutdown: %v", err)
+go func() {
+    if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+        log.Printf("server listen error: %v", err)
+    }
+}()
+
+&lt;-ctx.Done()
+isReady.Store(false)                      // Báo /health/ready = 503 để K8s gỡ EndpointSlice
+time.Sleep(3 * time.Second)               // Chờ kube-proxy/ALB cập nhật xong bảng định tuyến
+
+shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+defer cancel()
+if err := srv.Shutdown(shutdownCtx); err != nil {
+    log.Printf("graceful shutdown timed out: %v", err)
+    _ = srv.Close()
 }</code></pre>
-<p><code>Shutdown</code> cho server cơ hội dừng nhận công việc mới và chờ active connections phù hợp thay vì kill process thô bạo.</p>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Server" target="_blank" rel="noreferrer">net/http Server</a></li><li><a href="https://go.dev/blog/routing-enhancements" target="_blank" rel="noreferrer">Go 1.22 routing enhancements</a></li></ul></section>
+<p><code>srv.Shutdown</code> đóng ngay các listener đang mở, đóng tất cả kết nối đang ở trạng thái idle, rồi chờ các request đang chạy hoàn tất hoặc trả lỗi khi <code>shutdownCtx</code> hết hạn. Lưu ý rằng <code>srv.Shutdown</code> không tự đợi các kết nối đã bị hijack (như WebSocket) hay goroutine nền bạn tự spawn — bạn phải tự theo dõi chúng qua <code>sync.WaitGroup</code> và cancel <code>BaseContext</code>.</p>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Lộ <code>/debug/pprof</code> ra công cộng do dùng <code>http.DefaultServeMux</code>:</strong> Một thư viện nội bộ import <code>_ "net/http/pprof"</code> sẽ tự đăng ký handler nhạy cảm lên <code>DefaultServeMux</code>; nếu server production truyền <code>Handler: nil</code>, kẻ ngoài có thể trích xuất heap dump chứa token và bí mật. <em>Khắc phục:</em> luôn tạo <code>http.NewServeMux()</code> riêng cho public traffic và gắn pprof trên một listener chỉ bind <code>127.0.0.1:6060</code>.</li><li><strong>Cắt ngang kết nối SSE/Download vì đặt <code>WriteTimeout</code> toàn cục quá ngắn:</strong> Một server REST có <code>WriteTimeout: 10s</code> sau đó thêm endpoint xuất báo cáo CSV hoặc SSE stream; mọi stream đều bị ngắt đúng giây thứ 10 dù client vẫn đang đọc. <em>Khắc phục:</em> dùng <code>http.NewResponseController(w).SetWriteDeadline(time.Time{})</code> cho riêng handler streaming thay vì bỏ timeout trên toàn server.</li><li><strong>Rò rỉ 502 trong Kubernetes rolling update dù đã gọi <code>srv.Shutdown</code>:</strong> Khi Kubernetes gửi <code>SIGTERM</code>, tiến trình cập nhật EndpointSlice ở kube-proxy chạy bất đồng bộ song song với tín hiệu tắt Pod; nếu <code>srv.Shutdown</code> đóng listener ngay lập tức ở mili-giây thứ 0, request mới từ Ingress vẫn bay tới và ăn lỗi connection refused. <em>Khắc phục:</em> tách readiness flag + <code>preStop</code> delay vài giây trước khi gọi <code>srv.Shutdown</code>.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http#Server" target="_blank" rel="noreferrer">net/http Server</a></li><li><a href="https://go.dev/blog/routing-enhancements" target="_blank" rel="noreferrer">Go 1.22 routing enhancements</a></li></ul></section>

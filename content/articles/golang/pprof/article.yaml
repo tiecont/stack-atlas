@@ -7,16 +7,26 @@ category: runtime
 tags:
 - golang
 - runtime
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: go-runtime
-prerequisites: []
-related: []
+prerequisites:
+- season-02-runtime-01-source-to-binary
+related:
+- season-16-performance-engineering-04-cpu-profiling
+- season-02-runtime-12-runtime-toolbox
+labs:
+- go-pprof-goroutine-leak
+exercises:
+- go-cache-lru
+checkpoint_id: articles/golang/pprof
 status: published
 url: /articles/golang/pprof/
 authors:
 - tiecont
 legacy_urls:
 - /season-02-runtime/11-pprof.html
+created_at: '2025-11-04'
+updated_at: '2026-09-11'
 schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-06-http-on-the-wire
+article_slug: articles/networking/http-on-the-wire
+title: "HTTP trên Wire: Request, Response và Connection Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "body"
+    prompt: "Why does Go model http.Request.Body and http.Response.Body as streaming io.ReadCloser interfaces rather than pre-buffered []byte slices?"
+    prompt_vi: "Vì sao Go mô hình hóa http.Request.Body và http.Response.Body dưới dạng interface stream io.ReadCloser thay vì mảng []byte đã nạp sẵn?"
+    options:
+      - "Because HTTP headers can only be transmitted after the entire response body is compressed into a []byte slice"
+      - "Because Go slices cannot hold more than 64 KB of binary HTTP payload data"
+      - "Because HTTP responses are always delivered out of order and require a custom stream reassembler"
+      - "So services can stream large uploads or downloads directly (e.g., via io.Copy) without loading the entire payload into RAM at once"
+    options_vi:
+      - "Vì header HTTP chỉ có thể được truyền đi sau khi toàn bộ response body đã được nén thành một slice []byte"
+      - "Vì slice trong Go không thể lưu quá 64 KB dữ liệu nhị phân của payload HTTP"
+      - "Vì response HTTP luôn đến không theo thứ tự nên cần bộ ghép lại luồng tùy biến"
+      - "Để dịch vụ có thể truyền tải dần các file upload/download lớn (ví dụ qua io.Copy) mà không bắt buộc nạp toàn bộ payload vào RAM cùng lúc"
+    correct_index: 3
+    explanation: "Representing HTTP bodies as streams lets Go applications pipe large payloads straight between network sockets and disks or downstream destinations via io.Copy with bounded memory, while requiring callers to close the stream properly."
+    explanation_vi: "Biểu diễn HTTP body như một stream giúp ứng dụng Go truyền trực tiếp payload dung lượng lớn giữa socket mạng và ổ đĩa hoặc đích khác qua io.Copy với lượng RAM ổn định, đồng thời đòi hỏi người gọi đóng stream đúng vòng đời."
+  - id: q2
+    section_anchor: "status"
+    prompt: "In your retry and observability logic for an outbound Go HTTP client, what is the fundamental distinction between receiving HTTP 503 Service Unavailable versus getting a connection refused error from client.Do(req)?"
+    prompt_vi: "Trong logic retry và observability của một HTTP client Go, đâu là khác biệt cốt lõi giữa việc nhận mã HTTP 503 Service Unavailable so với nhận lỗi connection refused từ client.Do(req)?"
+    options:
+      - "503 means a TCP/TLS connection succeeded and the server returned an HTTP response (err == nil in client.Do), whereas connection refused is a transport-level failure before any HTTP response existed"
+      - "Both return a non-nil error from client.Do with an empty *http.Response so retry logic should treat them identically"
+      - "connection refused means the server's HTTP handler returned status 503 and closed the keep-alive connection"
+      - "503 occurs only during DNS resolution while connection refused occurs only after reading half of the response body"
+    options_vi:
+      - "Mã 503 nghĩa là kết nối TCP/TLS đã thành công và máy chủ đã trả về một HTTP response (client.Do trả err == nil), còn connection refused là lỗi ở tầng transport khi chưa hề có HTTP response nào"
+      - "Cả hai đều khiến client.Do trả về lỗi khác nil kèm *http.Response rỗng nên logic retry cần xử lý y hệt nhau"
+      - "connection refused có nghĩa là HTTP handler phía máy chủ đã trả mã 503 rồi đóng kết nối keep-alive"
+      - "Mã 503 chỉ xảy ra trong lúc tra cứu DNS còn connection refused chỉ xảy ra sau khi đã đọc được một nửa response body"
+    correct_index: 0
+    explanation: "Separating HTTP-level errors (where a valid HTTP response arrived, such as 503) from network/transport errors (such as connection refused, where no HTTP response was received) is essential for accurate metrics, alerting, and safe retry rules."
+    explanation_vi: "Tách bạch lỗi tầng HTTP (đã nhận được HTTP response hợp lệ như 503) với lỗi tầng mạng/transport (như connection refused khi chưa có response nào) là nền tảng để thiết kế retry chính xác và theo dõi observability đúng bản chất."
+  - id: q3
+    section_anchor: "keepalive"
+    prompt: "Why does reusing a single TCP connection across multiple sequential HTTP requests significantly cut tail latency and resource overhead on the wire?"
+    prompt_vi: "Vì sao việc tái sử dụng một kết nối TCP duy nhất cho nhiều HTTP request liên tiếp giúp giảm đáng kể độ trễ và chi phí tài nguyên trên đường truyền?"
+    options:
+      - "Because keep-alive eliminates HTTP request lines and Host headers from every request after the first"
+      - "Because reusing an established connection avoids paying repeated TCP and TLS handshake round-trips for each request"
+      - "Because keep-alive converts HTTP/1.1 into connectionless UDP datagrams after the first 200 OK response"
+      - "Because reusing a connection guarantees the server never returns 5xx errors during load spikes"
+    options_vi:
+      - "Vì keep-alive loại bỏ hoàn toàn dòng request line và header Host khỏi mọi request kể từ lần thứ hai"
+      - "Vì tái sử dụng kết nối đã thiết lập giúp tránh phải lặp lại các vòng bắt tay TCP và TLS cho từng request"
+      - "Vì keep-alive tự động chuyển HTTP/1.1 sang gói tin UDP không kết nối sau phản hồi 200 OK đầu tiên"
+      - "Vì tái sử dụng kết nối đảm bảo máy chủ không bao giờ trả về lỗi 5xx trong các đợt tăng tải đột biến"
+    correct_index: 1
+    explanation: "HTTP runs as an application protocol above transport connections. Reusing an existing TCP/TLS connection amortizes connection setup and handshake overhead across many HTTP requests, provided the body lifecycle respects transport semantics."
+    explanation_vi: "HTTP là giao thức tầng ứng dụng chạy trên kết nối transport. Tái sử dụng kết nối TCP/TLS sẵn có giúp dàn trải chi phí thiết lập và bắt tay qua nhiều request, miễn là response body được xử lý và đóng đúng quy ước của transport."

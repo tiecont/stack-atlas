@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-12-cache-capstone
+article_slug: articles/redis/cache-capstone
+title: "Capstone: Cache Layer chịu được Production Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-architecture
+    prompt: "In a production Go cache architecture (HTTP -> optional Local -> Redis -> Postgres + Metrics), what distinguishes a real cache subsystem from scattered GET/SET calls?"
+    prompt_vi: "Trong kiến trúc cache Go chuẩn production (HTTP -> Local tùy chọn -> Redis -> Postgres + Metrics), điều gì phân biệt một cache subsystem thực thụ với việc chèn rời rạc vài lệnh GET/SET?"
+    options:
+      - "Replacing PostgreSQL primary writes with Redis SET commands so the SQL database becomes an optional archive."
+      - "Per-layer timeouts/fallbacks, versioned namespaces, jittered TTLs, negative cache, singleflight, DB source of truth, and hit/miss/error metrics."
+      - "Omitting TTLs and singleflight so cached values remain permanently warm with minimal Go code complexity."
+      - "Sharing one global timeout across HTTP, Redis, and PostgreSQL while disabling error metrics to eliminate overhead."
+    options_vi:
+      - "Thay các lệnh ghi chính xuống PostgreSQL bằng Redis SET để biến database SQL thành kho lưu trữ dự phòng tùy chọn."
+      - "Timeout/fallback từng lớp, namespace có version, TTL+jitter, negative cache, singleflight, DB làm source of truth và metrics hit/miss/error."
+      - "Bỏ qua TTL và singleflight để dữ liệu cache nằm ấm vĩnh viễn với ít độ phức tạp mã nguồn Go nhất."
+      - "Dùng chung một timeout toàn cục cho HTTP, Redis và PostgreSQL đồng thời tắt error metrics để triệt tiêu chi phí."
+    correct_index: 1
+    explanation: "A production cache subsystem manages lifecycle and failure blast radius across every hop—uniting key versioning, jittered TTLs, singleflight, bounded fallbacks, DB source-of-truth discipline, and granular metrics."
+    explanation_vi: "Cache production là một subsystem có vòng đời hoàn chỉnh để vừa tăng tốc độ vừa kiểm soát bán kính ảnh hưởng khi lỗi—kết hợp versioned namespace, TTL+jitter, singleflight, fallback có giới hạn và observability đầy đủ."
+  - id: q2
+    section_anchor: 3-load-test
+    prompt: "Before launching CachedJobService, a team benchmarks 99% hit ratio and 2 ms p99 latency on a pre-warmed cache, then deploys—only to suffer an outage on the first Redis restart and flash-sale expiry. What load-test mistake did they make?"
+    prompt_vi: "Trước khi ra mắt CachedJobService, team benchmark đạt 99% hit ratio và 2 ms p99 trên cache đã làm ấm sẵn rồi deploy—nhưng lập tức gặp sự cố ở lần đầu Redis restart và khi hot key hết hạn. Họ đã mắc lỗi load test nào?"
+    options:
+      - "They should have pre-warmed the cache to exactly 100% hit ratio instead of 99% prior to starting the benchmark."
+      - "Testing Redis-unavailable scenarios is redundant once Redis Sentinel or Cluster HA is enabled in staging."
+      - "Warm-cache p99 latency under 2 ms already confirms PostgreSQL pools are sized safely for cold-start traffic."
+      - "They only benchmarked the happy-path warm cache and skipped cold-cache, hot-key skew/expiry, and Redis-unavailable failure scenarios."
+    options_vi:
+      - "Họ đáng lẽ phải làm ấm cache lên chính xác 100% hit ratio thay vì 99% trước khi bắt đầu bài benchmark."
+      - "Kiểm thử kịch bản Redis unavailable là thừa thãi một khi đã bật Redis Sentinel hoặc Cluster HA ở môi trường staging."
+      - "Độ trễ p99 warm-cache dưới 2 ms đã đủ xác nhận connection pool PostgreSQL đủ sức chịu tải cold-start."
+      - "Chỉ benchmark kịch bản happy-path warm cache mà bỏ qua các kịch bản sự cố sống còn: cold cache, hot-key skew/hết hạn và Redis unavailable."
+    correct_index: 3
+    explanation: "Warm happy-path benchmarks hide the failure modes that cause real outages: cold-cache DB floods, hot-key shard skew/stampedes, and fallback storms during Redis unavailability. Load test all four scenarios before launch."
+    explanation_vi: "Benchmark happy-path khi cache ấm che giấu đúng những kịch bản gây sập production: bão cold-cache, nghẽn hot-key và bão fallback khi Redis chết. Bắt buộc load test đủ warm, cold, hot key và Redis outage."
+  - id: q3
+    section_anchor: 4-khi-n-o-b-cache
+    prompt: "Under what circumstances is removing (or choosing not to add) a Redis cache layer the stronger architectural decision?"
+    prompt_vi: "Trong hoàn cảnh nào việc bỏ đi (hoặc quyết định không thêm) một tầng Redis cache là lựa chọn kiến trúc tốt hơn?"
+    options:
+      - "Whenever a Go service scales beyond 5 Kubernetes pods, because Redis cannot be shared safely across multiple instances."
+      - "Whenever read traffic follows a Zipf distribution where 10% of hot keys generate 90% of expensive database queries."
+      - "When indexed PostgreSQL queries are already fast under current/projected load and strict freshness requirements make invalidation costly and bug-prone."
+      - "Only when the persistence layer uses a reflection ORM rather than sqlc, since sqlc requires Redis for safe scanning."
+    options_vi:
+      - "Bất cứ khi nào Go service mở rộng quá 5 pod Kubernetes vì Redis không chia sẻ an toàn được giữa nhiều instance."
+      - "Bất cứ khi nào tải đọc tuân theo phân phối Zipf với 10% khóa nóng tạo ra 90% truy vấn nặng xuống database."
+      - "Khi truy vấn PostgreSQL có index đã rất nhanh dưới tải hiện tại/dự kiến và yêu cầu độ tươi dữ liệu chặt khiến invalidation tốn kém và dễ lỗi."
+      - "Chỉ khi tầng persistence dùng ORM dựa trên reflection thay vì sqlc, vì sqlc bắt buộc cần Redis để scan an toàn."
+    correct_index: 2
+    explanation: "Cache adds consistency risk, RAM cost, and operational surface area. Without a measured database bottleneck or clear requirement, keeping reads directly on well-indexed PostgreSQL is simpler, fresher, and more resilient."
+    explanation_vi: "Cache luôn đi kèm rủi ro consistency, chi phí RAM và điểm lỗi vận hành. Khi chưa có nút cổ chai đo được ở DB hoặc yêu cầu freshness quá chặt, đọc thẳng từ PostgreSQL có index tốt sẽ đơn giản, tươi mới và tin cậy hơn."

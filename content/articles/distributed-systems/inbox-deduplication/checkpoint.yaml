@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-04-inbox-deduplication
+article_slug: articles/distributed-systems/inbox-deduplication
+title: "Inbox Pattern và Deduplication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "inbox-mechanics"
+    prompt: "Why is deduplicating Kafka events using Redis `SETNX` before running a PostgreSQL wallet transaction dangerous, and how does `WalletConsumer.HandleCreditEvent` fix both TOCTOU races and split-store loss?"
+    prompt_vi: "Vì sao lọc trùng sự kiện Kafka bằng Redis `SETNX` trước khi chạy transaction cộng ví trên PostgreSQL lại cực kỳ nguy hiểm, và hàm `WalletConsumer.HandleCreditEvent` giải quyết cả lỗi TOCTOU lẫn mất dữ liệu phân tách kho lưu trữ bằng cách nào?"
+    options:
+      - "If Redis `SETNX` succeeds and PG rolls back, retries silently drop the event; put `INSERT inbox_events ... ON CONFLICT` inside the same PG TX"
+      - "Redis `SETNX` is slower than `SELECT 1 FROM inbox` in PostgreSQL, so running `SELECT 1` before `UPDATE wallets` eliminates all races"
+      - "Redis `SETNX` cannot store string `event_id` values, while PostgreSQL ignores rebalances without needing `consumer_name` in the key"
+      - "Running `INSERT inbox_events` in a separate PostgreSQL TX right before `UPDATE wallets` guarantees Effectively-Once across deadlocks"
+    options_vi:
+      - "Nếu Redis `SETNX` xong mà PG rollback, lần retry sau sẽ bỏ qua vĩnh viễn sự kiện; hãy gộp `INSERT inbox_events ... ON CONFLICT` chung PG TX"
+      - "Redis `SETNX` chậm hơn `SELECT 1 FROM inbox` trên PostgreSQL, nên chạy `SELECT 1` trước `UPDATE wallets` sẽ loại bỏ mọi race condition"
+      - "Redis `SETNX` không lưu được chuỗi `event_id`, còn PostgreSQL tự bỏ qua rebalance mà không cần `consumer_name` trong khóa chính"
+      - "Chạy `INSERT inbox_events` trong một PostgreSQL TX tách riêng ngay trước `UPDATE wallets` đảm bảo Effectively-Once qua mọi deadlock"
+    correct_index: 0
+    explanation: "Checking with `SELECT` first leaves a TOCTOU race between parallel workers, while putting deduplication in Redis splits state across two stores and risks Silent Data Loss on DB deadlock/rollback. Putting `INSERT INTO inbox_events (consumer_name, event_id) ... ON CONFLICT DO NOTHING` in the same DB transaction as `UPDATE wallets` makes deduplication atomic and isolates multiple consumers sharing one DB."
+    explanation_vi: "Kiểm tra bằng `SELECT` trước tạo lỗi TOCTOU giữa hai worker song song, còn lọc trùng bằng Redis tách đôi kho lưu trữ gây Silent Data Loss khi DB deadlock/rollback. Gộp `INSERT INTO inbox_events (consumer_name, event_id) ... ON CONFLICT DO NOTHING` vào chung DB transaction với `UPDATE wallets` vừa nguyên tử vừa tách biệt nhiều consumer dùng chung một DB."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A notification consumer inserts into `inbox_events`, calls an external Email API directly inside the PostgreSQL transaction, and then calls `tx.Commit()`. Why does this break idempotency on failure—and why does moving the Email call right after `tx.Commit()` still leave a bug? What is the right pattern?"
+    prompt_vi: "Một consumer thông báo chèn bản ghi vào `inbox_events`, gọi trực tiếp Email API bên ngoài ngay trong transaction PostgreSQL rồi mới `tx.Commit()`. Vì sao cách này phá vỡ idempotency khi lỗi—và vì sao dời lệnh gọi Email sang ngay sau `tx.Commit()` vẫn còn lỗi? Mẫu kiến trúc đúng là gì?"
+    options:
+      - "Calling Email inside TX causes Silent Data Loss on deadlock, whereas calling Email after `tx.Commit()` is safe because Kafka never replays"
+      - "Inside TX duplicates emails if `COMMIT` fails; after `COMMIT` loses emails on crash; fix by writing `inbox` + domain + `outbox` in one TX"
+      - "Calling Email inside TX only fails when `inbox_events` retention exceeds the 7-day Kafka topic log retention"
+      - "The complete fix is having the producer generate a fresh random UUID for `event_id` on every publish retry"
+    options_vi:
+      - "Gọi Email trong TX gây Silent Data Loss khi deadlock, còn dời sang sau `tx.Commit()` hoàn toàn an toàn vì Kafka không replay"
+      - "Trong TX gửi trùng email nếu `COMMIT` lỗi; sau `COMMIT` mất email nếu crash; hãy gộp `inbox` + domain + `outbox` vào cùng một TX"
+      - "Gọi Email trong TX chỉ bị lỗi khi thời gian lưu trữ `inbox_events` lớn hơn 7 ngày giữ log của topic Kafka"
+      - "Cách sửa triệt để là để producer tự sinh một UUID ngẫu nhiên mới cho `event_id` ở mỗi lần retry publish"
+    correct_index: 1
+    explanation: "External side effects cannot participate in PostgreSQL's local rollback. Combining `INSERT inbox_events`, `UPDATE domain_table`, and `INSERT outbox_events` inside one PostgreSQL transaction achieves Effectively-Once semantics across intermediate pipeline hops."
+    explanation_vi: "Tác dụng phụ gọi ra ngoài không thể rollback theo PostgreSQL. Kết hợp cặp đôi `INSERT inbox_events`, `UPDATE domain_table` và `INSERT outbox_events` trong cùng một PostgreSQL transaction tạo ra hiệu ứng Effectively-Once xuyên suốt chuỗi pipeline."
+  - id: q3
+    section_anchor: "dedupe-strategies"
+    prompt: "When choosing among the four idempotent consumer strategies, which technique handles BOTH duplicate messages AND out-of-order stale events for a profile/catalog state-overwrite consumer without maintaining a growing dedicated inbox table?"
+    prompt_vi: "Khi lựa chọn giữa bốn kỹ thuật Idempotent Consumer, kỹ thuật nào xử lý ĐỒNG THỜI cả message trùng lặp lẫn sự kiện cũ đến trễ (out-of-order) cho consumer ghi đè trạng thái hồ sơ/danh mục mà không phải duy trì bảng inbox phình lớn?"
+    options:
+      - "Dedicated Inbox Table (`PRIMARY KEY (consumer_name, event_id)`) with 24-hour retention on a 7-day Kafka topic"
+      - "Natural Business Key (`UNIQUE(order_id)`) applied to an append-only wallet transaction ledger"
+      - "Monotonic Version Guard (`UPDATE ... WHERE version < $new_ver`), leaving Dedicated Inbox for additive balance deltas"
+      - "State Machine Transition (`WHERE status = 'PENDING'`) applied to repeatable profile field edits"
+    options_vi:
+      - "Dedicated Inbox Table (`PRIMARY KEY (consumer_name, event_id)`) đặt retention 24 giờ trên topic Kafka lưu 7 ngày"
+      - "Natural Business Key (`UNIQUE(order_id)`) áp dụng cho bảng sổ cái giao dịch ví kiểu append-only"
+      - "Monotonic Version Guard (`UPDATE ... WHERE version < $new_ver`), còn Dedicated Inbox dành cho cộng/trừ số dư"
+      - "State Machine Transition (`WHERE status = 'PENDING'`) áp dụng cho thao tác chỉnh sửa trường hồ sơ lặp lại nhiều lần"
+    correct_index: 2
+    explanation: "`UPDATE ... WHERE version < $new_ver` rejects both repeated deliveries (`version == $new_ver`) and stale out-of-order overwrites (`version > $new_ver`) on state-overwrite projections, while non-idempotent deltas like wallet credits require a Dedicated Inbox Table whose retention is >= Kafka retention + max replay window."
+    explanation_vi: "`UPDATE ... WHERE version < $new_ver` chặn cả gửi lặp (`version == $new_ver`) lẫn sự kiện cũ đến trễ (`version > $new_ver`) trên bài toán ghi đè trạng thái, trong khi thao tác cộng/trừ số dư cần Dedicated Inbox Table có retention lớn hơn hoặc bằng thời gian giữ log Kafka cộng cửa sổ replay tối đa."

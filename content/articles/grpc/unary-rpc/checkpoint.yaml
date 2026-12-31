@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-04-unary-rpc
+article_slug: articles/grpc/unary-rpc
+title: "Unary RPC Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "How does a Go gRPC server execute concurrent Unary RPCs arriving over one HTTP/2 connection, and what concurrency invariant must your *Server struct uphold?"
+    prompt_vi: "gRPC Go server xử lý các Unary RPC đồng thời trên cùng một kết nối HTTP/2 như thế nào, và struct *Server của bạn phải đảm bảo bất biến đồng thời nào?"
+    options:
+      - "Each Unary RPC runs on its own HTTP/2 stream and dedicated goroutine against the same *Server instance, so shared mutable fields need locks/atomics while *sql.DB and *grpc.ClientConn can be shared safely"
+      - "All Unary RPCs sharing a TCP socket run sequentially on one event-loop goroutine, so mutable fields need no synchronization"
+      - "gRPC Go allocates a fresh *Server struct instance for each incoming HTTP/2 stream to guarantee memory isolation"
+      - "The client leaves its send stream open until the server finishes transmitting the response DATA payload"
+    options_vi:
+      - "Mỗi Unary RPC chạy trên một HTTP/2 stream và goroutine riêng gọi vào cùng instance *Server, nên trường chia sẻ có ghi cần khóa/atomic còn *sql.DB và *grpc.ClientConn vốn thread-safe có thể dùng chung"
+      - "Mọi Unary RPC trên cùng kết nối TCP được thực thi tuần tự trên một vòng lặp event loop duy nhất nên không cần khóa"
+      - "gRPC Go khởi tạo một bản sao struct *Server hoàn toàn mới cho từng HTTP/2 stream đến để cô lập bộ nhớ"
+      - "Client giữ mở chiều gửi của stream cho tới khi server truyền xong toàn bộ khung DATA của phản hồi"
+    correct_index: 0
+    explanation: "Because gRPC Go dispatches every Unary RPC on a dedicated goroutine invoking the same *Server struct, shared caches or counters must be protected with mutexes/atomics while handlers validate input and check ctx.Err() early."
+    explanation_vi: "Vì gRPC Go điều phối mỗi Unary RPC trên một goroutine riêng gọi vào cùng *Server, mọi cache hay bộ đếm trong bộ nhớ phải bảo vệ bằng mutex/atomic, đồng thời validate đầu vào và kiểm tra ctx.Err() trước tác vụ nặng."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "A Go Unary service suffers a nil-pointer panic on req.Filter.TenantId, leaks raw SQL strings as codes.Unknown, and gets SIGKILLed during deployments despite calling srv.GracefulStop(). What fixes all three?"
+    prompt_vi: "Một dịch vụ Unary Go bị panic con trỏ nil ở req.Filter.TenantId, rò rỉ chuỗi lỗi SQL thô dạng codes.Unknown và bị SIGKILL khi deploy dù đã gọi srv.GracefulStop(). Giải pháp nào khắc phục cả ba?"
+    options:
+      - "Enable gzip compression, raise MaxRecvMsgSize to 50 MB, and pass context.Background() on every client RPC"
+      - "Convert the endpoint to Client Streaming and stop embedding pb.Unimplemented...Server in the handler struct"
+      - "Use generated nil-safe getters (req.GetFilter().GetTenantId()), map domain/DB errors via status.Error, and pair srv.GracefulStop() with a timed srv.Stop() fallback before terminationGracePeriodSeconds"
+      - "Cap grpc.MaxConcurrentStreams to 1 and remove defer cancel() on client-side context.WithTimeout calls"
+    options_vi:
+      - "Bật nén gzip, tăng MaxRecvMsgSize lên 50 MB và truyền context.Background() cho mọi lời gọi ở phía client"
+      - "Chuyển endpoint sang Client Streaming và bỏ nhúng pb.Unimplemented...Server khỏi struct handler"
+      - "Dùng getter an toàn nil (req.GetFilter().GetTenantId()), ánh xạ lỗi DB/miền tường minh bằng status.Error và bọc srv.GracefulStop() kèm đồng hồ dự phòng gọi srv.Stop() trước khi hết terminationGracePeriodSeconds"
+      - "Giảm grpc.MaxConcurrentStreams xuống 1 và bỏ defer cancel() sau mỗi lệnh context.WithTimeout ở client"
+    correct_index: 2
+    explanation: "Generated getters prevent nil-pointer panics on omitted sub-messages, explicit status.Error mapping prevents raw SQL leaks under codes.Unknown, and a fallback timer calling srv.Stop() keeps stuck clients from hanging GracefulStop() until SIGKILL."
+    explanation_vi: "Getter sinh sẵn tránh panic nil khi thiếu sub-message, ánh xạ tường minh qua status.Error ngăn lọt lỗi SQL thô thành codes.Unknown, còn đồng hồ dự phòng gọi srv.Stop() tránh kết nối kẹt làm treo GracefulStop() quá hạn SIGKILL."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "Your Unary ListOrders RPC repeatedly hits gRPC Go's default 4 MB limit, and someone proposes bumping MaxRecvMsgSize to 50 MB while enabling gzip on all RPCs including < 1 KB calls. Why is this a bad trade-off?"
+    prompt_vi: "Unary RPC ListOrders liên tục chạm ngưỡng mặc định 4 MB của gRPC Go, và có đề xuất nâng MaxRecvMsgSize lên 50 MB đồng thời bật gzip cho mọi RPC kể cả gói nhỏ dưới 1 KB. Vì sao đánh đổi này không tốt?"
+    options:
+      - "Because gRPC Go enforces an unchangeable 4 MB limit and silently ignores custom MaxRecvMsgSize values"
+      - "Because gzip breaks HTTP/2 END_STREAM framing on Unary responses larger than 1 KB"
+      - "Because Protobuf cursor pagination works only with Bidirectional Streaming RPCs, not Unary RPCs"
+      - "Because 50 MB single payloads spike heap allocations and latency (use cursor pagination or Server Streaming instead), while gzip on < 1 KB payloads wastes CPU/allocations for minimal bandwidth gain"
+    options_vi:
+      - "Vì gRPC Go khóa cứng giới hạn 4 MB và âm thầm bỏ qua mọi cấu hình MaxRecvMsgSize tùy chỉnh"
+      - "Vì nén gzip làm hỏng cờ END_STREAM của HTTP/2 đối với các phản hồi Unary lớn hơn 1 KB"
+      - "Vì kỹ thuật phân trang cursor trong Protobuf chỉ hỗ trợ trên Bidirectional Streaming chứ không dùng được cho Unary"
+      - "Vì payload 50 MB gây đột biến heap và độ trễ (nên chuyển sang cursor pagination hoặc Server Streaming), còn bật gzip trên payload < 1 KB tốn CPU/allocation mà hầu như không tiết kiệm băng thông"
+    correct_index: 3
+    explanation: "Needing 50 MB Unary messages signals that the API should paginate (cursor pagination) or stream results; meanwhile gzip shines on large compressible text/JSON payloads but adds pure CPU/GC overhead to tiny messages."
+    explanation_vi: "Nhu cầu payload 50 MB trên một Unary RPC là dấu hiệu nên phân trang cursor hoặc dùng Server Streaming; trong khi đó nén gzip chỉ hiệu quả với payload lớn giàu text/JSON, còn gói dưới 1 KB chỉ làm tăng chi phí CPU và GC."

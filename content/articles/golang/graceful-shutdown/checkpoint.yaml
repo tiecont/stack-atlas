@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-11-graceful-shutdown
+article_slug: articles/golang/graceful-shutdown
+title: "Graceful Shutdown và Process Lifecycle Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-d-ng-server-v-i-deadline
+    prompt: "After <-ctx.Done() unblocks from signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM), why must you pass a brand-new context.WithTimeout(context.Background(), 15*time.Second) to srv.Shutdown instead of passing ctx?"
+    prompt_vi: "Sau khi <-ctx.Done() mở khóa từ signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM), vì sao phải truyền một context.WithTimeout(context.Background(), 15*time.Second) mới vào srv.Shutdown thay vì truyền lại chính ctx đó?"
+    options:
+      - "ctx is already canceled when SIGTERM arrives, so passing it makes srv.Shutdown abort immediately without waiting for active requests"
+      - "signal.NotifyContext creates a read-only context that causes srv.Shutdown to panic with a runtime type assertion error on Linux"
+      - "Reusing ctx causes Go's net/http package to re-register SIGTERM handlers and silently ignore subsequent OS shutdown signals"
+      - "srv.Shutdown ignores any context without an explicit deadline and blocks indefinitely until every idle TCP socket expires"
+    options_vi:
+      - "ctx đã bị hủy ngay khi SIGTERM tới, nên truyền nó vào làm srv.Shutdown thoát ngay lập tức mà không chờ các request đang chạy xong"
+      - "signal.NotifyContext tạo ra context chỉ đọc khiến srv.Shutdown bị panic do lỗi ép kiểu ở runtime trên Linux"
+      - "Tái sử dụng ctx khiến gói net/http đăng ký lại bộ bắt SIGTERM và âm thầm bỏ qua các tín hiệu tắt tiến trình kế tiếp của OS"
+      - "srv.Shutdown bỏ qua mọi context không có deadline tường minh và sẽ treo vô hạn cho tới khi mọi socket TCP idle hết hạn"
+    correct_index: 0
+    explanation: "Once SIGTERM cancels the signal context, its Done channel is already closed. Creating a fresh timeout context derived from context.Background() gives srv.Shutdown a bounded drain window (e.g., 15 seconds) to finish active requests."
+    explanation_vi: "Ngay khi SIGTERM kích hoạt, kênh Done của signal context đã đóng. Tạo một timeout context mới từ context.Background() mới cấp cho srv.Shutdown một khung thời gian drain có giới hạn (ví dụ 15 giây) để hoàn tất các request đang xử lý."
+  - id: q2
+    section_anchor: 3-th-t-shutdown
+    prompt: "During routine systemd or Kubernetes deployments, clients intermittently see truncated responses and missing audit telemetry because the service closes db.Close() or exits via os.Exit before srv.Shutdown finishes. What is the proper shutdown sequence?"
+    prompt_vi: "Trong các lần deploy thường lệ trên systemd hoặc Kubernetes, client thỉnh thoảng nhận response bị cắt ngang và mất dữ liệu telemetry vì service gọi db.Close() hoặc os.Exit trước khi srv.Shutdown xong. Thứ tự shutdown đúng là gì?"
+    options:
+      - "Close DB pools first to block new mutations -> flush telemetry -> stop HTTP listener -> cancel active requests with os.Exit(0)"
+      - "Flush telemetry -> stop producers/workers -> close DB pools -> call srv.Shutdown with an unbounded context.Background()"
+      - "Call srv.Close() immediately to sever active and idle sockets -> wait 15 seconds -> close database connection pools"
+      - "Stop new traffic -> wait for in-flight HTTP requests -> stop producers/workers -> flush telemetry -> close DB and client pools"
+    options_vi:
+      - "Đóng DB pool trước để chặn ghi mới -> flush telemetry -> dừng HTTP listener -> hủy các request đang chạy bằng os.Exit(0)"
+      - "Flush telemetry -> dừng producers/workers -> đóng DB pool -> gọi srv.Shutdown bằng context.Background() không giới hạn thời gian"
+      - "Gọi srv.Close() ngay lập tức để cắt toàn bộ socket đang chạy và đang chờ -> chờ 15 giây -> đóng các connection pool database"
+      - "Ngừng nhận traffic mới -> chờ HTTP in-flight hoàn tất -> dừng producers/workers -> flush telemetry -> đóng DB và outbound client"
+    correct_index: 3
+    explanation: "In-flight requests and background workers still rely on database pools and telemetry exporters while finishing. Shutdown must proceed in reverse ownership order from ingress edge down to outbound dependencies."
+    explanation_vi: "Các request in-flight và worker nền vẫn cần dùng DB pool và telemetry exporter cho tới khi hoàn tất. Quá trình shutdown phải đi theo thứ tự ngược quyền sở hữu từ tầng nhận tải vào cho tới các dependency đầu ra."
+  - id: q3
+    section_anchor: 4-shutdown-ph-i-bounded
+    prompt: "Why must graceful shutdown always have a bounded timeout and be verified with an automated integration test rather than assumed to work?"
+    prompt_vi: "Vì sao graceful shutdown luôn phải có giới hạn thời gian (bounded timeout) và cần được kiểm chứng bằng integration test tự động thay vì chỉ tin rằng code chạy đúng?"
+    options:
+      - "Without a timeout, Go's signal.NotifyContext automatically restarts ListenAndServe after 30 seconds of waiting on active sockets"
+      - "Unit testing a mock Shutdown method already proves OS signal delivery and socket draining behave identically on systemd and K8s"
+      - "Platforms enforce a hard termination deadline before SIGKILL, and testing a slow in-flight request proves real drain finishes in time"
+      - "A bounded shutdown timeout forces all HTTP handlers to complete within 1 second regardless of their individual context deadlines"
+    options_vi:
+      - "Nếu không đặt timeout, signal.NotifyContext của Go sẽ tự động khởi động lại ListenAndServe sau 30 giây chờ các socket đang chạy"
+      - "Unit test bằng cách mock phương thức Shutdown đã đủ chứng minh việc nhận tín hiệu OS và drain socket giống nhau trên systemd và K8s"
+      - "Hạ tầng áp hạn mức tắt cứng trước SIGKILL, và kiểm thử một request chậm khi hủy context xác nhận luồng drain thật kết thúc kịp hạn"
+      - "Shutdown timeout có giới hạn ép mọi HTTP handler phải hoàn thành trong 1 giây bất kể deadline riêng của từng request context"
+    correct_index: 2
+    explanation: "Graceful does not mean waiting forever: orchestrators forcefully kill processes after their termination grace period. Treating shutdown code as real production code with an integration test covering slow in-flight requests catches ordering and deadline bugs early."
+    explanation_vi: "Graceful không đồng nghĩa với chờ vô hạn vì hạ tầng sẽ cưỡng chế diệt tiến trình khi hết thời gian ân hạn. Coi luồng shutdown là code production thật và viết integration test với request chậm giúp phát hiện sớm lỗi thứ tự đóng hoặc sai deadline."

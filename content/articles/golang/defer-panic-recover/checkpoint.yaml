@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-10-defer-panic-recover
+article_slug: articles/golang/defer-panic-recover
+title: "defer, panic và recover Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "In Go, when are the arguments to a deferred function call evaluated, in what order do multiple defers run, and where does recover() actually intercept a panic?"
+    prompt_vi: "Trong Go, tham số của lời gọi hàm sau từ khóa defer được đánh giá vào lúc nào, nhiều lệnh defer chạy theo thứ tự nào, và recover() chỉ bắt được panic ở đâu?"
+    options:
+      - "Arguments evaluate immediately at defer, calls run in LIFO order on exit/unwind, and recover() works only inside a same-goroutine defer"
+      - "Arguments are lazily evaluated at function return, defers execute in FIFO order, and a recover() in main() intercepts panics from child goroutines"
+      - "Arguments are evaluated at return time, defers run in LIFO order, and recover() can be called directly in any error branch on the same goroutine"
+      - "Arguments are evaluated immediately, defers run only on normal returns (skipped during panic), and recover() must run in a dedicated supervisor goroutine"
+    options_vi:
+      - "Tham số đánh giá ngay lúc gọi defer, các defer chạy LIFO khi hàm thoát/unwind, và recover() chỉ chạy trong defer cùng goroutine"
+      - "Tham số được đánh giá trễ lúc hàm return, defer chạy theo thứ tự FIFO, và recover() trong main() bắt được panic từ mọi goroutine con"
+      - "Tham số được đánh giá lúc hàm return, defer chạy theo thứ tự LIFO, và recover() có thể gọi trực tiếp ở bất kỳ nhánh xử lý nào cùng goroutine"
+      - "Tham số được đánh giá ngay lập tức, defer chỉ chạy khi hàm return bình thường (bỏ qua khi panic), và recover() phải chạy trong goroutine giám sát riêng"
+    correct_index: 0
+    explanation: "Immediate argument evaluation (e.g., defer logDuration(time.Since(start)) captures ~0ns unless wrapped in a closure), LIFO unwinding, and same-goroutine-only recover() are the three core semantics of Go's defer/panic/recover model."
+    explanation_vi: "Đánh giá tham số ngay lập tức (ví dụ defer logDuration(time.Since(start)) sẽ chụp ~0ns nếu không bọc trong closure), chạy ngược LIFO, và recover() chỉ hoạt động trên cùng goroutine là 3 quy tắc cốt lõi của defer/panic/recover."
+  - id: q2
+    section_anchor: s5
+    prompt: "A batch job iterates through 50,000 log files in a single function, opening each with 'f, err := os.Open(path); defer f.Close()' inside the loop. Halfway through, it crashes with 'too many open files' (EMFILE). Why?"
+    prompt_vi: "Một batch job duyệt qua 50.000 file log trong một hàm duy nhất, mở từng file bằng 'f, err := os.Open(path); defer f.Close()' ngay trong vòng lặp. Chạy đến nửa đường thì crash với lỗi 'too many open files' (EMFILE). Vì sao?"
+    options:
+      - "os.File.Close() does not release kernel file descriptors until the Go garbage collector finishes a full mark-sweep cycle"
+      - "Registering defer inside a for loop overwrites the previous deferred call, leaking every opened file except the final one"
+      - "defer is function-scoped (not loop-scoped), keeping all FDs open until return; extract each iteration into a helper function"
+      - "The Go runtime caps each function frame at 1,024 deferred calls and silently drops every defer statement registered beyond that limit"
+    options_vi:
+      - "os.File.Close() không giải phóng file descriptor ở nhân OS cho tới khi Go GC chạy xong một chu kỳ mark-sweep đầy đủ"
+      - "Đăng ký defer bên trong vòng lặp for sẽ ghi đè lời gọi defer trước đó, làm rò rỉ toàn bộ các file trừ file cuối cùng"
+      - "defer gắn với vòng đời hàm chứ không phải vòng lặp, giữ mở toàn bộ FD tới cuối hàm; cần tách mỗi lượt sang hàm con"
+      - "Go runtime giới hạn mỗi function frame tối đa 1.024 lệnh defer và tự động bỏ qua mọi lệnh defer đăng ký vượt ngưỡng đó"
+    correct_index: 2
+    explanation: "Because defers pile onto the function frame's defer list and fire only when that function exits, placing defer Close() in a long loop accumulates open resources. Moving per-item work into a small helper function bounds each FD's lifetime to one iteration."
+    explanation_vi: "Vì defer tích tụ vào danh sách của function frame và chỉ chạy khi hàm thoát, đặt defer Close() trong vòng lặp dài sẽ giữ hàng chục nghìn tài nguyên mở cùng lúc. Tách mỗi lần lặp sang hàm con giúp đóng FD ngay khi xử lý xong từng file."
+  - id: q3
+    section_anchor: s4
+    prompt: "What is the operational rule for using panic and recover in a production Go HTTP or worker service?"
+    prompt_vi: "Quy tắc vận hành chuẩn khi dùng panic và recover trong một HTTP server hoặc worker Go trên production là gì?"
+    options:
+      - "Throw panic for invalid user input deep in handlers and let net/http's built-in recovery automatically turn them into HTTP 400 responses"
+      - "Wrap every internal helper with defer recover() returning nil error so upstream callers never observe unexpected crashes or alerts"
+      - "Forbid recover() completely inside HTTP servers because letting one malformed request crash the entire pod keeps failure telemetry cleaner"
+      - "Reserve panic for bugs, place recover() at request/worker boundaries to keep the process alive, and always log/report the failure"
+    options_vi:
+      - "Dùng panic cho dữ liệu đầu vào sai sâu trong handler rồi để cơ chế recover có sẵn của net/http tự biến thành HTTP 400"
+      - "Bọc mọi hàm phụ nội bộ bằng defer recover() rồi trả về error nil để caller phía trên không bao giờ thấy crash hay cảnh báo"
+      - "Cấm hoàn toàn recover() trong HTTP server vì để một request lỗi đánh sập cả pod giúp dữ liệu telemetry sự cố rõ ràng hơn"
+      - "Chỉ dùng panic cho bug nghiêm trọng, đặt recover() tại biên request/worker để giữ tiến trình sống và luôn log/báo lỗi rõ ràng"
+    correct_index: 3
+    explanation: "Panic is reserved for programmer bugs and broken invariants, not routine validation errors. Boundary-level recover (with stack trace logging, metrics, and HTTP 500/error translation) isolates blast radius without hiding production defects."
+    explanation_vi: "Panic chỉ dành cho lỗi lập trình hoặc bất biến bị phá vỡ, không thay thế error handling cho validation. Đặt recover tại ranh giới request/worker kèm log stack trace, metric và trả lỗi 500 giúp cô lập ảnh hưởng mà không che giấu bug production."

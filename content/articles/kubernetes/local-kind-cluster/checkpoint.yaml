@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: k8s-local-kind-cluster
+article_slug: articles/kubernetes/local-kind-cluster
+title: "Tạo Kubernetes lab cluster local bằng kind Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "why-kind"
+    prompt: "How does kind (Kubernetes IN Docker) run a multi-node cluster locally, and why does the lab pin kindest/node:v1.37.0 by SHA-256 digest?"
+    prompt_vi: "kind (Kubernetes IN Docker) chạy cụm Kubernetes nhiều node trên máy local như thế nào, và vì sao bài lab ghim kindest/node:v1.37.0 bằng SHA-256 digest?"
+    options:
+      - "Each kind node is a Docker container running systemd and containerd inside (hosting static control-plane Pods or worker kubelets) for fast repeatable 3-node labs, and pinning SHA-256 prevents silent tag drift across local and CI runs"
+      - "kind boots full KVM virtual machines with cloud load balancers and managed IAM identical to EKS/GKE"
+      - "kind runs Pods directly as host Docker containers sharing the host image cache without containerd"
+      - "Pinning a SHA-256 digest is required to make Service type: LoadBalancer allocate a public IP locally"
+    options_vi:
+      - "Mỗi node của kind là một Docker container chạy systemd và containerd bên trong (chạy static Pods control-plane hoặc worker kubelet) giúp dựng cụm 3 node nhanh và tái lặp, còn ghim SHA-256 ngăn tag trôi ngầm giữa local và CI"
+      - "kind khởi chạy các máy ảo KVM đầy đủ kèm cloud load balancer và IAM giống hệt môi trường EKS/GKE"
+      - "kind chạy các Pod trực tiếp dưới dạng container Docker trên host dùng chung cache ảnh mà không cần containerd"
+      - "Ghim SHA-256 digest là yêu cầu bắt buộc để Service type: LoadBalancer tự cấp IP công khai trên localhost"
+    correct_index: 0
+    explanation: "A pinned 1-control-plane + 2-worker kind cluster spins up in tens of seconds and guarantees identical Kubernetes v1.37.0 node builds across local laptops and CI pipelines."
+    explanation_vi: "Cụm kind 1 control-plane + 2 worker được ghim digest khởi chạy chỉ trong vài chục giây và đảm bảo mọi lần tái tạo trên máy cá nhân lẫn CI đều chạy đúng một bản build Kubernetes v1.37.0."
+  - id: q2
+    section_anchor: "failure"
+    prompt: "In a 3-node kind cluster on Linux, a locally built :dev image fails with ImagePullBackOff, a worker stays NotReady with failed to create fsnotify watcher, and a LoadBalancer Service stays <pending>. What fixes all three?"
+    prompt_vi: "Trên cụm kind 3 node chạy Linux, image :dev vừa build trên máy báo ImagePullBackOff, một worker kẹt NotReady kèm lỗi failed to create fsnotify watcher, và LoadBalancer Service mãi ở <pending>. Cách khắc phục cả ba là gì?"
+    options:
+      - "Set imagePullPolicy: Always for :dev tags, lower fs.inotify.max_user_instances, and wait for kind's cloud controller"
+      - "Run docker rm -f $(docker ps -aq) to reset Docker completely and rename the kubeconfig context to kind-kind"
+      - "Import images into nodes' inner containerd with kind load docker-image (+ imagePullPolicy: IfNotPresent), raise fs.inotify.max_user_watches/instances via sysctl, and use port-forward, NodePort, or extraPortMappings instead of LoadBalancer"
+      - "Switch to kubectl --dry-run=client so kind nodes automatically read the host Docker daemon's image cache"
+    options_vi:
+      - "Đặt imagePullPolicy: Always cho tag :dev, hạ fs.inotify.max_user_instances và chờ cloud controller của kind cấp IP"
+      - "Chạy docker rm -f $(docker ps -aq) xóa sạch mọi container trên máy và đổi tên context sang kind-kind"
+      - "Nạp image vào containerd trong node bằng kind load docker-image (+ imagePullPolicy: IfNotPresent), tăng fs.inotify.max_user_watches/instances qua sysctl, và dùng port-forward, NodePort hoặc extraPortMappings thay cho LoadBalancer"
+      - "Chuyển sang chạy kubectl --dry-run=client để các node kind tự đọc kho image của Docker daemon trên host"
+    correct_index: 2
+    explanation: "kind node containers have isolated containerd stores, 3-node clusters quickly hit default Linux inotify ceilings, and kind lacks a cloud LB controller (and always tear down specific clusters via kind delete cluster --name)."
+    explanation_vi: "Mỗi node kind có containerd riêng không thấy cache Docker host, cụm 3 node rất dễ chạm trần inotify mặc định của Linux, và kind không có cloud controller cấp IP LoadBalancer (và luôn xóa đúng cụm bằng kind delete cluster --name)."
+  - id: q3
+    section_anchor: "production-notes"
+    prompt: "Why is a 3-node kind cluster valuable for local labs and CI, yet not a standalone substitute for staging on managed Kubernetes?"
+    prompt_vi: "Vì sao cụm kind 3 node rất giá trị cho lab local và CI nhưng không thể thay thế hoàn toàn môi trường staging trên managed Kubernetes?"
+    options:
+      - "Because dropping from 2 workers to 1 changes Kubernetes API semantics and breaks Deployment controllers"
+      - "Because kind cannot run kubectl apply, podAntiAffinity, or worker node drain experiments locally"
+      - "Because kind replaces etcd with SQLite by default, making standard Kubernetes controllers incompatible"
+      - "Because kind cheaply validates API schemas, scheduler spread, drain flows, and repeatable CI smoke tests, but cannot validate multi-AZ HA control planes, production CNI/CSI enforcement, cloud IAM, external LBs, or real hardware failure domains"
+    options_vi:
+      - "Vì giảm từ 2 worker xuống 1 làm thay đổi ngữ nghĩa API của Kubernetes và làm hỏng Deployment controller"
+      - "Vì kind không thể thực thi kubectl apply, podAntiAffinity hay thử nghiệm drain worker trên máy local"
+      - "Vì kind mặc định thay etcd bằng SQLite khiến các controller chuẩn của Kubernetes không tương thích"
+      - "Vì kind giúp kiểm thử nhanh và tái lặp API schema, scheduler spread, drain và smoke test trong CI, nhưng không kiểm chứng được HA control plane đa AZ, CNI/CSI production, cloud IAM, external LB hay miền lỗi phần cứng thật"
+    correct_index: 3
+    explanation: "Use kind for fast, repeatable API, controller, and scheduling verification locally and in CI, and validate cloud/provider-dependent networking, storage, IAM, and HA on a production-like staging cluster."
+    explanation_vi: "Dùng kind để kiểm thử lặp lại nhanh API, controller và scheduling ở local/CI, đồng thời luôn kiểm chứng các hành vi phụ thuộc hạ tầng (CNI, CSI, IAM, HA, cloud LB) trên cụm staging tương đương production."

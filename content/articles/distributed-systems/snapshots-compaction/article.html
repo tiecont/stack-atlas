@@ -1,7 +1,137 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>replicated log
-  |
-apply to state machine
-  |
-snapshot at index N
-  |
-discard compactable old entries</pre></div></section><section id="install-snapshot"><h2>Install snapshot</h2><p>Follower quá chậm có thể nhận snapshot thay vì replay hàng triệu log entries.</p></section><section id="durability"><h2>Durability</h2><p>Snapshot/compaction phải giữ đủ metadata để consensus safety không bị phá.</p></section>
+<p class="lead">Một replicated log không thể phình to mãi mãi: đĩa sẽ cạn dung lượng và mỗi lần node khởi động lại phải replay hàng triệu entry trong nhiều giờ. <strong>Snapshots và Log Compaction</strong> nén toàn bộ tiền tố log đã commit thành ảnh trạng thái tại một điểm nhất định mà vẫn giữ nguyên các bất biến Safety của giao thức đồng thuận.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Cơ chế Log Compaction tạo Snapshot tại index 50000 và gửi InstallSnapshot RPC cho follower tụt hậu">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Log Compaction &amp; Chunked InstallSnapshot RPC</text>
+<rect x="18" y="38" width="388" height="72" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="212" y="55" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Leader Storage (Snapshot + Compacted Tail Log)</text>
+<rect x="30" y="64" width="166" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="113" y="80" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Snapshot (1..50000)</text>
+<text x="113" y="93" text-anchor="middle" fill="#78350f" font-size="8">lastIdx=50000, Term=12, Cfg</text>
+<rect x="206" y="64" width="58" height="36" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.2"/>
+<text x="235" y="86" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">50001</text>
+<rect x="270" y="64" width="58" height="36" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.2"/>
+<text x="299" y="86" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">50002</text>
+<rect x="334" y="64" width="60" height="36" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.2"/>
+<text x="364" y="86" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">50003</text>
+<line x1="113" y1="110" x2="113" y2="132" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-blue)"/>
+<text x="218" y="126" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">1. InstallSnapshot (Stream Chunks + Checksum)</text>
+<rect x="18" y="138" width="388" height="46" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="116" y="158" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Lagging Follower (idx=1200)</text>
+<text x="116" y="173" text-anchor="middle" fill="#0369a1" font-size="9">Log cũ đã bị compact trên Leader</text>
+<line x1="214" y1="161" x2="254" y2="161" stroke="#0d9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<rect x="260" y="146" width="134" height="30" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.2"/>
+<text x="327" y="165" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Atomic Swap -&gt; 50001</text>
+<rect x="422" y="38" width="200" height="146" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="522" y="58" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Thứ tự bền vững bắt buộc</text>
+<rect x="434" y="68" width="176" height="24" rx="5" fill="#ecfdf5" stroke="#0d9488" stroke-width="1"/>
+<text x="522" y="84" text-anchor="middle" fill="#065f46" font-size="9" font-weight="700">1. CoW / MVCC Read Snapshot</text>
+<rect x="434" y="98" width="176" height="24" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="522" y="114" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">2. Write tmp + CRC + fsync</text>
+<rect x="434" y="128" width="176" height="24" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="522" y="144" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">3. Atomic Rename + Dir fsync</text>
+<rect x="434" y="158" width="176" height="20" rx="5" fill="#f3e8ff" stroke="#9333ea" stroke-width="1"/>
+<text x="522" y="172" text-anchor="middle" fill="#6b21a8" font-size="9" font-weight="700">4. Truncate Old WAL Prefix</text>
+</svg>
+<figcaption>Snapshot lưu bộ ba metadata (lastIncludedIndex, lastIncludedTerm, ClusterConfig) để duy trì kiểm tra Log Matching ngay cả khi tiền tố WAL cũ đã bị xóa.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="cau-truc-snapshot-va-install-snapshot">Cấu trúc Snapshot, Cô lập ghi và <code>InstallSnapshot</code></h2>
+<p>Mỗi node tự lập snapshot độc lập từ trạng thái đã apply (<code>lastApplied</code>) bằng cách ghi lại toàn bộ trạng thái state machine hiện tại cùng ba siêu dữ liệu sống còn: <strong><code>lastIncludedIndex</code></strong>, <strong><code>lastIncludedTerm</code></strong> (để làm mỏ neo cho kiểm tra <code>prevLogIndex/prevLogTerm</code> của entry kế tiếp), và <strong><code>clusterConfig</code></strong> (danh sách membership mới nhất tại mốc đó). Để không chặn luồng <code>Apply()</code> đang xử lý traffic thật trong nhiều giây, các engine thực tế sử dụng cơ chế <strong>Copy-on-Write</strong> (ví dụ read transaction MVCC của <code>bbolt</code> trong etcd hoặc <code>fork</code>/immutable radix tree).</p>
+<p>Khi một follower tụt hậu hoặc một learner mới gia nhập yêu cầu entry có index nhỏ hơn mốc đã compact trên leader, leader không thể dùng <code>AppendEntries</code> nữa mà chuyển sang gửi <strong><code>InstallSnapshot</code> RPC</strong> theo từng chunk có offset và checksum. Follower ghi dần các chunk vào file tạm, xác thực toàn vẹn rồi thay thế nguyên tử state machine và cắt bỏ log cũ. Ngoài ra, leader thường giữ lại một cửa sổ đuôi (ví dụ <code>snapshot-catchup-entries = 5000</code>) sau mốc snapshot để các follower chỉ lag nhẹ vẫn bắt kịp bằng <code>AppendEntries</code> nhanh gọn thay vì tải lại cả gigabyte ảnh snapshot.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-tan-suat-compaction">So sánh chiến lược cấu hình Snapshot &amp; Compaction</h2>
+<table>
+<thead>
+<tr><th>Chiến lược</th><th>Dung lượng đĩa WAL</th><th>Thời gian Restart</th><th>Tải Disk I/O &amp; Mạng</th><th>Kịch bản phù hợp</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Snapshot dày (5k–10k entries)</strong></td><td>Rất thấp</td><td>Nhanh nhất</td><td>Cao; dễ kích hoạt <code>InstallSnapshot</code> với peer lag</td><td>Đĩa hạn chế, state machine nhỏ</td></tr>
+<tr><td><strong>Snapshot thưa (100k+ entries)</strong></td><td>Lớn hơn</td><td>Chậm hơn khi replay</td><td>Ít đột biến I/O; follower dễ bắt kịp qua log</td><td>Mặc định etcd v3.5+ trên NVMe</td></tr>
+<tr><td><strong>MVCC Auto-Compaction + Defrag</strong></td><td>Tối ưu lâu dài</td><td>Ổn định</td><td><code>defrag</code> khóa ghi cục bộ vài trăm ms</td><td>etcd production cần giữ DB &lt; 8GB</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="atomic-snapshot-trong-go">Lưu Snapshot nguyên tử và cắt WAL an toàn trong Go</h2>
+<p>Quy tắc durability cốt lõi là chỉ được xóa các segment WAL cũ sau khi file snapshot tạm đã <code>fsync</code>, đổi tên nguyên tử bằng <code>os.Rename</code> và <code>fsync</code> cả thư mục cha:</p>
+<pre><code class="language-go">package storage
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+type SnapshotMeta struct {
+	LastIncludedIndex uint64   `json:"last_included_index"`
+	LastIncludedTerm  uint64   `json:"last_included_term"`
+	Voters            []string `json:"voters"`
+	CRC32             uint32   `json:"crc32"`
+}
+
+func WriteSnapshotAtomic(dir string, meta SnapshotMeta, payload []byte) error {
+	tmpPath := filepath.Join(dir, "snapshot.tmp")
+	finalPath := filepath.Join(dir, "snapshot.bin")
+
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := json.NewEncoder(f).Encode(meta); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(payload); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync() // Chỉ sau khi trả nil mới được phép compact WAL &lt;= LastIncludedIndex
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes phổ biến ở tầng Snapshot và Compaction</h2>
+<ul>
+<li><strong>Cắt WAL trước khi <code>fsync</code> snapshot hoàn tất:</strong> Máy chủ sập nguồn đúng khoảng hở giữa hai thao tác khiến dữ liệu cũ trong WAL đã mất còn snapshot trên đĩa bị hỏng một nửa.</li>
+<li><strong>Chặn luồng <code>Apply()</code> khi serialize snapshot lớn:</strong> Tạo snapshot đa gigabyte bằng khóa độc quyền khiến leader bỏ lỡ heartbeat, kích hoạt bầu cử giả trên toàn cluster.</li>
+<li><strong>Quên cấu hình MVCC compaction và <code>defrag</code> trên etcd:</strong> Dù Raft WAL đã compact, lịch sử revision cũ trong <code>bbolt</code> vẫn chạm trần <code>--quota-backend-bytes</code> (mặc định 2GB), đẩy cluster vào trạng thái <code>NOSPACE</code> chỉ đọc.</li>
+<li><strong>Bão băng thông từ <code>InstallSnapshot</code> đồng thời:</strong> Khởi động lại nhiều follower trắng dữ liệu cùng lúc khiến leader dồn toàn bộ disk read và NIC để stream snapshot, làm nghẽn commit traffic chính.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Đừng nhầm Raft Log Compaction với MVCC Compaction:</strong> Raft compaction cắt bỏ WAL cũ để thu hồi không gian log đồng thuận, trong khi MVCC compaction (kèm <code>defrag</code> từng node một) mới thực sự thu hồi các phiên bản key cũ đã bị ghi đè trong backend storage như <code>bbolt</code>.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-snapshots">Checklist vận hành Snapshots và Log Compaction</h2>
+<ul class="checklist">
+<li>Luôn thực hiện đủ chu trình <code>write tmp -&gt; fsync file -&gt; atomic rename -&gt; fsync dir</code> trước khi xóa bất kỳ WAL segment nào.</li>
+<li>Giữ một cửa sổ <code>catchup-entries</code> sau mốc snapshot và giới hạn tốc độ stream <code>InstallSnapshot</code>.</li>
+<li>Bật <code>--auto-compaction-retention</code> trên etcd và chạy <code>etcdctl defrag</code> tuần tự trên từng follower trước, sau cùng mới chuyển leader để defrag.</li>
+<li>Kiểm tra định kỳ khả năng khôi phục thực tế bằng cách restore snapshot vào môi trường staging và đối chiếu checksum.</li>
+</ul>
+</section>

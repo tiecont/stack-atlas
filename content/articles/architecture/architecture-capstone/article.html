@@ -1,5 +1,135 @@
-<section id="evolution"><h2>Evolution</h2><div class="diagram"><pre>Phase 1: Modular Monolith
-Phase 2: Kafka + Search projection
-Phase 3: Extract Notifications
-Phase 4: Extract Payments
-Phase 5: selective CQRS where needed</pre></div></section><section id="b-i-t-p"><h2>Bài tập</h2><ul><li>identify bounded contexts</li><li>list invariants</li><li>choose sync/async boundaries</li><li>record ADRs</li><li>define migration path</li><li>avoid distributed monolith</li></ul></section><section id="definition-of-done"><h2>Definition of done</h2><div class="callout ">Bạn phải giải thích tại sao một module/service tồn tại và constraint nào khiến nó đáng được tách.</div></section>
+<p class="lead">Một kiến trúc marketplace bền vững hiếm khi được vẽ hoàn hảo ngay từ ngày đầu. Chiến lược ít rủi ro nhất là khởi đầu bằng <strong>Modular Monolith</strong> có ranh giới module nghiêm ngặt, rồi chỉ tách dần những phần có ràng buộc rõ ràng về tải, độ cô lập lỗi hoặc tuân thủ bảo mật.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Lộ trình 5 giai đoạn tiến hóa kiến trúc Marketplace từ Modular Monolith đến Selective CQRS">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Lộ trình tiến hóa kiến trúc Marketplace qua 5 giai đoạn</text>
+<rect x="14" y="42" width="108" height="114" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="68" y="60" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Phase 1</text>
+<text x="68" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Modular</text>
+<text x="68" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Monolith</text>
+<text x="68" y="114" text-anchor="middle" fill="#475569" font-size="9">1 binary, 1 DB</text>
+<text x="68" y="128" text-anchor="middle" fill="#475569" font-size="9">Clear schemas</text>
+<text x="68" y="144" text-anchor="middle" fill="#0369a1" font-size="8" font-weight="700">Fast iteration</text>
+<line x1="122" y1="99" x2="136" y2="99" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="142" y="42" width="108" height="114" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="196" y="60" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Phase 2</text>
+<text x="196" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kafka +</text>
+<text x="196" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Search View</text>
+<text x="196" y="114" text-anchor="middle" fill="#475569" font-size="9">Outbox events</text>
+<text x="196" y="128" text-anchor="middle" fill="#475569" font-size="9">OpenSearch</text>
+<text x="196" y="144" text-anchor="middle" fill="#7e22ce" font-size="8" font-weight="700">Heavy reads</text>
+<line x1="250" y1="99" x2="264" y2="99" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="270" y="42" width="108" height="114" rx="8" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="324" y="60" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Phase 3</text>
+<text x="324" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Extract</text>
+<text x="324" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Notifications</text>
+<text x="324" y="114" text-anchor="middle" fill="#475569" font-size="9">Async worker</text>
+<text x="324" y="128" text-anchor="middle" fill="#475569" font-size="9">Retry / DLQ</text>
+<text x="324" y="144" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Burst traffic</text>
+<line x1="378" y1="99" x2="392" y2="99" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="398" y="42" width="108" height="114" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="452" y="60" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">Phase 4</text>
+<text x="452" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Extract</text>
+<text x="452" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payments</text>
+<text x="452" y="114" text-anchor="middle" fill="#475569" font-size="9">Dedicated DB</text>
+<text x="452" y="128" text-anchor="middle" fill="#475569" font-size="9">Strict audit</text>
+<text x="452" y="144" text-anchor="middle" fill="#b45309" font-size="8" font-weight="700">PCI &amp; Blast</text>
+<line x1="506" y1="99" x2="520" y2="99" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="526" y="42" width="100" height="114" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+<text x="576" y="60" text-anchor="middle" fill="#047857" font-size="10" font-weight="700">Phase 5</text>
+<text x="576" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Selective</text>
+<text x="576" y="92" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">CQRS</text>
+<text x="576" y="114" text-anchor="middle" fill="#475569" font-size="9">Hot read paths</text>
+<text x="576" y="128" text-anchor="middle" fill="#475569" font-size="9">Ledger / Feed</text>
+<text x="576" y="144" text-anchor="middle" fill="#047857" font-size="8" font-weight="700">Targeted scale</text>
+<text x="320" y="182" text-anchor="middle" fill="#475569" font-size="10" font-weight="600">Mỗi bước tách phải có ADR ghi rõ constraint đo được, migration path và tiêu chí rollback</text>
+</svg>
+<figcaption>Tiến hóa theo ràng buộc thực tế: chỉ giới thiệu hạ tầng phân tán khi nút thắt về tải, tuân thủ hoặc tổ chức đã được chứng minh bằng số liệu.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="kien-truc-tien-hoa">Nguyên lý tiến hóa của Marketplace Capstone</h2>
+<p>Một sàn giao dịch (Marketplace) gồm năm bounded context: <code>Identity</code>, <code>Catalog/Jobs</code>, <code>Orders/Applications</code>, <code>Payments</code> và <code>Notifications</code>. Ở <strong>Phase 1</strong>, cả năm module chạy chung một Go binary với schema riêng và chỉ giao tiếp qua public interface để giữ ACID transaction cục bộ đơn giản khi domain còn biến động.</p>
+<p>Khi truy vấn tìm kiếm đa bộ lọc gây áp lực lên PostgreSQL, <strong>Phase 2</strong> dùng transactional outbox đẩy event sang Kafka dựng Search Projection. Tiếp theo, <strong>Phase 3</strong> tách <code>Notifications</code> để cô lập tải gửi tin theo đợt; <strong>Phase 4</strong> tách <code>Payments</code> nhằm cô lập phạm vi PCI/audit và blast radius tài chính; cuối cùng <strong>Phase 5</strong> áp dụng CQRS chọn lọc cho feed và báo cáo doanh thu.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="ma-tran-quyet-dinh">Ràng buộc kích hoạt và cái giá của từng giai đoạn</h2>
+<table>
+<thead>
+<tr><th>Giai đoạn</th><th>Trigger đo được</th><th>Lợi ích thu được</th><th>Chi phí vận hành mới</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Phase 1: Modular Monolith</strong></td><td>Team nhỏ, product-market fit chưa ổn định</td><td>Deploy 1 lần, transaction cục bộ, debug nhanh</td><td>Kỷ luật cấm query chéo bảng giữa các module</td></tr>
+<tr><td><strong>Phase 2: Kafka + Search</strong></td><td>Full-text filter làm CPU OLTP vượt 70%</td><td>Tách tải đọc tìm kiếm, hỗ trợ ranking phức tạp</td><td>Quản lý broker, consumer lag và rebuild index</td></tr>
+<tr><td><strong>Phase 3: Extract Notifications</strong></td><td>Chiến dịch gửi email làm nghẽn worker pool chính</td><td>Scale độc lập worker gửi tin và cô lập retry</td><td>Thêm pipeline CI/CD, alert DLQ và contract event</td></tr>
+<tr><td><strong>Phase 4: Extract Payments</strong></td><td>Yêu cầu PCI/audit và team Payments độc lập</td><td>Cô lập bảo mật, DB riêng, giới hạn blast radius</td><td>Idempotency qua mạng, đối soát và Saga bù trừ</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="thiet-ke-port-tien-hoa">Chuẩn bị Port trong Go để tách Service không cần viết lại</h2>
+<p>Nếu module <code>Orders</code> gọi <code>Payments</code> qua một port gọn và có <code>IdempotencyKey</code> ngay từ Phase 1, việc chuyển từ in-process call sang remote RPC ở Phase 4 chỉ là đổi adapter bằng feature flag:</p>
+<pre><code class="language-go">package checkout
+
+import (
+	"context"
+	"sync/atomic"
+)
+
+type ChargeRequest struct {
+	OrderID        string
+	AmountCents    int64
+	Currency       string
+	IdempotencyKey string
+}
+
+type PaymentPort interface {
+	Authorize(ctx context.Context, req ChargeRequest) (string, error)
+}
+
+// StranglerPaymentPort cho phép chuyển dần từ module nội bộ sang Payments service mới.
+type StranglerPaymentPort struct {
+	local      PaymentPort
+	remote     PaymentPort
+	useRemote  atomic.Bool
+}
+
+func (p *StranglerPaymentPort) Authorize(ctx context.Context, req ChargeRequest) (string, error) {
+	if p.useRemote.Load() {
+		return p.remote.Authorize(ctx, req)
+	}
+	return p.local.Authorize(ctx, req)
+}
+
+func (p *StranglerPaymentPort) EnableRemote(enabled bool) {
+	p.useRemote.Store(enabled)
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes trong bài toán Capstone</h2>
+<ul>
+<li><strong>Vẽ sơ đồ 10 microservice ngay Phase 1:</strong> Tốn nhiều tháng dựng service mesh, auth nội bộ và distributed tracing trước khi có người dùng thật, làm chậm tốc độ ra mắt tính năng.</li>
+<li><strong>Bỏ quên biên giới dữ liệu trong Monolith:</strong> Viết câu SQL <code>JOIN</code> xuyên từ bảng <code>orders</code> sang <code>payments</code> và <code>users</code> khiến Phase 4 không thể tách <code>Payments</code> mà không đập bỏ hàng loạt query cũ.</li>
+<li><strong>Không ghi ADR trước khi tách:</strong> Sau một năm không ai nhớ vì sao một service nhỏ tồn tại, dẫn đến duy trì chi phí vận hành vô ích hoặc tách nhầm thêm lần nữa.</li>
+<li><strong>Áp CQRS và Event Sourcing cho toàn bộ sàn:</strong> Dùng chung một pattern nặng cho cả danh mục tĩnh lẫn sổ cái thanh toán làm tăng độ phức tạp gấp nhiều lần giá trị nhận lại.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Definition of Done cho Capstone:</strong> Không chỉ vẽ các khối kết nối với nhau. Bạn phải giải thích rõ từng module hoặc service tồn tại vì ràng buộc nào, đâu là source of truth, quy tắc nào cần strong consistency và kế hoạch migration từng bước không dừng hệ thống.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist hoàn thiện thiết kế Marketplace</h2>
+<ul class="checklist">
+<li>Định nghĩa rõ 5 bounded context, invariants bắt buộc và phân tách flow sync/async.</li>
+<li>Ghi ADR cho mỗi bước tách service, nêu rõ alternatives và chi phí vận hành đi kèm.</li>
+<li>Xác định migration path kiểu Strangler kèm cơ chế rollback an toàn về monolith.</li>
+<li>Kiểm tra lại call graph để bảo đảm không vô tình tạo distributed monolith hay phụ thuộc vòng.</li>
+</ul>
+</section>

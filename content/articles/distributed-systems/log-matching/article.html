@@ -1,3 +1,123 @@
-<section id="conflict"><h2>Conflict</h2><div class="diagram"><pre>Leader:   1 2 3 4 5
-Follower: 1 2 X Y
-             ^ conflict</pre></div></section><section id="repair"><h2>Repair</h2><p>Leader tìm prefix khớp rồi overwrite suffix chưa committed theo protocol rules.</p></section><section id="safety"><h2>Safety</h2><div class="callout ">Committed history không được tùy tiện overwrite. Đây là boundary cực kỳ quan trọng.</div></section>
+<p class="lead">Sau các sự cố leader crash hoặc chia cắt mạng lặp lại, follower có thể chứa những entry chưa commit bị lệch hẳn so với leader mới. Cơ chế <strong>Log Matching và Conflict Repair</strong> tự động tìm đúng điểm giao nhau cuối cùng, cắt bỏ phần đuôi mâu thuẫn chưa commit và đưa toàn bộ cluster hội tụ về cùng một lịch sử duy nhất.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Phát hiện xung đột log tại index 3 giữa Leader và Follower rồi cắt bỏ phần đuôi chưa commit để đồng bộ lại">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Log Matching &amp; Conflict Repair qua prevLogIndex / prevLogTerm</text>
+<text x="20" y="64" fill="#0f766e" font-size="11" font-weight="700">Leader (T4)</text>
+<rect x="116" y="42" width="76" height="36" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="154" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1 : T1</text>
+<rect x="200" y="42" width="76" height="36" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="238" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2 : T1</text>
+<rect x="284" y="42" width="76" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="322" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">3 : T2</text>
+<rect x="368" y="42" width="76" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="406" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">4 : T4</text>
+<rect x="452" y="42" width="76" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="490" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">5 : T4</text>
+<text x="20" y="132" fill="#991b1b" font-size="11" font-weight="700">Follower</text>
+<rect x="116" y="110" width="76" height="36" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="154" y="132" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1 : T1</text>
+<rect x="200" y="110" width="76" height="36" rx="6" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="238" y="132" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2 : T1</text>
+<rect x="284" y="110" width="76" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,2"/>
+<text x="322" y="132" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">3 : T3 (X)</text>
+<rect x="368" y="110" width="76" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,2"/>
+<text x="406" y="132" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">4 : T3 (X)</text>
+<line x1="238" y1="78" x2="238" y2="108" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<text x="238" y="97" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Match (prev=2,T1)</text>
+<line x1="322" y1="78" x2="322" y2="108" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+<text x="394" y="97" text-anchor="middle" fill="#dc2626" font-size="9" font-weight="700">Truncate [3..4] &amp; Overwrite [3:T2, 4:T4, 5:T4]</text>
+<rect x="538" y="46" width="88" height="96" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="582" y="72" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Fast Backoff</text>
+<text x="582" y="92" text-anchor="middle" fill="#78350f" font-size="9">XTerm = 3</text>
+<text x="582" y="108" text-anchor="middle" fill="#78350f" font-size="9">XIndex = 3</text>
+<text x="582" y="124" text-anchor="middle" fill="#78350f" font-size="9">1 RPC / term</text>
+<rect x="18" y="162" width="604" height="24" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="178" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">Safety Boundary: Chỉ cắt bỏ suffix chưa commit lệch Term; tuyệt đối không đụng vào committed prefix</text>
+</svg>
+<figcaption>Kiểm tra quy nạp cặp (prevLogIndex, prevLogTerm) đảm bảo follower chỉ nhận các entry mới sau khi tiền tố trước đó đã khớp hoàn toàn với leader.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="quy-nap-log-matching-va-sua-xung-dot">Tính chất quy nạp Log Matching và Tăng tốc Backtracking</h2>
+<p><strong>Log Matching Property</strong> gồm hai mệnh đề: (1) nếu hai entry trên hai log khác nhau có cùng <code>index</code> và <code>term</code>, chúng lưu cùng một lệnh (vì mỗi term chỉ có một leader tạo duy nhất một entry tại mỗi index), và (2) toàn bộ các entry đứng trước chúng đều giống hệt nhau. Raft duy trì tính chất này bằng phép chứng minh quy nạp ngay trong mỗi <code>AppendEntries</code> RPC: leader luôn đính kèm <code>(prevLogIndex, prevLogTerm)</code> của entry liền trước. Follower chỉ chấp nhận lô entry mới nếu log của nó có đúng entry khớp cặp này.</p>
+<p>Nếu follower từ chối do thiếu log hoặc lệch <code>term</code>, thuật toán cơ bản giảm <code>nextIndex[peer]</code> đi 1 đơn vị mỗi vòng RPC — cách này có thể tốn hàng chục nghìn RTT nếu follower tụt hậu lâu. Các triển khai production (như <code>etcd/raft</code>) tối ưu bằng <strong>Conflict Hint (<code>XTerm</code>, <code>XIndex</code>, <code>XLen</code>)</strong>: follower trả về <code>XTerm</code> (term đang xung đột tại <code>prevLogIndex</code>) và <code>XIndex</code> (index đầu tiên của <code>XTerm</code>) hoặc độ dài log <code>XLen</code>, giúp leader nhảy cóc qua toàn bộ một term lệch chỉ trong <strong>1 RTT duy nhất</strong>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-chien-luoc-backtracking">So sánh các chiến lược Conflict Repair</h2>
+<table>
+<thead>
+<tr><th>Chiến lược Repair</th><th>Số vòng RPC cần thiết</th><th>Độ phức tạp cài đặt</th><th>Phù hợp nhất khi</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Linear Decrement (<code>nextIndex--</code>)</strong></td><td><code>O(K)</code> theo số entry lệch</td><td>Rất đơn giản</td><td>Lab học thuật, log lệch vài entry</td></tr>
+<tr><td><strong>Conflict-Term Skip (<code>XTerm/XIndex</code>)</strong></td><td><code>O(T)</code> theo số term lệch (thường 1–2 RTT)</td><td>Trung bình</td><td>Production Raft cluster chuẩn</td></tr>
+<tr><td><strong>Binary Search / Probe</strong></td><td><code>O(log K)</code></td><td>Trung bình</td><td>Log dài cùng term bị đứt đoạn</td></tr>
+<tr><td><strong><code>InstallSnapshot</code></strong></td><td>1 luồng chunk snapshot</td><td>Cao (quản lý đĩa/stream)</td><td>Follower tụt sau mốc đã compaction</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="xu-ly-appendentries-conflict-trong-go">Xử lý Conflict &amp; Safe Truncation trong Go</h2>
+<p>Điểm dễ sai nhất khi cài đặt follower là <strong>tránh truncate mù quáng</strong> khi nhận lại một <code>AppendEntries</code> cũ bị mạng trễ chứa tiền tố đã khớp sẵn với log hiện tại:</p>
+<pre><code class="language-go">package raft
+
+func (n *Node) HandleAppendEntries(req AppendReq) AppendResp {
+	if req.Term &lt; n.currentTerm {
+		return AppendResp{Term: n.currentTerm, Success: false}
+	}
+	if req.PrevLogIndex &gt; n.lastLogIndex() {
+		return AppendResp{Term: n.currentTerm, Success: false, XLen: n.lastLogIndex() + 1}
+	}
+	if gotTerm := n.logTermAt(req.PrevLogIndex); gotTerm != req.PrevLogTerm {
+		return AppendResp{
+			Term: n.currentTerm, Success: false,
+			XTerm: gotTerm, XIndex: n.firstIndexOfTerm(gotTerm),
+		}
+	}
+	// Chỉ truncate tại đúng điểm phát hiện khác term (không xóa phần đã khớp trên RPC đến trễ)
+	for i, entry := range req.Entries {
+		idx := req.PrevLogIndex + 1 + uint64(i)
+		if idx &lt;= n.lastLogIndex() &amp;&amp; n.logTermAt(idx) == entry.Term {
+			continue
+		}
+		n.truncateFrom(idx)
+		n.appendEntries(req.Entries[i:])
+		n.mustSyncWAL()
+		break
+	}
+	if req.LeaderCommit &gt; n.commitIndex {
+		n.commitIndex = min(req.LeaderCommit, n.lastLogIndex())
+	}
+	return AppendResp{Term: n.currentTerm, Success: true}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes nguy hiểm trong Log Repair</h2>
+<ul>
+<li><strong>Truncate mù quáng tại <code>prevLogIndex + 1</code>:</strong> Một <code>AppendEntries</code> cũ chứa ít entry hơn đến trễ do network reorder sẽ cắt mất các entry mới hơn đã được commit trên follower, phá vỡ Safety.</li>
+<li><strong>Quên <code>fsync</code> sau khi truncate và append:</strong> Nếu follower phản hồi <code>Success=true</code> khi bản cắt log mới chỉ nằm trong page cache, lần reboot sau có thể hồi sinh các entry xung đột cũ.</li>
+<li><strong>Không giới hạn kích thước batch khi đồng bộ lại:</strong> Leader gửi hàng trăm MB log dồn dập cho một follower vừa hồi sinh làm bão hòa băng thông mạng và làm tăng tail latency cho các follower đang phục vụ quorum.</li>
+<li><strong>Bỏ sót trường hợp <code>prevLogIndex &lt; snapshotIndex</code>:</strong> Nếu leader đã compact các entry cũ hơn <code>nextIndex[peer]</code> mà không chuyển sang gửi <code>InstallSnapshot</code>, quá trình repair sẽ lặp vô hạn.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Ranh giới bất khả xâm phạm:</strong> Một follower hợp lệ không bao giờ có entry đã commit nào xung đột với leader mới (nhờ Leader Completeness). Nếu phát hiện code cố gắng truncate ngược qua <code>commitIndex</code>, hãy <code>panic</code> ngay thay vì tiếp tục chạy — đó là dấu hiệu của lỗi nghiêm trọng trong election hoặc đĩa bị hỏng.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-log-matching">Checklist kiểm thử Log Matching và Repair</h2>
+<ul class="checklist">
+<li>Kiểm tra bằng assertion rằng thao tác <code>truncateFrom(idx)</code> luôn thỏa <code>idx &gt; commitIndex</code>.</li>
+<li>Trả về bộ ba <code>XTerm</code>, <code>XIndex</code>, <code>XLen</code> để rút gọn thời gian sửa xung đột xuống 1 RTT mỗi term.</li>
+<li>Viết test tái hiện kịch bản gói <code>AppendEntries</code> ngắn hơn đến trễ sau gói dài hơn để xác nhận không mất suffix hợp lệ.</li>
+<li>Cấu hình <code>max-inflight-msgs</code> và giới hạn byte/RPC để follower bắt kịp log không làm nghẽn quorum chính.</li>
+</ul>
+</section>

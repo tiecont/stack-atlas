@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-14-failure-detection-split-brain
+article_slug: articles/distributed-systems/failure-detection-split-brain
+title: "Failure Detection, Network Partition và Split Brain Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "failure-detector"
+    prompt: "Why can a heartbeat timeout in a distributed failure detector never serve as absolute proof that a remote node has crashed?"
+    prompt_vi: "Vì sao hết thời gian chờ heartbeat (timeout) trong một failure detector phân tán không bao giờ là bằng chứng tuyệt đối rằng node từ xa đã chết?"
+    options:
+      - "Because TCP hides node crashes indefinitely by retrying lost packets forever without raising an error"
+      - "Because incoming heartbeats are discarded until a full consensus leader election completes"
+      - "Because the node may be alive behind a broken or slow network path, so timeout yields suspicion with a false-positive trade-off"
+      - "Because HTTP readiness probes keep returning 200 OK even after the remote host OS powers down"
+    options_vi:
+      - "Vì TCP che giấu sự cố node crash vô thời hạn bằng cách gửi lại gói tin mãi mãi mà không báo lỗi"
+      - "Vì các gói tin heartbeat đến đều bị bỏ qua cho tới khi một cuộc bầu cử consensus hoàn tất"
+      - "Vì node có thể vẫn sống sau đường mạng hỏng hoặc chậm, nên timeout chỉ tạo suspicion kèm đánh đổi false positive/phát hiện muộn"
+      - "Vì HTTP readiness probe vẫn tiếp tục trả về 200 OK ngay cả sau khi hệ điều hành máy chủ từ xa tắt nguồn"
+    correct_index: 2
+    explanation: "Over an asynchronous network, silence is ambiguous: a missed heartbeat could be a dead process, a slow GC pause, or a severed network link. Failure detectors therefore output suspicion, balancing aggressive timeouts (false positives) against conservative timeouts (late detection)."
+    explanation_vi: "Trên mạng bất đồng bộ, im lặng luôn mang tính mơ hồ: không thấy heartbeat có thể do node chết, GC pause hoặc đứt đường mạng. Do đó failure detector chỉ tạo suspicion và luôn phải cân bằng giữa báo động giả (false positive) và phát hiện chậm."
+  - id: q2
+    section_anchor: "split-brain"
+    prompt: "During a network partition between two data-center racks, an engineering team notices that HTTP liveness and readiness health checks pass locally inside each rack, yet both racks begin accepting conflicting writes to the same dataset. Why didn't HTTP health checks prevent Split Brain?"
+    prompt_vi: "Trong sự cố chia cắt mạng giữa hai rack data center, đội kỹ sư thấy HTTP liveness và readiness health check ở mỗi rack đều báo khỏe cục bộ, nhưng cả hai rack lại đồng thời nhận các lệnh ghi xung đột vào cùng tập dữ liệu. Vì sao HTTP health check không ngăn được Split Brain?"
+    options:
+      - "Because the HTTP liveness interval was set to 10 seconds instead of 100 milliseconds per rack"
+      - "Because partitions split observation rather than killing processes, and HTTP probes route traffic instead of proving quorum ownership"
+      - "Because readiness probes only monitor disk-full conditions and ignore all TCP packet loss"
+      - "Because spanning two racks disables distributed ownership unless one rack is manually powered off"
+    options_vi:
+      - "Vì chu kỳ kiểm tra HTTP liveness ở mỗi rack đặt là 10 giây thay vì 100 mili-giây"
+      - "Vì partition chia cắt quan sát chứ không giết tiến trình, còn HTTP health check chỉ định tuyến traffic chứ không phải quorum/fencing"
+      - "Vì readiness probe chỉ theo dõi lỗi đầy ổ đĩa và bỏ qua hoàn toàn tình trạng mất gói TCP"
+      - "Vì chạy trải rộng hai rack tự động tắt distributed ownership trừ khi tắt nguồn thủ công một rack"
+    correct_index: 1
+    explanation: "Split Brain is concurrent authority across partitioned live nodes producing divergent histories. Liveness/readiness HTTP checks tell a load balancer whether an instance can accept traffic, not whether it holds exclusive distributed ownership—only quorum, election, and fencing limit Split Brain."
+    explanation_vi: "Split Brain là tình trạng hai phía cùng nắm quyền ghi song song trên các node vẫn sống làm phân nhánh lịch sử. HTTP liveness/readiness chỉ phục vụ định tuyến lưu lượng chứ không chứng minh quyền sở hữu phân tán—chỉ quorum, election và fencing mới ngăn hoặc giới hạn được Split Brain."
+  - id: q3
+    section_anchor: "chaos-testing"
+    prompt: "A team validates high availability by running automated scripts that randomly `kill -9` application pods, and declares their system resilient against partial failures. What critical gap remains in their chaos testing strategy?"
+    prompt_vi: "Một nhóm kiểm chứng tính sẵn sàng cao bằng kịch bản tự động chạy `kill -9` ngẫu nhiên các pod ứng dụng rồi tuyên bố hệ thống đã chịu được partial failure. Lỗ hổng lớn nào vẫn còn trong chiến lược chaos testing của họ?"
+    options:
+      - "They should switch from `kill -9` to `SIGTERM` because clean shutdowns expose more split-brain bugs than abrupt crashes"
+      - "They only need to kill all pods simultaneously at once rather than terminating one pod at a time"
+      - "They should remove network timeouts during chaos drills so failure detectors never emit false positives"
+      - "Killing processes isn't enough; chaos drills must also inject latency, packet loss, asymmetric partitions, disk full, and slow deps"
+    options_vi:
+      - "Họ nên đổi từ `kill -9` sang `SIGTERM` vì tắt êm làm lộ nhiều lỗi split-brain hơn crash đột ngột"
+      - "Họ chỉ cần test giết đồng loạt toàn bộ pod cùng lúc thay vì dừng từng pod riêng lẻ"
+      - "Họ nên gỡ bỏ timeout mạng trong lúc chaos drill để failure detector không bao giờ báo false positive"
+      - "Chỉ giết process là chưa đủ; chaos drill phải tiêm thêm độ trễ, mất gói, asymmetric partition, đầy ổ đĩa và dependency chậm"
+    correct_index: 3
+    explanation: "Crash-stop tests (`kill -9`) are the easiest failure mode because TCP connections close immediately. Real Split Brain and partial-failure bugs surface under live-but-degraded conditions: injected latency, packet loss, asymmetric partitions, disk full, and slow dependencies."
+    explanation_vi: "Giết process (`kill -9`) là lỗi dễ xử lý nhất vì kết nối TCP đóng ngay lập tức. Split Brain và partial failure thực tế bùng phát khi node vẫn sống nhưng suy giảm: tiêm độ trễ, mất gói, asymmetric partition, đầy ổ đĩa và dependency chậm."

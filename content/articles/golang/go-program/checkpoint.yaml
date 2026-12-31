@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-01-go-program
+article_slug: articles/golang/go-program
+title: "Một chương trình Go thực sự là gì? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "Why do production Go services keep main() thin and delegate startup and shutdown into a run() error function before calling os.Exit(1) once in main()?"
+    prompt_vi: "Vì sao các service Go production thường giữ hàm main() mỏng và ủy quyền toàn bộ khởi tạo/dọn dẹp cho hàm run() error trước khi gọi os.Exit(1) đúng một lần trong main()?"
+    options:
+      - "The Go compiler forbids defer statements directly inside package main functions that register OS signal handlers via signal.NotifyContext"
+      - "Returning an error from main() automatically triggers a graceful SIGTERM drain across active listeners inside the Go netpoller"
+      - "Calling os.Exit(1) inside a helper function causes the linker to drop debug symbols and panic stack traces from the compiled binary"
+      - "os.Exit() terminates immediately without running defers, so returning errors from run() lets all deferred cleanup finish first"
+    options_vi:
+      - "Trình biên dịch Go cấm đặt câu lệnh defer trực tiếp bên trong các hàm thuộc package main có đăng ký signal handler qua signal.NotifyContext"
+      - "Trả về error từ main() sẽ tự động kích hoạt quy trình drain SIGTERM êm ái trên toàn bộ listener đang hoạt động bên trong Go netpoller"
+      - "Gọi os.Exit(1) bên trong hàm phụ khiến linker tự động loại bỏ debug symbol và stack trace panic khỏi file nhị phân đã biên dịch"
+      - "os.Exit() kết thúc ngay mà không chạy defer, nên trả lỗi từ run() giúp mọi bước cleanup trong defer hoàn tất trước"
+    correct_index: 3
+    explanation: "Calling os.Exit() or log.Fatal() halts the process immediately and skips all pending defers (closing DB pools, flushing telemetry, stopping signal handlers). Returning errors from run() unwinds deferred cleanups deterministically before main() exits with status code 1."
+    explanation_vi: "Gọi os.Exit() hoặc log.Fatal() dừng tiến trình ngay lập tức và bỏ qua toàn bộ defer đang chờ (đóng DB pool, flush telemetry, dừng signal handler). Trả lỗi từ run() giúp mọi bước cleanup trong defer chạy đầy đủ trước khi main() thoát với mã lỗi 1."
+  - id: q2
+    section_anchor: s5
+    prompt: "A Go binary compiled with plain 'go build' on an Ubuntu CI runner fails immediately in an Alpine container with 'no such file or directory', even though the binary exists and is executable. What is the root cause?"
+    prompt_vi: "Một binary Go được build bằng 'go build' mặc định trên CI runner Ubuntu bị lỗi 'no such file or directory' ngay khi chạy trong container Alpine, dù file tồn tại và có quyền thực thi. Nguyên nhân gốc là gì?"
+    options:
+      - "Default CGO_ENABLED=1 dynamically linked glibc (ld-linux-x86-64.so.2), which Alpine's musl image lacks; set CGO_ENABLED=0"
+      - "Alpine Linux rejects ELF binaries stripped with -ldflags='-s -w' unless full DWARF unwind tables remain intact inside the executable"
+      - "Running 'go build' without '-trimpath' hardcodes the Ubuntu build working directory into the ELF interpreter path read by the kernel"
+      - "Go's incremental package cache skips compiling the Linux runtime scheduler unless GOOS=alpine is explicitly exported during CI builds"
+    options_vi:
+      - "Mặc định CGO_ENABLED=1 đã liên kết động với glibc (ld-linux-x86-64.so.2) vốn thiếu trên Alpine dùng musl; cần đặt CGO_ENABLED=0"
+      - "Alpine Linux từ chối các binary ELF đã strip bằng -ldflags='-s -w' trừ khi bảng DWARF unwind vẫn còn nguyên vẹn bên trong file thực thi"
+      - "Chạy 'go build' thiếu cờ '-trimpath' đã ghi cứng thư mục làm việc Ubuntu vào đường dẫn ELF interpreter mà nhân Linux đọc lúc khởi chạy"
+      - "Package cache tăng dần của Go bỏ qua bước biên dịch runtime scheduler cho Linux nếu không export tường minh GOOS=alpine trên CI"
+    correct_index: 0
+    explanation: "When CGO_ENABLED=1 on glibc hosts, packages like net or os/user may dynamically link libc. In Alpine or scratch containers lacking ld-linux-x86-64.so.2, execve reports ENOENT ('no such file or directory'). Setting CGO_ENABLED=0 produces a static binary free of libc dependencies."
+    explanation_vi: "Khi CGO_ENABLED=1 trên máy host dùng glibc, các package như net hoặc os/user có thể liên kết động với libc. Trong container Alpine hoặc scratch không có ld-linux-x86-64.so.2, execve báo lỗi ENOENT ('no such file or directory'). Đặt CGO_ENABLED=0 sẽ tạo static binary không phụ thuộc libc."
+  - id: q3
+    section_anchor: s4
+    prompt: "A static Go microservice deployed on 'FROM scratch' starts cleanly, but every outbound HTTPS call fails with 'x509: certificate signed by unknown authority'. What is the cleanest operational fix?"
+    prompt_vi: "Một microservice Go dạng static binary chạy trên image 'FROM scratch' khởi động thành công, nhưng mọi request HTTPS ra ngoài đều lỗi 'x509: certificate signed by unknown authority'. Cách khắc phục vận hành sạch nhất là gì?"
+    options:
+      - "Recompile with CGO_ENABLED=1 so the Go TLS stack automatically falls back to the container kernel's built-in root CA certificate store"
+      - "Switch to distroless/static (or copy /etc/ssl/certs/ca-certificates.crt) and import _ \"time/tzdata\" if timezone lookups are needed"
+      - "Ship the full Go SDK toolchain inside the final runtime image so crypto/x509 can query GOROOT root certificates at request time"
+      - "Disable TLS certificate verification in http.DefaultTransport whenever deploying static Go binaries onto minimal scratch containers"
+    options_vi:
+      - "Biên dịch lại với CGO_ENABLED=1 để tầng TLS của Go tự động dùng kho chứng chỉ root CA tích hợp sẵn trong nhân Linux của container"
+      - "Chuyển sang distroless/static (hoặc copy /etc/ssl/certs/ca-certificates.crt) và import _ \"time/tzdata\" khi cần dữ liệu múi giờ"
+      - "Đóng gói toàn bộ Go SDK vào runtime image cuối cùng để crypto/x509 có thể tra cứu chứng chỉ gốc từ thư mục GOROOT lúc xử lý request"
+      - "Tắt bước xác thực chứng chỉ TLS trong http.DefaultTransport mỗi khi triển khai static binary Go trên scratch container tối giản"
+    correct_index: 1
+    explanation: "A 'FROM scratch' image contains zero OS files—not even root CA certificates or tzdata. Copying ca-certificates.crt (or switching to distroless/static) preserves a tiny attack surface while keeping strict TLS verification intact."
+    explanation_vi: "Image 'FROM scratch' hoàn toàn trống, không có bộ root CA hay tzdata của hệ điều hành. Copy ca-certificates.crt (hoặc dùng distroless/static) vừa giữ bề mặt tấn công nhỏ gọn vừa duy trì xác thực TLS nghiêm ngặt."

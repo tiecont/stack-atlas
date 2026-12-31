@@ -1,0 +1,224 @@
+<p class="lead">Hệ thống <code>@Module()</code> của NestJS là nền tảng tự nhiên cho kiến trúc <strong>Modular Monolith kết hợp Domain-Driven Design (DDD)</strong>: triển khai như một tiến trình duy nhất có độ trễ gọi nội bộ thấp và giao dịch ACID đơn giản, nhưng vẫn duy trì ranh giới <strong>Bounded Context</strong> chặt chẽ qua Public Facade, <strong>Domain Events</strong> và Transactional Outbox để sẵn sàng tách microservice khi tổ chức mở rộng.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Kiến trúc NestJS Modular Monolith gồm các Bounded Contexts giao tiếp qua Public Facade và bảng Domain Events Outbox trong PostgreSQL">
+    <defs>
+      <marker id="arr-nestjs-modular-monolith-ddd-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-modular-monolith-ddd-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/>
+      </marker>
+      <marker id="arr-nestjs-modular-monolith-ddd-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">NestJS Modular Monolith: Bounded Contexts + Transactional Outbox</text>
+
+    <rect x="18" y="36" width="204" height="106" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="120" y="55" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">LearningModule (Context A)</text>
+    <rect x="30" y="64" width="180" height="28" rx="5" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+    <text x="120" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Aggregate + Application Service</text>
+    <rect x="30" y="100" width="180" height="30" rx="5" fill="#f0f9ff" stroke="#0284c7" stroke-width="1"/>
+    <text x="120" y="119" text-anchor="middle" fill="#0369a1" font-size="9">exports: [LearningFacade]</text>
+
+    <rect x="258" y="36" width="204" height="106" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="360" y="55" text-anchor="middle" fill="#7e22ce" font-size="11" font-weight="700">CredentialsModule (Context B)</text>
+    <rect x="270" y="64" width="180" height="28" rx="5" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+    <text x="360" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Certificate Aggregate (Private Repo)</text>
+    <rect x="270" y="100" width="180" height="30" rx="5" fill="#faf5ff" stroke="#9333ea" stroke-width="1"/>
+    <text x="360" y="119" text-anchor="middle" fill="#7e22ce" font-size="9">Handler: path_completed.v1</text>
+
+    <rect x="498" y="36" width="204" height="106" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="600" y="55" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">BillingModule (Context C)</text>
+    <rect x="510" y="64" width="180" height="28" rx="5" fill="#ffffff" stroke="#0d9488" stroke-width="1"/>
+    <text x="600" y="82" text-anchor="middle" fill="#0f172a" font-size="9">Subscription Aggregate + Policy</text>
+    <rect x="510" y="100" width="180" height="30" rx="5" fill="#f0fdfa" stroke="#0d9488" stroke-width="1"/>
+    <text x="600" y="119" text-anchor="middle" fill="#0f766e" font-size="9">exports: [BillingEntitlementPort]</text>
+
+    <rect x="18" y="164" width="684" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="360" y="182" text-anchor="middle" fill="#92400e" font-size="10.5" font-weight="700">PostgreSQL: Module-Owned Tables + domain_events_outbox (Atomic Tx + Relay)</text>
+    <text x="360" y="197" text-anchor="middle" fill="#78350f" font-size="8.5">Mỗi context chỉ ghi bảng của riêng mình · Sự kiện chéo miền phát qua Outbox Relay bất đồng bộ có idempotency</text>
+
+    <line x1="120" y1="142" x2="120" y2="162" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-nestjs-modular-monolith-ddd-amber)"/>
+    <line x1="360" y1="164" x2="360" y2="144" stroke="#9333ea" stroke-width="1.6" marker-end="url(#arr-nestjs-modular-monolith-ddd-purple)"/>
+    <line x1="600" y1="142" x2="600" y2="162" stroke="#0d9488" stroke-width="1.6" marker-end="url(#arr-nestjs-modular-monolith-ddd-teal)"/>
+    <line x1="498" y1="115" x2="464" y2="115" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-modular-monolith-ddd-teal)"/>
+  </svg>
+  <figcaption>Mỗi Bounded Context trong NestJS đóng gói trọn vẹn Aggregate và Repository nội bộ; giao tiếp đọc đồng bộ đi qua Facade/Port hẹp, còn phản ứng nghiệp vụ liên miền đi qua Transactional Outbox.</figcaption>
+</figure>
+
+<section id="bounded-context-nesting">
+  <h2>1. Tổ chức Bounded Context trong NestJS thay vì cấu trúc phân tầng kỹ thuật</h2>
+  <p>Nhiều dự án NestJS bắt đầu bằng cấu trúc thư mục ngang theo vai trò kỹ thuật: <code>controllers/</code>, <code>services/</code>, <code>entities/</code>, <code>repositories/</code>. Cách tổ chức này nhanh chóng thoái hóa thành <em>Big Ball of Mud</em> khi hệ thống vượt quá 15–20 endpoint: <code>OrdersService</code> inject thẳng <code>UsersRepository</code>, <code>BillingRepository</code> và <code>NotificationService</code>, tạo ra mạng nhện phụ thuộc vòng và khiến mỗi lần đổi schema bảng gây hiệu ứng domino khắp codebase.</p>
+  <p>Trong <strong>Modular Monolith theo DDD</strong>, đơn vị chia cắt đầu tiên là <strong>Bounded Context</strong> dưới <code>src/modules/&lt;context&gt;/</code> (ví dụ <code>identity</code>, <code>learning</code>, <code>billing</code>, <code>credentials</code>, <code>organizations</code>). Bên trong mỗi module mới phân lớp sạch theo chiều dọc: <code>domain/</code> (chứa Aggregate Root, Value Objects, Domain Errors, không import bất kỳ decorator nào của NestJS hay driver SQL), <code>application/</code> (Use Cases / Services điều phối Unit of Work), <code>infrastructure/</code> (Repository triển khai bằng <code>pg</code> hoặc ORM, mappers) và <code>presentation/</code> (Controllers, DTOs).</p>
+  <p>Quy tắc sắt về <strong>Exports &amp; Encapsulation</strong>: một module tuyệt đối không export <code>Repository</code> hay thực thể ORM của mình cho module khác. Nếu <code>CredentialsModule</code> cần kiểm tra người dùng có gói Pro hay không, <code>BillingModule</code> chỉ export một <strong>Public Facade / Port</strong> hẹp (ví dụ <code>BillingEntitlementService</code> với method <code>hasActiveFeature(orgId, feature)</code>) trả về plain readonly DTO. Nhờ đó, toàn bộ chi tiết bảng biểu và invariant nội bộ của <code>billing</code> có thể tái cấu trúc tự do mà không làm vỡ module tiêu thụ.</p>
+</section>
+
+<section id="cross-module-communication">
+  <h2>2. Đánh đổi giữa Direct Facade Call, In-Memory EventEmitter và Transactional Outbox</h2>
+  <p>Khi một nghiệp vụ ở Context A cần kích hoạt phản ứng ở Context B (ví dụ hoàn thành lộ trình học ở <code>learning</code> thì mở khóa chứng chỉ ở <code>credentials</code> và gửi email), bạn có ba cơ chế chính trong NestJS. Chọn nhầm cơ chế sẽ dẫn tới mất sự kiện khi pod crash hoặc làm phình to thời gian giữ transaction:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế giao tiếp</th>
+        <th>Độ bền &amp; Nhất quán</th>
+        <th>Độ ghép nối (Coupling)</th>
+        <th>Khi nào nên dùng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Sync Public Facade Call</strong></td>
+        <td>Mạnh (nhưng phụ thuộc sống còn vào callee trong request path)</td>
+        <td>Trung bình (chiều A -&gt; B phải là DAG)</td>
+        <td>Truy vấn đọc bắt buộc để ra quyết định tức thì (kiểm tra quyền, entitlement, tồn kho)</td>
+      </tr>
+      <tr>
+        <td><strong><code>@nestjs/event-emitter</code> (In-Memory)</strong></td>
+        <td>Yếu (mất sự kiện nếu pod crash/OOM sau khi DB đã commit)</td>
+        <td>Thấp (publish/subscribe theo event name)</td>
+        <td>Tác vụ phụ không quan trọng mất mát (cập nhật metric cục bộ, warm cache)</td>
+      </tr>
+      <tr>
+        <td><strong>Transactional Outbox + Relay</strong></td>
+        <td>Cao (At-least-once; ghi sự kiện nguyên tử cùng Aggregate trong 1 DB Tx)</td>
+        <td>Rất thấp (hợp đồng theo versioned event schema)</td>
+        <td>Mọi side-effect quan trọng liên miền: cấp chứng chỉ, xuất hóa đơn, audit log, webhook</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Sự khác biệt cốt lõi giữa <code>EventEmitter2</code> nội bộ và <strong>Transactional Outbox</strong> nằm ở bài toán <em>dual-write</em>. Nếu bạn commit giao dịch cập nhật trạng thái học tập vào PostgreSQL rồi mới gọi <code>eventEmitter.emitAsync('learning.path_completed.v1', ...)</code>, và đúng khoảnh khắc đó pod bị Kubernetes terminate hoặc handler của <code>credentials</code> lỗi tạm thời, sự kiện biến mất vĩnh viễn và trạng thái hai miền lệch nhau không tự phục hồi được. Với Outbox, sự kiện được ghi vào bảng <code>domain_events_outbox</code> trong <strong>cùng PostgreSQL transaction</strong> với Aggregate; một Outbox Relay nền (hoặc Kafka/Debezium) sẽ đọc và phân phối có retry + idempotency key ở consumer.</p>
+</section>
+
+<section id="ddd-outbox-implementation">
+  <h2>3. Triển khai Aggregate Root, Typed Domain Event Envelope và Outbox</h2>
+  <p>Đoạn mã dưới đây cho thấy cách mô hình hóa <code>AggregateRoot</code> thuần TypeScript (tách biệt hoàn toàn khỏi framework), chuẩn hóa <code>DomainEventEnvelope</code> mang đầy đủ metadata truy vết (<code>eventId</code>, <code>correlationId</code>, <code>causationId</code>, <code>traceparent</code>, <code>schemaVersion</code>), và lưu nguyên tử vào bảng outbox trong cùng transaction:</p>
+  <pre><code class="language-typescript">import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import type { PoolClient } from 'pg';
+
+export interface DomainEventEnvelope&lt;
+  TType extends string = string,
+  TPayload extends Record&lt;string, unknown&gt; = Record&lt;string, unknown&gt;,
+&gt; {
+  readonly eventId: string;
+  readonly eventType: TType;
+  readonly schemaVersion: 1;
+  readonly occurredAt: string;
+  readonly aggregateType: string;
+  readonly aggregateId: string;
+  readonly orgId: string | null;
+  readonly correlationId: string;
+  readonly payload: TPayload;
+}
+
+export abstract class AggregateRoot&lt;TId = string&gt; {
+  private readonly pendingEvents: DomainEventEnvelope[] = [];
+
+  constructor(readonly id: TId) {}
+
+  protected recordEvent(event: DomainEventEnvelope): void {
+    this.pendingEvents.push(event);
+  }
+
+  pullDomainEvents(): DomainEventEnvelope[] {
+    return this.pendingEvents.splice(0, this.pendingEvents.length);
+  }
+}
+
+export class PathEnrollmentAggregate extends AggregateRoot&lt;string&gt; {
+  private completed = false;
+
+  constructor(
+    id: string,
+    readonly accountId: string,
+    readonly pathId: string,
+    readonly orgId: string | null,
+    completed = false,
+  ) {
+    super(id);
+    this.completed = completed;
+  }
+
+  markCompleted(correlationId: string, passedModules: number): void {
+    if (this.completed) return; // Idempotent domain invariant
+    if (passedModules &lt;= 0) {
+      throw new Error('Cannot complete a learning path without passed modules.');
+    }
+    this.completed = true;
+    this.recordEvent({
+      eventId: randomUUID(),
+      eventType: 'learning.path_completed.v1',
+      schemaVersion: 1,
+      occurredAt: new Date().toISOString(),
+      aggregateType: 'PathEnrollment',
+      aggregateId: this.id,
+      orgId: this.orgId,
+      correlationId,
+      payload: { accountId: this.accountId, pathId: this.pathId, passedModules },
+    });
+  }
+}
+
+@Injectable()
+export class OutboxWriter {
+  async appendAll(client: PoolClient, events: ReadonlyArray&lt;DomainEventEnvelope&gt;): Promise&lt;void&gt; {
+    for (const ev of events) {
+      await client.query(
+        `INSERT INTO domain_events_outbox (
+           id, event_type, schema_version, aggregate_type, aggregate_id,
+           org_id, correlation_id, payload_json, occurred_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+        [
+          ev.eventId,
+          ev.eventType,
+          ev.schemaVersion,
+          ev.aggregateType,
+          ev.aggregateId,
+          ev.orgId,
+          ev.correlationId,
+          JSON.stringify(ev.payload),
+          ev.occurredAt,
+        ],
+      );
+    }
+  }
+}</code></pre>
+  <p>Để kỷ luật ranh giới không chỉ nằm trên giấy, hãy cấu hình rule <code>eslint-plugin-boundaries</code> hoặc <code>no-restricted-imports</code> ngay trong CI của dự án NestJS: cấm mọi file thuộc <code>src/modules/A/**</code> import từ <code>src/modules/B/infrastructure/**</code> hay <code>src/modules/B/domain/**</code>; chỉ cho phép import các public contract nằm tại <code>src/modules/B/index.ts</code> hoặc <code>src/common/kernel/**</code>.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes khiến Modular Monolith thoái hóa</h2>
+  <ul>
+    <li><strong>Anemic Domain Model và Transaction Script phình to:</strong> Toàn bộ quy tắc bất biến (invariant) bị ném vào <code>Service</code> thay vì nằm trong Aggregate, khiến nhiều endpoint cùng sửa trực tiếp bảng DB theo những cách khác nhau và làm vỡ trạng thái hợp lệ (ví dụ cấp chứng chỉ cho tài khoản chưa vượt qua checkpoint bắt buộc).</li>
+    <li><strong>Cross-Module SQL JOIN lén lút dưới tầng Database:</strong> Dù mã TypeScript tách module rất đẹp, một truy vấn báo cáo trong <code>LearningRepository</code> lại chạy <code>JOIN billing.subscriptions</code>. Kể từ khoảnh khắc đó, <code>BillingModule</code> không thể thay đổi cấu trúc cột mà không làm sập truy vấn của <code>LearningModule</code>, giết chết lợi ích độc lập dữ liệu.</li>
+    <li><strong>Phát sự kiện không gắn phiên bản và thiếu consumer idempotency:</strong> Vì Outbox Relay cung cấp ngữ nghĩa <em>at-least-once</em>, cùng một <code>eventId</code> có thể được gửi lại khi mạng chập chờn hoặc worker restart. Nếu consumer ở <code>CredentialsModule</code> không lưu bảng <code>processed_events(event_id PRIMARY KEY)</code> hoặc không kiểm tra trùng lặp theo khóa nghiệp vụ, người dùng sẽ nhận hai chứng chỉ hoặc bị trừ tiền hai lần.</li>
+    <li><strong>Biến thư mục <code>common/</code> thành bãi rác phụ thuộc chung:</strong> Khi gặp phụ thuộc vòng giữa hai module, lập trình viên đẩy dần entity và business logic vào <code>src/common/</code>. Chỉ giữ lại trong <code>common/kernel/</code> các kiểu nền tảng tối giản (<code>DomainEventEnvelope</code>, <code>Result&lt;T, E&gt;</code>, <code>AggregateRoot</code>) không chứa logic nghiệp vụ cụ thể của bất kỳ miền nào.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Tiêu chuẩn kiểm chứng ranh giới sạch</strong>Một Bounded Context trong NestJS được xem là thiết kế đạt chuẩn khi bạn có thể viết integration test khởi chạy riêng module đó (kèm <code>DatabaseModule</code> và mock các Port/Facade của module khác) mà không phải import toàn bộ <code>AppModule</code>.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Modular Monolith và DDD trong NestJS</h2>
+  <ul class="checklist">
+    <li>Tổ chức mã nguồn theo từng Bounded Context dưới <code>src/modules/&lt;context&gt;/</code>; tách sạch lớp <code>domain/</code> thuần TypeScript khỏi NestJS và SQL driver.</li>
+    <li>Không bao giờ export Repository nội bộ ra ngoài module; chỉ phơi bày Public Facade hoặc Port hẹp trả về immutable DTO.</li>
+    <li>Dùng quy tắc ESLint (<code>eslint-plugin-boundaries</code> hoặc <code>no-restricted-imports</code>) trong CI để chặn import vượt ranh giới module và chặn phụ thuộc vòng.</li>
+    <li>Ghi mọi sự kiện liên miền quan trọng qua <code>domain_events_outbox</code> trong cùng PostgreSQL transaction với Aggregate và gán phiên bản tường minh (<code>*.v1</code>).</li>
+    <li>Đảm bảo mọi event consumer đều idempotent theo <code>eventId</code> (hoặc khóa tự nhiên duy nhất) để an toàn trước delivery lặp lại.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/modules">NestJS Documentation — Modules and Encapsulation</a></li>
+    <li><a href="https://docs.nestjs.com/recipes/cqrs">NestJS Documentation — CQRS Recipe</a></li>
+    <li><a href="https://docs.nestjs.com/techniques/events">NestJS Documentation — Events</a></li>
+    <li><a href="https://martinfowler.com/bliki/BoundedContext.html">Martin Fowler — Bounded Context</a></li>
+    <li><a href="https://microservices.io/patterns/data/transactional-outbox.html">Chris Richardson — Transactional Outbox Pattern</a></li>
+  </ul>
+</section>

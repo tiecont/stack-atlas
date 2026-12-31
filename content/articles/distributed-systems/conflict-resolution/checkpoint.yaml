@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-10-conflict-resolution
+article_slug: articles/distributed-systems/conflict-resolution
+title: "Conflict Resolution và Versioning Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "version-vector-va-merge-go"
+    prompt: "In the Go `VersionVector.Compare(other)` implementation, under what exact condition are two writes classified as `Concurrent` (`A || B`) rather than causally ordered (`Before` or `After`)?"
+    prompt_vi: "Trong cài đặt `VersionVector.Compare(other)` bằng Go, hai thao tác ghi bị phân loại là `Concurrent` (`A || B`) thay vì có thứ tự nhân quả (`Before` hoặc `After`) trong điều kiện chính xác nào?"
+    options:
+      - "When the physical wall-clock timestamps of both replicas differ by less than the cluster NTP skew bound"
+      - "When `v` has at least one coordinate `< other` AND another coordinate `> other`, so neither vector dominates"
+      - "When both version vectors contain the exact same counter value for every replica key in the map"
+      - "When the sum of all replica counters in `v` equals the sum of all replica counters in `other`"
+    options_vi:
+      - "Khi timestamp đồng hồ vật lý của hai replica chênh lệch nhỏ hơn cận sai số đồng bộ NTP của cụm"
+      - "Khi `v` có ít nhất một tọa độ `< other` VÀ một tọa độ khác `> other`, nên không vector nào trội hơn vector kia"
+      - "Khi cả hai version vector có giá trị bộ đếm hoàn toàn bằng nhau tại mọi khóa replica trong map"
+      - "Khi tổng tất cả bộ đếm replica trong `v` bằng đúng tổng tất cả bộ đếm replica trong `other`"
+    correct_index: 1
+    explanation: "A Version Vector `V2` supersedes `V1` only if every coordinate in `V2 >= V1` and at least one is strictly greater. When `less && greater` both hold, neither write happened-before the other (`Concurrent`), regardless of wall-clock skew, so both must be kept as siblings or merged."
+    explanation_vi: "Version Vector `V2` chỉ ghi đè `V1` khi mọi tọa độ của `V2 >= V1` và có ít nhất một tọa độ lớn hơn hẳn. Khi cả `less` và `greater` cùng đúng, không thao tác nào xảy ra trước thao tác kia (`Concurrent`), bất kể lệch đồng hồ vật lý, nên cần giữ lại làm sibling hoặc hợp nhất."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A multi-leader shopping cart cluster using Version Vectors suddenly runs out of memory because a single user key accumulated thousands of conflicting sibling versions, even though only one user device was updating the cart sequentially. What caused this Sibling Explosion?"
+    prompt_vi: "Một cụm giỏ hàng multi-leader dùng Version Vector đột nhiên cạn bộ nhớ vì một khóa người dùng tích tụ hàng nghìn bản sao xung đột (siblings), dù thực tế chỉ có một thiết bị cập nhật tuần tự. Nguyên nhân nào gây ra lỗi Sibling Explosion này?"
+    options:
+      - "The client wrote repeatedly without passing the prior causal context (Version Vector), making every write look concurrent"
+      - "One replica's NTP clock drifted 3 seconds ahead, causing Version Vector checks to reject all incoming writes as stale"
+      - "The cart merge used an Observed-Remove Set (OR-Set) with unique add tags instead of plain set union"
+      - "Replacing raw wall-clock timestamps with Hybrid Logical Clocks (HLC) doubled sibling counts on every update"
+    options_vi:
+      - "Client ghi liên tục mà không gửi kèm causal context (Version Vector trước đó), khiến hệ thống coi mọi lệnh ghi là đồng thời"
+      - "Đồng hồ NTP của một replica chạy nhanh 3 giây khiến phép so sánh Version Vector vứt bỏ mọi lệnh ghi đến"
+      - "Logic gộp giỏ hàng dùng Observed-Remove Set (OR-Set) gắn thẻ duy nhất cho mỗi lần thêm thay vì phép hợp tập hợp thuần"
+      - "Thay timestamp đồng hồ vật lý bằng Hybrid Logical Clock (HLC) làm nhân đôi số lượng sibling sau mỗi lần cập nhật"
+    correct_index: 0
+    explanation: "Without the client reading and attaching the causal context (prior version vector) before writing, the storage node cannot establish a happens-before link and retains every sequential write as a new concurrent sibling alongside old versions."
+    explanation_vi: "Nếu client không đọc và gửi kèm causal context (version vector trước đó) trước khi ghi, node lưu trữ không thể xác định quan hệ happens-before nên giữ mọi lệnh ghi nối tiếp như một sibling đồng thời mới cạnh các bản cũ."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-conflict"
+    prompt: "An engineer proposes modeling bank account balances as a `PN-Counter` CRDT across two active-active regions so deposits and withdrawals always converge automatically without cross-region locks. Why does this violate the business invariant?"
+    prompt_vi: "Một kỹ sư đề xuất mô hình hóa số dư tài khoản ngân hàng bằng `PN-Counter` CRDT giữa hai vùng active-active để lệnh nạp và rút tiền luôn tự hội tụ không cần khóa liên vùng. Vì sao cách này vi phạm business invariant?"
+    options:
+      - "Because a `PN-Counter` supports only positive increments and cannot represent withdrawal decrements mathematically"
+      - "Because `PN-Counter` merge fails commutativity and associativity whenever network messages arrive out of order"
+      - "Because CRDTs cannot check global conservation invariants like `balance >= 0` across concurrent regional withdrawals"
+      - "Because `PN-Counter` silently drops concurrent updates whenever one active region experiences NTP clock skew"
+    options_vi:
+      - "Vì `PN-Counter` chỉ hỗ trợ phép cộng dương và không biểu diễn được phép trừ khi rút tiền về mặt toán học"
+      - "Vì phép hợp nhất `PN-Counter` vi phạm tính giao hoán và kết hợp bất cứ khi nào gói tin mạng đến đảo thứ tự"
+      - "Vì CRDT không kiểm tra được bất biến bảo toàn toàn cục `balance >= 0` khi hai vùng cùng rút vượt số dư"
+      - "Vì `PN-Counter` sẽ âm thầm xóa các cập nhật đồng thời mỗi khi một vùng bị lệch đồng hồ NTP"
+    correct_index: 2
+    explanation: "CRDTs like `PN-Counter` guarantee mathematical convergence (commutative, associative, idempotent), but cannot prevent two regions from concurrently overdrawing an account. Conservation invariants like `balance >= 0` require Single-Writer + CAS Version or serializable/linearizable transactions."
+    explanation_vi: "CRDT như `PN-Counter` đảm bảo hội tụ toán học (giao hoán, kết hợp, lũy đẳng), nhưng không ngăn được hai vùng đồng thời rút vượt số tiền hiện có. Bất biến bảo toàn như `balance >= 0` bắt buộc dùng Single-Writer + CAS Version hoặc giao dịch serializable/linearizable."

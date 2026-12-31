@@ -1,0 +1,99 @@
+id: database-caching-internals
+title: Database, Caching & Search Internals
+description: Deep dive into PostgreSQL transactions, MVCC, indexing and EXPLAIN plans, Redis caching and
+  stampede defense, and Elasticsearch inverted indexes and cluster scaling.
+status: published
+domain: postgresql
+difficulty:
+  start: beginner
+  end: advanced
+modules:
+- id: pg-core-transactions
+  title: PostgreSQL Core, Transactions & Indexing
+  group: PostgreSQL Internals
+  order: 1
+  domain: postgresql
+  category: databases
+  legacy_index_urls:
+  - /season-06-postgresql-with-go/index.html
+  article_ids:
+  - season-06-postgresql-with-go-01-postgres-mental-model
+  - season-06-postgresql-with-go-02-database-sql-pool
+  - season-06-postgresql-with-go-03-pgx-native
+  - season-06-postgresql-with-go-04-query-scan-types
+  - season-06-postgresql-with-go-05-schema-migrations
+  - season-06-postgresql-with-go-06-transactions
+  - season-06-postgresql-with-go-07-isolation-levels
+  - season-06-postgresql-with-go-08-locking-concurrency
+  - season-06-postgresql-with-go-09-indexes
+  - season-06-postgresql-with-go-10-explain-analyze
+- id: pg-tuning-production
+  title: PostgreSQL Query Tuning & Production Ops
+  group: PostgreSQL Internals
+  order: 2
+  domain: postgresql
+  category: databases
+  article_ids:
+  - season-06-postgresql-with-go-11-n-plus-one-batching
+  - season-06-postgresql-with-go-12-pagination-keyset
+  - season-06-postgresql-with-go-13-constraints-invariants
+  - season-06-postgresql-with-go-14-upsert-conflict-handling
+  - season-06-postgresql-with-go-15-jsonb-arrays-and-types
+  - season-06-postgresql-with-go-16-prepared-statements-security
+  - season-06-postgresql-with-go-17-retry-deadlock-serialization
+  - season-06-postgresql-with-go-18-pool-sizing-under-load
+  - season-06-postgresql-with-go-19-sqlc-repository-design
+  - season-06-postgresql-with-go-20-postgres-capstone
+- id: redis-caching-patterns
+  title: Redis Data Structures & Caching Patterns
+  group: Caching & Resilience
+  order: 3
+  domain: redis
+  category: caching
+  legacy_index_urls:
+  - /season-07-redis-caching/index.html
+  article_ids:
+  - season-07-redis-caching-01-cache-mental-model
+  - season-07-redis-caching-02-local-cache-vs-redis
+  - season-07-redis-caching-03-redis-data-types
+  - season-07-redis-caching-04-key-design-ttl
+  - season-07-redis-caching-05-cache-aside
+  - season-07-redis-caching-06-write-through-write-behind
+  - season-07-redis-caching-07-cache-invalidation
+  - season-07-redis-caching-08-stampede-singleflight
+  - season-07-redis-caching-09-penetration-avalanche-hotkeys
+  - season-07-redis-caching-10-redis-concurrency-atomicity
+  - season-07-redis-caching-11-redis-reliability-observability
+  - season-07-redis-caching-12-cache-capstone
+- id: es-indexing-querying
+  title: Elasticsearch Indexing, Analysis & Relevance
+  group: Full-Text Search
+  order: 4
+  domain: elasticsearch
+  category: search
+  legacy_index_urls:
+  - /season-22-elasticsearch-deep-dive/index.html
+  article_ids:
+  - season-22-elasticsearch-deep-dive-01-elasticsearch-mental-model
+  - season-22-elasticsearch-deep-dive-02-inverted-index
+  - season-22-elasticsearch-deep-dive-03-analysis-tokenizer
+  - season-22-elasticsearch-deep-dive-04-mappings-fields
+  - season-22-elasticsearch-deep-dive-05-shards-replicas
+  - season-22-elasticsearch-deep-dive-06-refresh-segments-merges
+  - season-22-elasticsearch-deep-dive-07-query-vs-filter
+  - season-22-elasticsearch-deep-dive-08-bm25-scoring
+- id: es-scaling-operations
+  title: Elasticsearch Scaling, Reindexing & Ops
+  group: Full-Text Search
+  order: 5
+  domain: elasticsearch
+  category: search
+  article_ids:
+  - season-22-elasticsearch-deep-dive-09-aggregations
+  - season-22-elasticsearch-deep-dive-10-pagination
+  - season-22-elasticsearch-deep-dive-11-bulk-indexing
+  - season-22-elasticsearch-deep-dive-12-reindex-schema-evolution
+  - season-22-elasticsearch-deep-dive-13-cluster-sizing
+  - season-22-elasticsearch-deep-dive-14-observability-failures
+  - season-22-elasticsearch-deep-dive-15-go-integration
+  - season-22-elasticsearch-deep-dive-16-elasticsearch-capstone

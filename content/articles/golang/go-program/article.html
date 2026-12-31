@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Khi mới học Go, nhiều người bắt đầu bằng cách ghi nhớ cú pháp. Cách dễ hơn là hiểu một chương trình Go đi qua những lớp nào: source code thuộc một package, package thuộc một module, toolchain kiểm tra và biên dịch code, cuối cùng tạo ra executable hoặc library package.</p><p>Go được thiết kế để vòng lặp “viết → format → test → build” rất ngắn. Bạn nên làm quen với các lệnh chuẩn ngay từ ngày đầu thay vì phụ thuộc vào IDE.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Thay vì học thuộc cú pháp trước, hãy nắm các lớp của một chương trình Go: các file <code>.go</code> gom thành package, package thuộc một module (<code>go.mod</code>, <code>go.sum</code>), còn compiler và linker biên dịch toàn bộ cây phụ thuộc thành một native binary tích hợp sẵn Go runtime (scheduler, GC, netpoller).</p><p>Vòng lặp “viết → format → vet → test → build” trong Go rất ngắn; làm chủ bộ lệnh chuẩn giúp bạn kiểm soát CI/CD mà không lệ thuộc cấu hình ẩn của IDE.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,18 +6,63 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Source code</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Go toolchain</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Executable</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>package main
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">package main
 
-import &quot;fmt&quot;
+import (
+    &quot;context&quot;
+    &quot;fmt&quot;
+    &quot;os&quot;
+    &quot;os/signal&quot;
+    &quot;syscall&quot;
+)
 
 func main() {
-    fmt.Println(&quot;Hello, Go&quot;)
+    if err := run(); err != nil {
+        fmt.Fprintf(os.Stderr, &quot;app error: %v\n&quot;, err)
+        os.Exit(1)
+    }
+}
+
+func run() error {
+    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+    defer stop()
+    _ = ctx
+    fmt.Println(&quot;service ready&quot;)
+    return nil
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>`package main` nói rằng package này có thể tạo executable. Hàm `main` là entry point của executable đó. `import "fmt"` đưa package chuẩn `fmt` vào phạm vi sử dụng.</p><p>Chạy bằng `go run .` tiện khi học; build bằng `go build` giúp bạn thấy một đặc tính quan trọng của Go: chương trình thường được phát hành như một binary đã biên dịch.</p><pre><span class="code-label">Example</span><code>go mod init example.com/hello
-go fmt ./...
-go test ./...
-go build ./...
-go run .</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong backend, mental model này giúp bạn hiểu tại sao container Go thường rất gọn: build stage chứa toolchain, runtime image chỉ cần binary và những file runtime thực sự cần. Nó cũng giải thích vì sao lỗi compile-time được phát hiện sớm hơn nhiều lỗi kiểu động.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Nhầm package với folder theo nghĩa tuyệt đối; package là đơn vị code, folder là cách tổ chức source phổ biến.</li><li>Dùng `go run file.go` cho project nhiều file rồi tưởng các file khác “không được nhận”. Hãy dùng `go run .`.</li><li>Không chạy `gofmt`/`go fmt`; Go cố tình chuẩn hóa format để giảm tranh luận style.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Package là đơn vị biên dịch và namespace quan trọng.</li><li>Module là đơn vị version/dependency ở cấp project.</li><li>Toolchain chuẩn là một phần rất lớn của trải nghiệm Go.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p><code>package main</code> báo cho toolchain tạo executable với entry point <code>main()</code>. Ủy quyền phần khởi động sang <code>run() error</code> là idiom production quan trọng vì mọi <code>defer</code> (đóng DB pool, flush telemetry) đều chạy trọn vẹn trước khi <code>os.Exit(1)</code> kết thúc tiến trình.</p><p><code>go run .</code> biên dịch vào thư mục tạm để chạy nhanh lúc phát triển; khi phát hành production, <code>go build</code> kèm cross-compilation và <code>-trimpath</code> tạo binary tái lập.</p><pre><span class="code-label">bash</span><code class="language-bash">go fmt ./... &amp;&amp; go vet ./... &amp;&amp; go test -race ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags=&quot;-s -w&quot; -o bin/app ./cmd/app</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Chế độ Build</th>
+      <th>Phụ thuộc libc</th>
+      <th>Container base</th>
+      <th>Phù hợp cho</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>go run .</code></td>
+      <td>Máy host</td>
+      <td>Cần full Go SDK</td>
+      <td>Dev local, script nhanh</td>
+    </tr>
+    <tr>
+      <td><code>go build</code> (<code>CGO_ENABLED=1</code>)</td>
+      <td>Liên kết động glibc/musl</td>
+      <td>Phải khớp libc runtime</td>
+      <td>App gọi thư viện C (SQLite CGO)</td>
+    </tr>
+    <tr>
+      <td><code>CGO_ENABLED=0 -trimpath -ldflags=&quot;-s -w&quot;</code></td>
+      <td>Static binary</td>
+      <td><code>scratch</code> / <code>distroless</code></td>
+      <td>Microservice production gọn, ít CVE</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong multi-stage Dockerfile, build stage giữ toolchain và cache (<code>GOCACHE</code>, <code>GOMODCACHE</code>), còn runtime image chỉ copy duy nhất binary cùng CA certificates. Nhờ kiểm tra kiểu tĩnh mạnh, lỗi sai signature, import thừa hoặc biến không dùng đều bị chặn lúc compile.</p><div class="callout"><strong>Production note:</strong> Bật <code>-trimpath</code> để ẩn đường dẫn máy build khỏi stack trace, và dùng <code>go version -m bin/app</code> để audit phiên bản Go lẫn danh sách dependency đóng gói trong binary.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng <code>go run main.go</code> cho package nhiều file thay vì <code>go run .</code> nên compiler báo thiếu symbol.</li><li>Nhầm tên folder với tên package khi đặt nhiều file trong cùng thư mục.</li><li>Bỏ qua <code>gofmt</code> và <code>go vet</code> trên CI.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Package là đơn vị biên dịch; module quản lý version và dependency.</li><li>Giữ <code>main()</code> mỏng và trả lỗi qua <code>run() error</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Crash <code>no such file or directory</code> trên Alpine/Scratch:</strong> Build mặc định <code>CGO_ENABLED=1</code> trên Ubuntu (glibc) rồi chạy trong Alpine (musl) thiếu loader <code>ld-linux-x86-64.so.2</code>. <em>Chẩn đoán:</em> <code>ldd bin/app</code> hoặc <code>file bin/app</code>. <em>Khắc phục:</em> ép <code>CGO_ENABLED=0</code> trong CI build.</li><li><strong>Mất log hoặc leak connection khi startup lỗi:</strong> Gọi <code>log.Fatal</code> / <code>os.Exit(1)</code> giữa hàm có <code>defer</code> làm bỏ qua toàn bộ cleanup. <em>Khắc phục:</em> chỉ gọi <code>os.Exit(1)</code> một lần duy nhất ở <code>main()</code> sau khi <code>run()</code> trả error.</li><li><strong>Lỗi <code>x509: unknown authority</code> trên <code>FROM scratch</code>:</strong> Image rỗng thiếu CA bundle và tzdata. <em>Khắc phục:</em> dùng <code>distroless/static</code> hoặc copy <code>ca-certificates.crt</code> và import <code>_ &quot;time/tzdata&quot;</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

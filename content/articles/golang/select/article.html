@@ -1,22 +1,76 @@
-<h2 id="s1">1. Select là gì?</h2><p class="lead"><code>select</code> giống một switch dành cho channel operations: case nào sẵn sàng thì case đó chạy.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Một goroutine chờ nhiều signal">
+<h2 id="s1">1. Select là gì?</h2>
+<p class="lead"><code>select</code> là cơ chế điều phối đa kênh của Go: nó lắng nghe đồng thời nhiều phép gửi và nhận trên channel, rồi thực thi nhánh sẵn sàng đầu tiên mà không cần polling.</p>
+<p>Ở tầng runtime, <code>select</code> biên dịch thành <code>runtime.selectgo</code>: đánh giá toàn bộ biểu thức channel trước, chọn ngay nếu có nhánh sẵn sàng, ngược lại đăng ký <code>sudog</code> vào từng wait queue rồi park goroutine để nhường CPU.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Một goroutine chờ nhiều signal">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Một goroutine chờ nhiều signal</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">jobs</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">select</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">done / timeout</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Select giúp coordination mà không cần polling.</text></svg><figcaption>Select giúp coordination mà không cần polling.</figcaption></figure><pre><span class="code-label">Go</span><code>select {
-case job := &lt;-jobs:
-    process(job)
-case &lt;-done:
-    return
-}</code></pre><h2 id="s2">2. Chờ nhiều channel</h2><p>Nếu nhiều case cùng sẵn sàng, runtime chọn một case pseudo-random để tránh luôn ưu tiên một phía.</p><h2 id="s3">3. Timeout</h2><pre><span class="code-label">Go</span><code>select {
-case result := &lt;-resultCh:
-    use(result)
-case &lt;-time.After(2 * time.Second):
-    return errors.New(&quot;timeout&quot;)
-}</code></pre><h2 id="s4">4. default tạo non-blocking select</h2><pre><span class="code-label">Go</span><code>select {
-case ch &lt;- value:
-    // sent
-default:
-    // channel chưa sẵn sàng, không chờ
-}</code></pre><p>Dùng cẩn thận: default trong loop có thể biến code thành busy-spin.</p><h2 id="s5">5. Nil channel</h2><p>Send/receive trên nil channel sẽ block mãi. Trong select, nil channel có thể được dùng để tạm “disable” một case, nhưng cần hiểu rõ để tránh leak/deadlock.</p>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Select giúp coordination mà không cần polling.</text></svg><figcaption>Select giúp coordination mà không cần polling.</figcaption></figure>
+
+<h2 id="s2">2. Chờ nhiều channel và mẫu Priority Select</h2>
+<p>Khi nhiều <code>case</code> cùng sẵn sàng, Go chọn <strong>pseudo-random</strong> để bảo đảm công bằng. Vì vậy dù <code>ctx.Done()</code> đã đóng, worker vẫn có 50% khả năng nhận thêm job nếu <code>jobs</code> sẵn sàng. Khi cần ưu tiên tuyệt đối tín hiệu hủy hoặc kênh khẩn, hãy thêm một bước <code>select</code> non-blocking với <code>default</code> phía trước.</p>
+<pre><span class="code-label">go</span><code class="language-go">func runWorker(ctx context.Context, highPrio, jobs &lt;-chan Job) error {
+    for {
+        // Ưu tiên kiểm tra cancel và kênh high-priority trước
+        select {
+        case &lt;-ctx.Done():
+            return ctx.Err()
+        case job := &lt;-highPrio:
+            handle(ctx, job)
+            continue
+        default:
+        }
+
+        select {
+        case &lt;-ctx.Done():
+            return ctx.Err()
+        case job := &lt;-highPrio:
+            handle(ctx, job)
+        case job, ok := &lt;-jobs:
+            if !ok {
+                return nil
+            }
+            handle(ctx, job)
+        }
+    }
+}</code></pre>
+
+<h2 id="s3">3. Timeout đúng cách trong vòng lặp</h2>
+<p>Với lời gọi đơn lẻ, <code>time.After(d)</code> rất gọn; nhưng trong vòng lặp tần suất cao, hãy dùng <code>time.NewTimer</code> kèm <code>Stop()</code> để tránh tạo hàng nghìn timer gây áp lực GC.</p>
+<pre><span class="code-label">go</span><code class="language-go">timer := time.NewTimer(2 * time.Second)
+defer timer.Stop()
+
+select {
+case res := &lt;-resultCh:
+    return res, nil
+case &lt;-timer.C:
+    return Result{}, errors.New("wait result timeout")
+}</code></pre>
+
+<h2 id="s4">4. Non-blocking với <code>default</code> và tắt nhánh bằng <code>nil</code> channel</h2>
+<p>Thêm nhánh <code>default</code> biến <code>select</code> thành phép thử non-blocking: rất hữu ích cho load shedding (bỏ qua sự kiện telemetry khi buffer đã đầy thay vì làm chậm luồng request chính). Mặt khác, phép gửi hoặc nhận trên <code>nil</code> channel sẽ block vĩnh viễn — nhờ vậy trong <code>select</code>, gán <code>ch = nil</code> giúp "vô hiệu hóa" động một nhánh sau khi kênh đó đã đóng.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Biến thể <code>select</code></th><th>Hành vi khi chưa sẵn sàng</th><th>Tác động CPU</th><th>Tình huống chuẩn</th></tr></thead>
+<tbody>
+<tr><td>Blocking <code>select</code></td><td>Park goroutine trên wait queue</td><td>Gần như 0% khi idle</td><td>Worker loop chờ <code>jobs</code> + <code>ctx.Done()</code></td></tr>
+<tr><td><code>select</code> + <code>default</code></td><td>Rẽ ngay vào <code>default</code></td><td>Thấp nếu gọi 1 lần; 100% nếu nằm trong <code>for</code></td><td>Try-send drop metric, kiểm tra cancel non-blocking</td></tr>
+<tr><td>Priority 2-step <code>select</code></td><td>Ưu tiên kiểm tra kênh cao rồi mới block</td><td>Rất thấp</td><td>Tôn trọng shutdown ngay cả khi queue còn đầy</td></tr>
+<tr><td><code>select</code> + <code>nil</code> channel</td><td>Bỏ qua nhánh đã tắt</td><td>Không spin CPU</td><td>Merge 2 stream có thời điểm đóng khác nhau</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Tắt kênh đã đóng bằng <code>nil</code> channel</h2>
+<p>Khi hợp nhất hai kênh đầu vào, một kênh đóng trước sẽ khiến nhánh nhận luôn trả về ngay lập tức với <code>ok == false</code>. Gán biến kênh đó về <code>nil</code> ngay khi <code>!ok</code> giúp vòng lặp tiếp tục đọc nốt kênh còn lại mà không đốt CPU.</p>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Busy-spin 100% CPU do đọc kênh đã đóng:</strong> Nếu quên kiểm tra <code>v, ok := &lt;-ch</code> trong <code>for { select }</code>, sau khi producer gọi <code>close(ch)</code> nhánh nhận sẽ kích hoạt liên tục hàng triệu lần mỗi giây với zero value. Luôn kiểm tra <code>ok</code> và đặt <code>ch = nil</code> hoặc thoát vòng lặp.</li>
+<li><strong>Busy-spin do <code>default</code> trong vòng lặp vô hạn:</strong> Đặt <code>default:</code> rỗng trong <code>for { select }</code> biến goroutine thành spin-loop chiếm trọn một P của scheduler. Dùng <code>default</code> cho thao tác try-send/try-receive rời rạc, không dùng để chờ sự kiện liên tục.</li>
+<li><strong>Rò rỉ bộ nhớ và tăng GC từ <code>time.After</code> trong hot loop:</strong> Gọi <code>time.After(30 * time.Second)</code> mỗi lần nhận message ở tốc độ 50.000 msg/s tạo áp lực heap nặng. Kiểm tra bằng <code>go tool pprof .../debug/pprof/cpu</code> (hàm <code>runtime.selectgo</code> đứng top) và <code>heap</code> profile cho <code>time.NewTimer</code>.</li>
+</ul>
+</section>

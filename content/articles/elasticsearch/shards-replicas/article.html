@@ -1,5 +1,116 @@
-<section id="topology"><h2>Topology</h2><div class="diagram"><pre>Index
-  |
-+ Primary shard 0 -&gt; Replica 0
-+ Primary shard 1 -&gt; Replica 1
-+ Primary shard 2 -&gt; Replica 2</pre></div></section><section id="why-shard"><h2>Why shard</h2><p>Sharding phân phối storage và query/index workload qua nhiều nodes.</p></section><section id="cost"><h2>Cost</h2><p>Quá nhiều shard nhỏ tạo overhead metadata, memory và coordination.</p></section>
+<p class="lead">Sharding giúp Elasticsearch vượt qua giới hạn dung lượng và CPU của một máy đơn lẻ, nhưng chọn sai số lượng shard là nguyên nhân số một gây lãng phí heap và giảm throughput trên production cluster.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Phân bổ Primary và Replica Shards trên 3 Data Nodes và cơ chế Routing">
+    <defs>
+      <marker id="es-arr-5" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Routing = hash(_routing) % num_primary_shards (3P, 1R trên 3 Nodes)</text>
+    <rect x="20" y="72" width="128" height="58" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="84" y="96" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Coordinating</text>
+    <text x="84" y="114" text-anchor="middle" fill="#334155" font-size="10">Scatter / Gather</text>
+    <rect x="192" y="42" width="132" height="136" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="258" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Data Node 1</text>
+    <rect x="208" y="74" width="100" height="38" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="258" y="97" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Primary P0</text>
+    <rect x="208" y="124" width="100" height="38" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="258" y="147" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Replica R2</text>
+    <rect x="342" y="42" width="132" height="136" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="408" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Data Node 2</text>
+    <rect x="358" y="74" width="100" height="38" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="408" y="97" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Primary P1</text>
+    <rect x="358" y="124" width="100" height="38" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="408" y="147" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Replica R0</text>
+    <rect x="492" y="42" width="132" height="136" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="558" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Data Node 3</text>
+    <rect x="508" y="74" width="100" height="38" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="558" y="97" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Primary P2</text>
+    <rect x="508" y="124" width="100" height="38" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="558" y="147" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Replica R1</text>
+    <line x1="148" y1="90" x2="206" y2="90" stroke="#475569" stroke-width="1.8" marker-end="url(#es-arr-5)"/>
+    <line x1="148" y1="102" x2="356" y2="94" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#es-arr-5)"/>
+    <line x1="308" y1="94" x2="356" y2="140" stroke="#16a34a" stroke-width="1.5" marker-end="url(#es-arr-5)"/>
+  </svg>
+  <figcaption>Primary và Replica của cùng một shard không bao giờ nằm trên cùng một node; mọi thao tác ghi đi qua Primary trước rồi nhân bản sang Replica.</figcaption>
+</figure>
+
+<section id="routing-and-replication">
+  <h2>1. Routing, Primary Shard và Replica Shard</h2>
+  <p>Khi một document được index, Coordinating Node xác định Primary Shard đích bằng công thức <code>shard_num = hash(_routing) % number_of_primary_shards</code> (mặc định <code>_routing</code> là <code>_id</code>). Chính vì phép chia lấy dư này phụ thuộc vào <code>number_of_primary_shards</code>, <strong>số Primary Shard là bất biến</strong> sau khi tạo index (muốn đổi phải dùng <code>_reindex</code>, <code>_split</code> hoặc <code>_shrink</code>).</p>
+  <p><strong>Replica Shard</strong> có hai vai trò song song: tăng tính sẵn sàng (High Availability — tự động promote lên Primary nếu node chứa Primary chết) và tăng throughput đọc (Search request có thể được phục vụ bởi cả Primary lẫn Replica). Khác với Primary, bạn có thể thay đổi <code>number_of_replicas</code> động bất cứ lúc nào.</p>
+</section>
+
+<section id="sizing-tradeoffs">
+  <h2>2. Đánh đổi kích thước và số lượng Shard</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kịch bản</th>
+        <th>Đặc trưng</th>
+        <th>Hệ quả trên Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Oversharding (nhiều shard &lt; 1GB)</strong></td>
+        <td>Hàng nghìn shard nhỏ trên vài node</td>
+        <td>Lãng phí JVM Heap, file descriptors; query fan-out chạm hàng trăm shard làm tăng tail latency</td>
+      </tr>
+      <tr>
+        <td><strong>Target Shard Size (10–50GB)</strong></td>
+        <td>10–30GB cho search, 30–50GB cho logs</td>
+        <td>Cân bằng tốt giữa tốc độ recovery khi mất node và hiệu năng query/merge</td>
+      </tr>
+      <tr>
+        <td><strong>Undersharding (shard &gt; 100GB)</strong></td>
+        <td>1 shard khổng lồ chứa hàng trăm GB</td>
+        <td>Recovery kéo dài hàng giờ, khó cân bằng đĩa giữa các node, merge I/O nặng</td>
+      </tr>
+      <tr>
+        <td><strong>Custom <code>_routing</code> (vd: <code>tenant_id</code>)</strong></td>
+        <td>Gom tất cả doc của 1 tenant về 1 shard</td>
+        <td>Query chỉ chạm 1 shard cực nhanh, nhưng tenant siêu lớn gây hot shard</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="shard-config-example">
+  <h2>3. Cấu hình Shard, Allocation Awareness và Wait For Active</h2>
+  <p>Trong môi trường Kubernetes chạy đa Availability Zone (AZ), cấu hình <code>cluster.routing.allocation.awareness.attributes: zone</code> đảm bảo Primary và Replica luôn tách khác AZ để chịu lỗi mất cả một zone.</p>
+  <pre><code class="language-http">PUT /marketplace_products_v1
+Content-Type: application/json
+
+{
+  "settings": {
+    "index": {
+      "number_of_shards": 6,
+      "number_of_replicas": 1,
+      "routing.allocation.total_shards_per_node": 2,
+      "write.wait_for_active_shards": "all"
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes trong Sharding &amp; Replication</h2>
+  <ul>
+    <li><strong>Bẫy <code>index-per-day</code> cho dữ liệu nhỏ:</strong> Tạo index mỗi ngày chỉ nặng 50MB trong 2 năm sinh ra hơn 1,400 shard; hãy dùng <strong>ILM Rollover</strong> theo ngưỡng dung lượng (ví dụ 30GB hoặc 30 ngày).</li>
+    <li><strong>Skewed Custom Routing:</strong> Routing theo <code>tenant_id</code> giúp tenant nhỏ chạy nhanh nhưng một enterprise tenant chiếm 60% dữ liệu sẽ làm đầy đĩa và nghẽn CPU duy nhất một node. Giải pháp là dùng <code>index.routing_partition_size &gt; 1</code> để rải tenant lớn lên vài shard.</li>
+    <li><strong>Lệch IDF giữa các shard nhỏ:</strong> Mỗi shard tính điểm BM25 cục bộ; nếu index quá ít document mà chia 10 shard, ranking có thể dao động. Khi cần chính xác tuyệt đối trên tập nhỏ, chỉ dùng 1 primary shard hoặc cân nhắc <code>dfs_query_then_fetch</code>.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Quy tắc ngón tay cái về Heap</strong>Giữ tổng số shard (Primary + Replica) trên mỗi data node dưới mức <strong>20 shard trên mỗi GB JVM Heap</strong>. Ví dụ node cấu hình 16GB Heap không nên vượt quá ~320 shard đang mở.</div>
+
+<section id="checklist">
+  <h2>5. Checklist thiết kế Shards &amp; Replicas</h2>
+  <ul class="checklist">
+    <li>Ước lượng dung lượng index 12 tháng tới để chọn <code>number_of_shards</code> sao cho mỗi shard nằm trong khoảng 10–50GB.</li>
+    <li>Luôn cấu hình tối thiểu <code>number_of_replicas: 1</code> trên production và bật shard allocation awareness theo Availability Zone.</li>
+    <li>Dùng ILM Rollover theo kích thước cho time-series data thay vì tạo index cứng theo ngày/giờ.</li>
+    <li>Theo dõi <code>GET _cat/shards</code> định kỳ để phát hiện shard phình to bất thường hoặc phân bố lệch giữa các node.</li>
+  </ul>
+</section>

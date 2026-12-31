@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-05-aggregate-invariants
+article_slug: articles/architecture/aggregate-invariants
+title: "Aggregate và Invariants Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "aggregate-boundary"
+    prompt: "Why should Order and its OrderItems live inside the same Aggregate Root while referencing Customer and Product only by ID (CustomerID, SKU)?"
+    prompt_vi: "Vì sao Order và các OrderItem nên nằm chung một Aggregate Root trong khi chỉ tham chiếu Customer và Product bằng ID (CustomerID, SKU)?"
+    options:
+      - "So Order can atomically enforce strong invariants (CONFIRMED requires >= 1 item and Total == sum of items) in one short ACID transaction while avoiding lock contention and deadlocks across unrelated aggregates"
+      - "Because PostgreSQL cannot execute foreign key checks across tables that belong to different Go packages in the same database"
+      - "So every modification to Customer automatically re-validates all historical Order totals inside the same row lock"
+      - "Because referencing Product by SKU eliminates the need for eventual consistency or Outbox events when notifying Inventory"
+    options_vi:
+      - "Để Order cưỡng chế nguyên tử các invariant bắt buộc (CONFIRMED cần >= 1 item và Total == tổng tiền) trong một ACID transaction ngắn, đồng thời tránh tranh chấp lock và deadlock với các aggregate khác"
+      - "Vì PostgreSQL không thể kiểm tra khóa ngoại giữa các bảng thuộc các package Go khác nhau trong cùng một database"
+      - "Để mỗi lần cập nhật thông tin Customer sẽ tự động kiểm tra lại tổng tiền toàn bộ đơn hàng cũ trong cùng row lock"
+      - "Vì tham chiếu Product bằng SKU giúp loại bỏ hoàn toàn nhu cầu eventual consistency hay Outbox event khi đồng bộ sang Inventory"
+    correct_index: 0
+    explanation: "Grouping only the entities participating in true strong-consistency invariants under one Aggregate Root preserves atomicity in a single DB transaction, while ID-only references to external aggregates keep transactions short and minimize lock contention."
+    explanation_vi: "Chỉ gom các thực thể cùng tham gia invariant cần strong consistency vào một Aggregate Root giúp đảm bảo tính nguyên tử trong một DB transaction, còn tham chiếu Aggregate ngoài bằng ID giữ transaction ngắn và giảm tranh chấp lock."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "In production, several CONFIRMED orders end up with zero items and a mismatched Total, and two concurrent requests editing the same DRAFT order silently overwrite each other. Which two failure modes best explain this incident?"
+    prompt_vi: "Trên production, một số đơn hàng CONFIRMED bị rỗng dòng hàng và lệch Total, đồng thời hai request chỉnh sửa song song cùng một đơn DRAFT âm thầm ghi đè nhau. Hai nguyên nhân nào giải thích chính xác sự cố này?"
+    options:
+      - "Using Outbox events to notify Billing caused asynchronous rollbacks on order_items, and PostgreSQL autocommit disabled row locks"
+      - "Referencing Customer by CustomerID instead of embedding the full Customer object prevented Order.Confirm() from checking item counts"
+      - "Another endpoint ran DELETE FROM order_items directly bypassing the Order Root, and persistence lacked optimistic locking (WHERE id = $3 AND version = $4) or SELECT ... FOR UPDATE"
+      - "The unit tests ran in-memory without PostgreSQL, which skipped primary key enforcement on the orders table in production"
+    options_vi:
+      - "Dùng Outbox event để thông báo sang Billing đã gây rollback bất đồng bộ bảng order_items, và chế độ autocommit của PostgreSQL tắt row lock"
+      - "Tham chiếu Customer bằng CustomerID thay vì nhúng toàn bộ object Customer làm hàm Order.Confirm() không đếm được số dòng hàng"
+      - "Một endpoint khác chạy DELETE FROM order_items trực tiếp bỏ qua Order Root, và tầng persistence thiếu optimistic locking (WHERE id = $3 AND version = $4) hoặc SELECT ... FOR UPDATE"
+      - "Các bài unit test chạy in-memory không có PostgreSQL nên đã bỏ qua kiểm tra khóa chính của bảng orders trên production"
+    correct_index: 2
+    explanation: "Bypassing the Aggregate Root to mutate child tables directly breaks the confirmed >= 1 item and Total invariants, while missing concurrency control (version check or short row lock) allows concurrent writers reading DRAFT to clobber each other."
+    explanation_vi: "Ghi trực tiếp vào bảng con mà bỏ qua Aggregate Root phá vỡ invariant confirmed >= 1 item và Total, còn thiếu cơ chế kiểm soát đồng thời (kiểm tra version hoặc row lock ngắn) khiến hai luồng cùng đọc DRAFT ghi đè trạng thái của nhau."
+  - id: q3
+    section_anchor: "so-sanh-boundary"
+    prompt: "Why is modeling a 'God Aggregate' where Customer contains every historical Order an anti-pattern compared to a cohesive Order + Items Aggregate?"
+    prompt_vi: "Vì sao thiết kế một 'God Aggregate' nhét toàn bộ lịch sử Order vào bên trong Customer là anti-pattern so với Aggregate gắn kết chỉ gồm Order + Items?"
+    options:
+      - "Because a God Aggregate weakens consistency from strong ACID to eventual consistency across every order item"
+      - "Because Go cannot serialize nested slices inside a single Aggregate Root struct during database persistence"
+      - "Because splitting Customer and Order forces every checkout to rely on a two-phase commit (2PC) coordinator"
+      - "Because loading thousands of historical rows per operation causes high memory pressure/OOM and severe lock contention where concurrent orders for the same customer block each other"
+    options_vi:
+      - "Vì God Aggregate làm hạ mức nhất quán từ strong ACID xuống eventual consistency đối với từng dòng hàng"
+      - "Vì Go không thể tuần tự hóa slice lồng nhau bên trong một struct Aggregate Root khi lưu xuống database"
+      - "Vì tách Customer và Order sẽ ép mọi giao dịch checkout phải dùng bộ điều phối two-phase commit (2PC)"
+      - "Vì nạp hàng nghìn dòng lịch sử cho mỗi thao tác gây áp lực bộ nhớ/OOM và tranh chấp lock nặng khiến hai đơn song song của cùng khách hàng block lẫn nhau"
+    correct_index: 3
+    explanation: "Designing boundaries from ER foreign keys instead of true invariants produces oversized God Aggregates that saturate row locks and memory without protecting any real cross-order invariant."
+    explanation_vi: "Thiết kế boundary theo khóa ngoại ER thay vì invariant thực tế tạo ra God Aggregate cồng kềnh, làm bão hòa row lock và bộ nhớ mà không bảo vệ thêm invariant liên đơn hàng thực sự nào."

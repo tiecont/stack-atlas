@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Trong ngôn ngữ GC, “leak” thường là dữ liệu vẫn reachable dù business không cần nữa, hoặc tài nguyên ngoài heap không được đóng. Memory có GC không đồng nghĩa program không thể tăng RAM vô hạn.</p><p>Bạn cần suy nghĩ bằng ownership: ai tạo resource, ai chịu trách nhiệm release, điều kiện lifetime kết thúc là gì?</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>GC không ngăn được ứng dụng Go cạn RAM hay cạn tài nguyên OS. Leak trong Go gồm hai nhóm: <strong>memory retention leak</strong> (dữ liệu hết dùng nhưng vẫn reachable từ global map hoặc stack goroutine bị treo) và <strong>resource leak</strong> (socket, file descriptor, DB connection, timer quên đóng).</p><p>Chống leak dựa trên <strong>ownership</strong> rõ ràng: ai tạo goroutine hay tài nguyên phải định nghĩa điểm dừng, lệnh <code>Close()</code> và giới hạn dung lượng cứng.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,14 +6,65 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Resource acquired</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Owner/lifetime</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Release / retain</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>resp, err := client.Do(req)
-if err != nil { return err }
-defer resp.Body.Close()
-
-_, err = io.Copy(io.Discard, resp.Body)
-return err</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Cache thiếu eviction, slice giữ backing array lớn, global map registry, goroutine block mãi và HTTP body không close đều có thể tạo symptoms “memory/resource leak”.</p><p>Heap profile trả lời object nào đang giữ memory; goroutine profile trả lời goroutine đang mắc ở đâu; OS metrics trả lời file descriptor/socket pressure.</p><pre><span class="code-label">Example</span><code>import _ &quot;net/http/pprof&quot;
-// expose pprof only on a protected/internal listener</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Theo dõi RSS/heap/goroutine/FD cùng request rate và queue/cache cardinality. Một graph memory tăng không đủ để chẩn đoán; correlation với workload và profile mới cho root cause.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Chỉ restart service định kỳ để “fix leak”.</li><li>Cho cache TTL nhưng không giới hạn cardinality/size.</li><li>Không close/drain HTTP response body đúng lifecycle.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>GC chỉ reclaim unreachable heap object.</li><li>External resources vẫn cần Close/cancel.</li><li>Ownership + bounded state là antidote tốt nhất cho leak.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">func fetchStatus(ctx context.Context, c *http.Client, url string) (int, error) {
+    req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+    if err != nil { return 0, err }
+    resp, err := c.Do(req)
+    if err != nil { return 0, err }
+    defer func() {
+        _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4&lt;&lt;10))
+        _ = resp.Body.Close() // luôn chạy cả khi StatusCode != 200
+    }()
+    return resp.StatusCode, nil
+}</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Năm thủ phạm leak phổ biến nhất gồm: <strong>goroutine leak</strong> (kẹt vĩnh viễn trên channel hoặc I/O thiếu timeout, giữ stack &ge; 2 KiB cùng toàn bộ biến local); <strong>unclosed <code>http.Response.Body</code> / <code>*sql.Rows</code></strong>; <strong>unbounded cache</strong>; <strong>sub-slice giữ mảng gốc lớn</strong>; và <strong><code>time.After</code> trong vòng lặp nóng</strong>.</p><p>Trước Go 1.23, <code>time.After</code> chưa fire không được GC thu hồi dù hết tham chiếu. Dù Go 1.23+ đã khắc phục điều đó, gọi <code>time.After</code> liên tục trong <code>select</code> vẫn gây rác heap — hãy tái sử dụng <code>time.NewTimer</code> kèm <code>Stop</code>/<code>Reset</code>.</p><pre><span class="code-label">go</span><code class="language-go">func callTimeout(ctx context.Context, fn func() Result) (Result, error) {
+    ch := make(chan Result, 1) // buffer 1 cho phép worker thoát khi ctx hủy
+    go func() { ch &lt;- fn() }()
+    t := time.NewTimer(2 * time.Second)
+    defer t.Stop()
+    select {
+    case r := &lt;-ch: return r, nil
+    case &lt;-t.C:     return Result{}, context.DeadlineExceeded
+    case &lt;-ctx.Done(): return Result{}, ctx.Err()
+    }
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Nguồn leak</th>
+      <th>Tài nguyên bị giữ</th>
+      <th>Chẩn đoán</th>
+      <th>Biện pháp chặn</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Goroutine treo</td>
+      <td>Stack + biến local</td>
+      <td><code>pprof/goroutine?debug=2</code>, <code>goleak</code></td>
+      <td><code>ctx.Done()</code>, buffered channel(1)</td>
+    </tr>
+    <tr>
+      <td><code>resp.Body</code> / <code>sql.Rows</code></td>
+      <td>Socket, FD, pool conn</td>
+      <td><code>/proc/&lt;pid&gt;/fd</code>, <code>ss -s</code></td>
+      <td><code>defer Close()</code> + drain giới hạn</td>
+    </tr>
+    <tr>
+      <td>Unbounded cache</td>
+      <td>Live heap tăng đều</td>
+      <td><code>pprof -base=t0 t1</code></td>
+      <td>LRU/SIEVE chặn cứng max entries</td>
+    </tr>
+    <tr>
+      <td>Sub-slice / <code>time.After</code></td>
+      <td>Backing array / heap</td>
+      <td><code>pprof -inuse_space</code> / <code>-allocs</code></td>
+      <td><code>slices.Clone</code>, <code>time.NewTimer</code></td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Đặt song song bốn đường trên dashboard: <code>live heap</code>, <code>runtime.NumGoroutine()</code>, <code>process_open_fds</code> và số phần tử cache/queue. Goroutine tăng theo lưu lượng báo hiệu goroutine leak; goroutine phẳng mà heap tăng thì chụp hai heap snapshot cách nhau 15 phút để diff.</p><div class="callout"><strong>Production note:</strong> Đừng dùng cronjob restart pod mỗi đêm làm “cách xử lý leak”. Khi traffic tăng gấp ba vào cao điểm, tốc độ leak cũng nhân ba và kéo cả cụm OOM đồng loạt.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Gọi <code>defer resp.Body.Close()</code> sau khi kiểm tra <code>StatusCode != 200</code> làm rò socket.</li><li>Tạo <code>context.WithTimeout</code> mà quên <code>defer cancel()</code> giữ tham chiếu ở context cha.</li><li>Làm cache chỉ có lazy TTL nên key truy cập một lần nằm mãi tới lúc OOM.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>GC chỉ thu hồi heap unreachable; không tự đóng socket hay dừng goroutine kẹt.</li><li>Mọi goroutine spawn ra đều phải có tín hiệu thoát rõ ràng.</li><li>Kết hợp <code>goleak</code> trong CI với cảnh báo goroutine/FD/heap trên prod.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Goroutine leak gây OOM sau vài giờ:</strong> Worker gửi vào unbuffered channel sau khi client hủy <code>ctx</code> khiến goroutine treo mãi cùng buffer trên stack. <em>Chẩn đoán:</em> <code>/debug/pprof/goroutine?debug=2</code> thấy hàng nghìn stack kẹt <code>chan send</code>. <em>Khắc phục:</em> dùng buffered channel(1) hoặc <code>select</code> với <code>&lt;-ctx.Done()</code> và test <code>goleak</code>.</li><li><strong>Cạn FD (<code>too many open files</code>):</strong> Trả sớm khi gặp HTTP 502 trước khi đóng <code>resp.Body</code> làm socket đọng ở <code>CLOSE_WAIT</code>. <em>Chẩn đoán:</em> <code>lsof -p &lt;pid&gt;</code> và <code>process_open_fds</code> chạm trần. <em>Khắc phục:</em> <code>defer resp.Body.Close()</code> ngay sau <code>err != nil</code> và bật linter <code>bodyclose</code>.</li><li><strong>Unbounded cache OOM chậm:</strong> Map rate-limit theo IP chỉ đặt lazy TTL bị đợt bot triệu IP giả làm phình tới OOM. <em>Chẩn đoán:</em> <code>pprof -base=t0.pb.gz t1.pb.gz</code>. <em>Khắc phục:</em> dùng LRU/SIEVE chặn cứng cardinality.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

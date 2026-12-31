@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-04-arrays-slices
+article_slug: articles/golang/arrays-slices
+title: "Arrays và Slices Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "Given 'nums := []int{10, 20, 30, 40}', what is the critical difference between slicing 'part := nums[1:3]' and full-slice expression 'safe := nums[1:3:3]' before calling append()?"
+    prompt_vi: "Với 'nums := []int{10, 20, 30, 40}', sự khác biệt cốt lõi giữa 'part := nums[1:3]' và full-slice expression 'safe := nums[1:3:3]' trước khi gọi append() là gì?"
+    options:
+      - "nums[1:3:3] immediately allocates and copies elements 1..2 into a brand-new backing array at slice creation time"
+      - "nums[1:3:3] marks the returned sub-slice as read-only so any subsequent append() call triggers a runtime panic"
+      - "nums[1:3] clones the underlying array header by value, isolating all future append() writes from nums automatically"
+      - "part keeps cap=3 so append overwrites nums[3], whereas safe locks cap=2 (cap==len) forcing append to allocate a fresh array"
+    options_vi:
+      - "nums[1:3:3] lập tức cấp phát và sao chép phần tử 1..2 sang một backing array hoàn toàn mới ngay tại thời điểm cắt slice"
+      - "nums[1:3:3] đánh dấu sub-slice kết quả là chỉ đọc nên mọi lệnh append() sau đó sẽ gây panic tại runtime"
+      - "nums[1:3] nhân bản slice header theo giá trị nên mọi thao tác append() sau đó tự động được cô lập hoàn toàn khỏi nums"
+      - "part giữ cap=3 nên append ghi đè nums[3], còn safe khóa cap=2 (cap==len) buộc append cấp phát backing array mới"
+    correct_index: 3
+    explanation: "A two-index slice s[a:b] retains capacity up to the end of the original backing array (cap = 3). The three-index expression s[a:b:b] sets cap = b-a = 2 at zero allocation cost, guaranteeing that any append must allocate fresh storage instead of clobbering tail elements."
+    explanation_vi: "Phép cắt 2 chỉ số s[a:b] vẫn giữ capacity kéo dài tới cuối backing array gốc (cap = 3). Phép cắt 3 chỉ số s[a:b:b] khóa cap = b-a = 2 với 0 allocation lúc cắt, đảm bảo mọi lệnh append sau đó bắt buộc cấp vùng nhớ mới thay vì ghi đè đuôi mảng gốc."
+  - id: q2
+    section_anchor: s5
+    prompt: "A worker implements an in-memory queue of '*Job' pointers by popping with 'q = q[1:]'. Even when 'len(q)' stays near 0, heap memory keeps climbing until the backing array is replaced. What causes this retention?"
+    prompt_vi: "Một worker cài đặt hàng đợi '*Job' trong bộ nhớ và pop phần tử bằng 'q = q[1:]'. Dù 'len(q)' luôn gần bằng 0, heap memory vẫn tăng liên tục cho tới khi backing array bị thay thế. Nguyên nhân giữ bộ nhớ là gì?"
+    options:
+      - "The Go GC never scans slice backing arrays for dead pointers until the slice header variable itself is assigned nil"
+      - "Shifting the header ptr forward leaves old *Job pointers in earlier backing array slots, keeping popped structs reachable by GC"
+      - "Executing q = q[1:] doubles the slice capacity on every pop, pinning old heap spans inside the allocator's mcache"
+      - "Slice headers with pointer element types are always promoted to the global root set for the lifetime of the worker"
+    options_vi:
+      - "GC của Go không bao giờ quét backing array của slice để dọn con trỏ thừa cho tới khi biến slice header được gán nil"
+      - "Dịch con trỏ ptr lên trước vẫn để lại các con trỏ *Job cũ ở ô đầu backing array, giữ các struct đã pop còn reachable với GC"
+      - "Thực thi q = q[1:] nhân đôi capacity của slice sau mỗi lần pop, ghim các heap span cũ bên trong mcache của allocator"
+      - "Slice header có kiểu phần tử là con trỏ luôn được đẩy vào tập global root trong suốt vòng đời của worker"
+    correct_index: 1
+    explanation: "GC traces the full allocated backing array as long as any slice points into it. Slots sliced off the front remain populated with pointers unless explicitly zeroed ('q[0] = nil; q = q[1:]' or clear()) before shrinking."
+    explanation_vi: "GC vẫn giữ sống toàn bộ đối tượng được trỏ từ backing array chừng nào còn slice trỏ vào mảng đó. Các ô bị cắt khỏi đầu slice vẫn chứa con trỏ trừ khi được gán về zero value ('q[0] = nil; q = q[1:]' hoặc clear()) trước khi thu gọn."
+  - id: q3
+    section_anchor: s4
+    prompt: "A parser extracts a 32-byte auth token from an 8 MiB HTTP request body and caches it in memory for 10 minutes. Which slice operation enforces clean memory ownership at the cache boundary?"
+    prompt_vi: "Một parser trích xuất token xác thực 32 byte từ HTTP request body 8 MiB rồi lưu vào cache 10 phút. Thao tác slice nào đảm bảo ownership bộ nhớ sạch tại ranh giới cache?"
+    options:
+      - "body[:32:32], because locking cap=32 shrinks the underlying 8 MiB heap allocation in place so GC reclaims the tail"
+      - "body[:32], because Go's GC automatically trims unreferenced trailing bytes past len() on the very next sweep cycle"
+      - "slices.Clone(body[:32]) (or bytes.Clone), allocating an independent 32-byte array so GC can reclaim the 8 MiB body"
+      - "make([]byte, 0, len(body)) followed by append, because preallocating the full request size avoids backing-array aliasing"
+    options_vi:
+      - "body[:32:32], vì khóa cap=32 sẽ thu nhỏ trực tiếp khối cấp phát 8 MiB trên heap để GC thu hồi phần đuôi còn lại"
+      - "body[:32], vì GC của Go tự động cắt bỏ các byte thừa nằm sau len() không còn được tham chiếu ở chu kỳ quét kế tiếp"
+      - "slices.Clone(body[:32]) (hoặc bytes.Clone), cấp phát mảng độc lập 32 byte để GC thu hồi ngay buffer 8 MiB"
+      - "make([]byte, 0, len(body)) rồi append, vì preallocate đúng kích thước body gốc sẽ tránh hoàn toàn aliasing backing array"
+    correct_index: 2
+    explanation: "Even body[:32:32] still points into the same 8 MiB backing array, preventing GC from freeing it while the token sits in cache. Cloning allocates only 32 bytes and completely detaches ownership from the large request buffer."
+    explanation_vi: "Ngay cả body[:32:32] vẫn trỏ vào đúng backing array 8 MiB cũ, khiến GC không thể giải phóng toàn bộ 8 MiB trong suốt thời gian token nằm trong cache. Clone chỉ cấp phát 32 byte và tách hoàn toàn ownership khỏi buffer lớn."

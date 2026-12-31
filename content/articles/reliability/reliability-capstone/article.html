@@ -1,8 +1,149 @@
-<section id="b-i-to-n"><h2>Bài toán</h2><p>Xây API gọi Payment + Inventory + Email. Payment là critical path; email async. Hệ thống phải chịu được một dependency chậm mà không collapse.</p></section><section id="ki-n-tr-c"><h2>Kiến trúc</h2><div class="diagram"><pre>Client
-  |
-Rate Limit
-  |
-API -----&gt; Payment (timeout + breaker)
- |  |  \----&gt; Inventory (timeout)
- |
- +-------&gt; Queue -&gt; Email Worker</pre></div></section><section id="checklist"><h2>Checklist</h2><ul><li>deadline propagation</li><li>bounded concurrency</li><li>retry + jitter</li><li>idempotency key</li><li>load shedding</li><li>p95/p99</li><li>queue depth</li><li>breaker state</li><li>dependency error rate</li></ul></section>
+<p class="lead">Bài Capstone này hợp nhất toàn bộ các mẫu Reliability Engineering vào một <strong>Resilient Go Order API</strong> thực chiến: phục vụ đồng thời Payment (critical), Inventory (critical) và Email Notification (async non-critical) mà không sụp đổ khi bất kỳ dependency nào chậm hoặc treo.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Resilient Go Order API kết hợp Rate Limit, Priority Load Shedding, Bulkhead, Circuit Breaker, Outbox và Telemetry">
+    <defs>
+      <marker id="rel-arr-11" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Resilient Go API: Defense-in-Depth từ Edge tới Downstream Dependencies</text>
+    <rect x="14" y="56" width="114" height="82" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="71" y="79" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Ingress Guard</text>
+    <text x="71" y="96" text-anchor="middle" fill="#0369a1" font-size="9">Rate Limit 429</text>
+    <text x="71" y="112" text-anchor="middle" fill="#0369a1" font-size="9">Load Shed 503</text>
+    <text x="71" y="128" text-anchor="middle" fill="#334155" font-size="9">Deadline 1.2s</text>
+    <rect x="154" y="56" width="142" height="82" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="225" y="78" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Order API (Go)</text>
+    <text x="225" y="96" text-anchor="middle" fill="#166534" font-size="9">Idempotency-Key</text>
+    <text x="225" y="112" text-anchor="middle" fill="#334155" font-size="9">Retry Budget 10%</text>
+    <text x="225" y="128" text-anchor="middle" fill="#334155" font-size="9">OTel + Burn SLO</text>
+    <rect x="334" y="34" width="154" height="40" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="411" y="51" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Bulkhead (30) + CB</text>
+    <text x="411" y="66" text-anchor="middle" fill="#92400e" font-size="9">Timeout 400ms + Jitter</text>
+    <rect x="334" y="82" width="154" height="40" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="411" y="99" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Bulkhead (40) + TX</text>
+    <text x="411" y="114" text-anchor="middle" fill="#0369a1" font-size="9">PG Timeout 250ms</text>
+    <rect x="334" y="130" width="154" height="42" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="411" y="148" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Transactional Outbox</text>
+    <text x="411" y="163" text-anchor="middle" fill="#6b21a8" font-size="9">Kafka -&gt; Async Worker</text>
+    <rect x="514" y="34" width="110" height="40" rx="6" fill="#f8fafc" stroke="#d97706" stroke-width="1.5"/>
+    <text x="569" y="58" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment API</text>
+    <rect x="514" y="82" width="110" height="40" rx="6" fill="#f8fafc" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="569" y="106" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Inventory DB</text>
+    <rect x="514" y="130" width="110" height="42" rx="6" fill="#f8fafc" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="569" y="155" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Email Worker</text>
+    <line x1="128" y1="97" x2="152" y2="97" stroke="#475569" stroke-width="2" marker-end="url(#rel-arr-11)"/>
+    <line x1="296" y1="78" x2="332" y2="54" stroke="#d97706" stroke-width="1.8" marker-end="url(#rel-arr-11)"/>
+    <line x1="296" y1="97" x2="332" y2="102" stroke="#0284c7" stroke-width="1.8" marker-end="url(#rel-arr-11)"/>
+    <line x1="296" y1="118" x2="332" y2="150" stroke="#9333ea" stroke-width="1.8" marker-end="url(#rel-arr-11)"/>
+    <line x1="488" y1="54" x2="512" y2="54" stroke="#d97706" stroke-width="1.8" marker-end="url(#rel-arr-11)"/>
+    <line x1="488" y1="102" x2="512" y2="102" stroke="#0284c7" stroke-width="1.8" marker-end="url(#rel-arr-11)"/>
+    <line x1="488" y1="151" x2="512" y2="151" stroke="#9333ea" stroke-width="1.8" marker-end="url(#rel-arr-11)"/>
+  </svg>
+  <figcaption>Mỗi lớp phòng thủ đảm nhận một vai trò bổ trợ nhau: Rate Limit lọc lưu lượng, Load Shedding bảo vệ Pod, Bulkhead/CB cô lập downstream, Outbox tách biệt email bất đồng bộ.</figcaption>
+</figure>
+
+<section id="composition-order">
+  <h2>1. Thứ tự ghép nối chính xác các Middleware &amp; Client Wrappers</h2>
+  <p>Một sai lầm kiến trúc rất hay gặp là có đủ mọi mẫu resilience nhưng <strong>ghép sai thứ tự</strong> (ví dụ đặt Timeout ngoài Retry khiến 1 lần retry ăn hết sạch ngân sách, hoặc đặt Circuit Breaker trong từng Retry lặp vô ích khi mạch đã mở). Chuỗi chuẩn cho Go Checkout API gồm hai nửa:</p>
+  <ul>
+    <li><strong>Inbound Server Stack (từ ngoài vào trong):</strong> Recovery -&gt; Telemetry/TraceID -&gt; Health Bypass -&gt; <strong>Priority Load Shedding</strong> (chi phí ~0) -&gt; <strong>Per-Tenant Rate Limit</strong> (429 + <code>Retry-After</code>) -&gt; <strong>End-to-End Request Timeout</strong> (1,200ms) -&gt; Auth &amp; <strong>Idempotency Key Check</strong> -&gt; Business Handler.</li>
+    <li><strong>Outbound Dependency Wrapper (từ ngoài vào trong):</strong> <strong>Retry Budget + Full Jitter</strong> (chỉ cho thao tác idempotent &amp; ngừng ngay nếu gặp <code>ErrOpenState</code>) -&gt; <strong>Circuit Breaker</strong> (tách riêng từng dependency, bỏ qua lỗi 4xx) -&gt; <strong>Concurrency Bulkhead</strong> (semaphore giới hạn slot) -&gt; <strong>Per-Attempt Timeout</strong> (vd 400ms cho Payment) -&gt; HTTP/gRPC Transport Pool.</li>
+  </ul>
+</section>
+
+<section id="failure-matrix">
+  <h2>2. Kịch bản Sự cố và Hành vi Kỳ vọng của Resilient Go API</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kịch bản Chaos Test</th>
+        <th>Cơ chế kích hoạt</th>
+        <th>Kết quả bảo đảm cho người dùng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Email SMTP treo 30s</strong></td>
+        <td>Transactional Outbox + Kafka Async Worker</td>
+        <td>0ms ảnh hưởng tới Checkout API; email tự gửi lại sau khi SMTP hồi phục</td>
+      </tr>
+      <tr>
+        <td><strong>Payment API chậm 5s / lỗi 503</strong></td>
+        <td>Per-attempt Timeout 400ms + Bulkhead 30 + Circuit Breaker</td>
+        <td>Ngắt mạch trong vài giây, trả lỗi rõ ràng nhanh, giữ nguyên 100% endpoint khác sống</td>
+      </tr>
+      <tr>
+        <td><strong>Traffic tăng vọt 5x bất ngờ</strong></td>
+        <td>Rate Limit 429 + Priority Load Shedding 503</td>
+        <td>Shed analytics/search trước, giữ nguyên goodput đỉnh cho đường thanh toán P0</td>
+      </tr>
+      <tr>
+        <td><strong>Client bấm đúp nút "Đặt hàng"</strong></td>
+        <td>PostgreSQL <code>Idempotency-Key</code> UNIQUE + Payload Hash</td>
+        <td>Chỉ trừ kho &amp; thanh toán đúng 1 lần; request thứ 2 nhận lại response giống hệt</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-wrapper-example">
+  <h2>3. Ghép chuỗi Outbound Resilience Pipeline trong Go</h2>
+  <p>Tách hàm bao bọc dùng chung <code>CallResilient</code> để mọi client trong hệ thống đều tuân thủ cùng thứ tự phòng thủ và cùng bộ metrics chuẩn.</p>
+  <pre><code class="language-go">func CallResilient[T any](
+	ctx context.Context,
+	budget *RetryBudget,
+	cb *gobreaker.CircuitBreaker[T],
+	bh *Bulkhead,
+	perAttempt time.Duration,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	var zero T
+	var out T
+	err := DoWithFullJitter(ctx, 3, 50*time.Millisecond, 300*time.Millisecond, func(rctx context.Context) error {
+		if !budget.AllowRetry() {
+			return ErrRetryBudgetExhausted
+		}
+		res, cbErr := cb.Execute(func() (T, error) {
+			var inner T
+			bhErr := bh.Execute(rctx, 25*time.Millisecond, func(bctx context.Context) error {
+				callCtx, cancel := context.WithTimeout(bctx, perAttempt)
+				defer cancel()
+				var callErr error
+				inner, callErr = fn(callCtx)
+				return callErr
+			})
+			return inner, bhErr
+		})
+		if cbErr != nil {
+			return cbErr
+		}
+		out = res
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	return out, nil
+}</code></pre>
+</section>
+
+<section id="observability-proof">
+  <h2>4. Kiểm chứng bằng Observability &amp; Chaos Engineering</h2>
+  <ul>
+    <li><strong>Bốn chỉ số buộc phải lên Grafana:</strong> Request rate + 5xx + p95/p99 theo route, <code>circuit_breaker_state</code> &amp; <code>bulkhead_in_use</code> theo từng dependency, <code>retry_ratio</code> &amp; <code>load_shed_total</code>, và <code>outbox_lag_seconds</code> / <code>dlq_messages_total</code>.</li>
+    <li><strong>Diễn tập tiêm lỗi tự động (Toxiproxy / Chaos Mesh):</strong> Trước khi release production, tiêm độ trễ 3,000ms vào Payment và ngắt hoàn toàn Email trong khi chạy k6 500 RPS; xác nhận SLO Availability của các route không phụ thuộc Payment giữ nguyên 99.9%+ và bộ nhớ Pod không tăng vượt <code>GOMEMLIMIT</code>.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Triết lý của Reliability Engineering</strong>Độ tin cậy không đến từ việc cố làm từng thành phần bất tử, mà từ việc giả định <em>mọi phụ thuộc đều sẽ hỏng</em> và thiết kế ranh giới cô lập sao cho lỗi cục bộ không bao giờ lan thành sụp đổ toàn hệ thống.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Nghiệm thu Capstone Resilient Go API</h2>
+  <ul class="checklist">
+    <li>Inbound pipeline có đủ Priority Load Shedding, Distributed Rate Limiting, Deadline Propagation và Idempotency Key.</li>
+    <li>Outbound client ghép đúng thứ tự: Retry Budget -&gt; Circuit Breaker -&gt; Concurrency Bulkhead -&gt; Per-Attempt Timeout.</li>
+    <li>Các tác vụ không thiết yếu (Email, Webhook, Analytics) đã tách hẳn khỏi Critical Path qua Transactional Outbox + Kafka.</li>
+    <li>Đã vượt qua bộ Chaos Drill (latency injection, dependency blackout, burst overload) với báo cáo SLO &amp; metrics minh chứng.</li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: iac-terraform-state-drift
+article_slug: articles/devops/iac-terraform-state-drift
+title: "Infrastructure as Code: Terraform State, Locking và Drift Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: state-mechanics
+    prompt: "What happens if two engineers or CI jobs run `terraform apply` concurrently against the same remote state without state locking enabled?"
+    prompt_vi: "Điều gì xảy ra nếu hai kỹ sư hoặc hai job CI chạy `terraform apply` đồng thời trên cùng một remote state mà không bật cơ chế state locking?"
+    options:
+      - "Terraform automatically merges both JSON state graphs using three-way Git conflict resolution"
+      - "Cloud provider APIs reject the second apply automatically and preserve atomic state consistency"
+      - "Terraform converts the second apply into a read-only refresh without creating resources"
+      - "Both runs read the same stale snapshot, issue overlapping cloud mutations, and the last writer overwrites the state causing corruption and orphaned resources"
+    options_vi:
+      - "Terraform tự động trộn hai đồ thị state JSON bằng cơ chế giải quyết xung đột 3 chiều của Git"
+      - "API của cloud provider tự động từ chối lệnh apply thứ hai và bảo toàn tính nguyên tử của state"
+      - "Terraform tự động chuyển lệnh apply thứ hai sang chế độ refresh chỉ đọc mà không tạo tài nguyên"
+      - "Cả hai luồng cùng đọc snapshot cũ, gửi thay đổi chồng chéo lên cloud rồi luồng sau ghi đè toàn bộ state gây hỏng state và tạo tài nguyên mồ côi"
+    correct_index: 3
+    explanation: "Without distributed mutex locking, concurrent apply operations race on the same state object, overwriting resource mappings and leaving real cloud resources untracked."
+    explanation_vi: "Khi thiếu khóa mutex phân tán, các lệnh apply đồng thời ghi đè lẫn nhau lên cùng tệp state, làm mất ánh xạ tài nguyên và để lại tài nguyên mồ côi trên cloud."
+  - id: q2
+    section_anchor: drift-management
+    prompt: "Why should a scheduled Terraform drift-detection job emit alerts and open a reviewable diff rather than running `terraform apply -auto-approve` automatically?"
+    prompt_vi: "Tại sao job kiểm tra drift định kỳ của Terraform chỉ nên phát cảnh báo và tạo diff để duyệt thay vì tự động chạy `terraform apply -auto-approve`?"
+    options:
+      - "Because emergency manual fixes (such as expanding disk size or adjusting firewall rules) could be silently reverted, re-triggering an outage"
+      - "Because `terraform apply` cannot execute against remote S3 or GCS backends inside CI pipelines"
+      - "Because Terraform forbids refreshing state more than once every twenty-four hours"
+      - "Because scheduled plans always require `terraform force-unlock` before applying"
+    options_vi:
+      - "Vì các thao tác vá khẩn cấp bằng tay (như tăng dung lượng đĩa hoặc mở rule mạng) có thể bị âm thầm kéo ngược về trạng thái cũ, làm sự cố tái phát ngay lập tức"
+      - "Vì lệnh `terraform apply` không thể chạy với remote backend S3 hoặc GCS trong pipeline CI"
+      - "Vì Terraform cấm chạy refresh state nhiều hơn một lần mỗi hai mươi bốn giờ"
+      - "Vì mọi lệnh plan chạy theo lịch luôn yêu cầu chạy `terraform force-unlock` trước khi apply"
+    correct_index: 0
+    explanation: "Blind auto-remediation cannot distinguish unauthorized ClickOps from an active incident mitigation; human review decides whether to codify the fix in Git or revert it."
+    explanation_vi: "Tự động áp đặt ngược một cách mù quáng không phân biệt được thao tác thừa với bước cứu hộ sự cố đang diễn ra; con người cần quyết định hợp thức hóa vào Git hay hoàn tác."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "What security misconception commonly leads to credential leaks when engineers mark a Terraform output or variable with `sensitive = true`?"
+    prompt_vi: "Hiểu lầm bảo mật nào thường dẫn đến rò rỉ thông tin nhạy cảm khi kỹ sư đánh dấu biến hoặc output trong Terraform bằng `sensitive = true`?"
+    options:
+      - "Assuming `sensitive = true` deletes the underlying secret from AWS Secrets Manager after apply"
+      - "Assuming `sensitive = true` encrypts or omits the value from `terraform.tfstate`, when it only redacts CLI output while storing plaintext in state JSON"
+      - "Assuming `sensitive = true` disables S3 bucket versioning on the remote backend"
+      - "Assuming `sensitive = true` prevents Terraform from detecting drift on the resource"
+    options_vi:
+      - "Cho rằng `sensitive = true` sẽ tự xóa bí mật gốc khỏi AWS Secrets Manager sau khi apply"
+      - "Cho rằng `sensitive = true` mã hóa hoặc bỏ giá trị khỏi `terraform.tfstate`, trong khi nó chỉ che log CLI còn JSON state vẫn lưu dạng plaintext"
+      - "Cho rằng `sensitive = true` tự động tắt tính năng versioning trên S3 bucket backend"
+      - "Cho rằng `sensitive = true` ngăn Terraform phát hiện drift trên tài nguyên đó"
+    correct_index: 1
+    explanation: "`sensitive = true` suppresses terminal display only; the underlying value is still persisted inside the state file, requiring strict backend encryption, IAM isolation, or write-only/ephemeral patterns."
+    explanation_vi: "`sensitive = true` chỉ che hiển thị trên terminal; giá trị vẫn nằm trong tệp state, do đó bắt buộc phải mã hóa backend, khóa chặt quyền IAM hoặc dùng tài nguyên ephemeral/write-only."

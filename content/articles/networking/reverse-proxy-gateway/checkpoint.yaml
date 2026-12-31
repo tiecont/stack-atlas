@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-14-reverse-proxy-gateway
+article_slug: articles/networking/reverse-proxy-gateway
+title: "Reverse Proxy và API Gateway bằng Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "proxy"
+    prompt: "In Go's modern net/http/httputil.ReverseProxy API, why is Rewrite with *httputil.ProxyRequest preferred when constructing outbound proxied requests?"
+    prompt_vi: "Trong API hiện đại của net/http/httputil.ReverseProxy trong Go, vì sao hàm Rewrite với *httputil.ProxyRequest được ưa chuộng khi dựng request chuyển tiếp tới upstream?"
+    options:
+      - "Because Rewrite bypasses TCP completely and invokes upstream Go handlers in-process"
+      - "Because Rewrite disables all upstream timeouts so streaming bodies never terminate early"
+      - "Because Rewrite strips the Host header and prevents setting any X-Forwarded-* headers"
+      - "Because ProxyRequest gives explicit, structured control over the outbound request (such as pr.SetURL(target) and pr.SetXForwarded()) without manually copying low-level HTTP details"
+    options_vi:
+      - "Vì Rewrite bỏ qua hoàn toàn tầng TCP và gọi trực tiếp handler Go của upstream trong cùng tiến trình"
+      - "Vì Rewrite tắt toàn bộ timeout đi tới upstream để các body streaming không bao giờ ngắt sớm"
+      - "Vì Rewrite luôn xóa bỏ header Host và ngăn không cho gắn bất kỳ header X-Forwarded-* nào"
+      - "Vì ProxyRequest cho phép kiểm soát rõ ràng và có cấu trúc request đi ra (như pr.SetURL(target) và pr.SetXForwarded()) mà không phải tự sao chép thủ công mọi chi tiết HTTP"
+    correct_index: 3
+    explanation: "httputil.ReverseProxy handles low-level HTTP proxying semantics, and its modern Rewrite(*httputil.ProxyRequest) hook cleanly separates inbound and outbound requests while offering helpers like SetURL and SetXForwarded."
+    explanation_vi: "httputil.ReverseProxy xử lý sẵn các chi tiết phức tạp của giao thức HTTP, còn hook Rewrite(*httputil.ProxyRequest) hiện đại tách biệt rõ request vào/ra và cung cấp các phương thức tiện ích như SetURL và SetXForwarded."
+  - id: q2
+    section_anchor: "headers"
+    prompt: "Your backend enforces IP allowlists and HTTPS redirect checks using X-Forwarded-For and X-Forwarded-Proto, and an external attacker bypasses the allowlist by sending a forged X-Forwarded-For: 10.0.0.1 header directly. What security boundary was violated?"
+    prompt_vi: "Backend của bạn kiểm tra danh sách IP được phép và điều hướng HTTPS dựa trên X-Forwarded-For và X-Forwarded-Proto, nhưng kẻ tấn công bên ngoài vượt mặt được bằng cách tự gửi header giả mạo X-Forwarded-For: 10.0.0.1. Ranh giới bảo mật nào đã bị phá vỡ?"
+    options:
+      - "The backend forgot to enable HTTP/2 ALPN on its upstream listener"
+      - "Forwarding headers form a trust boundary: the edge/proxy must sanitize untrusted client headers, and the backend must only trust forwarding headers coming from known trusted proxies"
+      - "pr.SetURL(target) automatically replaces X-Forwarded-Proto with the client's raw TCP port"
+      - "ReverseProxy only forwards X-Forwarded-For over WebSocket upgrades, causing HTTP requests to fall back to spoofed values"
+    options_vi:
+      - "Backend quên bật ALPN HTTP/2 trên cổng lắng nghe của dịch vụ upstream"
+      - "Các forwarding header là một ranh giới tin cậy (trust boundary): lớp biên/proxy phải làm sạch header do client gửi lên và backend chỉ được tin các header này khi chúng đến từ proxy đáng tin cậy"
+      - "pr.SetURL(target) tự động thay thế X-Forwarded-Proto bằng số cổng TCP thô của client"
+      - "ReverseProxy chỉ chuyển tiếp X-Forwarded-For qua nâng cấp WebSocket nên các request HTTP thường rơi về giá trị giả mạo"
+    correct_index: 1
+    explanation: "Any client can inject arbitrary X-Forwarded-For or X-Forwarded-Proto headers. Unless the edge strips or overwrites untrusted values and the backend verifies which upstream proxies are trusted, forwarding metadata can be spoofed."
+    explanation_vi: "Bất kỳ client nào cũng có thể tự chèn X-Forwarded-For hay X-Forwarded-Proto. Nếu lớp biên không làm sạch giá trị không tin cậy và backend không xác định rõ proxy nào được phép tin, siêu dữ liệu chuyển tiếp rất dễ bị giả mạo."
+  - id: q3
+    section_anchor: "gateway"
+    prompt: "When evolving a Go reverse proxy into an API gateway serving tens of thousands of RPS, which responsibilities belong inside the gateway versus staying inside domain services?"
+    prompt_vi: "Khi phát triển một reverse proxy Go thành API gateway phục vụ hàng chục nghìn RPS, trách nhiệm nào nên nằm trong gateway và phần nào phải giữ lại trong các domain service?"
+    options:
+      - "Move order pricing, inventory reservation, and SQL transactions into the gateway to avoid extra network hops"
+      - "Remove upstream timeouts, connection pools, and client cancellation propagation from the gateway so backend services stay simpler"
+      - "Keep routing, edge auth, rate limiting/quotas, tracing/request IDs, and resilient upstream policies (timeouts, pooling, cancellation) in the gateway, while keeping domain business rules out so it does not become a distributed monolith"
+      - "Force the gateway to buffer every response body completely in RAM before forwarding even when streaming large payloads"
+    options_vi:
+      - "Chuyển toàn bộ quy tắc tính giá, giữ tồn kho và giao dịch SQL lên gateway để giảm số chặng mạng"
+      - "Bỏ hết timeout upstream, connection pool và lan truyền hủy kết nối từ client khỏi gateway để dịch vụ phía sau đơn giản hơn"
+      - "Đặt định tuyến, xác thực lớp biên, rate limit/quota, tracing/request ID và chính sách resilience (timeout, pool, hủy kết nối) tại gateway, đồng thời giữ rule nghiệp vụ ở domain service để tránh biến gateway thành distributed monolith"
+      - "Ép gateway luôn nạp trọn vẹn toàn bộ response body vào RAM trước khi chuyển tiếp kể cả khi đang stream dữ liệu lớn"
+    correct_index: 2
+    explanation: "A production gateway is a network and resilience boundary (routing, auth, rate limits, tracing, timeouts, pooling, cancellation). Cramming domain business rules into it turns the edge layer into a tightly coupled distributed monolith."
+    explanation_vi: "Gateway production là một ranh giới mạng và chịu lỗi (định tuyến, xác thực, rate limit, tracing, timeout, pool, hủy kết nối). Nhồi nhét logic nghiệp vụ domain vào gateway sẽ nhanh chóng biến tầng biên thành một distributed monolith khó bảo trì."

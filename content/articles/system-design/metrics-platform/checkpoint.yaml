@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-13-metrics-platform
+article_slug: articles/system-design/metrics-platform
+title: "Design Metrics Platform Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "dung-luong-nen-time-series-va-luu-tru-phan-tang"
+    prompt: "How does a TSDB platform handle 5M samples/sec (24 B raw = 120 MB/s) sustainably while serving fast 30-day dashboards and real-time alerts?"
+    prompt_vi: "Nền tảng TSDB xử lý bền vững 5 triệu samples/giây (24 B thô = 120 MB/s) trong khi vẫn phục vụ nhanh dashboard 30 ngày và đánh giá cảnh báo theo phút bằng cách nào?"
+    options:
+      - "Gorilla compression (delta-of-delta + XOR) shrinks 24 B points to ~1.3–1.8 B (~7.5 MB/s), ingesters write 2h RAM+WAL blocks flushed to S3 for 24h compaction + 5m/1h rollups, while Alert Evaluators read hot ingesters directly"
+      - "Store every sample as an uncompressed JSON row in daily PostgreSQL tables, and point Alert Evaluators at compacted S3 rollups every 60 seconds"
+      - "Truncate float64 metrics to 8-bit integers at scrape time and omit Inverted Indexes so queries scan raw WAL segments linearly"
+      - "Hold 1 full year of uncompressed 15s raw samples in Redis RAM so Grafana panels and alert evaluations share one memory cluster"
+    options_vi:
+      - "Nén Gorilla (delta-of-delta + XOR) nén điểm 24 B xuống còn ~1.3–1.8 B (~7.5 MB/s), ingester ghi block 2h RAM+WAL flush lên S3 để Compactor gộp 24h + tạo rollup 5m/1h, còn Alert Evaluator đọc trực tiếp hot ingesters"
+      - "Lưu mỗi điểm dữ liệu thành một dòng JSON không nén trong bảng PostgreSQL theo ngày, và cho Alert Evaluator đọc tầng rollup trên S3 mỗi 60 giây"
+      - "Cắt giảm giá trị float64 xuống số nguyên 8-bit khi scrape và bỏ Inverted Index để truy vấn quét tuần tự tệp WAL thô"
+      - "Giữ trọn 1 năm dữ liệu raw 15s chưa nén trong RAM Redis để cả bảng Grafana lẫn luật cảnh báo chạy chung một cụm bộ nhớ"
+    correct_index: 0
+    explanation: "Gorilla compression reduces bandwidth ~15x (~10.3 TB/day → ~650 GB/day). Splitting 2h RAM+WAL hot ingesters (serving Alert Evaluators with zero compaction lag) from immutable S3 blocks and 5m/1h rollups (serving long-range queries) keeps both speed and cost sustainable."
+    explanation_vi: "Nén Gorilla giảm ~15x dung lượng (~10.3 TB/ngày còn ~650 GB/ngày). Tách hot ingester (block 2h RAM+WAL phục vụ Alert Evaluator tức thời) khỏi block S3 nén 24h và tầng rollup 5m/1h cho Query Frontend giúp vừa nhanh vừa tiết kiệm."
+  - id: q2
+    section_anchor: "su-co-thuong-gap-va-phong-ve-tsdb"
+    prompt: "A deploy puts raw URL paths (/orders/981234) and user_id into labels (OOMKilling TSDB), a 90-day raw Grafana query pegs CPU, and downsampled p99 panels look mathematically wrong. What fixes all three?"
+    prompt_vi: "Một bản deploy gắn URL thô (/orders/981234) và user_id vào label gây OOM cụm TSDB, truy vấn Grafana 90 ngày dữ liệu raw làm nghẽn CPU và p99 sau downsampling bị sai toán học. Cách xử lý cả ba là gì?"
+    options:
+      - "Expand swap space for the Inverted Index, remove query sample caps so Grafana never errors, and compute weekly p99 by averaging 5-minute p99 points"
+      - "Enforce route relabeling, a forbidden label denylist (user_id/trace_id/ip) + active-series tenant quotas at Ingest Gateway; enforce max_samples + query splitting + rollup routing; and store mergeable histogram buckets/sketches instead of averaging p99"
+      - "Lower scrape interval from 15s to 1s for denser points, drop service labels completely, and replace latency percentiles with raw arithmetic means"
+      - "Point Grafana directly at hot ingester WAL files and move user_id cardinality checks downstream into the S3 Compactor batch job"
+    options_vi:
+      - "Mở rộng swap cho Inverted Index, gỡ giới hạn số mẫu truy vấn để Grafana không lỗi và tính p99 tuần bằng trung bình cộng các điểm p99 5 phút"
+      - "Áp relabeling chuẩn hóa route, label denylist (user_id/trace_id/ip) + hạn mức active series per-tenant ở Ingest Gateway; áp max_samples + query splitting + ép tầng rollup; và lưu bucket histogram tích lũy/DDSketch để gộp thay vì lấy trung bình p99"
+      - "Giảm chu kỳ scrape từ 15s xuống 1s để tăng mật độ điểm, bỏ hẳn nhãn service và thay mọi phân vị độ trễ bằng giá trị trung bình cộng"
+      - "Cho Grafana đọc thẳng tệp WAL của hot ingester và đẩy bước kiểm tra cardinality nhãn user_id xuống tác vụ nén nền của S3 Compactor"
+    correct_index: 1
+    explanation: "Unbounded labels explode the in-memory Inverted Index unless blocked at IngestGuard (relabeling, denylist, max 20 labels, per-tenant series quota). Query splitting + max_samples + rollup routing stops killer queries, and averaging p99s is invalid—merge cumulative histogram buckets or DDSketch instead."
+    explanation_vi: "Nhãn unbounded làm phình tràn Inverted Index RAM nên phải chặn ngay tại Ingest Gateway (relabeling, denylist, tối đa 20 nhãn, quota active series). Query splitting + max_samples + ép tầng rollup chặn truy vấn hủy diệt, còn p99 phải gộp từ histogram bucket hoặc DDSketch chứ không lấy trung bình cộng."
+  - id: q3
+    section_anchor: "so-sanh-cac-tang-luu-tru-va-downsampling"
+    prompt: "Which tiered retention/downsampling layout and alerting setup saves 80–90% storage cost while ensuring TSDB overload never causes silent alert failures?"
+    prompt_vi: "Bố trí phân tầng retention/downsampling và đánh giá cảnh báo nào giúp tiết kiệm 80–90% chi phí lưu trữ đồng thời đảm bảo TSDB quá tải không gây cảnh báo im lặng (silent alert failure)?"
+    options:
+      - "Keep raw 15s metrics on NVMe SSDs for 2 years, colocate Alert Evaluator on the same Query Nodes serving heavy Grafana dashboards, and verify alerts manually"
+      - "Purge all metrics older than 24 hours without rollups, and trigger Alert Evaluator only after each 24-hour S3 compaction pass completes"
+      - "Tier Hot NVMe/RAM (raw 15s, 2–24h), Warm S3 (raw 15s, 7–14d), Rollup 5m (90d, 20x smaller), and Rollup 1h (1–2y, 240x smaller), isolate Alert Evaluators on hot ingesters, and wire a Dead Man's Switch heartbeat externally"
+      - "Aggregate all scraped metrics directly to 1-hour buckets at ingest time so neither hot storage nor raw postmortem debugging windows are maintained"
+    options_vi:
+      - "Giữ dữ liệu raw 15s trên NVMe SSD đủ 2 năm, chạy chung Alert Evaluator trên cụm Query Node phục vụ Grafana nặng và rà soát cảnh báo thủ công"
+      - "Xóa sạch toàn bộ metric quá 24 giờ không cần rollup, và chỉ kích hoạt Alert Evaluator sau mỗi chu kỳ nén block 24 giờ của S3 Compactor"
+      - "Phân tầng Hot NVMe/RAM (raw 15s, 2–24h), Warm S3 (raw 15s, 7–14 ngày), Rollup 5m (90 ngày, nhỏ hơn 20x) và Rollup 1h (1–2 năm, nhỏ hơn 240x), tách cụm Alert Evaluator đọc hot ingesters và gắn Dead Man's Switch gửi heartbeat ra PagerDuty/Alertmanager ngoài"
+      - "Gộp thẳng toàn bộ metric xuống độ phân giải 1 giờ ngay lúc ingest để bỏ hoàn toàn tầng hot lẫn cửa sổ raw debug sự cố"
+    correct_index: 2
+    explanation: "Tiering raw 15s (hot 2–24h, warm S3 7–14d) into 5m (90d) and 1h (1–2y) rollups slashes cost by 80–90%. Running Alert Evaluators independently on hot ingesters plus an external Dead Man's Switch ensures alert pipeline failures themselves fire a page."
+    explanation_vi: "Phân tầng từ raw 15s (hot 2–24h, warm S3 7–14 ngày) sang rollup 5m (90 ngày) và 1h (1–2 năm) tiết kiệm 80–90% chi phí. Tách cụm Alert Evaluator đọc trực tiếp hot ingesters kèm Dead Man's Switch giúp bản thân sự cố của hệ thống metrics cũng lập tức cảnh báo."

@@ -1,4 +1,141 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Postgres -&gt; Outbox/Kafka -&gt; Go Indexer -&gt; Elasticsearch
-                                      ^
-                                      |
-Client -&gt; Search API -----------------+</pre></div></section><section id="features"><h2>Features</h2><ul><li>full-text title search</li><li>keyword filters</li><li>faceted aggregations</li><li>search_after pagination</li><li>bulk indexing</li><li>alias-based reindex</li></ul></section><section id="definition-of-done"><h2>Definition of done</h2><div class="callout ">Phải chỉ ra source of truth, consistency lag, mapping, shard strategy, failure recovery và observability.</div></section>
+<p class="lead">Bài Capstone này hợp nhất toàn bộ kiến thức Elasticsearch vào một thiết kế production hoàn chỉnh cho <strong>Marketplace Search Service</strong>: đồng bộ bền vững từ PostgreSQL qua Outbox/Kafka, tìm kiếm tiếng Việt chuẩn xác, faceted filters tốc độ cao, <code>search_after</code> pagination và quy trình reindex không downtime.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc End-to-End của Marketplace Search Service từ PostgreSQL, Outbox, Kafka, Go Indexer tới Elasticsearch và Search API">
+    <defs>
+      <marker id="es-arr-16" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Marketplace Search Architecture: Write Pipeline (Trên) &amp; Query Path (Dưới)</text>
+    <rect x="16" y="40" width="114" height="52" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="73" y="61" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Catalog API</text>
+    <text x="73" y="78" text-anchor="middle" fill="#334155" font-size="9">Postgres + Outbox</text>
+    <rect x="156" y="40" width="108" height="52" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="210" y="61" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Kafka Topic</text>
+    <text x="210" y="78" text-anchor="middle" fill="#92400e" font-size="9">product.changed</text>
+    <rect x="290" y="40" width="124" height="52" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="352" y="61" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Go Bulk Indexer</text>
+    <text x="352" y="78" text-anchor="middle" fill="#334155" font-size="9">5MB · ver · DLQ</text>
+    <rect x="446" y="40" width="178" height="140" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="535" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Elasticsearch Cluster</text>
+    <rect x="462" y="74" width="146" height="36" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="1"/>
+    <text x="535" y="90" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Alias: products_write</text>
+    <text x="535" y="103" text-anchor="middle" fill="#334155" font-size="9">-&gt; products_v2 (6P/1R)</text>
+    <rect x="462" y="122" width="146" height="44" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>
+    <text x="535" y="139" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Alias: products_read</text>
+    <text x="535" y="154" text-anchor="middle" fill="#334155" font-size="9">BM25 + Facets + PIT</text>
+    <rect x="16" y="124" width="136" height="54" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="84" y="146" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Web / Mobile</text>
+    <text x="84" y="164" text-anchor="middle" fill="#334155" font-size="9">Search + Facet UI</text>
+    <rect x="184" y="124" width="230" height="54" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="299" y="145" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Go Search API + Redis Hot Cache</text>
+    <text x="299" y="163" text-anchor="middle" fill="#334155" font-size="9">Timeout 300ms · X-Opaque-Id · Fallback</text>
+    <line x1="130" y1="66" x2="154" y2="66" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-16)"/>
+    <line x1="264" y1="66" x2="288" y2="66" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-16)"/>
+    <line x1="414" y1="66" x2="460" y2="90" stroke="#9333ea" stroke-width="2" marker-end="url(#es-arr-16)"/>
+    <line x1="152" y1="151" x2="182" y2="151" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-16)"/>
+    <line x1="414" y1="151" x2="460" y2="144" stroke="#0284c7" stroke-width="2" marker-end="url(#es-arr-16)"/>
+  </svg>
+  <figcaption>Tách bạch hoàn toàn đường ghi bất đồng bộ qua Outbox/Kafka khỏi đường đọc chịu tải cao có bảo vệ timeout và alias versioned.</figcaption>
+</figure>
+
+<section id="architecture-decisions">
+  <h2>1. Quyết định kiến trúc cốt lõi cho 20 triệu sản phẩm</h2>
+  <p>Giả sử sàn thương mại điện tử có 20 triệu SKU (~40GB dữ liệu index), tải đọc đỉnh 3,000 QPS với mục tiêu <strong>p99 &lt; 120ms</strong> và độ trễ cập nhật giá/tồn kho chấp nhận được dưới 5 giây:</p>
+  <ul>
+    <li><strong>Source of Truth &amp; Consistency:</strong> PostgreSQL lưu toàn bộ trạng thái sản phẩm và ghi sự kiện vào bảng <code>outbox_events</code> trong cùng local transaction. Relay đẩy event vào Kafka topic <code>product.changed</code> (partition theo <code>product_id</code> để bảo toàn thứ tự).</li>
+    <li><strong>Sharding &amp; Sizing:</strong> Tổng dung lượng primary ~40GB nên chọn <code>number_of_shards: 3</code> (mỗi shard ~13GB — vùng ngọt cho search) và <code>number_of_replicas: 2</code> (tổng 9 shard trên 3 hoặc 6 Data Nodes 64GB RAM / 31GB Heap đặt tại 3 AZ) để gánh tải 3,000 QPS và chịu lỗi mất 1 AZ.</li>
+    <li><strong>Mapping &amp; Analysis:</strong> Khóa <code>dynamic: strict</code>; trường <code>title</code> dùng custom Vietnamese analyzer (<code>lowercase</code> + <code>asciifolding</code> giữ nguyên bản) kèm sub-field <code>autocomplete</code>; trường <code>brand</code>, <code>category_ids</code> dùng <code>keyword</code>; <code>attributes</code> động dùng <code>flattened</code>; <code>price</code> dùng <code>scaled_float</code>.</li>
+  </ul>
+</section>
+
+<section id="component-matrix">
+  <h2>2. Ma trận Yêu cầu Nghiệp vụ và Giải pháp Kỹ thuật</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tính năng Marketplace</th>
+        <th>Cơ chế Elasticsearch áp dụng</th>
+        <th>Ràng buộc Production / SLO</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Full-text &amp; Ranking</strong></td>
+        <td><code>multi_match</code> + <code>function_score</code> (<code>log1p</code> sales) + phrase <code>rescore</code></td>
+        <td>Đo chất lượng bằng NDCG@10 trên 300 Golden Queries</td>
+      </tr>
+      <tr>
+        <td><strong>Bộ lọc &amp; Facets</strong></td>
+        <td><code>bool.filter</code> (category, in_stock, price range) + <code>terms</code> aggs</td>
+        <td>Giới hạn số bucket, tái sử dụng Bitset Query Cache</td>
+      </tr>
+      <tr>
+        <td><strong>Phân trang sâu</strong></td>
+        <td><code>from/size</code> cho trang 1–20; <code>search_after</code> + PIT cho infinite scroll</td>
+        <td>Cấm vượt <code>max_result_window</code>; mã hóa cursor opaque</td>
+      </tr>
+      <tr>
+        <td><strong>Schema Evolution</strong></td>
+        <td>Tạo <code>products_v{N+1}</code>, backfill + dual consumer, atomic <code>_aliases</code> swap</td>
+        <td>Zero downtime, giữ index cũ 48h để rollback ngay lập tức</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="capstone-query-dsl">
+  <h2>3. Payload Truy vấn Sản xuất Hợp nhất (Search + Facets + Cursor)</h2>
+  <p>Một truy vấn duy nhất trả về kết quả đã xếp hạng theo độ liên quan lẫn kinh doanh, bộ đếm facets chính xác cho sidebar và sort cursor cho trang tiếp theo.</p>
+  <pre><code class="language-json">{
+  "size": 24,
+  "timeout": "250ms",
+  "_source": ["id", "title", "price", "brand", "thumbnail_url", "rating"],
+  "query": {
+    "function_score": {
+      "query": {
+        "bool": {
+          "must": [
+            { "multi_match": { "query": "ban phim co", "fields": ["title^3", "brand^2", "tags"] } }
+          ],
+          "filter": [
+            { "term": { "in_stock": true } },
+            { "term": { "category_ids": "electronics.keyboards" } },
+            { "range": { "price": { "gte": 500000, "lte": 3000000 } } }
+          ]
+        }
+      },
+      "field_value_factor": { "field": "sales_30d", "modifier": "log1p", "factor": 0.3, "missing": 0 },
+      "boost_mode": "sum"
+    }
+  },
+  "sort": [
+    { "_score": "desc" },
+    { "id": "asc" }
+  ],
+  "aggs": {
+    "brands": { "terms": { "field": "brand", "size": 15, "shard_size": 45 } }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-recovery">
+  <h2>4. Kiểm soát Failure Modes &amp; Diễn tập Recovery</h2>
+  <ul>
+    <li><strong>Trễ đồng bộ giá/tồn kho khi Flash Sale:</strong> Tách riêng dữ liệu nhạy cảm độ trễ (tồn kho tức thời lúc bấm "Mua ngay") khỏi search index — trang search chấp nhận trễ 2–5 giây, còn bước checkout luôn đọc trực tiếp từ PostgreSQL/Redis.</li>
+    <li><strong>Mất đồng bộ ngầm (Silent Drift):</strong> Chạy một Reconciliation Job nhẹ hàng đêm so sánh đếm số lượng và checksum theo từng category giữa PostgreSQL Read Replica và Elasticsearch để tự đẩy sự kiện sửa chữa nếu có bản ghi bị sót.</li>
+    <li><strong>Elasticsearch suy giảm nghiêm trọng:</strong> Search API bật circuit breaker và phục vụ kết quả cached trên Redis cho top 5,000 từ khóa phổ biến (chiếm 60% traffic) để giữ sàn vẫn bán được hàng khi cluster đang hồi phục.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Definition of Done cho Capstone</strong>Thiết kế chỉ đạt chuẩn production khi chứng minh được bốn yếu tố: rebuild toàn bộ index từ PostgreSQL không downtime qua alias, không mất event khi kill đột ngột Go Indexer pod, p99 &lt; 120ms dưới tải định mức, và cảnh báo sớm đủ 4 Golden Signals.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Nghiệm thu Marketplace Search Service</h2>
+  <ul class="checklist">
+    <li>Pipeline Outbox -&gt; Kafka -&gt; Go Bulk Indexer xử lý idempotent với <code>version_type=external</code> và DLQ cho lỗi mapping 400.</li>
+    <li>Đọc/ghi đi qua alias riêng (<code>products_read</code> / <code>products_write</code>) và đã chạy thử quy trình reindex + rollback trên staging.</li>
+    <li>Có bộ Golden Query Set đo NDCG@10 tự động và k6 load test xác nhận p99 latency &amp; 0 thread pool rejections.</li>
+    <li>Dashboard Grafana giám sát đồng thời Kafka consumer lag, ES cluster health, JVM Old Gen, disk % và Search API p99/error rate.</li>
+  </ul>
+</section>

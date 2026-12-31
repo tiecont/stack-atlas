@@ -6,16 +6,25 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: microservices-architecture
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: microservices-boundaries
+prerequisites:
+- season-10-distributed-systems-01-why-distributed-is-hard
+related:
+- season-23-architecture-patterns-09-modular-monolith
+- season-13-microservices-architecture-02-service-boundaries
+- season-13-microservices-architecture-03-data-ownership
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/monolith-to-microservices
 status: published
 url: /articles/architecture/monolith-to-microservices/
 authors:
 - tiecont
 legacy_urls:
 - /season-13-microservices-architecture/01-monolith-to-microservices.html
+created_at: '2026-02-14'
+updated_at: '2026-09-27'
 schema_version: 1

@@ -1,4 +1,80 @@
-<p class="lead">Local cache cực nhanh vì không có network hop. Redis chậm hơn local memory nhưng cho nhiều application instances nhìn thấy cùng một keyspace. Chọn sai tầng cache có thể làm consistency phức tạp hơn cả query gốc.</p><h2 id="1-local-cache">1. Local cache</h2><pre><span class="code-label">go</span><code>type Cache struct {
-    mu sync.RWMutex
-    m  map[string]Entry
-}</code></pre><p>Ưu điểm: latency rất thấp, không phụ thuộc network. Nhược điểm: mỗi pod có một copy khác nhau và dữ liệu mất khi process restart.</p><h2 id="2-redis-cache">2. Redis cache</h2><p>Redis chạy như một service riêng. Nhiều Go instances có thể đọc cùng keyspace và TTL được quản lý tập trung.</p><h2 id="3-multi-instance-inconsistency">3. Multi-instance inconsistency</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Local cache trên nhiều pods"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Local cache trên nhiều pods</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pod A cache</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pod B cache</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pod C cache</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Database</text></svg><figcaption>Invalidate một pod không tự động invalidate các pod còn lại.</figcaption></figure><h2 id="4-khi-n-o-d-ng-g">4. Khi nào dùng gì?</h2><p>Local cache phù hợp data nhỏ, immutable/slow-changing hoặc optimization best-effort. Redis phù hợp shared state, distributed rate limit, shared cache và coordination có semantics rõ.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Local cache nhanh nhất nhưng fragmented theo process.</li><li>Redis thêm network hop đổi lấy shared cache.</li><li>Có thể dùng multi-level cache nhưng complexity tăng.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế cache cho danh sách country codes và profile user. Giải thích tại sao hai loại dữ liệu nên dùng strategy khác nhau.</div>
+<p class="lead">Local cache cực nhanh vì dữ liệu nằm ngay trong RAM của process Go, không tốn TCP round-trip hay serialization. Redis chậm hơn vài bậc độ lớn theo từng lệnh đơn lẻ, nhưng cho phép toàn bộ hàng chục pod ứng dụng nhìn thấy chung một trạng thái và chia sẻ chung dung lượng bộ nhớ. Chọn sai tầng cache không chỉ lãng phí RAM mà còn làm bài toán invalidation rối hơn cả truy vấn database gốc.</p>
+
+<h2 id="1-local-cache">1. Local cache trong Go process</h2>
+<p>Một local cache ngây thơ thường bắt đầu bằng <code>sync.RWMutex</code> bọc quanh <code>map[string]Entry</code>. Trong thực tế production, cấu trúc này nhanh chóng bộc lộ ba điểm yếu lớn: không có giới hạn bộ nhớ (dẫn đến OOMKill pod), khóa toàn cục <code>RWMutex</code> gây contention nặng trên máy nhiều lõi CPU, và map chứa hàng triệu con trỏ string/struct làm Go Garbage Collector mất hàng chục mili-giây quét heap mỗi chu kỳ.</p>
+<p>Khi triển khai local cache thực thụ trong Go, hãy dùng thư viện có phân mảnh shard (giảm lock contention), giới hạn dung lượng cứng theo byte hoặc số phần tử, và thuật toán loại bỏ thông minh như <strong>TinyLFU / S3-FIFO</strong> (ví dụ Otter hoặc Ristretto) thay vì LRU thuần. Đoạn mã dưới đây cho thấy một local cache phân mảnh có chặn dung lượng và TTL ngắn để tránh giữ dữ liệu cũ vô thời hạn:</p>
+<pre><code class="language-go">type entry[V any] struct {
+	val       V
+	expiresAt int64 // UnixNano
+}
+
+type LocalShardCache[V any] struct {
+	shards [16]struct {
+		mu    sync.RWMutex
+		items map[string]entry[V]
+		max   int
+	}
+}
+
+func (c *LocalShardCache[V]) shard(key string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return int(h.Sum32() % 16)
+}
+
+func (c *LocalShardCache[V]) Get(key string, now int64) (V, bool) {
+	s := &amp;c.shards[c.shard(key)]
+	s.mu.RLock()
+	e, ok := s.items[key]
+	s.mu.RUnlock()
+	if !ok || now &gt; e.expiresAt {
+		var zero V
+		return zero, false
+	}
+	return e.val, true
+}</code></pre>
+
+<h2 id="2-redis-cache">2. Redis cache: chia sẻ trạng thái vượt ranh giới pod</h2>
+<p>Redis chạy độc lập như một dịch vụ bộ nhớ dùng chung. Khi pod A đọc dữ liệu từ PostgreSQL và ghi lên Redis, ngay lập tức pod B, C, D hưởng lợi từ cache hit mà không phải tải lại từ database. Khi một bản ghi thay đổi và ứng dụng gọi <code>DEL</code>, toàn bộ fleet nhìn thấy kết quả mới nhất gần như đồng thời. Hơn nữa, khi bạn deploy rolling update khởi động lại toàn bộ pod ứng dụng, Redis vẫn giữ nguyên working set ấm (warm cache), giúp database không hứng bão truy vấn mỗi lần release.</p>
+
+<h2 id="3-multi-instance-inconsistency">3. Bài toán lệch trạng thái giữa nhiều instances</h2>
+<p>Đặt local cache sau một Load Balancer Round-Robin đồng nghĩa mỗi pod có dòng thời gian cache khác nhau. Người dùng vừa cập nhật tên hiển thị qua request chạm vào Pod A; Pod A xóa local cache của chính mình, nhưng request đọc kế tiếp rơi vào Pod B vẫn trả về tên cũ suốt khoảng TTL còn lại. Hành vi "vừa lưu xong F5 lại thấy dữ liệu cũ" (vi phạm <em>read-your-own-writes</em>) là lỗi trải nghiệm rất phổ biến khi dùng local cache sai ngữ cảnh.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Local cache trên nhiều pods"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Local cache trên nhiều pods</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pod A cache</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pod B cache</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Pod C cache</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Database</text></svg><figcaption>Invalidate một pod không tự động invalidate các pod còn lại.</figcaption></figure>
+
+<h2 id="4-khi-n-o-d-ng-g">4. So sánh chiến lược: Local, Redis hay Two-Level (L1 + L2)?</h2>
+<p>Quyết định chọn kiến trúc cache phụ thuộc vào tần suất ghi, kích thước working set và mức độ chấp nhận dữ liệu cũ. Khi lưu lượng cực lớn tập trung vào một vài hot key (như trang chủ flash sale hoặc cấu hình feature flag), mô hình <strong>L1 Local (TTL 3–10 giây) + L2 Redis (TTL 5 phút)</strong> bảo vệ chính cụm Redis khỏi bão băng thông mạng mà vẫn giữ độ trễ đọc ở mức vi giây.</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Local In-Process (L1)</th><th>Redis Distributed (L2)</th><th>L1 Local + L2 Redis (Near Cache)</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Độ trễ p99 đọc</strong></td><td>&lt; 50 µs, không qua mạng</td><td>0.5 – 2 ms (qua TCP/TLS)</td><td>&lt; 50 µs khi hit L1; ~1 ms khi hit L2</td></tr>
+<tr><td><strong>Hiệu quả bộ nhớ trên 20 pods</strong></td><td>Nhân bản 20 lần cùng tập khóa</td><td>Lưu 1 bản duy nhất tập trung</td><td>Chỉ nhân bản hot subset rất nhỏ ở L1</td></tr>
+<tr><td><strong>Invalidation đa pod</strong></td><td>Khó; cần Pub/Sub hoặc chấp nhận TTL</td><td>Đơn giản: 1 lệnh <code>DEL</code> thấy toàn cụm</td><td>Cần TTL L1 cực ngắn hoặc Redis Client-Side Tracking</td></tr>
+<tr><td><strong>Cold start khi deploy</strong></td><td>Mất trắng mỗi lần restart pod</td><td>Giữ nguyên trạng thái ấm</td><td>L1 ấm nhanh nhờ lấy từ L2 thay vì DB</td></tr>
+<tr><td><strong>Use case lý tưởng</strong></td><td>Country codes, public keys, rate rules</td><td>User profile, giỏ hàng, distributed lock</td><td>Hot catalog, config toàn hệ thống QPS rất cao</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Rò rỉ bộ nhớ và OOMKill từ local cache không chặn trần:</strong> Lưu key có cardinality không giới hạn (như query search hoặc user ID) vào map local mà chỉ dựa vào lazy expiration khi đọc lại. Các khóa hết hạn không ai truy cập nữa nằm chết trên heap cho đến khi pod bị Kubernetes gửi <code>SIGKILL (OOMKilled)</code>. <em>Khắc phục:</em> luôn đặt trần bộ nhớ/số entry cứng với cơ chế eviction chủ động và theo dõi <code>go_memstats_heap_inuse_bytes</code>.</li>
+<li><strong>GC Pause tăng vọt vì lưu struct chứa nhiều con trỏ:</strong> Một local cache 2 GB lưu 5 triệu struct có nhiều trường <code>string</code> và slice buộc Go GC duyệt qua hàng chục triệu con trỏ mỗi chu kỳ, đẩy p99 latency của cả service lên vài trăm ms. <em>Khắc phục:</em> tuần tự hóa thành byte slice lưu trong bộ đệm off-heap/ring-buffer (như BigCache/FreeCache) hoặc đẩy working set lớn sang Redis.</li>
+<li><strong>Mất thông điệp invalidation qua Redis Pub/Sub trong mô hình L1+L2:</strong> Dùng Redis Pub/Sub để phát tín hiệu xóa L1 cache giữa các pod, nhưng Pub/Sub là <em>fire-and-forget</em>: khi kết nối TCP tạm đứt 2 giây, pod bỏ lỡ thông điệp xóa và giữ dữ liệu cũ cho tới hết TTL L1. <em>Khắc phục:</em> luôn giữ TTL L1 ngắn (5–30 giây) làm lưới an toàn và dùng Redis Client-Side Caching (<code>CLIENT TRACKING</code> RESP3) tự xóa L1 khi mất kết nối.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> tách metric <code>l1_cache_hit_ratio</code> và <code>l2_cache_hit_ratio</code>, dung lượng heap chiếm dụng của L1, số lần eviction mỗi phút, và tần suất <code>pubsub_reconnect_total</code> nếu dùng invalidation phân tán.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Nguyên tắc chọn tầng cache:</strong> Bắt đầu bằng Redis khi cần tính nhất quán giữa nhiều pod hoặc working set lớn; chỉ thêm L1 local cache khi dữ liệu gần như bất biến hoặc bạn đo thấy Redis chịu bottleneck băng thông/CPU vì hot key.</div>
+<ul class="checklist">
+<li>Local cache bắt buộc có giới hạn dung lượng cứng (size/byte cap) và cơ chế eviction, tuyệt đối không dùng <code>map</code> tăng vô hạn.</li>
+<li>Không dùng local cache cho dữ liệu đòi hỏi read-your-own-writes trừ khi đi kèm chiến lược sticky routing hoặc TTL cực ngắn có chủ đích.</li>
+<li>Với kiến trúc L1+L2, đặt TTL của L1 ngắn hơn nhiều so với L2 và xử lý kịch bản rớt kết nối invalidation.</li>
+<li>Theo dõi riêng GC pause time của Go pod và network round-trip latency tới Redis trước khi quyết định nâng cấp sang multi-level cache.</li>
+</ul>

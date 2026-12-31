@@ -1,5 +1,125 @@
-<p class="lead">Khi mỗi handler tự quyết định format lỗi, API nhanh chóng trở nên không nhất quán. Hãy có một error model đủ nhỏ và mapping rõ giữa domain failure với HTTP.</p><h2 id="1-m-t-writer-helper-nh">1. Một writer helper nhỏ</h2><pre><span class="code-label">go</span><code>func writeJSON(w http.ResponseWriter, status int, v any) error {
-    w.Header().Set("Content-Type", "application/json")
-    w.WriteHeader(status)
-    return json.NewEncoder(w).Encode(v)
-}</code></pre><h2 id="2-domain-error-kh-ng-ph-i-http-error">2. Domain error không phải HTTP error</h2><p>Service layer có thể trả <code>ErrNotFound</code>, <code>ErrConflict</code>, <code>ErrForbidden</code>. HTTP layer mới map chúng sang 404/409/403.</p><h2 id="3-status-code-l-signal">3. Status code là signal</h2><p>400 cho request invalid, 401 cho chưa authenticate, 403 cho không được phép, 404 cho resource không tồn tại, 409 cho conflict. 500 dành cho lỗi server mà client không thể tự sửa request để giải quyết.</p><h2 id="4-log-m-t-l-n-boundary">4. Log một lần ở boundary</h2><p>Nếu mọi layer đều log cùng error, bạn có thể tạo bốn dòng log cho một failure. Thường nên wrap context khi propagate và log tại boundary đủ thông tin.</p><div class="callout note"><strong>Error hygiene</strong>Return errors upward; log where you have request context and know whether it was already handled.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Domain layer không nên phụ thuộc HTTP status.</li><li>Status code và JSON error là API contract.</li><li>Tránh duplicate logging.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Tạo bảng mapping 10 domain errors của một service sang HTTP status và public error code.</div>
+<p class="lead">Khi mỗi handler tự do chọn format JSON và tự quyết định status code, API nhanh chóng biến thành mê cung khó tích hợp. Một response và error model gọn nhẹ theo chuẩn RFC 9457 kết hợp ánh xạ tập trung ở HTTP boundary giúp handler sạch sẽ, dễ kiểm thử và loại bỏ tình trạng log trùng lặp.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Luồng dịch lỗi từ repository và service sang RFC 9457 Problem Details và ghi log một lần ở HTTP boundary">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Error Propagation &amp; Single-Log HTTP Boundary (RFC 9457)</text>
+<rect x="16" y="76" width="134" height="68" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="83" y="102" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Repository</text>
+<text x="83" y="120" text-anchor="middle" fill="#475569" font-size="9">sql.ErrNoRows</text>
+<text x="83" y="134" text-anchor="middle" fill="#475569" font-size="9">wrap -&gt; ErrNotFound</text>
+<line x1="150" y1="110" x2="176" y2="110" stroke="#334155" stroke-width="1.8"/>
+<path d="M174,105 L184,110 L174,115 Z" fill="#334155"/>
+<rect x="186" y="76" width="144" height="68" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="258" y="102" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Domain Service</text>
+<text x="258" y="120" text-anchor="middle" fill="#334155" font-size="9">fmt.Errorf("%w", err)</text>
+<text x="258" y="134" text-anchor="middle" fill="#475569" font-size="9">No HTTP Import</text>
+<line x1="330" y1="110" x2="356" y2="110" stroke="#334155" stroke-width="1.8"/>
+<path d="M354,105 L364,110 L354,115 Z" fill="#334155"/>
+<rect x="366" y="66" width="142" height="88" rx="10" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.6"/>
+<text x="437" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">HTTP Boundary</text>
+<text x="437" y="110" text-anchor="middle" fill="#334155" font-size="9">errors.Is / errors.As</text>
+<text x="437" y="126" text-anchor="middle" fill="#475569" font-size="9">Status + Problem</text>
+<text x="437" y="142" text-anchor="middle" fill="#475569" font-size="9">Log Exactly Once</text>
+<line x1="508" y1="90" x2="546" y2="70" stroke="#334155" stroke-width="1.6"/>
+<path d="M543,66 L553,66 L547,75 Z" fill="#334155"/>
+<line x1="508" y1="130" x2="546" y2="150" stroke="#334155" stroke-width="1.6"/>
+<path d="M547,145 L553,154 L543,154 Z" fill="#334155"/>
+<rect x="554" y="42" width="150" height="60" rx="9" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/>
+<text x="629" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Client Response</text>
+<text x="629" y="80" text-anchor="middle" fill="#334155" font-size="9">application/problem+json</text>
+<text x="629" y="94" text-anchor="middle" fill="#475569" font-size="9">Safe Detail + RequestID</text>
+<rect x="554" y="120" width="150" height="64" rx="9" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/>
+<text x="629" y="142" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Structured Log</text>
+<text x="629" y="158" text-anchor="middle" fill="#334155" font-size="9">4xx = Warn | 5xx = Error</text>
+<text x="629" y="172" text-anchor="middle" fill="#475569" font-size="9">Full Internal Cause</text>
+</svg>
+<figcaption>Domain layer chỉ trả sentinel/typed error; HTTP boundary đảm nhận cả việc dịch sang Problem Details lẫn ghi log đúng một lần.</figcaption>
+</figure>
+
+<h2 id="1-m-t-writer-helper-nh">1. Một writer helper nhỏ nhưng an toàn</h2>
+<p>Điểm tinh tế hay bị bỏ sót trong <code>writeJSON</code> là thứ tự gọi <code>w.WriteHeader(status)</code> và <code>json.Marshal</code>. Nếu bạn gọi <code>WriteHeader(200)</code> trước rồi mới stream bằng <code>json.NewEncoder(w).Encode(v)</code>, khi encode thất bại giữa chừng (ví dụ struct có kênh <code>chan</code> hoặc số <code>NaN</code>), client sẽ nhận status 200 kèm JSON bị cắt cụt. Giải pháp an toàn là encode vào <code>bytes.Buffer</code> trước, chỉ ghi header và body khi serialize thành công:</p>
+<pre><span class="code-label">go</span><code class="language-go">type Problem struct {
+	Type     string            `json:"type"`
+	Title    string            `json:"title"`
+	Status   int               `json:"status"`
+	Detail   string            `json:"detail,omitempty"`
+	Instance string            `json:"instance,omitempty"`
+	Fields   map[string]string `json:"fields,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, contentType string, v any) error {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&amp;buf).Encode(v); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(status)
+	_, err := w.Write(buf.Bytes())
+	return err
+}</code></pre>
+
+<h2 id="2-domain-error-kh-ng-ph-i-http-error">2. Domain error không phải HTTP error</h2>
+<p>Service layer chỉ nên định nghĩa và trả về lỗi ngữ nghĩa nghiệp vụ như <code>domain.ErrNotFound</code>, <code>domain.ErrConflict</code>, <code>domain.ErrForbidden</code> hoặc kiểu lỗi có cấu trúc <code>*domain.ValidationError</code>. Bằng cách bọc handler theo dạng <code>func(http.ResponseWriter, *http.Request) error</code>, ta loại bỏ rừng <code>if err != nil { writeError(...) }</code> lặp lại trong hàng chục handler và gom toàn bộ logic dịch lỗi về một chỗ duy nhất:</p>
+<pre><span class="code-label">go</span><code class="language-go">type AppHandler func(http.ResponseWriter, *http.Request) error
+
+func (a *API) adapt(fn AppHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := fn(w, r)
+		if err == nil {
+			return
+		}
+		prob := mapErrorToProblem(err, RequestIDFromContext(r.Context()))
+		if prob.Status &gt;= 500 {
+			a.logger.ErrorContext(r.Context(), "request failed", "status", prob.Status, "err", err)
+		} else {
+			a.logger.WarnContext(r.Context(), "client error", "status", prob.Status, "err", err)
+		}
+		_ = writeJSON(w, prob.Status, "application/problem+json", prob)
+	}
+}
+
+func mapErrorToProblem(err error, reqID string) Problem {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return Problem{Type: "https://api.example.com/errors/not-found", Title: "Resource Not Found", Status: http.StatusNotFound, Instance: reqID}
+	case errors.Is(err, domain.ErrConflict):
+		return Problem{Type: "https://api.example.com/errors/conflict", Title: "Resource Conflict", Status: http.StatusConflict, Instance: reqID}
+	default:
+		return Problem{Type: "https://api.example.com/errors/internal", Title: "Internal Server Error", Status: http.StatusInternalServerError, Detail: "unexpected server error", Instance: reqID}
+	}
+}</code></pre>
+
+<h2 id="3-status-code-l-signal">3. Status code là tín hiệu vận hành cho cả Client và Alerting</h2>
+<p>Phân biệt đúng 4xx và 5xx quyết định độ chính xác của SLO và hành vi retry. Lỗi <code>400</code>/<code>422</code> báo client sửa payload; <code>401</code> yêu cầu đăng nhập lại; <code>403</code> báo thiếu quyền; <code>404</code> báo không tìm thấy tài nguyên; <code>409</code> chỉ xung đột trạng thái/unique key. Nhóm <code>500</code>/<code>503</code> dành riêng cho lỗi hạ tầng hoặc bug server và kích hoạt cảnh báo on-call.</p>
+
+<table>
+<thead>
+<tr><th>Status Code</th><th>Lỗi Domain tương ứng</th><th>Client nên Retry?</th><th>Mức Log &amp; Alert</th></tr>
+</thead>
+<tbody>
+<tr><td><code>400</code> / <code>422</code></td><td><code>ErrMalformedJSON</code>, <code>*ValidationError</code></td><td>Không (cần sửa input)</td><td><code>INFO</code>/<code>WARN</code>, không tính vào lỗi server SLO</td></tr>
+<tr><td><code>401</code> / <code>403</code></td><td><code>ErrUnauthenticated</code>, <code>ErrForbidden</code></td><td>Chỉ sau khi refresh token (401)</td><td><code>WARN</code>, theo dõi spike bất thường</td></tr>
+<tr><td><code>404</code> / <code>409</code></td><td><code>ErrNotFound</code>, <code>ErrConflict</code></td><td>Không (trừ optimistic lock 409)</td><td><code>INFO</code>/<code>WARN</code>, kiểm tra nghiệp vụ</td></tr>
+<tr><td><code>500</code> / <code>503</code></td><td>Lỗi DB, timeout downstream, bug</td><td>Có (với backoff + idempotency)</td><td><code>ERROR</code> + trừ trực tiếp error budget</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-log-m-t-l-n-boundary">4. Log một lần ở boundary với đủ ngữ cảnh</h2>
+<p>Nếu repository, service và handler đều gọi <code>logger.Error</code> cho cùng một lỗi, mỗi sự cố sẽ sinh ra ba bản ghi log rời rạc làm nhiễu dashboard. Nguyên tắc chuẩn là <strong>wrap bằng <code>fmt.Errorf("...: %w", err)</code> khi truyền lên</strong> và chỉ log đúng một lần tại HTTP boundary nơi đã có <code>request_id</code>, route và status code cuối cùng.</p>
+<div class="callout note"><strong>Error hygiene</strong>Return errors upward with context; log once at the boundary where you know the final HTTP status and correlation ID.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình của Response và Error Model</h2>
+<ul>
+<li><strong>Làm đứt chuỗi <code>errors.Is</code> bằng <code>%v</code> thay vì <code>%w</code>:</strong> Service bọc lỗi bằng <code>fmt.Errorf("load user: %v", err)</code> khiến <code>errors.Is(err, domain.ErrNotFound)</code> trả về <code>false</code>, biến lỗi 404 bình thường thành báo động giả 500 trên toàn hệ thống.</li>
+<li><strong>Trả nguyên văn <code>err.Error()</code> trong response 500:</strong> Chuỗi lỗi chứa câu SQL, tên constraint PostgreSQL hoặc địa chỉ nội bộ bị lộ thẳng cho người dùng cuối và kẻ tấn công.</li>
+<li><strong>Ghi đè header sau khi đã gửi body:</strong> Gọi <code>writeJSON</code> rồi quên <code>return</code> khiến nhánh code phía sau tiếp tục ghi response lần hai, sinh cảnh báo <code>http: superfluous response.WriteHeader call</code> và nối hai JSON không hợp lệ vào cùng một body.</li>
+<li><strong>Trả HTTP 200 cho mọi lỗi rồi giấu mã lỗi trong body (<code>{"ok": false}</code>):</strong> Làm vô hiệu hóa toàn bộ metric status code của ingress, Prometheus, APM và cơ chế retry chuẩn của HTTP client.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Domain layer trả sentinel/typed error và tuyệt đối không phụ thuộc <code>net/http</code>.</li><li>Buffer JSON trước khi gọi <code>WriteHeader</code> để tránh response cụt với status 200.</li><li>Chuẩn hóa envelope theo RFC 9457 (<code>application/problem+json</code>) làm API contract thống nhất.</li><li>Wrap lỗi bằng <code>%w</code> trên đường truyền lên và chỉ ghi log một lần ở HTTP boundary.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Tạo bảng mapping 10 domain errors của một service sang HTTP status, RFC 9457 <code>type</code> URI và public error code; viết unit test xác nhận mọi lỗi không xác định đều rơi về 500 ẩn chi tiết nội bộ.</div>

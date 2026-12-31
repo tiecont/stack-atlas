@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-05-schema-migrations
+article_slug: articles/postgresql/schema-migrations
+title: "Schema và Migrations Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-constraint-database
+    prompt: "How does adding a CHECK constraint with NOT VALID followed by a separate VALIDATE CONSTRAINT avoid blocking reads and writes on a 100-million-row PostgreSQL table?"
+    prompt_vi: "Cơ chế thêm CHECK constraint với NOT VALID rồi chạy VALIDATE CONSTRAINT ở bước riêng giúp tránh chặn đọc/ghi trên bảng PostgreSQL 100 triệu dòng như thế nào?"
+    options:
+      - "NOT VALID offloads validation permanently to the Go application layer so PostgreSQL never reads existing heap pages."
+      - "NOT VALID takes a brief lock enforcing only new writes, while VALIDATE scans existing rows under SHARE UPDATE EXCLUSIVE without blocking DML."
+      - "VALIDATE CONSTRAINT executes the table scan on a standby read replica and streams the verified flag back to primary."
+      - "NOT VALID builds a concurrent B-tree index automatically so the ALTER TABLE never requests an ACCESS EXCLUSIVE lock."
+    options_vi:
+      - "NOT VALID đẩy hẳn việc kiểm duyệt lên tầng ứng dụng Go nên PostgreSQL không bao giờ phải đọc các trang heap cũ."
+      - "NOT VALID lấy khóa rất ngắn chỉ kiểm tra dòng ghi mới, còn VALIDATE quét dữ liệu cũ dưới SHARE UPDATE EXCLUSIVE không chặn DML."
+      - "VALIDATE CONSTRAINT chạy bước quét bảng trên standby read replica rồi đẩy cờ đã kiểm duyệt ngược về primary."
+      - "NOT VALID tự động dựng một B-tree index CONCURRENTLY để ALTER TABLE không bao giờ phải xin khóa ACCESS EXCLUSIVE."
+    correct_index: 1
+    explanation: "A single-step ADD CHECK holds ACCESS EXCLUSIVE throughout the full table scan. Splitting into NOT VALID (instant metadata check for new writes) and VALIDATE CONSTRAINT (SHARE UPDATE EXCLUSIVE) lets concurrent SELECT/INSERT/UPDATE/DELETE run unobstructed."
+    explanation_vi: "ADD CHECK một bước giữ khóa ACCESS EXCLUSIVE suốt quá trình quét toàn bảng. Tách thành NOT VALID (khóa metadata rất ngắn) và VALIDATE CONSTRAINT (SHARE UPDATE EXCLUSIVE) cho phép đọc/ghi DML tiếp tục bình thường."
+  - id: q2
+    section_anchor: 3-migration-c-th-lock
+    prompt: "A tiny 5 ms ALTER TABLE migration lacks SET lock_timeout and runs while a 3-minute reporting SELECT is active. Suddenly all API reads and writes against that table hang and time out. What happened?"
+    prompt_vi: "Một lệnh ALTER TABLE nhỏ (chạy mất 5 ms) thiếu SET lock_timeout chạy đúng lúc có câu SELECT báo cáo kéo dài 3 phút. Ngay lập tức toàn bộ API đọc/ghi vào bảng đó treo cứng và timeout. Chuyện gì xảy ra?"
+    options:
+      - "PostgreSQL automatically upgraded the reporting SELECT's ACCESS SHARE lock to ACCESS EXCLUSIVE once ALTER TABLE arrived."
+      - "Adding a nullable column triggered an immediate full-table rewrite on disk that saturated shared_buffers and WAL I/O."
+      - "Lock queue avalanche: ALTER TABLE waits behind the SELECT for ACCESS EXCLUSIVE, and every subsequent API query queues behind ALTER TABLE."
+      - "CREATE INDEX CONCURRENTLY left an INVALID index entry that rejected all subsequent SELECT and UPDATE queries on the table."
+    options_vi:
+      - "PostgreSQL tự động nâng khóa ACCESS SHARE của câu SELECT báo cáo lên ACCESS EXCLUSIVE ngay khi ALTER TABLE xuất hiện."
+      - "Thêm cột cho phép NULL đã kích hoạt rewrite toàn bộ bảng ngay lập tức làm bão hòa shared_buffers và băng thông WAL."
+      - "Hiệu ứng xếp hàng khóa: ALTER TABLE đứng chờ ACCESS SHARE của câu báo cáo để xin ACCESS EXCLUSIVE, khiến mọi query API sau đều kẹt phía sau nó."
+      - "CREATE INDEX CONCURRENTLY để lại một mục index INVALID làm từ chối toàn bộ truy vấn SELECT và UPDATE đến sau."
+    correct_index: 2
+    explanation: "PostgreSQL queues lock requests in FIFO order: a waiting ACCESS EXCLUSIVE request blocks every incoming ACCESS SHARE / ROW EXCLUSIVE query behind it. Always declare SET lock_timeout = '2s' in DDL files and retry with backoff."
+    explanation_vi: "PostgreSQL cấp khóa theo thứ tự hàng đợi: một lệnh xin ACCESS EXCLUSIVE đang chờ sẽ chặn mọi truy vấn đọc/ghi đến sau. Luôn đặt SET lock_timeout = '2s' trong file DDL và để CI/CD retry theo backoff."
+  - id: q3
+    section_anchor: 4-app-startup-kh-ng-ph-i-l-c-n-o-c-ng-n-n-auto-migrate
+    prompt: "Why should production services run schema migrations as a separate pre-deploy Job (using Expand -> Migrate -> Contract) instead of auto-migrating inside main() at pod startup?"
+    prompt_vi: "Vì sao dịch vụ production nên tách migration thành một Job chạy trước khi deploy (theo Expand -> Migrate -> Contract) thay vì auto-migrate trong main() lúc pod boot?"
+    options:
+      - "Avoids multi-pod startup lock races and CrashLoopBackOff on DDL failures, while keeping the runtime app DB role restricted to DML only."
+      - "PostgreSQL blocks ALTER TABLE DDL statements sent over pgxpool or database/sql connections from Go binaries."
+      - "Running a separate Job removes backward-compatibility requirements because Kubernetes terminates all old pods before starting new ones."
+      - "Auto-migrating in main() cannot open SQL transactions, whereas migration tools automatically wrap CREATE INDEX CONCURRENTLY in BEGIN...COMMIT."
+    options_vi:
+      - "Tránh bão tranh chấp lock giữa các pod lúc boot và vòng lặp CrashLoopBackOff khi DDL lỗi, đồng thời giữ DB role của app chỉ có quyền DML."
+      - "PostgreSQL chặn mọi câu lệnh DDL ALTER TABLE gửi qua kết nối pgxpool hoặc database/sql từ binary Go."
+      - "Chạy Job riêng bỏ được yêu cầu tương thích ngược vì Kubernetes luôn tắt toàn bộ pod cũ trước khi khởi tạo pod mới."
+      - "Auto-migrate trong main() không mở được transaction SQL, còn công cụ migration sẽ tự bọc CREATE INDEX CONCURRENTLY trong BEGIN...COMMIT."
+    correct_index: 0
+    explanation: "A dedicated migration Job isolates DDL credentials from runtime pods, prevents concurrent boot-time lock races, and pairs with Expand -> Migrate -> Contract so old and new app versions safely share the schema during rolling updates."
+    explanation_vi: "Migration Job riêng tách biệt quyền DDL khỏi role chạy app, tránh nhiều pod tranh lock lúc khởi động và kết hợp Expand -> Migrate -> Contract để pod cũ/mới sống chung an toàn trong suốt rolling update."

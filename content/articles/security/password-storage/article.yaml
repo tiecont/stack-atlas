@@ -6,16 +6,24 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: beginner
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: security-observability-engineer
+  module_id: security-foundations-auth
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-api-security
+prerequisites:
+- season-17-security-for-go-backend-02-tls-https
+related:
+- season-17-security-for-go-backend-04-session-jwt
+- season-17-security-for-go-backend-05-oauth2-oidc
+checkpoint_id: articles/security/password-storage
 status: published
 url: /articles/security/password-storage/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/03-password-storage.html
+created_at: '2025-07-28'
+updated_at: '2026-10-14'
 schema_version: 1

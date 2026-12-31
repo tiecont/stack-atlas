@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-08-status-errors
+article_slug: articles/grpc/status-errors
+title: "gRPC Status Codes và Error Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "How does gRPC's Rich Error Model deliver structured machine-readable error details (like field validation violations or INSUFFICIENT_BALANCE) without brittle string parsing?"
+    prompt_vi: "Rich Error Model của gRPC truyền chi tiết lỗi có cấu trúc cho máy đọc (như danh sách trường form sai hay mã INSUFFICIENT_BALANCE) bằng cơ chế nào để tránh so khớp chuỗi mong manh?"
+    options:
+      - "By returning codes.OK and nesting an error_json string property inside every Protobuf response message"
+      - "By mapping domain errors to custom non-standard HTTP status codes inside the initial HTTP/2 response header"
+      - "By attaching standard errdetails payloads (BadRequest, ErrorInfo, RetryInfo) to status.New(...), sent as google.rpc.Status in the binary grpc-status-details-bin trailer"
+      - "By panicking inside the handler so the Recovery interceptor formats the Go stack trace into grpc-message"
+    options_vi:
+      - "Trả về codes.OK và lồng một thuộc tính chuỗi error_json bên trong mọi Protobuf response message"
+      - "Ánh xạ lỗi nghiệp vụ sang các mã trạng thái HTTP tùy chế nằm ngoài chuẩn trong khung header HTTP/2 đầu tiên"
+      - "Đính kèm payload errdetails chuẩn (BadRequest, ErrorInfo, RetryInfo) vào status.New(...), gửi dạng google.rpc.Status trong trailer nhị phân grpc-status-details-bin"
+      - "Gây panic trong handler để Recovery interceptor định dạng stack trace của Go đưa vào chuỗi grpc-message"
+    correct_index: 2
+    explanation: "Attaching googleapis/rpc/errdetails structs to status.New(...).WithDetails(...) serializes typed details inside grpc-status-details-bin so clients decode structured errors safely without parsing human text."
+    explanation_vi: "Gắn các struct từ errdetails vào status.New(...).WithDetails(...) đóng gói chi tiết có kiểu trong trailer grpc-status-details-bin giúp client đọc mã lỗi máy chính xác thay vì parse chuỗi thông báo."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "Service A triggers an InvalidArgument error in Service B due to Service A's own bug and forwards InvalidArgument straight to the user; on other RPCs, Service A returns codes.OK with an inner error_code field. What breaks in production?"
+    prompt_vi: "Service A gọi sai sang Service B gây lỗi InvalidArgument do bug của chính Service A rồi chuyển tiếp nguyên mã đó về cho user; ở RPC khác, Service A trả codes.OK kèm trường error_code bên trong. Hệ quả thực tế trên production là gì?"
+    options:
+      - "Envoy proxies automatically retry codes.InvalidArgument five times and trigger a retry storm on Service B"
+      - "Returning codes.OK with an inner error_code forces gRPC Go to reset the underlying HTTP/2 connection"
+      - "Forwarding downstream InvalidArgument leaks Service B's private mTLS key inside grpc-status-details-bin"
+      - "Returning codes.OK blinds proxy/mesh/OTel error-rate metrics (showing 100% success), while forwarding downstream InvalidArgument falsely blames the end user instead of mapping caller bugs to codes.Internal"
+    options_vi:
+      - "Envoy proxy tự động retry codes.InvalidArgument 5 lần và gây ra cơn bão retry đánh sập Service B"
+      - "Trả codes.OK kèm trường error_code bên trong buộc gRPC Go phải đóng kết nối HTTP/2 ngay lập tức"
+      - "Chuyển tiếp mã InvalidArgument từ downstream làm lộ khóa mTLS riêng của Service B qua trailer grpc-status-details-bin"
+      - "Trả codes.OK làm mù hoàn toàn metric tỷ lệ lỗi của proxy/mesh/OTel (tưởng thành công 100%), còn chuyển tiếp thẳng InvalidArgument của downstream đổ lỗi sai cho user cuối thay vì ánh xạ sang codes.Internal"
+    correct_index: 3
+    explanation: "Proxies, SLO alerts, and circuit breakers depend on standard grpc-status codes: never hide failures behind codes.OK, never leak raw DB/stack traces, and translate error boundaries so caller bugs calling downstream become codes.Internal."
+    explanation_vi: "Proxy, cảnh báo SLO và circuit breaker dựa trực tiếp vào mã grpc-status: tuyệt đối không giấu lỗi trong codes.OK, không lộ chuỗi SQL/stack trace và luôn dịch lỗi do caller gọi sai downstream sang codes.Internal."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "How should you distinguish between codes.Aborted and codes.FailedPrecondition when mapping domain errors in gRPC?"
+    prompt_vi: "Bạn nên phân biệt cách sử dụng giữa codes.Aborted và codes.FailedPrecondition như thế nào khi ánh xạ lỗi miền trong gRPC?"
+    options:
+      - "Return codes.Aborted for concurrency/optimistic-lock conflicts where retrying the full read-modify-write sequence can succeed, and codes.FailedPrecondition when current state disallows the action until changed externally"
+      - "Return codes.Unavailable for both situations so client SDKs automatically retry both with exponential backoff"
+      - "Return codes.FailedPrecondition for PostgreSQL serialization conflicts and codes.Aborted for invalid user email formats"
+      - "Return codes.Unknown for optimistic-lock failures and codes.DeadlineExceeded when an order is already paid"
+    options_vi:
+      - "Trả codes.Aborted khi gặp xung đột đồng thời hoặc optimistic lock có thể thử lại cả chuỗi đọc-sửa-ghi, còn trả codes.FailedPrecondition khi trạng thái hệ thống hiện tại chưa cho phép thao tác cho tới khi tác vụ khác thay đổi"
+      - "Trả codes.Unavailable cho cả hai tình huống để client SDK tự động thử lại kèm exponential backoff"
+      - "Trả codes.FailedPrecondition cho lỗi xung đột serialization của PostgreSQL và codes.Aborted khi email người dùng sai định dạng"
+      - "Trả codes.Unknown cho lỗi optimistic lock và codes.DeadlineExceeded khi đơn hàng đã thanh toán từ trước"
+    correct_index: 0
+    explanation: "codes.Aborted tells the client a concurrency conflict (like DB serialization failure) occurred and retrying the higher-level read-modify-write flow is appropriate, while FailedPrecondition indicates the system state must change first."
+    explanation_vi: "codes.Aborted báo xung đột đồng thời (như serialization failure trong PostgreSQL) mà client có thể thử lại cả chuỗi đọc-sửa-ghi, trong khi FailedPrecondition báo không nên tự retry cho tới khi trạng thái hệ thống thay đổi."

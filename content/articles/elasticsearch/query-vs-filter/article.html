@@ -1,8 +1,129 @@
-<section id="query"><h2>Query</h2><p>Full-text/relevance search thường tính score.</p></section><section id="filter"><h2>Filter</h2><p>Structured conditions như status=active hoặc created_at range thường không cần score.</p></section><section id="design"><h2>Design</h2><pre><code>{
-  &quot;query&quot;: {
-    &quot;bool&quot;: {
-      &quot;must&quot;: [{&quot;match&quot;: {&quot;title&quot;: &quot;golang concurrency&quot;}}],
-      &quot;filter&quot;: [{&quot;term&quot;: {&quot;status&quot;: &quot;published&quot;}}]
+<p class="lead">Tối ưu truy vấn Elasticsearch nhanh nhất thường không nằm ở việc mua thêm RAM, mà ở việc phân biệt rạch ròi giữa <strong>Query Context</strong> (tính điểm liên quan <code>_score</code>) và <strong>Filter Context</strong> (đúng/sai nhị phân, tận dụng Bitset Cache).</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="So sánh luồng thực thi Bool Query giữa must (Query Context) và filter (Filter Context)">
+    <defs>
+      <marker id="es-arr-7" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Bool Query Execution: Filter Bitset cắt giảm tập ứng viên trước khi Scoring</text>
+    <rect x="18" y="70" width="122" height="58" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="79" y="94" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Bool Query</text>
+    <text x="79" y="112" text-anchor="middle" fill="#334155" font-size="10">must + filter</text>
+    <rect x="184" y="42" width="190" height="54" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="279" y="64" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Filter Context (filter/must_not)</text>
+    <text x="279" y="82" text-anchor="middle" fill="#166534" font-size="10">No _score · Roaring Bitset Cache</text>
+    <rect x="184" y="112" width="190" height="54" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="279" y="134" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Query Context (must/should)</text>
+    <text x="279" y="152" text-anchor="middle" fill="#92400e" font-size="10">Tính BM25 _score trên tập còn lại</text>
+    <rect x="424" y="64" width="196" height="72" rx="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="522" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Top-K Priority Queue</text>
+    <text x="522" y="106" text-anchor="middle" fill="#334155" font-size="10">Block-Max WAND</text>
+    <text x="522" y="122" text-anchor="middle" fill="#334155" font-size="10">Bỏ qua doc điểm thấp</text>
+    <line x1="140" y1="88" x2="182" y2="70" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-7)"/>
+    <line x1="140" y1="108" x2="182" y2="138" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-7)"/>
+    <line x1="374" y1="70" x2="422" y2="90" stroke="#16a34a" stroke-width="2" marker-end="url(#es-arr-7)"/>
+    <line x1="374" y1="138" x2="422" y2="112" stroke="#d97706" stroke-width="2" marker-end="url(#es-arr-7)"/>
+  </svg>
+  <figcaption>Đặt điều kiện lọc cứng vào mệnh đề filter giúp Lucene tái sử dụng Bitset Cache và loại bỏ 90% document trước khi tính BM25.</figcaption>
+</figure>
+
+<section id="context-semantics">
+  <h2>1. Bản chất của Query Context và Filter Context</h2>
+  <p>Trong một mệnh đề <code>bool</code>, <code>must</code> và <code>should</code> chạy trong <strong>Query Context</strong>: ngoài việc kiểm tra document có khớp hay không, Lucene còn phải đọc term frequency, document length norms và tính toán điểm nổi <code>_score</code> (BM25). Điều này tốn CPU và không thể tái sử dụng trực tiếp kết quả giữa các truy vấn có từ khóa tìm kiếm khác nhau.</p>
+  <p>Ngược lại, <code>filter</code> và <code>must_not</code> chạy trong <strong>Filter Context</strong>: câu hỏi duy nhất là <em>"Document này có thỏa mãn điều kiện không?"</em> (đúng hoặc sai). Điểm trả về luôn là <code>0.0</code>, và quan trọng hơn, khi một bộ lọc xuất hiện lặp lại đủ nhiều trên các segment đủ lớn, Elasticsearch tự động lưu kết quả vào <strong>Node Query Cache</strong> dưới dạng cấu trúc nén Roaring Bitset. Các lần gọi sau chỉ cần phép toán bitwise AND cực nhanh.</p>
+</section>
+
+<section id="comparison-table">
+  <h2>2. So sánh chi tiết bốn mệnh đề của Bool Query</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Mệnh đề</th>
+        <th>Context</th>
+        <th>Ảnh hưởng <code>_score</code></th>
+        <th>Sử dụng Node Query Cache</th>
+        <th>Trường hợp dùng chuẩn</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>must</code></td>
+        <td>Query</td>
+        <td>Có (cộng điểm)</td>
+        <td>Không</td>
+        <td>Full-text <code>match</code>, <code>multi_match</code> trên tiêu đề, mô tả</td>
+      </tr>
+      <tr>
+        <td><code>should</code></td>
+        <td>Query</td>
+        <td>Có (tăng điểm boost)</td>
+        <td>Không</td>
+        <td>Tín hiệu ưu tiên (vd: shop chính hãng, từ khóa mở rộng)</td>
+      </tr>
+      <tr>
+        <td><code>filter</code></td>
+        <td>Filter</td>
+        <td>Không</td>
+        <td>Có (Roaring Bitset)</td>
+        <td><code>tenant_id</code>, <code>status</code>, <code>category</code>, khoảng giá, ngày tháng</td>
+      </tr>
+      <tr>
+        <td><code>must_not</code></td>
+        <td>Filter</td>
+        <td>Không</td>
+        <td>Có</td>
+        <td>Loại trừ sản phẩm hết hàng, bị ẩn hoặc đã xóa mềm</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="dsl-example">
+  <h2>3. Viết Bool Query chuẩn Production (kèm Rounded Date Cache)</h2>
+  <p>Lưu ý cách làm tròn mốc thời gian <code>now-7d/d</code> (về đầu ngày) trong <code>filter</code> để tăng tỷ lệ cache hit thay vì dùng timestamp từng mili-giây.</p>
+  <pre><code class="language-json">{
+  "query": {
+    "bool": {
+      "must": [
+        {
+          "multi_match": {
+            "query": "bàn phím cơ không dây",
+            "fields": ["title^3", "description"]
+          }
+        }
+      ],
+      "filter": [
+        { "term": { "tenant_id": "vn-marketplace" } },
+        { "term": { "in_stock": true } },
+        { "range": { "price": { "gte": 1000000, "lte": 3500000 } } },
+        { "range": { "published_at": { "gte": "now-30d/d" } } }
+      ],
+      "must_not": [
+        { "term": { "moderation_state": "suspended" } }
+      ]
     }
   }
-}</code></pre></section>
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Những sai lầm phổ biến phá hỏng hiệu năng Filter</h2>
+  <ul>
+    <li><strong>Bỏ mọi điều kiện <code>term</code>/<code>range</code> vào <code>must</code>:</strong> Vừa lãng phí CPU tính điểm vô nghĩa cho <code>status: "active"</code>, vừa làm nhiễu thứ hạng BM25 của các từ khóa người dùng thực sự gõ.</li>
+    <li><strong>Truyền <code>now</code> chính xác đến từng giây trong <code>filter</code>:</strong> Mỗi request có một chuỗi thời gian khác nhau nên Node Query Cache liên tục cache miss và đẩy hết các entry có ích khác ra ngoài (cache thrashing).</li>
+    <li><strong>Quên <code>minimum_should_match</code> khi kết hợp <code>filter</code> và <code>should</code>:</strong> Nếu một <code>bool</code> chỉ có <code>filter</code> và <code>should</code> (không có <code>must</code>), mặc định <code>minimum_should_match</code> là 1; nhưng nếu có cả <code>must</code>, <code>should</code> trở thành tùy chọn (0). Nhầm lẫn này hay tạo bug logic nghiêm trọng.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Mẹo tối ưu nhanh</strong>Khi endpoint chỉ cần sắp xếp theo <code>created_at desc</code> (không cần ranking theo độ liên quan), hãy đưa toàn bộ điều kiện vào <code>filter</code> hoặc bọc trong <code>constant_score</code> để bỏ qua hoàn toàn pha tính điểm BM25.</div>
+
+<section id="checklist">
+  <h2>5. Checklist tối ưu Query vs Filter Context</h2>
+  <ul class="checklist">
+    <li>Mọi điều kiện mang tính nhị phân (<code>tenant_id</code>, trạng thái, danh mục, khoảng giá) đều đặt trong <code>filter</code> hoặc <code>must_not</code>.</li>
+    <li>Mọi bộ lọc theo thời gian tương đối đều làm tròn theo phút hoặc giờ (<code>now-24h/h</code>) để tận dụng Query Cache.</li>
+    <li>Đặt rõ ràng <code>minimum_should_match</code> mỗi khi <code>bool</code> chứa mảng <code>should</code>.</li>
+    <li>Bật <code>"track_total_hits": 10000</code> (mặc định) thay vì <code>true</code> để tận dụng tối ưu hóa Block-Max WAND.</li>
+  </ul>
+</section>

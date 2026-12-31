@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-13-cluster-sizing
+article_slug: articles/elasticsearch/cluster-sizing
+title: "Cluster Sizing và Capacity Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: sizing-formula
+    prompt: "On a dedicated 64GB RAM Elasticsearch data node, how should JVM Heap be sized and why should it never exceed ~31GB?"
+    prompt_vi: "Trên một data node Elasticsearch có 64GB RAM, nên cấp phát JVM Heap bao nhiêu và vì sao tuyệt đối không đặt vượt quá ~31GB?"
+    options:
+      - "Allocate 56GB (88%) to JVM Heap because Lucene caches all Inverted Index files inside JVM Old Gen"
+      - "Set Heap to 40GB so G1GC can shrink the OS page cache and reduce disk swap frequency"
+      - "Cap JVM Heap at <= 50% of RAM and <= 31GB (leaving ~33GB for OS Filesystem Page Cache used heavily by Lucene) so the JVM preserves 32-bit Compressed OOPs pointers"
+      - "Set Xms=4GB and Xmx=31GB so the JVM dynamically resizes heap during peak query bursts"
+    options_vi:
+      - "Cấp 56GB (88%) cho JVM Heap vì Lucene lưu toàn bộ tệp Inverted Index bên trong JVM Old Gen"
+      - "Đặt Heap 40GB để G1GC thu nhỏ OS page cache và giảm tần suất swap đĩa"
+      - "Khóa JVM Heap ở mức <= 50% RAM và <= 31GB (nhường ~33GB cho OS Filesystem Page Cache mà Lucene phụ thuộc rất mạnh) để JVM giữ được cơ chế con trỏ nén 32-bit Compressed OOPs"
+      - "Đặt Xms=4GB và Xmx=31GB để JVM tự co giãn kích thước heap linh hoạt khi lưu lượng tăng đột biến"
+    correct_index: 2
+    explanation: "Lucene reads segments directly through the OS Filesystem Cache, so starving OS RAM hurts search latency badly. Crossing the ~31–32GB threshold disables JVM Compressed OOPs, expanding object pointers from 32 to 64 bits and paradoxically reducing effective usable heap."
+    explanation_vi: "Lucene đọc trực tiếp segment qua OS Filesystem Page Cache nên cấp quá nhiều RAM cho JVM sẽ làm chậm search nghiêm trọng. Vượt ngưỡng ~31–32GB còn làm tắt Compressed OOPs của JVM, phình kích thước con trỏ lên 64-bit và làm giảm dung lượng heap hữu dụng thực tế."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A production team deploys 2 master-eligible nodes for high availability, and colocates master + data roles on heavy-write nodes. Which two cluster stability failures will this cause?"
+    prompt_vi: "Một đội vận hành triển khai 2 master-eligible node để chịu lỗi và gộp chung vai trò master + data trên các node ghi nặng. Hai sự cố ổn định cluster nào sẽ xảy ra?"
+    options:
+      - "A 2-node master set has quorum = 2, so losing just 1 node halts the entire cluster; and heavy data-node GC or merge I/O stalls master heartbeats, causing repeated master elections"
+      - "2 master-eligible nodes double the Cluster State size limit automatically while preventing split-brain"
+      - "Colocating master and data roles forces every search query to execute twice across both nodes"
+      - "Elasticsearch refuses to allocate replica shards unless the number of master nodes is even"
+    options_vi:
+      - "Cụm 2 master có quorum = 2 nên chỉ mất 1 node là toàn cluster mất quorum và ngưng hoạt động; đồng thời full GC hoặc bão I/O merge ở data node làm rớt nhịp master, gây bầu chọn lại liên tục"
+      - "2 master-eligible node tự động nhân đôi giới hạn kích thước Cluster State và ngăn hoàn toàn split-brain"
+      - "Gộp vai trò master và data buộc mọi truy vấn tìm kiếm phải chạy hai lần trên cả hai node"
+      - "Elasticsearch từ chối phân bổ replica shard trừ khi số lượng master node là số chẵn"
+    correct_index: 0
+    explanation: "Raft-based master election requires strict majority (N/2 + 1), so 2 master-eligible nodes tolerate 0 failures (use an odd count: 3 or 5 dedicated masters). Separating dedicated master nodes shields cluster coordination from data-node GC pauses and merge I/O storms."
+    explanation_vi: "Cơ chế bầu master theo quorum đòi hỏi quá bán (N/2 + 1), nên 2 master-eligible node có quorum = 2 và chịu được 0 lỗi (luôn dùng số lẻ: 3 hoặc 5 dedicated master). Tách riêng dedicated master bảo vệ điều phối cluster khỏi các cơn full GC và I/O merge trên data node."
+  - id: q3
+    section_anchor: node-roles
+    prompt: "Why does low-latency e-commerce search (p99 < 50ms) require a much tighter RAM-to-disk ratio (e.g., 1:8–1:16) than cold log archival (1:100), and why should normal disk utilization stay below 70%?"
+    prompt_vi: "Vì sao hệ thống tìm kiếm thương mại điện tử độ trễ thấp (p99 < 50ms) đòi hỏi tỷ lệ RAM-to-disk cao hơn nhiều (vd 1:8–1:16) so với lưu trữ log lạnh (1:100), và vì sao mức sử dụng đĩa bình thường nên giữ dưới 70%?"
+    options:
+      - "E-commerce indices disable Lucene compression completely, while Elasticsearch stops answering reads at 70% disk"
+      - "Hot search needs the working set of Inverted Indexes and Doc Values resident in OS Page Cache to avoid random disk seeks, and keeping disk < 70% leaves room for segment merges, N+1 node failover rebalancing, and stays safely under the 85% Low Watermark"
+      - "Log archival nodes run without JVM Heap, whereas e-commerce nodes store all JSON payloads in Heap"
+      - "Keeping disk below 70% is required only so snapshots can be stored locally on the same SSD volume"
+    options_vi:
+      - "Index thương mại điện tử tắt hoàn toàn nén Lucene, còn Elasticsearch ngừng phục vụ truy vấn đọc ngay ở mức 70% đĩa"
+      - "Search độ trễ thấp cần giữ phần nóng của Inverted Index và Doc Values trong OS Page Cache để tránh đọc đĩa ngẫu nhiên, còn giữ đĩa < 70% chừa chỗ cho segment merge, rebalance khi mất 1 node (N+1) và tránh chạm Low Watermark 85%"
+      - "Node lưu log chạy không cần JVM Heap, trong khi node thương mại điện tử lưu toàn bộ JSON vào Heap"
+      - "Giữ đĩa dưới 70% chỉ nhằm mục đích lưu trực tiếp các bản snapshot vào ngay cùng ổ SSD đó"
+    correct_index: 1
+    explanation: "Sub-50ms search p99 relies on high OS page cache hit rates for hot postings and Doc Values. Keeping steady-state disk under 70% (alerting at 75–80%) ensures enough headroom before the 85% low watermark to absorb merges and re-replicate shards if a data node or AZ fails."
+    explanation_vi: "Độ trễ p99 dưới 50ms phụ thuộc vào tỷ lệ cache hit cao trên OS Page Cache cho postings và Doc Values. Duy trì đĩa dưới 70% (cảnh báo tại 75–80%) đảm bảo đủ dự phòng trước Low Watermark 85% cho hoạt động merge và tái phân bổ shard khi mất một node hoặc một AZ."

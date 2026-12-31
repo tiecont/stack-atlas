@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-12-health-readiness-liveness
+article_slug: articles/golang/health-readiness-liveness
+title: "Health, Readiness và Liveness Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-readiness
+    prompt: "What operational decision does a readiness probe control compared to a liveness probe in an orchestrated Go service?"
+    prompt_vi: "Trong một Go service chạy trên hệ thống điều phối, readiness probe điều khiển quyết định vận hành nào so với liveness probe?"
+    options:
+      - "Readiness instructs the orchestrator to kill and recreate the container, whereas liveness only pauses load-balancer routing"
+      - "Readiness gates whether new traffic routes to the instance (warmup/shutdown), while liveness decides if a stuck process needs restart"
+      - "Both readiness and liveness simply return HTTP 200 whenever the Go HTTP listener accepts TCP connections so dashboards stay green"
+      - "Readiness checks only static binary version compatibility, whereas liveness runs database migrations and cache warm-up on startup"
+    options_vi:
+      - "Readiness yêu cầu hệ thống điều phối kill và tạo lại container, còn liveness chỉ tạm dừng định tuyến của load balancer"
+      - "Readiness quyết định instance có nhận traffic mới không (warm-up/shutdown), còn liveness quyết định tiến trình kẹt có cần restart không"
+      - "Cả readiness lẫn liveness đều chỉ cần trả HTTP 200 miễn là Go HTTP listener còn mở cổng TCP để dashboard giám sát luôn xanh"
+      - "Readiness chỉ kiểm tra tính tương thích phiên bản binary, còn liveness chịu trách nhiệm chạy database migration và warm-up cache"
+    correct_index: 1
+    explanation: "Probes are control-plane signals, not vanity dashboard checks. Readiness gates traffic routing during startup warm-up and graceful shutdown, while liveness triggers container restarts only when the process itself is unrecoverably stuck."
+    explanation_vi: "Probe là tín hiệu cho control plane ra quyết định chứ không phải để làm đẹp dashboard. Readiness kiểm soát việc nhận traffic lúc warm-up và shutdown, còn liveness chỉ kích hoạt restart khi bản thân tiến trình bị kẹt không tự hồi phục."
+  - id: q2
+    section_anchor: 1-liveness
+    prompt: "A Go API checks PostgreSQL connectivity inside its /livez endpoint. During a 50ms-to-5s database failover blip, every replica in the cluster enters CrashLoopBackOff. Why did this incident escalate?"
+    prompt_vi: "Một Go API kiểm tra kết nối PostgreSQL ngay trong endpoint /livez. Khi database có sự cố failover ngắn từ 50ms đến 5 giây, toàn bộ replica trong cụm rơi vào CrashLoopBackOff. Vì sao sự cố bị khuếch đại như vậy?"
+    options:
+      - "Tying liveness to an external DB turns a brief outage into a cluster-wide restart storm because restarting healthy pods cannot fix DB"
+      - "Running a database ping inside /livez consumes the HTTP server's ReadHeaderTimeout and closes the public API listening socket"
+      - "Kubernetes requires /livez to execute SQL migrations before marking a pod live, which fails whenever PostgreSQL enters failover"
+      - "Go's database/sql package permanently closes its entire connection pool after a single 50ms ping timeout on /livez"
+    options_vi:
+      - "Gắn liveness với DB ngoài biến sự cố ngắn thành bão restart toàn cụm, vì khởi động lại các pod đang khỏe hoàn toàn không sửa được DB"
+      - "Chạy lệnh ping database trong /livez làm cạn ReadHeaderTimeout của HTTP server và tự đóng socket lắng nghe API công cộng"
+      - "Kubernetes yêu cầu /livez phải chạy xong SQL migration trước khi đánh dấu pod live nên gặp lỗi mỗi khi PostgreSQL failover"
+      - "Gói database/sql của Go đóng vĩnh viễn toàn bộ connection pool sau một lần ping timeout 50ms trên /livez"
+    correct_index: 0
+    explanation: "Liveness must never depend on external services. A brief DB blip does not mean the Go process is dead; failing liveness forces orchestrators to kill and cold-boot every pod simultaneously, compounding load on the recovering DB."
+    explanation_vi: "Liveness tuyệt đối không được phụ thuộc dịch vụ bên ngoài. Một nhịp gián đoạn DB ngắn không đồng nghĩa tiến trình Go bị hỏng; làm fail liveness ép hệ thống điều phối restart đồng loạt mọi pod và bồi thêm tải lên DB đang hồi phục."
+  - id: q3
+    section_anchor: 3-dependency-checks
+    prompt: "An HTTP API uses PostgreSQL as its primary datastore and publishes async analytics events to Kafka. How should /readyz handle bounded dependency checks if Kafka goes down while PostgreSQL remains healthy?"
+    prompt_vi: "Một HTTP API dùng PostgreSQL làm kho dữ liệu chính và gửi sự kiện phân tích bất đồng bộ sang Kafka. /readyz nên xử lý kiểm tra dependency có giới hạn thời gian như thế nào nếu Kafka down nhưng PostgreSQL vẫn khỏe?"
+    options:
+      - "Immediately fail both /readyz and /livez whenever Kafka is unreachable so every pod restarts continuously until Kafka returns"
+      - "Remove timeouts from PostgreSQL and Kafka checks inside /readyz so slow brokers always have enough time to respond cleanly"
+      - "Keep dependency checks tightly bounded and do not fail /readyz on Kafka loss if core HTTP routes still serve or degrade gracefully"
+      - "Make /readyz always fail on any downstream error because Kubernetes automatically provisions a fallback Kafka cluster when unready"
+    options_vi:
+      - "Lập tức làm fail cả /readyz lẫn /livez mỗi khi không nối được Kafka để mọi pod liên tục restart tới khi broker Kafka sống lại"
+      - "Bỏ timeout khỏi các lệnh kiểm tra PostgreSQL và Kafka trong /readyz để broker chậm luôn có đủ thời gian trả lời trọn vẹn"
+      - "Giữ timeout kiểm tra dependency thật chặt và không làm fail /readyz khi mất Kafka nếu các route HTTP chính vẫn phục vụ được"
+      - "Luôn cho /readyz thất bại khi bất kỳ downstream nào lỗi vì Kubernetes sẽ tự động tạo cụm Kafka dự phòng khi pod mất readiness"
+    correct_index: 2
+    explanation: "Dependency checks in /readyz must be fast, bounded, and semantically aligned with whether removing the pod from traffic helps. Failing readiness for a non-critical or degraded-mode dependency strips all serving endpoints from the Service even though the API can still serve users."
+    explanation_vi: "Kiểm tra dependency trong /readyz phải nhanh, có timeout chặt và đúng ngữ nghĩa vận hành. Nếu làm fail readiness vì một dependency không nằm trên đường găng phục vụ chính, Service sẽ bị rút sạch mọi pod dù API vẫn có thể đáp ứng người dùng."

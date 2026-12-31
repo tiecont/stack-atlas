@@ -1,1 +1,91 @@
-<p class="lead">EOS mạnh nhưng có phạm vi cụ thể. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="transaction-tren-nhieu-partition">Transaction trên nhiều partition</h2><p>Transactional producer có thể atomically publish record tới nhiều Kafka partitions và gắn offset consume vào transaction cho consume-transform-produce workflow.</p><h2 id="read-committed">Read committed</h2><p>Consumer muốn chỉ thấy committed transactional records phải dùng isolation phù hợp. Nếu không, abort record có thể vẫn được fetch theo semantics khác.</p><h2 id="exactly-once-khong-xuyen-moi-database">Exactly-once không xuyên mọi database</h2><p>Kafka transaction không tự biến PostgreSQL + HTTP payment + Kafka thành một atomic transaction. External side effects vẫn cần idempotency/outbox/saga.</p><div class="callout warn"><strong>Giới hạn quan trọng</strong>“Exactly once” luôn phải hỏi: exactly once ở phạm vi nào?</div><h2 id="khi-nao-dung">Khi nào dùng</h2><p>Dùng khi pipeline Kafka→Kafka thật sự cần atomic read-process-write. Nếu business side effect ở DB, thường transactional outbox/inbox dễ reasoning hơn.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Kafka EOS có scope rõ ràng.</li><li>External side effects không tự tham gia Kafka transaction.</li><li>Đừng trả giá complexity nếu at-least-once + idempotency đã đủ.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Kafka Transactions mang lại Exactly-Once Semantics (EOS) cho luồng consume-transform-produce bên trong Kafka, nhưng đi kèm chi phí độ trễ, rủi ro LSO stall và dừng cứng ở ranh giới cluster.</p>
+
+<h2 id="transaction-tren-nhieu-partition">Transaction trên nhiều partition</h2>
+<p><strong>Transaction Coordinator</strong> trên broker lưu trạng thái giao dịch trong topic nội bộ <code>__transaction_state</code> (trên production phải cấu hình <code>transaction.state.log.replication.factor=3</code> và <code>transaction.state.log.min.isr=2</code> để tránh mất trạng thái giao dịch khi broker sập). Mỗi transactional producer khai báo một <code>transactional.id</code> ổn định; khi pod mới khởi động với cùng ID, coordinator tăng <code>producer_epoch</code> lên +1 và <strong>fence zombie instance cũ</strong> bằng lỗi <code>ProducerFenced</code>. Trong giao dịch consume-transform-produce, producer ghi output ra nhiều partition cùng offset vào <code>__consumer_offsets</code> theo 2 pha: ghi <code>PREPARE_COMMIT</code> → phát <code>COMMIT</code>/<code>ABORT</code> control marker tới từng partition → chốt <code>COMPLETE_COMMIT</code>.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Kiến trúc Kafka Transaction Coordinator, Zombie Fencing và Read Committed LSO"><defs><marker id="tx-arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/></marker><marker id="tx-red" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#dc2626"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Kafka EOS: Transaction Coordinator, Zombie Fencing &amp; Read-Committed (LSO)</text><rect x="16" y="38" width="536" height="168" rx="12" fill="#f0f9ff" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="6 4"/><text x="284" y="54" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">Phạm vi Exactly-Once (chỉ bên trong Kafka Cluster)</text><rect x="26" y="68" width="104" height="48" rx="10" fill="#e0f2fe" stroke="#64748b" stroke-width="1.2"/><text x="78" y="89" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Input Topic</text><text x="78" y="105" text-anchor="middle" fill="#334155" font-size="10">offset N</text><rect x="156" y="66" width="152" height="52" rx="10" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.2"/><text x="232" y="87" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Tx Client (epoch=2)</text><text x="232" y="104" text-anchor="middle" fill="#4c1d95" font-size="10">tx.id=ledger-p0</text><rect x="156" y="144" width="152" height="48" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/><text x="232" y="164" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="800">Zombie (epoch=1)</text><text x="232" y="180" text-anchor="middle" fill="#b91c1c" font-size="10">Fenced: ProducerFenced</text><rect x="344" y="66" width="194" height="52" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/><text x="441" y="87" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Transaction Coordinator</text><text x="441" y="104" text-anchor="middle" fill="#78350f" font-size="10">__transaction_state (2PC)</text><rect x="344" y="144" width="194" height="48" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/><text x="441" y="164" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Output + __consumer_offsets</text><text x="441" y="180" text-anchor="middle" fill="#166534" font-size="10">Data + COMMIT Marker | LSO</text><rect x="568" y="66" width="136" height="52" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/><text x="636" y="87" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Consumer</text><text x="636" y="104" text-anchor="middle" fill="#166534" font-size="10">read_committed (&lt;=LSO)</text><rect x="568" y="144" width="136" height="48" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/><text x="636" y="164" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="800">DB / HTTP API</text><text x="636" y="180" text-anchor="middle" fill="#b91c1c" font-size="10">Ngoài EOS: cần Inbox</text><path d="M130 92 L150 92" stroke="#0284c7" stroke-width="2.2" marker-end="url(#tx-arr)"/><path d="M308 92 L338 92" stroke="#0284c7" stroke-width="2.2" marker-end="url(#tx-arr)"/><path d="M441 118 L441 138" stroke="#0284c7" stroke-width="2.2" marker-end="url(#tx-arr)"/><path d="M308 168 L338 168" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#tx-red)"/><path d="M538 162 L556 162 L556 92 L562 92" fill="none" stroke="#0284c7" stroke-width="2.2" marker-end="url(#tx-arr)"/></svg><figcaption>Transaction Coordinator điều phối 2PC và zombie fencing trong Kafka; side effect ngoài DB/HTTP vẫn cần Inbox/Outbox.</figcaption></figure>
+
+<h2 id="read-committed">Read committed</h2>
+<p>Consumer đọc topic transactional bắt buộc bật <code>isolation.level=read_committed</code>. Broker theo dõi <strong>LSO (Last Stable Offset)</strong> — offset nhỏ nhất của transaction đang mở — và chỉ cho phép consumer đọc tới trước LSO, đồng thời lọc bỏ các batch có <code>ABORT</code> marker. Trong <code>franz-go</code>, <code>NewGroupTransactSession</code> gom trọn vòng đời này:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">sess, err := kgo.NewGroupTransactSession(
+    kgo.SeedBrokers(brokers...),
+    kgo.ConsumerGroup("ledger-transform-cg"),
+    kgo.ConsumeTopics("raw-transfers"),
+    kgo.TransactionalID("ledger-transform-pod-0"),
+    kgo.FetchIsolationLevel(kgo.ReadCommitted()),
+)
+if err != nil {
+    return err
+}
+defer sess.Close()
+fetches := sess.PollFetches(ctx)
+if err := sess.Begin(); err != nil {
+    return err
+}
+fetches.EachRecord(func(r *kgo.Record) {
+    sess.Produce(ctx, transformRecord(r), nil)
+})
+_, err = sess.End(ctx, kgo.TryCommit)</code></pre>
+
+<h2 id="exactly-once-khong-xuyen-moi-database">Exactly-once không xuyên mọi database</h2>
+<p>Kafka Transaction Coordinator không phải bộ điều phối 2PC cho PostgreSQL, Redis hay cổng thanh toán HTTP. Nếu ứng dụng của bạn vừa trừ tiền trong cơ sở dữ liệu vừa gọi <code>sess.End()</code> mà gặp timeout ở pha commit Kafka, DB đã ghi nhận giao dịch còn Kafka lại abort và replay batch — gây trừ tiền hai lần nếu thiếu khóa chống trùng lặp ở đích ghi.</p>
+
+<div class="callout warn"><strong>Giới hạn quan trọng</strong>“Exactly-once” chỉ có giá trị trong phạm vi Kafka→Kafka. Khi đi ra DB hoặc HTTP bên ngoài, hãy dùng <strong>Transactional Outbox</strong> và <strong>Idempotent Inbox</strong>.</div>
+
+<h2 id="khi-nao-dung">Khi nào dùng</h2>
+<p>Chọn Kafka EOS cho pipeline Kafka→Kafka cần tính nguyên tử cao; với đích ghi là DB/API ngoài, at-least-once kết hợp Inbox/Outbox đơn giản và ít độ trễ hơn:</p>
+
+<table>
+<thead>
+<tr>
+<th>Mô hình</th>
+<th>Phạm vi atomic</th>
+<th>Độ trễ thêm</th>
+<th>Zombie fencing</th>
+<th>Nên chọn khi</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>At-least-once + Inbox</td>
+<td>DB state + dedup key</td>
+<td>Rất thấp</td>
+<td>DB unique/lock</td>
+<td>Kafka → PostgreSQL/HTTP</td>
+</tr>
+<tr>
+<td>Kafka EOS</td>
+<td>Nhiều topic + offsets</td>
+<td>Cao hơn (2PC + LSO)</td>
+<td><code>transactional.id</code> + epoch</td>
+<td>Kafka → Kafka stream processing</td>
+</tr>
+<tr>
+<td>Outbox + Inbox</td>
+<td>End-to-end 2 service</td>
+<td>Theo relay/CDC</td>
+<td>Độc lập từng DB</td>
+<td>Microservices ghi DB rồi phát event</td>
+</tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>LSO stall làm đóng băng consumer <code>read_committed</code>:</strong> Một producer mở transaction rồi treo trước <code>transaction.timeout.ms</code> (60s), khiến LSO đứng yên và chặn cả các bản ghi đã commit phía sau. <em>Khắc phục:</em> giữ transaction ngắn (100–500ms) và abort ngay khi lỗi. <em>Tín hiệu:</em> khoảng cách <code>high_watermark - last_stable_offset</code> và <code>transaction_abort_rate</code>.</li>
+<li><strong>Lỗi <code>ProducerFenced</code> liên hoàn hoặc phình <code>__transaction_state</code>:</strong> Hai pod dùng trùng <code>transactional.id</code> đá nhau liên tục, hoặc sinh UUID ngẫu nhiên mỗi restart làm mất tác dụng fencing. <em>Khắc phục:</em> map <code>transactional.id</code> cố định theo StatefulSet ordinal. <em>Tín hiệu:</em> <code>producer_fenced_total</code> và dung lượng log <code>__transaction_state</code>.</li>
+<li><strong>Gọi HTTP/DB giữa Kafka transaction mà thiếu idempotency key:</strong> Khi rebalance gây abort transaction, bên thứ ba bị gọi lặp hai lần. <em>Khắc phục:</em> tách external side effect sang Outbox/Inbox có idempotency key. <em>Tín hiệu:</em> <code>tx_aborted_total</code> đối chiếu với <code>duplicate_external_call_total</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Giới hạn Kafka EOS trong luồng Kafka→Kafka; dùng Outbox/Inbox cho DB và HTTP bên ngoài.</li>
+<li>Bật <code>isolation.level=read_committed</code> trên mọi consumer đọc topic transactional.</li>
+<li>Gán <code>transactional.id</code> ổn định theo StatefulSet/worker để đảm bảo zombie fencing.</li>
+<li>Giữ thời lượng transaction ngắn và alert khi <code>high_watermark - LSO</code> tăng kéo dài.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

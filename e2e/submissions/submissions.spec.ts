@@ -35,6 +35,18 @@ const baseSubmission = {
 async function mockSubmissionsApi(page: Page, handler: SubmissionMockHandler) {
   await page.route('**/api/v1/submissions**', async (route) => {
     const request = route.request();
+    const origin = request.headers()['origin'] ?? 'http://127.0.0.1:3001';
+    const cors = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-headers':
+        'content-type, accept, x-request-id, traceparent, idempotency-key',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+    };
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
     const url = new URL(request.url());
     const rawBody = request.postData();
     const body = rawBody ? (JSON.parse(rawBody) as unknown) : null;
@@ -46,6 +58,7 @@ async function mockSubmissionsApi(page: Page, handler: SubmissionMockHandler) {
     });
     await route.fulfill({
       status: reply.status,
+      headers: cors,
       contentType: reply.problem ? 'application/problem+json' : 'application/json',
       body: JSON.stringify(reply.body),
     });
@@ -98,7 +111,7 @@ test('Go practice workspace is keyboard accessible and polls QUEUED -> RUNNING -
   });
 
   await page.goto('/practice/');
-  await expect(page.getByRole('heading', { name: 'Go Practice Workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Practice IDE' })).toBeVisible();
 
   const editor = page.getByLabel(/Solution file \(solution\.go\)/);
   await expect(editor).toBeVisible();
@@ -181,13 +194,13 @@ test('navigation and Go articles link cleanly to the Go Practice Workspace', asy
   }));
 
   await page.goto('/articles/golang/types-zero-values/');
-  const practiceLink = page.getByRole('link', { name: 'Open Go Practice Workspace' });
+  const practiceLink = page.getByRole('link', { name: 'Open Practice Workspace' });
   await expect(practiceLink).toHaveAttribute('href', '/practice/');
   const challengeLink = page.getByRole('link', { name: /Challenge:/ });
   await expect(challengeLink).toHaveAttribute('href', /\/practice\/\?exercise=/);
   await practiceLink.click();
   await expect(page).toHaveURL(/\/practice\/$/);
-  await expect(page.getByRole('heading', { name: 'Go Practice Workspace' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Practice IDE' })).toBeVisible();
 });
 
 test('Go Practice IDE supports ?exercise= deep-linking, track filtering, hints, and Ctrl+Enter submit', async ({

@@ -1,0 +1,164 @@
+<p class="lead">Khi một yêu cầu HTTP chạm tới card mạng máy chủ Linux và đi vào tiến trình Go hay Node.js chạy bên trong container, gói tin phải vượt qua hàng loạt hàng đợi: <strong>NIC RX Ring Buffer</strong>, bộ xử lý ngắt mềm <strong>NAPI SoftIRQ</strong>, các hook lọc/NAT của <strong>Netfilter &amp; conntrack</strong>, hai hàng đợi bắt tay <strong>TCP SYN/Accept</strong>, bộ đệm socket (<code>sk_buff</code>) và đường ống ảo <strong>veth pair</strong>. Chỉ một nút thắt nhỏ ở bất kỳ tầng nào cũng có thể gây rớt gói âm thầm hoặc spike độ trễ kết nối hàng giây.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Hành trình gói tin nhận vào trong Linux Networking Stack từ NIC Ring Buffer qua NAPI, Netfilter conntrack, veth tới TCP socket">
+    <defs>
+      <marker id="arr-linux-networking-stack" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Linux RX Packet Path: NIC DMA -&gt; SoftIRQ -&gt; Netfilter/conntrack -&gt; veth -&gt; App</text>
+
+    <rect x="18" y="54" width="114" height="66" rx="8" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+    <text x="75" y="76" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">NIC RX Ring</text>
+    <text x="75" y="92" text-anchor="middle" fill="#334155" font-size="9">DMA -&gt; sk_buff</text>
+    <text x="75" y="106" text-anchor="middle" fill="#334155" font-size="9">Hard IRQ -&gt; NAPI</text>
+
+    <rect x="156" y="54" width="128" height="66" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="220" y="76" text-anchor="middle" fill="#78350f" font-size="10" font-weight="700">NET_RX SoftIRQ</text>
+    <text x="220" y="92" text-anchor="middle" fill="#92400e" font-size="9">XDP / tc ingress</text>
+    <text x="220" y="106" text-anchor="middle" fill="#92400e" font-size="9">RPS / RSS queue</text>
+
+    <rect x="308" y="54" width="136" height="66" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="376" y="76" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">Netfilter / IP</text>
+    <text x="376" y="92" text-anchor="middle" fill="#991b1b" font-size="9">conntrack + DNAT</text>
+    <text x="376" y="106" text-anchor="middle" fill="#991b1b" font-size="9">Route / Bridge</text>
+
+    <rect x="468" y="54" width="108" height="66" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="522" y="76" text-anchor="middle" fill="#4c1d95" font-size="10" font-weight="700">veth Pair</text>
+    <text x="522" y="92" text-anchor="middle" fill="#5b21b6" font-size="9">Host NS -&gt; Pod NS</text>
+    <text x="522" y="106" text-anchor="middle" fill="#5b21b6" font-size="9">eth0 inside Pod</text>
+
+    <rect x="600" y="54" width="102" height="66" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="651" y="76" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">TCP Socket</text>
+    <text x="651" y="92" text-anchor="middle" fill="#166534" font-size="9">SYN + Accept Q</text>
+    <text x="651" y="106" text-anchor="middle" fill="#166534" font-size="9">RecvBuf -&gt; read()</text>
+
+    <line x1="132" y1="87" x2="154" y2="87" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-networking-stack)"/>
+    <line x1="284" y1="87" x2="306" y2="87" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-networking-stack)"/>
+    <line x1="444" y1="87" x2="466" y2="87" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-networking-stack)"/>
+    <line x1="576" y1="87" x2="598" y2="87" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-networking-stack)"/>
+
+    <rect x="52" y="146" width="616" height="52" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="360" y="166" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Các điểm dễ rơi gói âm thầm (Silent Drop Hotspots)</text>
+    <text x="360" y="185" text-anchor="middle" fill="#475569" font-size="9">1. NIC RX ring full (ethtool -S) · 2. netdev_budget / softnet_stat · 3. nf_conntrack table full · 4. somaxconn ListenOverflows</text>
+  </svg>
+  <figcaption>Mọi gói tin qua Linux stack đều được bọc trong cấu trúc sk_buff. Hiệu năng mạng ổn định đòi hỏi không có hàng đợi nào bị tràn từ NIC ring buffer tới hàng đợi accept của ứng dụng.</figcaption>
+</figure>
+
+<section id="packet-rx-and-skbuff">
+  <h2>1. Từ Card mạng (NIC) tới sk_buff và cơ chế NAPI SoftIRQ</h2>
+  <p>Khi khung Ethernet tới card mạng, NIC dùng DMA ghi trực tiếp dữ liệu vào một vòng đệm nhận (<strong>RX Ring Buffer</strong>) đã được driver cấp phát sẵn trong RAM và phát một ngắt phần cứng (Hard IRQ). Nếu ở tốc độ 10 Gbps mỗi gói tin đều sinh một Hard IRQ, CPU sẽ chết chìm vì xử lý ngắt. Để giải quyết, Linux sử dụng kiến trúc <strong>NAPI (New API)</strong>: Hard IRQ đầu tiên chỉ đánh dấu thiết bị cần kiểm tra rồi tắt tạm ngắt phần cứng và lên lịch cho <strong><code>NET_RX</code> SoftIRQ</strong> (hoặc luồng <code>ksoftirqd</code>). Bộ xử lý SoftIRQ sẽ poll gói tin theo từng lô (giới hạn bởi <code>net.core.netdev_budget</code> và <code>netdev_budget_usecs</code>) để gom chi phí xử lý, đồng thời kết hợp <strong>RSS (Receive Side Scaling)</strong> băm bộ 4-tuple (IP nguồn/đích, port nguồn/đích) phân tải sang nhiều core CPU khác nhau.</p>
+  <p>Xuyên suốt các tầng L2, L3, L4 trong kernel, gói tin được đại diện bởi cấu trúc <strong><code>struct sk_buff</code> (socket buffer)</strong>. Điểm thông minh của <code>sk_buff</code> là nó không sao chép lại payload khi đi qua từng tầng giao thức: kernel chỉ tịnh tiến các con trỏ <code>head</code>, <code>data</code>, <code>tail</code>, <code>end</code> để bóc tách hoặc gắn thêm Ethernet/IP/TCP header với chi phí O(1). Tuy nhiên, mỗi gói tin vẫn tốn chi phí cấp phát descriptor và duyệt qua toàn bộ stack TCP/IP — lý do công nghệ <strong>eBPF/XDP</strong> (chạy ngay trước cả bước cấp phát <code>sk_buff</code>) có thể loại bỏ gói DDoS ở tốc độ hàng chục triệu gói mỗi giây.</p>
+</section>
+
+<section id="tcp-queues-and-buffers">
+  <h2>2. Hai hàng đợi TCP Listen (SYN / Accept) và Socket Buffer Auto-tuning</h2>
+  <p>Khi một tiến trình server gọi <code>listen(fd, backlog)</code>, Linux duy trì <strong>hai hàng đợi tách biệt hoàn toàn</strong> cho quá trình bắt tay 3 bước TCP:</p>
+  <ul>
+    <li><strong>SYN Queue (Incomplete Connection Queue):</strong> Lưu các kết nối mới nhận gói <code>SYN</code> và đã gửi lại <code>SYN-ACK</code> nhưng chưa nhận <code>ACK</code> cuối từ client. Kích thước giới hạn bởi <code>net.ipv4.tcp_max_syn_backlog</code>. Khi bị tấn công SYN Flood làm tràn hàng đợi này, cơ chế <code>tcp_syncookies = 1</code> cho phép kernel mã hóa trạng thái vào số thứ tự TCP mà không cần lưu bộ nhớ.</li>
+    <li><strong>Accept Queue (Complete Connection Queue):</strong> Lưu các kết nối đã hoàn tất bắt tay 3 bước và đang nằm chờ ứng dụng gọi <code>accept()</code> để lấy ra. Kích thước tối đa của nó là <code>min(backlog_cua_app, net.core.somaxconn)</code>. Nếu vòng lặp ứng dụng bị kẹt (ví dụ GC stop-the-world hoặc khóa CPU) khiến Accept Queue đầy, Linux mặc định âm thầm đánh rơi gói <code>ACK</code> cuối của client (<code>tcp_abort_on_overflow = 0</code>), làm client phải chờ hết RTO (1 giây, rồi 3 giây) mới truyền lại — biểu hiện thành những cú spike kết nối kỳ lạ đúng tròn 1s hoặc 3s!</li>
+  </ul>
+  <p>Với dữ liệu trên kết nối đã thiết lập, Linux tự động co giãn bộ đệm gửi/nhận socket (<strong>TCP auto-tuning</strong>) nằm trong biên <code>net.ipv4.tcp_rmem</code> và <code>tcp_wmem</code> (<code>min default max</code>), đồng thời bị chặn trần bởi <code>net.core.rmem_max</code> và <code>wmem_max</code>. Trên đường truyền băng thông lớn và độ trễ cao (High BDP — Bandwidth-Delay Product, ví dụ 10 Gbps xuyên vùng với RTT 80ms cần BDP ~100 MiB), trần mặc định 4–6 MiB sẽ bóp chặt thông lượng của một kết nối TCP đơn lẻ ngay cả khi mạng hoàn toàn rảnh.</p>
+</section>
+
+<section id="netfilter-conntrack-veth">
+  <h2>3. Netfilter, conntrack, veth Pair và so sánh Dataplane Container</h2>
+  <p>Mọi tường lửa <code>iptables</code>, <code>nftables</code>, Kubernetes <code>kube-proxy</code> và NAT trên Linux đều móc vào 5 điểm hook của khung <strong>Netfilter</strong>: <code>PREROUTING</code>, <code>INPUT</code>, <code>FORWARD</code>, <code>OUTPUT</code>, và <code>POSTROUTING</code>. Để thực hiện stateful firewall và dịch địa chỉ <code>DNAT</code>/<code>SNAT</code> (như Service ClusterIP trong Kubernetes), Netfilter phụ thuộc vào bảng theo dõi trạng thái kết nối <strong><code>nf_conntrack</code></strong>.</p>
+  <p>Để kết nối một container nằm trong Network Namespace riêng với mạng host, Linux sử dụng cặp thiết bị ảo <strong><code>veth pair</code></strong> hoạt động như một sợi cáp mạng nối thẳng hai đầu: gói tin đi vào <code>eth0</code> trong container sẽ lập tức chui ra đầu <code>vethXXXXXX</code> trên host (gắn vào Linux bridge <code>cni0</code> hoặc định tuyến L3 thuần). Bảng sau so sánh các mô hình dataplane phổ biến trên Linux hiện đại:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Dataplane</th>
+        <th>Cơ chế vận chuyển gói tin</th>
+        <th>Độ phức tạp &amp; Hiệu năng</th>
+        <th>Phù hợp khi nào</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>veth + iptables</strong></td>
+        <td>Gói qua veth, duyệt tuần tự chuỗi luật Netfilter + conntrack</td>
+        <td><code>O(N)</code> theo số Kubernetes Service; tải CPU tăng mạnh khi vượt ~5.000 service</td>
+        <td>Cụm nhỏ hoặc môi trường mặc định đơn giản</td>
+      </tr>
+      <tr>
+        <td><strong>veth + IPVS / nftables</strong></td>
+        <td>Dùng bảng băm (hash table) trong kernel thay cho danh sách tuyến tính</td>
+        <td><code>O(1)</code> tra cứu dịch vụ, hỗ trợ nhiều thuật toán cân bằng tải</td>
+        <td>Cụm quy mô trung bình–lớn vẫn muốn bám sát Netfilter chuẩn</td>
+      </tr>
+      <tr>
+        <td><strong>eBPF (Cilium)</strong></td>
+        <td>Chạy chương trình BPF ngay tại socket hook (<code>sock_ops</code>) và <code>tc</code>, bỏ qua Netfilter/iptables</td>
+        <td>Rút ngắn mạnh đường đi gói tin, giảm độ trễ P99 và tránh tắc nghẽn conntrack</td>
+        <td>Cụm Kubernetes tải cao, yêu cầu network policy L3–L7 và observability sâu</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="network-diagnostics-toolkit">
+  <h2>4. Bộ lệnh chẩn đoán tầng mạng Linux không đoán mò</h2>
+  <p>Thay vì chỉ dùng <code>ping</code> hay <code>curl</code> rồi nghi ngờ ứng dụng chậm, kỹ sư Linux kiểm tra trực tiếp các bộ đếm nội bộ của kernel bằng <code>ss</code>, <code>nstat</code> và <code>conntrack</code>. Đoạn script kiểm tra dưới đây tổng hợp toàn bộ chỉ số sức khỏe cốt lõi của tầng mạng trên một node chỉ trong một giây:</p>
+  <pre><code class="language-bash">#!/usr/bin/env bash
+# Kiểm tra hàng đợi TCP listen, bộ đếm rớt gói kernel và trạng thái conntrack
+set -euo pipefail
+
+echo "=== 1. Listening sockets (Recv-Q = current AcceptQ, Send-Q = max backlog) ==="
+ss -lnt '( sport = :80 or sport = :443 or sport = :8080 )'
+
+echo "=== 2. TCP Overflow, Drops &amp; Retransmits (từ /proc/net/netstat &amp; snmp) ==="
+nstat -az TcpExtListenOverflows TcpExtListenDrops TcpRetransSegs \
+  TcpExtTCPSynRetrans TcpExtTCPTimeouts 2&gt;/dev/null || \
+  grep -E "ListenOverflows|ListenDrops" /proc/net/netstat
+
+echo "=== 3. SoftIRQ Drops (cột 2 = dropped, cột 3 = time_squeeze) ==="
+awk '{printf "CPU%-2d processed=%d dropped=%d time_squeeze=%d\n", NR-1, strtonum("0x"$1), strtonum("0x"$2), strtonum("0x"$3)}' \
+  /proc/net/softnet_stat | head -n 8
+
+echo "=== 4. Trạng thái bảng nf_conntrack ==="
+if [[ -r /proc/sys/net/netfilter/nf_conntrack_count ]]; then
+  cur=$(cat /proc/sys/net/netfilter/nf_conntrack_count)
+  max=$(cat /proc/sys/net/netfilter/nf_conntrack_max)
+  echo "nf_conntrack: ${cur} / ${max} ($(( cur * 100 / max ))%)"
+fi
+
+echo "=== 5. Phân bố trạng thái kết nối TCP &amp; Ephemeral Ports ==="
+ss -tan | awk 'NR&gt;1 {state[$1]++} END {for (s in state) printf "%-14s %d\n", s, state[s]}'
+echo "ip_local_port_range: $(cat /proc/sys/net/ipv4/ip_local_port_range)"</code></pre>
+  <p>Đặc biệt chú ý cách đọc lệnh <code>ss -lnt</code>: đối với socket đang ở trạng thái <code>LISTEN</code>, cột <code>Recv-Q</code> <strong>không phải</strong> số byte chưa đọc mà là <em>số kết nối đang chờ trong Accept Queue</em>, còn cột <code>Send-Q</code> là <em>kích thước tối đa của Accept Queue</em>. Nếu <code>Recv-Q</code> thường xuyên tiệm cận <code>Send-Q</code> và <code>TcpExtListenOverflows</code> tăng dần, bạn đã tìm ra chính xác nguyên nhân gây độ trễ kết nối.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi mạng Linux điển hình trên Production</h2>
+  <ul>
+    <li><strong>Tràn bảng <code>nf_conntrack</code> gây rớt kết nối hàng loạt (<code>nf_conntrack: table full, dropping packet</code>):</strong> Trên node chạy API gateway hoặc proxy lượng truy cập lớn với hàng chục nghìn kết nối ngắn, bảng conntrack mặc định (65.536 hoặc 131.072 mục) nhanh chóng đầy 100%. Hệ quả là mọi gói <code>SYN</code> mới bị kernel vứt bỏ ngay lập tức, DNS lookup chập chờn và health check fail dây chuyền. <em>Khắc phục:</em> nâng <code>net.netfilter.nf_conntrack_max</code> kèm <code>hashsize</code> tương ứng (tỷ lệ 4:1), rút ngắn <code>nf_conntrack_tcp_timeout_time_wait</code> hoặc miễn theo dõi (<code>NOTRACK</code>) cho luồng nội bộ không cần NAT.</li>
+    <li><strong>Độ trễ DNS đúng tròn 5 giây vì Race Condition trong <code>conntrack</code> UDP SNAT:</strong> Khi ứng dụng trong container dùng glibc gửi đồng thời truy vấn DNS <code>A</code> và <code>AAAA</code> trên cùng một socket nguồn qua cùng port ra ngoài veth/SNAT, hai luồng CPU có thể tranh chấp chèn cùng bộ 5-tuple vào bảng <code>conntrack</code> khiến một gói bị drop; client chờ đúng <code>timeout:5</code> giây mới retry. <em>Khắc phục:</em> bật tùy chọn <code>options single-request-reopen</code> trong <code>/etc/resolv.conf</code>, dùng NodeLocal DNSCache qua TCP, hoặc chạy kernel Linux 5.x+ đã vá cơ chế hash clash conntrack.</li>
+    <li><strong>Cạn Ephemeral Port và tích tụ <code>TIME_WAIT</code> khi gọi upstream không dùng Keep-Alive:</strong> Dịch vụ proxy tạo hàng nghìn kết nối TCP mới mỗi giây tới cùng một cặp IP:Port đích mà không bật HTTP keep-alive connection pool. Mỗi kết nối đóng chủ động bị giữ ở trạng thái <code>TIME_WAIT</code> trong 60 giây (2xMSL), nhanh chóng ăn sạch dải ~28.000 cổng trong <code>ip_local_port_range</code> và báo lỗi <code>EADDRNOTAVAIL</code>. <em>Khắc phục:</em> luôn tái sử dụng kết nối (connection pooling / HTTP/2), mở rộng <code>ip_local_port_range = 10240 65535</code> và bật <code>net.ipv4.tcp_tw_reuse = 1</code> cho kết nối outbound (tuyệt đối không dùng tùy chọn cũ nguy hiểm <code>tcp_tw_recycle</code> đã bị xóa từ Linux 4.12).</li>
+    <li><strong>Accept Queue tràn vì <code>somaxconn</code> nhỏ hơn mức burst traffic:</strong> Trên một số ảnh container hoặc cấu hình cũ, <code>net.core.somaxconn</code> chỉ là 128 hoặc 512 (dù Linux 5.4+ đã nâng lên 4096), hoặc ứng dụng tự truyền <code>backlog = 128</code> vào <code>listen()</code>. Khi gặp đợt burst 1.000 kết nối đồng thời, <code>TcpExtListenOverflows</code> nhảy vọt. <em>Khắc phục:</em> nâng đồng bộ cả <code>net.core.somaxconn</code>, <code>tcp_max_syn_backlog</code> và tham số backlog ở tầng ứng dụng/Nginx.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng tùy tiện chỉnh sysctl mạng từ bài blog cũ:</strong> Nhiều hướng dẫn cũ trên Internet vẫn khuyên bật <code>net.ipv4.tcp_tw_recycle = 1</code> (gây rớt gói nghiêm trọng sau NAT và đã bị xóa khỏi kernel) hoặc tắt <code>tcp_timestamps</code> (làm hỏng cơ chế bảo vệ PAWS và vô hiệu hóa <code>tcp_tw_reuse</code>). Mọi thay đổi sysctl phải bắt nguồn từ số liệu đo được ở <code>nstat</code>, <code>ss</code> và <code>ethtool -S</code>.</div>
+
+<section id="checklist">
+  <h2>6. Checklist vận hành Linux Networking Stack</h2>
+  <ul class="checklist">
+    <li>Giám sát liên tục tỷ lệ sử dụng <code>nf_conntrack_count / nf_conntrack_max</code> (đặt cảnh báo sớm ở ngưỡng 70%) cùng bộ đếm <code>insert_failed</code> và <code>drop</code>.</li>
+    <li>Theo dõi <code>TcpExtListenOverflows</code>, <code>TcpExtListenDrops</code> và <code>softnet_stat</code> cột <code>dropped</code> / <code>time_squeeze</code> trong Prometheus Node Exporter.</li>
+    <li>Bật HTTP Keep-Alive / gRPC multiplexing và mở rộng <code>ip_local_port_range</code> để tránh cạn ephemeral port trên các dịch vụ proxy/gateway.</li>
+    <li>Kiểm tra đối xứng <code>backlog</code> của ứng dụng với <code>net.core.somaxconn</code> (cả trong network namespace của container, vì <code>somaxconn</code> là tham số namespaced).</li>
+    <li>Đánh giá nâng cấp sang NodeLocal DNSCache và dataplane IPVS/eBPF khi cụm Kubernetes vượt vài nghìn Service.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.kernel.org/networking/ip-sysctl.html">The Linux Kernel Documentation: IP Sysctl Parameters</a></li>
+    <li><a href="https://docs.kernel.org/networking/scaling.html">The Linux Kernel Documentation: Scaling in the Linux Networking Stack (RSS/RPS/NAPI)</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man8/ss.8.html">Linux man-pages: ss(8) — Socket Statistics</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man4/veth.4.html">Linux man-pages: veth(4) — Virtual Ethernet Device</a></li>
+  </ul>
+</section>

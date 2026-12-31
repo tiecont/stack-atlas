@@ -1,7 +1,135 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>password
-  |
-salt + password hash
-  |
-stored hash
-  |
-verify on login</pre></div></section><section id="kh-ng-d-ng"><h2>Không dùng</h2><ul><li>plain SHA-256</li><li>MD5</li><li>reversible encryption</li></ul></section><section id="operational-concerns"><h2>Operational concerns</h2><p>Password hashing cost cần được tune để đủ chậm với attacker nhưng vẫn nằm trong login latency budget.</p></section>
+<p class="lead">Khi cơ sở dữ liệu người dùng bị rò rỉ qua backup hở hoặc SQL injection, lớp phòng thủ cuối cùng bảo vệ tài khoản người dùng chính là cách bạn lưu mật khẩu. Tuyệt đối không mã hóa hai chiều để giải mã lại, và không dùng hàm băm nhanh như SHA-256; mật khẩu phải được xử lý bằng <strong>memory-hard password hashing</strong> kèm salt ngẫu nhiên riêng cho từng tài khoản.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Quy trình lưu và xác minh mật khẩu bằng Argon2id, salt ngẫu nhiên và so sánh constant-time">
+    <defs>
+      <marker id="arr-pwd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="20" y="24" fill="#0f766e" font-size="11" font-weight="700">1. SIGNUP / PASSWORD CHANGE</text>
+    <rect x="20" y="34" width="118" height="44" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="79" y="53" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Plain Password</text>
+    <text x="79" y="68" text-anchor="middle" fill="#0369a1" font-size="10">+ 16B CSPRNG Salt</text>
+    <rect x="172" y="34" width="150" height="44" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="247" y="53" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Argon2id KDF</text>
+    <text x="247" y="68" text-anchor="middle" fill="#115e59" font-size="10">m=64MiB, t=3, p=1</text>
+    <rect x="356" y="34" width="264" height="44" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="488" y="53" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Stored PHC String in PostgreSQL</text>
+    <text x="488" y="68" text-anchor="middle" fill="#15803d" font-size="10">$argon2id$v=19$m=65536,t=3,p=1$salt$hash</text>
+    <line x1="138" y1="56" x2="170" y2="56" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-pwd)"/>
+    <line x1="322" y1="56" x2="354" y2="56" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-pwd)"/>
+    <line x1="20" y1="100" x2="620" y2="100" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="20" y="120" fill="#5b21b6" font-size="11" font-weight="700">2. LOGIN VERIFICATION</text>
+    <rect x="20" y="130" width="142" height="48" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="91" y="150" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Input + Stored Salt</text>
+    <text x="91" y="166" text-anchor="middle" fill="#5b21b6" font-size="10">Parse Params (m, t, p)</text>
+    <rect x="196" y="130" width="154" height="48" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="273" y="150" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Recompute Argon2id</text>
+    <text x="273" y="166" text-anchor="middle" fill="#115e59" font-size="10">Bounded Worker Pool</text>
+    <rect x="384" y="130" width="236" height="48" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="502" y="150" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">ConstantTimeCompare</text>
+    <text x="502" y="166" text-anchor="middle" fill="#78350f" font-size="10">Auto Rehash if Cost Outdated</text>
+    <line x1="162" y1="154" x2="194" y2="154" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-pwd)"/>
+    <line x1="350" y1="154" x2="382" y2="154" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-pwd)"/>
+  </svg>
+  <figcaption>Mỗi mật khẩu có salt ngẫu nhiên riêng lưu kèm tham số thuật toán trong chuỗi PHC, giúp nâng cấp cost theo thời gian mà không bắt người dùng đổi mật khẩu ngay lập tức.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Tại sao hàm băm thường không đủ an toàn</h2>
+  <p>Các hàm băm mật mã như SHA-256 hay BLAKE3 được thiết kế để chạy càng nhanh càng tốt. Trên một dàn GPU hiện đại, kẻ tấn công có thể thử hàng chục tỷ ứng viên mật khẩu mỗi giây nếu bảng <code>users</code> bị đánh cắp. Ngược lại, một password hashing algorithm đạt chuẩn phải <strong>cố tình tốn tài nguyên</strong> cả về CPU lẫn RAM (memory-hard), làm đội chi phí brute-force offline lên hàng triệu lần trong khi chỉ tốn khoảng 50–150ms cho một lần đăng nhập hợp lệ.</p>
+  <p>Ngoài ra, mỗi bản ghi mật khẩu phải dùng một <strong>unique cryptographic salt</strong> dài tối thiểu 16 byte sinh từ <code>crypto/rand</code>. Salt không cần bí mật; mục đích của nó là vô hiệu hóa rainbow table và ngăn kẻ tấn công phát hiện hai người dùng có chung mật khẩu. Nếu cần thêm một lớp bảo vệ trước kịch bản lộ riêng database (nhưng không lộ KMS/app config), bạn có thể kết hợp thêm <strong>pepper</strong> (HMAC secret lưu ngoài DB) trước khi đưa vào KDF.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="algorithm-tradeoffs">So sánh các thuật toán lưu trữ mật khẩu</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Thuật toán</th>
+        <th>Kháng GPU / ASIC</th>
+        <th>Hạn chế cần lưu ý</th>
+        <th>Khuyến nghị Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Argon2id</strong></td>
+        <td>Rất cao (memory-hard + side-channel safe)</td>
+        <td>Cần giới hạn concurrency tránh OOM khi bị flood login</td>
+        <td>Lựa chọn ưu tiên hàng đầu cho hệ thống mới (OWASP)</td>
+      </tr>
+      <tr>
+        <td><strong>bcrypt</strong></td>
+        <td>Trung bình (tốn CPU, tốn ít RAM)</td>
+        <td>Cắt cụt mật khẩu sau <strong>72 bytes</strong> (nguy hiểm với passphrase dài)</td>
+        <td>Chấp nhận được ở hệ thống legacy với <code>cost &gt;= 12</code></td>
+      </tr>
+      <tr>
+        <td><strong>scrypt</strong></td>
+        <td>Cao (memory-hard)</td>
+        <td>Chuỗi chuẩn hóa tham số kém phổ biến hơn PHC của Argon2</td>
+        <td>Dùng được khi nền tảng không hỗ trợ Argon2id</td>
+      </tr>
+      <tr>
+        <td><strong>SHA-256 / MD5</strong></td>
+        <td>Gần như bằng 0</td>
+        <td>Quá nhanh trên GPU/ASIC; MD5 còn đụng độ băm</td>
+        <td><strong>Cấm tuyệt đối</strong> cho password storage</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-argon2">
+  <h2 id="go-argon2id">Cài đặt Argon2id và xác minh Constant-Time trong Go</h2>
+  <p>Lưu kết quả theo định dạng chuẩn PHC để giữ nguyên version, memory, iterations, parallelism và salt ngay trong một cột văn bản. Khi xác minh, luôn dùng <code>subtle.ConstantTimeCompare</code> để tránh timing side-channel:</p>
+  <pre><code class="language-go">func HashPassword(password string) (string, error) {
+    salt := make([]byte, 16)
+    if _, err := rand.Read(salt); err != nil {
+        return "", err
+    }
+    const (
+        mem  uint32 = 64 * 1024 // 64 MiB
+        iter uint32 = 3
+        par  uint8  = 1
+        kLen uint32 = 32
+    )
+    sum := argon2.IDKey([]byte(password), salt, iter, mem, par, kLen)
+    return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+        argon2.Version, mem, iter, par,
+        base64.RawStdEncoding.EncodeToString(salt),
+        base64.RawStdEncoding.EncodeToString(sum),
+    ), nil
+}
+
+func VerifyHash(password string, salt, expected []byte, mem, iter uint32, par uint8) bool {
+    actual := argon2.IDKey([]byte(password), salt, iter, mem, par, uint32(len(expected)))
+    return subtle.ConstantTimeCompare(actual, expected) == 1
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Rủi ro vận hành và lỗi triển khai phổ biến</h2>
+  <ul>
+    <li><strong>DoS cạn kiệt RAM trên endpoint login:</strong> Argon2id cấp phát 64 MiB cho mỗi lần verify; nếu không có semaphore giới hạn số hash đồng thời kết hợp rate limit, 200 request login song song sẽ làm pod Go bị OOMKill ngay lập tức.</li>
+    <li><strong>Lộ account enumeration qua chênh lệch thời gian:</strong> trả về 401 ngay sau 1ms khi email không tồn tại nhưng mất 90ms khi email có tồn tại giúp kẻ tấn công dò danh sách email hợp lệ. Hãy chạy một dummy hash khi không tìm thấy user.</li>
+    <li><strong>Chặn ký tự hoặc giới hạn quá ngắn:</strong> từ chối dấu cách hoặc giới hạn dưới 64 ký tự làm suy yếu passphrase của người dùng; nên chấp nhận tối thiểu 128 ký tự (nhưng vẫn đặt trần hợp lý như 1024 bytes để tránh DoS).</li>
+    <li><strong>Không nâng cấp cost theo thời gian:</strong> tham số hash tốt năm 2020 có thể quá yếu năm 2026; cần cơ chế tự động rehash khi người dùng đăng nhập thành công bằng hash cũ.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đo thực tế trên phần cứng production</strong>Đừng sao chép mù quáng tham số Argon2id từ blog. Hãy benchmark trên đúng CPU/RAM limit của container production sao cho một lần verify mất khoảng 50–150ms và đặt giới hạn concurrency tương ứng với bộ nhớ rảnh của pod.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai Password Storage</h2>
+  <ul class="checklist">
+    <li>Dùng <code>Argon2id</code> với salt 16 byte ngẫu nhiên từ <code>crypto/rand</code> cho mọi mật khẩu mới.</li>
+    <li>Dùng <code>subtle.ConstantTimeCompare</code> và chạy dummy verification khi không tìm thấy tài khoản để chống timing enumeration.</li>
+    <li>Đặt semaphore giới hạn số lượt verify song song kết hợp rate limit theo IP và tài khoản nhằm chống OOM DoS.</li>
+    <li>Cài đặt tự động rehash khi người dùng đăng nhập thành công nếu phát hiện hash dùng thuật toán hoặc cost cũ.</li>
+    <li>Kiểm tra mật khẩu người dùng đối chiếu danh sách mật khẩu bị rò rỉ phổ biến khi đăng ký hoặc đổi mật khẩu.</li>
+  </ul>
+</section>

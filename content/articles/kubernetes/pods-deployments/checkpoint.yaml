@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-02-pods-deployments
+article_slug: articles/kubernetes/pods-deployments
+title: "Pod và Deployment Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "pod-semantics"
+    prompt: "What do co-located containers inside one Pod share, and why should stateless Go APIs always run under a Deployment rather than as Bare Pods?"
+    prompt_vi: "Các container bên trong cùng một Pod chia sẻ những gì, và vì sao Go API stateless luôn phải chạy qua Deployment thay vì tạo Bare Pod?"
+    options:
+      - "Each container in a Pod gets a unique Pod IP and separate IPC namespace; Bare Pods self-heal and roll back automatically"
+      - "A Deployment edits Bare Pods in place without creating or retaining ReplicaSet objects"
+      - "Containers in a Pod share one Network Namespace (same Pod IP, localhost communication), IPC namespace, and volumes like emptyDir; because Pods are ephemeral, Deployment manages versioned ReplicaSets for self-healing, rollouts, and rollbacks"
+      - "Bare Pods spread automatically across Availability Zones without requiring topologySpreadConstraints"
+    options_vi:
+      - "Mỗi container trong cùng Pod nhận một Pod IP và IPC namespace riêng; Bare Pod tự phục hồi và rollback khi lỗi node"
+      - "Deployment chỉnh sửa trực tiếp Bare Pod tại chỗ mà không tạo hay lưu giữ các đối tượng ReplicaSet"
+      - "Các container trong cùng Pod dùng chung Network Namespace (cùng Pod IP, gọi nhau qua localhost), IPC namespace và volume như emptyDir; vì Pod ngắn hạn nên Deployment quản lý các ReplicaSet theo phiên bản để tự phục hồi, rollout và rollback"
+      - "Bare Pod tự động rải đều qua các Availability Zone mà không cần cấu hình topologySpreadConstraints"
+    correct_index: 2
+    explanation: "A Pod is an ephemeral scheduling unit whose containers share localhost networking and IPC; Deployment wraps versioned ReplicaSets to maintain replica counts, rolling updates, and safe kubectl rollout undo rollbacks."
+    explanation_vi: "Pod là đơn vị lập lịch ngắn hạn có các container dùng chung localhost và IPC; Deployment quản lý các ReplicaSet theo phiên bản để duy trì số replica, rolling update từng phần và rollback an toàn."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go API loses user sessions on every rollout, suffers a 100% outage during single-node maintenance despite replicas: 3, and runs inconsistent builds across replicas from the same manifest. What three pitfalls caused this?"
+    prompt_vi: "Một Go API mất toàn bộ phiên đăng nhập mỗi lần rollout, sập 100% khi bảo trì 1 node dù có replicas: 3 và chạy lệch phiên bản code giữa các replica cùng manifest. Ba sai lầm nào gây ra sự cố này?"
+    options:
+      - "Storing sessions on local Pod disk instead of Redis/PostgreSQL, omitting topologySpreadConstraints/anti-affinity (placing all 3 Pods on one node), and using mutable :latest tags instead of immutable SHA-256 digests"
+      - "Enabling readOnlyRootFilesystem: true and runAsNonRoot: true deleted Redis sessions and pinned all Pods to one node"
+      - "Setting revisionHistoryLimit: 5 prevented the Deployment from tracking previous ReplicaSets during rollouts"
+      - "Mounting a size-limited emptyDir for temp files caused kube-scheduler to ignore replicas: 3"
+    options_vi:
+      - "Lưu trạng thái phiên trên đĩa cục bộ của Pod thay vì Redis/PostgreSQL, thiếu topologySpreadConstraints/anti-affinity (để cả 3 Pod rơi vào cùng 1 node) và dùng tag :latest thay vì ghim digest SHA-256 bất biến"
+      - "Bật readOnlyRootFilesystem: true và runAsNonRoot: true xóa mất session trong Redis và dồn mọi Pod lên cùng 1 node"
+      - "Đặt revisionHistoryLimit: 5 ngăn Deployment giữ lại các ReplicaSet cũ trong quá trình rollout"
+      - "Mount emptyDir có sizeLimit cho tệp tạm khiến kube-scheduler bỏ qua khai báo replicas: 3"
+    correct_index: 0
+    explanation: "Keep Deployment workloads stateless (externalize sessions/files), spread replicas across nodes/AZs via topologySpreadConstraints, and pin immutable image digests so scale-out and rollbacks remain deterministic."
+    explanation_vi: "Luôn giữ Pod stateless (đẩy session/file sang Redis/DB/Object Storage), rải replica qua nhiều Node/AZ bằng topologySpreadConstraints và ghim immutable image digest để scale-out và kubectl rollout undo luôn xác định."
+  - id: q3
+    section_anchor: "workload-comparison"
+    prompt: "Why should you avoid packing a Go API and a Redis instance into the same Pod, and which controllers fit a database, a node log collector, and a DB migration?"
+    prompt_vi: "Vì sao không nên nhồi Go API và Redis vào chung một Pod, và những controller nào phù hợp cho cơ sở dữ liệu, agent thu thập log từng node và DB migration?"
+    options:
+      - "Packing Go API + Redis in one Pod improves scaling; use Deployment for databases, StatefulSet for migrations, and Job for node log collectors"
+      - "Co-locating independent services breaks independent scaling and couples crashes (use multi-container Pods only for tightly coupled sidecars/init helpers); use StatefulSet for databases, DaemonSet for 1-Pod-per-Node agents, and Job/CronJob for DB migrations"
+      - "Kubernetes forbids more than one container per Pod inside Deployments; use DaemonSet for HTTP APIs and Job for Kafka brokers"
+      - "Containers in the same Pod cannot communicate over localhost; use StatefulSet for stateless Go APIs to keep fixed names"
+    options_vi:
+      - "Nhồi Go API và Redis chung một Pod giúp scale tốt hơn; dùng Deployment cho database, StatefulSet cho migration và Job cho log collector"
+      - "Gộp hai dịch vụ độc lập làm mất khả năng scale riêng và khiến một tiến trình crash kéo chết tiến trình kia (chỉ dùng multi-container Pod cho sidecar/init gắn chặt); dùng StatefulSet cho database, DaemonSet cho 1 Pod mỗi Node và Job/CronJob cho DB migration"
+      - "Kubernetes cấm chạy quá một container trong cùng Pod thuộc Deployment; dùng DaemonSet cho HTTP API và Job cho Kafka"
+      - "Các container trong cùng Pod không gọi nhau qua localhost được; nên dùng StatefulSet cho Go API stateless để giữ tên cố định"
+    correct_index: 1
+    explanation: "Match workload controllers to lifecycle semantics: Deployment for stateless interchangeable replicas, StatefulSet for stable identity + dedicated PVCs, DaemonSet for per-node agents, and Job/CronJob for run-to-completion tasks."
+    explanation_vi: "Chọn controller đúng vòng đời: Deployment cho replica stateless thay thế lẫn nhau, StatefulSet cho danh tính và PVC riêng, DaemonSet cho agent mỗi node và Job/CronJob cho tác vụ chạy tới exit code 0 rồi kết thúc."

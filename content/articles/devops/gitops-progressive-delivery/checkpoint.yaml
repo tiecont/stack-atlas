@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: gitops-progressive-delivery
+article_slug: articles/devops/gitops-progressive-delivery
+title: "GitOps và Progressive Delivery: Canary, Blue-Green và Rollback Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: gitops-principles
+    prompt: "What is the primary security and operational advantage of pull-based GitOps over push-based CI deployment pipelines?"
+    prompt_vi: "Lợi thế bảo mật và vận hành cốt lõi của GitOps pull-based so với pipeline triển khai push-based từ CI là gì?"
+    options:
+      - "Cluster write credentials stay inside the cluster while the controller continuously detects and reconciles configuration drift against Git"
+      - "Pull-based GitOps eliminates the need to containerize applications or use SHA-256 image digests"
+      - "GitOps controllers bypass Kubernetes RBAC so deployments succeed without service accounts"
+      - "Pull-based deployments automatically rewrite breaking database migrations to be backward compatible"
+    options_vi:
+      - "Thông tin xác thực ghi vào cụm được giữ hoàn toàn bên trong cụm trong khi controller liên tục phát hiện và hội tụ drift so với Git"
+      - "GitOps pull-based loại bỏ hoàn toàn nhu cầu đóng gói container hoặc sử dụng SHA-256 digest"
+      - "Controller GitOps bỏ qua Kubernetes RBAC để mọi lần deploy đều thành công mà không cần service account"
+      - "Triển khai pull-based tự động viết lại các bản database migration phá vỡ thành tương thích ngược"
+    correct_index: 0
+    explanation: "In pull-based GitOps, an in-cluster controller pulls signed desired state from Git with read-only repo access and reconciles drift continuously without exposing cluster-admin credentials to external CI runners."
+    explanation_vi: "Với GitOps pull-based, controller trong cụm chỉ dùng quyền đọc Git để kéo trạng thái mong muốn và tự hội tụ drift liên tục mà không phải phơi thông tin quản trị cụm ra CI bên ngoài."
+  - id: q2
+    section_anchor: gitops-rollback-discipline
+    prompt: "An engineer resolves a production incident by running `kubectl rollout undo` directly against a cluster managed by Argo CD with `selfHeal: true`. What happens next?"
+    prompt_vi: "Một kỹ sư xử lý sự cố production bằng cách chạy trực tiếp `kubectl rollout undo` trên cụm đang được Argo CD quản lý với `selfHeal: true`. Điều gì sẽ xảy ra tiếp theo?"
+    options:
+      - "Argo CD automatically commits a `git revert` to the GitOps repository to match the live cluster"
+      - "Kubernetes disables Argo CD permanently until a cluster administrator restarts the API server"
+      - "Argo CD detects drift against the Git repository and self-heals by re-applying the broken revision from Git"
+      - "Argo CD deletes the namespace because the live revision no longer matches the helm chart version"
+    options_vi:
+      - "Argo CD tự động tạo commit `git revert` lên kho GitOps để khớp với trạng thái cụm thực tế"
+      - "Kubernetes vô hiệu hóa Argo CD vĩnh viễn cho tới khi quản trị viên khởi động lại API server"
+      - "Argo CD phát hiện lệch cấu hình so với Git và tự động self-heal bằng cách đẩy ngược phiên bản lỗi từ Git trở lại cụm"
+      - "Argo CD xóa toàn bộ namespace vì phiên bản đang chạy không còn khớp với phiên bản Helm chart"
+    correct_index: 2
+    explanation: "Because Git is the single source of truth, out-of-band `kubectl` rollbacks are treated as drift and reverted by `selfHeal`. Always perform durable GitOps rollbacks via `git revert` in the config repo."
+    explanation_vi: "Vì Git là nguồn chân lý duy nhất, thao tác rollback ngoài luồng bằng `kubectl` bị coi là drift và sẽ bị `selfHeal` ghi đè lại. Rollback bền vững phải thực hiện qua `git revert` trên Config Repo."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "Why can HTTP traffic-weight canary routing fail to isolate blast radius for a service that also consumes messages from a shared Kafka consumer group?"
+    prompt_vi: "Tại sao việc chia trọng số lưu lượng HTTP theo tỷ lệ canary có thể không cô lập được blast radius cho một dịch vụ đồng thời tiêu thụ message từ chung một Kafka consumer group?"
+    options:
+      - "Because Prometheus cannot scrape metrics from pods that connect to Kafka brokers"
+      - "Because HTTP ingress weights do not throttle queue consumption, allowing a buggy canary pod to pull and fail real production messages from assigned partitions"
+      - "Because Kafka forbids running two different container image digests within the same cluster"
+      - "Because Gateway API automatically converts Kafka TCP connections into HTTP/2 streams"
+    options_vi:
+      - "Vì Prometheus không thể thu thập metrics từ các pod có kết nối tới Kafka broker"
+      - "Vì trọng số HTTP ở Ingress không kiểm soát luồng đọc hàng đợi, khiến Pod canary bị lỗi vẫn hút và làm hỏng message production thật trên các partition được gán"
+      - "Vì Kafka cấm chạy đồng thời hai container image digest khác nhau trong cùng một cụm"
+      - "Vì Gateway API tự động chuyển đổi kết nối TCP của Kafka thành luồng HTTP/2"
+    correct_index: 1
+    explanation: "Ingress/Mesh traffic splitting governs synchronous HTTP/gRPC requests only; asynchronous queue workers pull partitions independently based on replica count or consumer assignment."
+    explanation_vi: "Chia tải ở Ingress/Mesh chỉ kiểm soát request HTTP/gRPC đồng bộ; worker đọc hàng đợi bất đồng bộ sẽ nhận partition độc lập theo số replica hoặc chiến lược phân bổ consumer."

@@ -1,7 +1,113 @@
-<section id="structure"><h2>Structure</h2><div class="diagram"><pre>app
-├─ identity
-├─ jobs
-├─ applications
-└─ billing
+<p class="lead"><strong>Modular Monolith</strong> giữ hệ thống trong một đơn vị triển khai duy nhất nhưng thực thi ranh giới module bên trong nghiêm ngặt không kém microservices. Đây là điểm cân bằng tối ưu giúp duy trì ACID transaction và local call nhanh gọn mà vẫn mở đường tách service khi cần.</p>
 
-one process, explicit module APIs</pre></div></section><section id="why-useful"><h2>Why useful</h2><p>Giữ transaction/local calls đơn giản trong khi vẫn chuẩn bị boundary cho tương lai.</p></section><section id="discipline"><h2>Discipline</h2><ul><li>no cross-module table access</li><li>module API rõ</li><li>dependency direction rõ</li><li>tests per module</li></ul></section>
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Cấu trúc Modular Monolith gồm 1 Go binary với 4 module cô lập qua Public API và schema DB riêng">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Modular Monolith: Single Process, Strict Internal Boundaries</text>
+<rect x="16" y="34" width="608" height="104" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="30" y="51" fill="#0f766e" font-size="10" font-weight="700">Single Deployable Go Binary (In-Process Public Module APIs + Event Bus)</text>
+<rect x="28" y="60" width="132" height="66" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+<text x="94" y="79" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">identity</text>
+<text x="94" y="96" text-anchor="middle" fill="#334155" font-size="8">api.go (public)</text>
+<text x="94" y="112" text-anchor="middle" fill="#64748b" font-size="8">internal/ (private)</text>
+<rect x="178" y="60" width="132" height="66" rx="7" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+<text x="244" y="79" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">jobs</text>
+<text x="244" y="96" text-anchor="middle" fill="#334155" font-size="8">api.go (public)</text>
+<text x="244" y="112" text-anchor="middle" fill="#64748b" font-size="8">internal/ (private)</text>
+<rect x="328" y="60" width="132" height="66" rx="7" fill="#ffffff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="394" y="79" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">applications</text>
+<text x="394" y="96" text-anchor="middle" fill="#334155" font-size="8">api.go (public)</text>
+<text x="394" y="112" text-anchor="middle" fill="#64748b" font-size="8">internal/ (private)</text>
+<rect x="478" y="60" width="132" height="66" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+<text x="544" y="79" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">billing</text>
+<text x="544" y="96" text-anchor="middle" fill="#334155" font-size="8">api.go (public)</text>
+<text x="544" y="112" text-anchor="middle" fill="#64748b" font-size="8">internal/ (private)</text>
+<line x1="94" y1="126" x2="94" y2="148" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="244" y1="126" x2="244" y2="148" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="394" y1="126" x2="394" y2="148" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="544" y1="126" x2="544" y2="148" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="28" y="154" width="132" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="94" y="173" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">schema: identity</text>
+<rect x="178" y="154" width="132" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="244" y="173" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">schema: jobs</text>
+<rect x="328" y="154" width="132" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="394" y="173" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">schema: apps</text>
+<rect x="478" y="154" width="132" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="544" y="173" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">schema: billing</text>
+</svg>
+<figcaption>Bốn module chạy chung một process nhưng trình biên dịch Go chặn import vào internal/ và PostgreSQL tách riêng schema cho từng module.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="ky-luat-modular-monolith">Tại sao Modular Monolith hiệu quả và kỷ luật bắt buộc</h2>
+<p>Khác với "Big Ball of Mud" nơi mọi file gọi chéo nhau tự do, <strong>Modular Monolith</strong> áp đặt bốn quy tắc thép: mỗi module chỉ phơi bày một public API hẹp, ẩn toàn bộ persistence và entity trong <code>internal/</code>, cấm tuyệt đối truy vấn chéo bảng của module khác và duy trì chiều phụ thuộc không vòng lặp (DAG).</p>
+<p>Ngôn ngữ Go đặc biệt phù hợp với mô hình này vì chính trình biên dịch thực thi cơ chế <code>internal/</code> ở mức package tree. Bạn nhận được latency ở mức nanosecond cho local calls, refactor an toàn qua compiler, test end-to-end cực nhanh và khả năng cắt riêng module <code>billing</code> thành microservice độc lập sau này chỉ bằng cách thay hàm gọi nội bộ bằng gRPC client.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-trade-off">So sánh Monolith truyền thống, Modular Monolith và Microservices</h2>
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Big Ball of Mud</th><th>Modular Monolith</th><th>Microservices</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Độ phức tạp vận hành</strong></td><td>Thấp</td><td>Thấp (1 binary, 1 CI/CD)</td><td>Rất cao (nhiều repo, mạng, mesh)</td></tr>
+<tr><td><strong>Ranh giới dữ liệu</strong></td><td>Không có; JOIN tự do</td><td>Schema riêng + cấm query chéo</td><td>DB tách vật lý hoàn toàn</td></tr>
+<tr><td><strong>Scale độc lập</strong></td><td>Không</td><td>Chỉ scale nguyên process</td><td>Scale riêng từng service nóng</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="cuong-che-boundary-go">Cưỡng chế Module Boundary bằng <code>internal/</code> và CI Check trong Go</h2>
+<p>Đặt repository và domain model vào <code>modules/billing/internal/</code> để compiler tự động chặn mọi module khác import trực tiếp:</p>
+<pre><code class="language-go">// File: modules/billing/api.go — chỉ export contract hẹp cho các module khác.
+package billing
+
+import (
+	"context"
+	"stackatlas/modules/billing/internal/store"
+)
+
+type ChargeInput struct {
+	OrderID     string
+	AmountCents int64
+}
+
+type Module struct {
+	repo *store.PostgresRepo // Ẩn hoàn toàn bên trong billing/internal.
+}
+
+func New(repo *store.PostgresRepo) *Module { return &amp;Module{repo: repo} }
+
+// Charge là điểm vào duy nhất; module applications không thể chạm bảng billing.invoices.
+func (m *Module) Charge(ctx context.Context, in ChargeInput) (string, error) {
+	return m.repo.InsertCharge(ctx, in.OrderID, in.AmountCents)
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes khiến Modular Monolith thoái hóa</h2>
+<ul>
+<li><strong>Ăn gian bằng SQL JOIN chéo schema:</strong> Code Go đã tách sạch nhưng câu truy vấn ở module <code>jobs</code> vẫn <code>JOIN billing.invoices</code> phá vỡ ranh giới dữ liệu ngầm bên dưới.</li>
+<li><strong>Phụ thuộc vòng (Circular Dependency):</strong> Module A gọi B và B gọi ngược lại A buộc team phải tạo package <code>shared/</code> khổng lồ chứa hết logic chung, xóa nhòa mọi biên giới.</li>
+<li><strong>Không có test kiểm soát kiến trúc trong CI:</strong> Chỉ quy ước bằng miệng mà thiếu kiểm tra tự động (như <code>depguard</code> hoặc <code>go list</code>) khiến ranh giới nhanh chóng bị xé rào khi chạy deadline.</li>
+<li><strong>Chia sẻ chung một connection pool không giới hạn:</strong> Một module báo cáo chạy query nặng chiếm sạch pool kết nối DB làm tê liệt cả module thanh toán trong cùng process.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Chìa khóa thành công:</strong> Nếu đội ngũ của bạn không giữ nổi kỷ luật ranh giới trong một Modular Monolith, tách sang Microservices sẽ không tự động tạo ra ranh giới sạch mà chỉ biến mớ rối nội bộ thành Distributed Monolith đắt đỏ hơn.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist xây dựng Modular Monolith</h2>
+<ul class="checklist">
+<li>Đặt toàn bộ logic nội bộ và repository vào <code>modules/&lt;name&gt;/internal/</code>, chỉ giữ contract DTO ở gói gốc module.</li>
+<li>Tách PostgreSQL schema và cấu hình linter/CI (<code>depguard</code>) chặn import trái phép giữa các module.</li>
+<li>Viết test độc lập cho từng module để đảm bảo mỗi miền có thể kiểm chứng riêng rẽ không phụ thuộc toàn app.</li>
+<li>Cô lập connection pool hoặc timeout ngân sách riêng cho các module nặng I/O như báo cáo và xuất file.</li>
+</ul>
+</section>

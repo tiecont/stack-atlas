@@ -7,16 +7,30 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-core-transactions
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-postgres-rls-sql
+prerequisites:
+- season-06-postgresql-with-go-01-postgres-mental-model
+related:
+- season-16-performance-engineering-11-database-performance
+- season-06-postgresql-with-go-11-n-plus-one-batching
+- season-06-postgresql-with-go-12-pagination-keyset
+labs:
+- postgres-deadlock-explain
+exercises:
+- sql-top-k-per-group
+- sql-cohort-retention
+checkpoint_id: articles/postgresql/explain-analyze
 status: published
 url: /articles/postgresql/explain-analyze/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/10-explain-analyze.html
+created_at: '2026-05-12'
+updated_at: '2026-12-07'
 schema_version: 1

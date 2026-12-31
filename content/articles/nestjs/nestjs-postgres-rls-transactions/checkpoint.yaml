@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-postgres-rls-transactions
+article_slug: articles/nestjs/nestjs-postgres-rls-transactions
+title: "NestJS với PostgreSQL: Transaction Management và Row-Level Security Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: failure-modes
+    prompt: "Why can PostgreSQL Row-Level Security silently fail to isolate tenants if the NestJS API connects using the default postgres database role?"
+    prompt_vi: "Tại sao PostgreSQL Row-Level Security có thể âm thầm mất tác dụng cô lập tenant nếu NestJS API kết nối bằng role mặc định postgres?"
+    options:
+      - "Because roles with SUPERUSER or BYPASSRLS attributes bypass all RLS policies even when FORCE ROW LEVEL SECURITY is enabled"
+      - "Because the postgres role cannot execute set_config() inside a transaction"
+      - "Because node-postgres disables RLS whenever SSL is turned off"
+      - "Because FORCE ROW LEVEL SECURITY only applies to INSERT statements"
+    options_vi:
+      - "Vì các role có thuộc tính SUPERUSER hoặc BYPASSRLS bỏ qua toàn bộ chính sách RLS ngay cả khi đã bật FORCE ROW LEVEL SECURITY"
+      - "Vì role postgres không thể chạy hàm set_config() bên trong transaction"
+      - "Vì node-postgres tự tắt RLS khi không bật kết nối SSL"
+      - "Vì FORCE ROW LEVEL SECURITY chỉ áp dụng cho câu lệnh INSERT"
+    correct_index: 0
+    explanation: "PostgreSQL always allows SUPERUSER and BYPASSRLS roles to bypass RLS policies; production services must connect as a dedicated non-superuser, NOBYPASSRLS runtime role."
+    explanation_vi: "PostgreSQL luôn cho phép role SUPERUSER và BYPASSRLS vượt qua chính sách RLS; dịch vụ production bắt buộc phải kết nối bằng một runtime role riêng không có SUPERUSER và mang NOBYPASSRLS."
+  - id: q2
+    section_anchor: rls-sql-and-nestjs-code
+    prompt: "Why must TenantContextService pass true as the third argument to set_config('app.current_org_id', $1, true) inside a BEGIN...COMMIT block?"
+    prompt_vi: "Tại sao TenantContextService bắt buộc phải truyền true ở tham số thứ ba của set_config('app.current_org_id', $1, true) bên trong khối BEGIN...COMMIT?"
+    options:
+      - "To persist the organization ID permanently in postgresql.conf across server restarts"
+      - "To allow queries running outside any transaction to reuse the previous tenant's context"
+      - "To scope the setting strictly to the current transaction (SET LOCAL) so PostgreSQL resets it automatically on COMMIT or ROLLBACK, preventing cross-tenant bleed on pooled connections"
+      - "To skip UUID validation and convert invalid strings into NULL automatically"
+    options_vi:
+      - "Để lưu vĩnh viễn organization ID vào postgresql.conf qua các lần khởi động lại server"
+      - "Để các câu truy vấn chạy ngoài transaction có thể tái sử dụng ngữ cảnh của tenant trước đó"
+      - "Để giới hạn thiết lập đúng trong phạm vi transaction hiện tại (SET LOCAL) giúp PostgreSQL tự reset khi COMMIT hoặc ROLLBACK, ngăn nhiễm chéo tenant qua connection pool"
+      - "Để bỏ qua bước kiểm tra UUID và tự đổi chuỗi sai định dạng thành NULL"
+    correct_index: 2
+    explanation: "Setting is_local = true makes the GUC transaction-local, guaranteeing the tenant context vanishes on COMMIT/ROLLBACK and remains safe with pg.Pool and PgBouncer transaction pooling."
+    explanation_vi: "Đặt is_local = true giới hạn biến GUC đúng trong transaction hiện tại, đảm bảo ngữ cảnh tenant tự xóa sạch khi COMMIT/ROLLBACK và an toàn trên pg.Pool cũng như PgBouncer transaction pooling."
+  - id: q3
+    section_anchor: unit-of-work-mechanics
+    prompt: "Why is calling pool.query('BEGIN') followed by pool.query('INSERT ...') broken in node-postgres?"
+    prompt_vi: "Tại sao gọi lần lượt pool.query('BEGIN') rồi pool.query('INSERT ...') lại sai nghiêm trọng trong node-postgres?"
+    options:
+      - "Because pg.Pool does not support parameterized queries inside transactions"
+      - "Because consecutive pool.query() calls can be dispatched to different physical connections in the pool, leaving BEGIN dangling on one client while INSERT runs in autocommit on another"
+      - "Because pool.query() automatically forces SERIALIZABLE isolation on every statement"
+      - "Because NestJS intercepts pool.query() and converts BEGIN into a read-only cursor"
+    options_vi:
+      - "Vì pg.Pool không hỗ trợ truy vấn có tham số bên trong transaction"
+      - "Vì các lời gọi pool.query() liên tiếp có thể rơi vào hai kết nối vật lý khác nhau trong pool, khiến BEGIN treo trên client này còn INSERT chạy autocommit trên client khác"
+      - "Vì pool.query() tự ép mức cô lập SERIALIZABLE cho mọi câu lệnh"
+      - "Vì NestJS chặn pool.query() và biến BEGIN thành con trỏ chỉ đọc"
+    correct_index: 1
+    explanation: "Transactions in PostgreSQL are bound to a single connection. You must check out one PoolClient via pool.connect(), execute all transaction statements on it, and release it in finally."
+    explanation_vi: "Transaction trong PostgreSQL gắn với một kết nối vật lý duy nhất. Bạn phải mượn một PoolClient qua pool.connect(), chạy toàn bộ câu lệnh trên client đó và release trong finally."

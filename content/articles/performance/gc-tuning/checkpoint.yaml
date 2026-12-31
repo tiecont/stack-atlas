@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-09-gc-tuning
+article_slug: articles/performance/gc-tuning
+title: "Garbage Collector và GOMEMLIMIT Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "With GOGC=100, a Go service finishes GC with 200 MB of live heap; under GOMEMLIMIT, how do GOGC, GOMEMLIMIT's soft limit, and Go's built-in GC CPU limiter interact?"
+    prompt_vi: "Với GOGC=100, một dịch vụ Go sau khi dọn rác còn lại 200 MB live heap; khi đặt thêm GOMEMLIMIT, mối tương tác giữa GOGC, giới hạn mềm GOMEMLIMIT và cơ chế giới hạn CPU GC tích hợp sẵn của Go diễn ra như thế nào?"
+    options:
+      - "GOGC=100 caps live heap permanently at 100 MB, while GOMEMLIMIT hard-crashes the process with SIGKILL the instant heap reaches the threshold"
+      - "Normally Target Heap = Live × (1 + GOGC/100) = 400 MB, but as total Go runtime memory approaches the GOMEMLIMIT soft limit the pacer runs GC earlier to stay under budget—and if live heap itself crowds the limit, Go's GC CPU limiter caps GC CPU at 50% (allowing slight overshoot) to prevent an infinite thrashing death spiral"
+      - "Setting GOMEMLIMIT disables GOGC completely so Go never triggers GC until 100% of container memory is filled"
+      - "Go's GC CPU limiter stops garbage collection completely whenever total pod CPU exceeds 50%, guaranteeing zero STW pauses"
+    options_vi:
+      - "GOGC=100 khóa cứng live heap ở 100 MB, còn GOMEMLIMIT tự gửi SIGKILL tắt ngay tiến trình ngay khoảnh khắc heap chạm ngưỡng"
+      - "Thông thường Target Heap = Live × (1 + GOGC/100) = 400 MB, nhưng khi tổng bộ nhớ runtime tiến sát giới hạn mềm GOMEMLIMIT thì pacer ép GC chạy sớm hơn để kìm RAM—và nếu live heap thật sự áp sát trần, GC CPU limiter chặn CPU của GC ở tối đa 50% (cho phép vượt nhẹ trần mềm) để tránh vòng xoáy treo cứng vĩnh viễn"
+      - "Đặt GOMEMLIMIT sẽ vô hiệu hóa hoàn toàn GOGC khiến Go không bao giờ chạy GC cho tới khi đầy 100% RAM container"
+      - "GC CPU limiter của Go tắt hẳn garbage collection mỗi khi tổng CPU pod vượt quá 50%, đảm bảo không còn STW pause"
+    correct_index: 1
+    explanation: "GOGC sets the relative growth ratio (Target = Live × (1 + GOGC/100)), while GOMEMLIMIT enforces a soft ceiling on Go-managed memory by running GC more frequently near the limit. The 50% GC CPU limiter prevents total livelock if live data genuinely approaches GOMEMLIMIT."
+    explanation_vi: "GOGC quy định tỷ lệ tăng tương đối (Target = Live × (1 + GOGC/100)), còn GOMEMLIMIT áp trần mềm lên tổng bộ nhớ do Go runtime quản lý bằng cách chạy GC sớm hơn khi sát ngưỡng. Bộ chặn 50% CPU GC giúp tiến trình không bị treo cứng hoàn toàn nếu live heap chạm sát trần."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "A Go pod with Kubernetes limits.memory: 1Gi sets GOMEMLIMIT=1GiB to maximize usable RAM, yet still gets OOMKilled during traffic spikes; meanwhile another pod with a memory leak sets GOMEMLIMIT=850MiB and experiences 50% GC CPU and collapsed p99 latency before OOMKilling anyway. Why did both happen?"
+    prompt_vi: "Một pod Go có Kubernetes limits.memory: 1Gi đặt đúng GOMEMLIMIT=1GiB để tận dụng hết RAM nhưng vẫn bị OOMKill lúc cao tải; trong khi pod khác bị memory leak đặt GOMEMLIMIT=850MiB lại vọt CPU GC lên 50% và sụp đổ p99 trước khi vẫn bị OOMKill. Vì sao cả hai hiện tượng này xảy ra?"
+    options:
+      - "GOMEMLIMIT excludes non-Go memory (cgo, mmap, binary, page cache) and cannot stop a real leak—causing GC thrashing up to 50% CPU before OOM"
+      - "Kubernetes ignores limits.memory whenever debug.SetMemoryLimit is called in Go code"
+      - "GOMEMLIMIT only counts pointer-free []byte slices and ignores struct pointers stored inside Go maps"
+      - "Setting GOMEMLIMIT=850MiB disables Mark Assist so the leak fills RAM without consuming any GC CPU"
+    options_vi:
+      - "GOMEMLIMIT không tính bộ nhớ ngoài Go (cgo, mmap, binary, page cache) và không chữa được leak thật—khiến GC thrashing tới 50% CPU trước khi vẫn OOM"
+      - "Kubernetes bỏ qua limits.memory bất cứ khi nào mã Go gọi debug.SetMemoryLimit"
+      - "GOMEMLIMIT chỉ đếm các mảng []byte không con trỏ và bỏ qua các con trỏ struct nằm trong map Go"
+      - "Đặt GOMEMLIMIT=850MiB làm tắt Mark Assist khiến vùng rò rỉ lấp đầy RAM mà không tiêu tốn chút CPU GC nào"
+    correct_index: 0
+    explanation: "GOMEMLIMIT excludes non-Go memory (cgo, mmap, binary segments, page cache), so setting it to 100% of container limit leaves zero cushion against Linux OOMKill. Likewise, against a true memory leak or unbounded cache, GOMEMLIMIT only induces GC thrashing (up to 50% CPU) before OOM."
+    explanation_vi: "GOMEMLIMIT không bao gồm bộ nhớ ngoài Go runtime (cgo, mmap, binary, page cache) nên đặt 100% giới hạn container vẫn dễ dính OOMKill. Ngược lại, khi có memory leak thật hoặc cache vô hạn, GOMEMLIMIT chỉ đẩy GC vào thrashing (tới 50% CPU) trước khi vẫn bị OOM."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "Why does the golden rule say \"reduce allocations first, tune GC second\"—and when is raising GOGC (e.g., 200–400) paired with GOMEMLIMIT=85% actually beneficial on Kubernetes?"
+    prompt_vi: "Vì sao nguyên tắc vàng nhấn mạnh \"giảm allocation trước, chỉnh GC sau\"—và trong trường hợp nào việc nâng GOGC (ví dụ 200–400) kết hợp GOMEMLIMIT=85% trên Kubernetes thực sự mang lại lợi ích?"
+    options:
+      - "Lowering GOGC to 25 improves CPU, RAM, and p99 latency simultaneously because smaller heaps require fewer Mark Assist cycles"
+      - "Storing a 500 MB in-memory cache as map[string]*Struct with millions of pointers minimizes GC mark CPU regardless of GOGC"
+      - "GOGC and GOMEMLIMIT only trade CPU against RAM along the same curve (whereas cutting hot-path allocations improves CPU, RAM, and p99 together); pairing higher GOGC (200–400) with GOMEMLIMIT=85% helps stable services with small live heaps, high allocation rates, and spare pod RAM reduce GC cycle frequency safely"
+      - "Setting GOGC=off without GOMEMLIMIT is the safest default for all multi-tenant Kubernetes microservices"
+    options_vi:
+      - "Giảm GOGC xuống 25 cải thiện đồng thời cả CPU, RAM lẫn p99 latency vì heap nhỏ cần ít chu kỳ Mark Assist hơn"
+      - "Lưu cache 500 MB trong bộ nhớ dạng map[string]*Struct chứa hàng triệu con trỏ giúp tối thiểu hóa CPU pha mark của GC bất kể GOGC"
+      - "GOGC và GOMEMLIMIT chỉ dịch chuyển điểm đánh đổi giữa CPU và RAM trên cùng đường cong (trong khi giảm allocation trên hot path cải thiện đồng thời cả CPU, RAM và p99); nâng GOGC=200..400 kèm GOMEMLIMIT=85% phù hợp với dịch vụ ổn định có live heap nhỏ, tốc độ cấp phát cao và dư RAM pod để giảm số vòng GC an toàn"
+      - "Đặt GOGC=off mà không cần GOMEMLIMIT là cấu hình mặc định an toàn nhất cho mọi microservice chạy chung host trên Kubernetes"
+    correct_index: 2
+    explanation: "Tuning GOGC/GOMEMLIMIT cannot shrink total work—it only shifts CPU vs RAM trade-offs (and pointer-heavy heaps amplify mark scan cost). Cutting allocations improves all three metrics; once done, GOGC=200..400 + GOMEMLIMIT=85% safely leverages already-paid pod RAM to cut GC cycles."
+    explanation_vi: "Tinh chỉnh GOGC/GOMEMLIMIT chỉ dịch chuyển cân bằng CPU/RAM (và heap dày đặc con trỏ như map[string]*Struct làm pha mark rất tốn CPU). Cắt giảm allocation mới cải thiện đồng thời cả ba chỉ số; sau đó nâng GOGC=200..400 kèm GOMEMLIMIT=85% tận dụng RAM dư trên pod để giảm tần suất GC mà vẫn có phanh chống OOM."

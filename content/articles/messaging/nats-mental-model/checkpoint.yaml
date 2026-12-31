@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-10-nats-mental-model
+article_slug: articles/messaging/nats-mental-model
+title: "NATS và JetStream Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-subjects
+    prompt: "How does Core NATS differ from NATS JetStream in routing abstraction and delivery guarantees?"
+    prompt_vi: "Core NATS và NATS JetStream khác nhau như thế nào về lớp trừu tượng định tuyến và cam kết chuyển phát?"
+    options:
+      - "Core NATS routes via AMQP exchanges and bindings, whereas JetStream replaces subjects with Kafka partition numbers"
+      - "Core NATS provides durable disk replay by default, while JetStream strips storage down for low-latency request/reply"
+      - "Both route over hierarchical subjects (exact/wildcards), but Core NATS is best-effort/request-reply while JetStream adds streams, replay, and ACKs"
+      - "JetStream disables subject wildcard matching so every durable consumer must bind to one literal subject name"
+    options_vi:
+      - "Core NATS định tuyến bằng AMQP exchange và binding, còn JetStream thay subject bằng số hiệu partition kiểu Kafka"
+      - "Core NATS mặc định lưu đĩa cho phép replay, còn JetStream bỏ lưu trữ để tối ưu request/reply độ trễ thấp"
+      - "Cả hai đều định tuyến qua subject phân cấp (exact/wildcard), nhưng Core NATS là best-effort/request-reply còn JetStream bổ sung stream bền vững, replay và ACK"
+      - "JetStream tắt hoàn toàn wildcard trên subject nên mọi durable consumer phải đăng ký đúng một chuỗi subject cố định"
+    correct_index: 2
+    explanation: "Subjects are NATS's central routing abstraction across both tiers. Core NATS delivers ultra-simple best-effort messaging and request/reply to active subscribers; JetStream layers persistence, retention, replay, and explicit acknowledgements on top of subjects."
+    explanation_vi: "Subject là lớp định tuyến cốt lõi của NATS. Core NATS nổi bật ở sự tối giản cho best-effort messaging và request/reply tới subscriber đang online, còn JetStream bổ sung lớp persistence, retention, replay và consumer ACK khi cần độ bền."
+  - id: q2
+    section_anchor: 3-jetstream
+    prompt: "A service publishes security audit events over Core NATS subjects without creating a JetStream Stream. During a 20-second rolling restart of the audit writer, hundreds of records vanish permanently. Why?"
+    prompt_vi: "Một dịch vụ phát sự kiện security audit qua subject của Core NATS mà không tạo JetStream Stream. Trong 20 giây rolling restart của audit writer, hàng trăm bản ghi mất vĩnh viễn. Vì sao?"
+    options:
+      - "NATS wildcard subscriptions discard messages automatically whenever a second subscriber joins during rollout"
+      - "Core NATS is best-effort with no persistence or offline buffering; events need a JetStream Stream and durable ACKed consumer"
+      - "Core NATS routed the audit messages into a hidden request/reply inbox that expired after one second"
+      - "The audit writer omitted acks=all on the Core NATS subject, which only drops events during rolling restarts"
+    options_vi:
+      - "Wildcard subscription của NATS tự động loại bỏ message mỗi khi có subscriber thứ hai tham gia lúc rollout"
+      - "Core NATS là best-effort không lưu trữ hay đệm cho subscriber offline; cần JetStream Stream và consumer quản lý ACK"
+      - "Core NATS đã đẩy các bản ghi audit vào một request/reply inbox ẩn tự hết hạn chỉ sau một giây"
+      - "Audit writer thiếu cấu hình acks=all trên Core NATS subject vốn chỉ làm rơi sự kiện lúc rolling restart"
+    correct_index: 1
+    explanation: "Core NATS does not store messages on disk or remember disconnected consumers. Durable workloads like audit trails require a JetStream Stream configured with retention and durable consumers that explicitly ACK processed messages."
+    explanation_vi: "Core NATS không lưu trữ trên đĩa và không giữ trạng thái consumer khi ngắt kết nối. Các luồng không chấp nhận mất dữ liệu như audit trail bắt buộc dùng JetStream Stream có retention và consumer quản lý ACK."
+  - id: q3
+    section_anchor: 4-ch-n-theo-requirement
+    prompt: "Comparing (1) transient realtime UI typing/presence notifications against (2) durable audit events inside a NATS architecture, which choice reflects requirement-driven selection?"
+    prompt_vi: "Khi so sánh (1) thông báo realtime tạm thời về typing/presence trên UI với (2) sự kiện audit bền vững trong kiến trúc NATS, lựa chọn nào phản ánh đúng tư duy chọn theo requirement?"
+    options:
+      - "Run both workloads on JetStream because Core NATS should never be deployed in production environments"
+      - "Run both workloads on Core NATS and ask upstream clients to resend audit logs manually after disconnects"
+      - "Replace NATS with Kafka for both workloads because JetStream cannot track consumer state or event replay"
+      - "Use Core NATS for loss-tolerant transient UI signals and JetStream for durable audit events needing retention, replay, and ACKs"
+    options_vi:
+      - "Chạy cả hai workload trên JetStream vì Core NATS không bao giờ được khuyến nghị dùng trên môi trường production"
+      - "Chạy cả hai workload trên Core NATS và yêu cầu client tự gửi lại audit log thủ công sau mỗi lần rớt mạng"
+      - "Thay NATS bằng Kafka cho cả hai vì JetStream không hỗ trợ theo dõi trạng thái consumer hay replay sự kiện"
+      - "Dùng Core NATS cho tín hiệu UI realtime tạm thời chấp nhận hao hụt, và JetStream cho sự kiện audit cần retention, replay và ACK"
+    correct_index: 3
+    explanation: "There is no universally 'best' broker or mode. Match the delivery contract to each workload: Core NATS shines for transient low-latency fan-out and request/reply, while JetStream serves durable, replayable, acknowledged streams."
+    explanation_vi: "Không có broker hay chế độ nào 'tốt nhất' cho mọi bài toán. Hãy chọn theo delivery contract: Core NATS tối ưu cho tín hiệu realtime tạm thời độ trễ cực thấp, còn JetStream phục vụ các luồng cần durability, retention, replay và ACK."

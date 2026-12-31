@@ -1,6 +1,71 @@
-<p class="lead">Bài cuối không thêm abstraction mới. Mục tiêu là ghép các pieces thành lifecycle nhất quán và thấy production quality đến từ nhiều quyết định nhỏ phối hợp với nhau.</p><h2 id="1-folder-structure-v-a">1. Folder structure vừa đủ</h2><pre><span class="code-label">text</span><code>cmd/api/main.go
-internal/httpapi/
-internal/user/
-internal/order/
-internal/store/
-internal/platform/</code></pre><h2 id="2-startup">2. Startup</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Startup composition"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Startup composition</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Config</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB Pool</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Services</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Router</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">HTTP Server</text></svg><figcaption>Tạo dependency ở composition root; validate trước khi serve traffic.</figcaption></figure><h2 id="3-request-path">3. Request path</h2><p>Request ID → auth → validation → service → repository → response mapping. Context deadline và cancellation đi xuyên suốt path.</p><h2 id="4-production-checklist">4. Production checklist</h2><ul class="checklist"><li>Explicit server/client timeouts.</li><li>Bounded body và concurrency.</li><li>Stable error contract.</li><li>Graceful shutdown.</li><li>Readiness/liveness.</li><li>Structured logs + metrics hooks.</li><li>Tests cho happy path và failure path.</li></ul><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Production server là một lifecycle, không phải vài routes.</li><li>Boundary rõ làm reliability dễ kiểm soát.</li><li>Đừng tối ưu framework trước khi đo bottleneck.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Xây mini API users/orders bằng net/http và áp dụng toàn bộ checklist của season này.</div>
+<p class="lead">Bài cuối không giới thiệu thêm framework hay lớp trừu tượng mới. Mục tiêu là ghép toàn bộ mảnh ghép của Season 05 — routing, parsing, error model, middleware, auth, idempotency, rate limit, probes, structured logging, graceful shutdown và testing — thành một production HTTP service hoàn chỉnh bằng <code>net/http</code>.</p>
+
+<h2 id="1-folder-structure-v-a">1. Folder structure vừa đủ theo ranh giới sở hữu</h2>
+<p>Tổ chức mã nguồn gọn gàng theo chức năng nghiệp vụ thay vì chia hàng chục thư mục rỗng theo kiểu Java cổ điển. Mọi dependency nối nhau duy nhất tại <code>cmd/api</code>, còn các package trong <code>internal/</code> không được phép export ra ngoài module:</p>
+<pre><span class="code-label">text</span><code class="language-text">cmd/api/main.go          # composition root, signal &amp; graceful shutdown
+internal/httpapi/        # ServeMux, middleware chain, Problem JSON, probes
+internal/user/           # user domain model, service, validation
+internal/order/          # order + idempotency service, keyset pagination
+internal/store/          # PostgreSQL repositories, unique constraints
+internal/platform/       # config fail-fast, slog logger, auth JWT, limiter</code></pre>
+
+<h2 id="2-startup">2. Startup và lắp ráp HTTP Server hoàn chỉnh</h2>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Startup composition"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Startup composition</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Config</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB Pool</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Services</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Router</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">HTTP Server</text></svg><figcaption>Tạo dependency ở composition root; validate trước khi serve traffic.</figcaption></figure>
+<p>Tại điểm lắp ráp router, tách riêng probe endpoint khỏi chuỗi auth/rate-limit nhưng vẫn giữ <code>Recovery</code>, <code>RequestID</code> và <code>AccessLog</code> ở vòng ngoài, sau đó gắn toàn bộ vào <code>http.Server</code> có đầy đủ timeout:</p>
+<pre><span class="code-label">go</span><code class="language-go">func BuildServer(cfg Config, deps Deps) *http.Server {
+	apiMux := http.NewServeMux()
+	apiMux.Handle("GET /orders", deps.Adapt(deps.Orders.ListCursor))
+	apiMux.Handle("POST /orders", deps.Adapt(deps.Orders.CreateIdempotent))
+	apiMux.Handle("GET /orders/{id}", deps.Adapt(deps.Orders.GetByID))
+
+	protectedAPI := Chain(apiMux, deps.RateLimit, deps.AuthN)
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /livez", deps.Probes.Livez)
+	root.HandleFunc("GET /readyz", deps.Probes.Readyz)
+	root.Handle("/v1/", http.StripPrefix("/v1", protectedAPI))
+
+	handler := Chain(root, deps.Recovery, deps.RequestID, deps.AccessLog)
+	return &amp;http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 &lt;&lt; 20,
+	}
+}</code></pre>
+
+<h2 id="3-request-path">3. Request path xuyên suốt và bản đồ kiến trúc</h2>
+<p>Một request gọi <code>POST /v1/orders</code> đi qua đúng trình tự: <code>Recovery</code> → <code>RequestID</code> → <code>AccessLog</code> → <code>RateLimit/Concurrency</code> → <code>AuthN</code> (gắn <code>Principal</code>) → <code>MaxBytesReader + Strict Decode</code> → <code>OrderService</code> (kiểm tra <code>AuthZ</code> + giao dịch <code>Idempotency-Key</code>) → dịch lỗi sang RFC 9457 Problem JSON. <code>r.Context()</code> mang deadline và tín hiệu hủy xuyên suốt tới từng câu SQL.</p>
+
+<table>
+<thead>
+<tr><th>Thành phần Production</th><th>Triển khai chuẩn Go</th><th>Cổng kiểm chứng trước Release</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Transport &amp; Parsing</strong></td><td><code>http.Server</code> timeouts + <code>MaxBytesReader</code></td><td>Test body &gt; limit trả 413, field lạ trả 400</td></tr>
+<tr><td><strong>Error &amp; Logging</strong></td><td>RFC 9457 + <code>log/slog</code> + <code>ReplaceAttr</code></td><td>Test 500 ẩn SQL, log không chứa <code>Authorization</code></td></tr>
+<tr><td><strong>Safe Writes &amp; Lists</strong></td><td><code>Idempotency-Key</code> Tx + Keyset cursor</td><td>Test retry song song trả 409, cursor không rớt dòng</td></tr>
+<tr><td><strong>Resilience &amp; Lifecycle</strong></td><td>Token bucket + Semaphore + <code>SIGTERM</code> drain</td><td>Test 429/503, <code>/readyz</code>→503, <code>go test -race</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="4-production-checklist">4. Production checklist trước khi mở traffic</h2>
+<ul class="checklist"><li>Cấu hình fail-fast và đặt đủ timeout trên cả <code>http.Server</code> lẫn outbound <code>http.Client</code>.</li><li>Giới hạn body, số lượng bản ghi mỗi trang, rate limit theo tenant và concurrency in-flight.</li><li>Hợp đồng lỗi RFC 9457 thống nhất; tách domain error khỏi HTTP status và chỉ log một lần ở boundary.</li><li>Tách rõ <code>/livez</code> (in-process) và <code>/readyz</code> (draining + critical DB), nằm ngoài auth middleware.</li><li>Graceful shutdown theo thứ tự ngược với tổng budget nhỏ hơn <code>terminationGracePeriodSeconds</code>.</li><li>Structured JSON log gắn <code>request_id</code>, redact secret và có test tự động chạy cùng <code>-race</code>.</li></ul>
+
+<section id="failure-modes">
+<h2>Failure Modes thường gặp khi ghép thành Production API</h2>
+<ul>
+<li><strong>Gắn <code>/livez</code> và <code>/readyz</code> vào chung sub-mux có Auth/RateLimit:</strong> Mọi bài test unit trên từng phần đều pass, nhưng khi deploy lên Kubernetes thì probe nhận 401 liên tục và pod bị restart vòng lặp.</li>
+<li><strong>Bỏ quên kiểm thử tích hợp đường dẫn shutdown và lỗi:</strong> Service chỉ chạy kiểm thử happy path nên không phát hiện lỗi đóng DB pool trước khi <code>srv.Shutdown</code> xả xong request.</li>
+<li><strong>Tối ưu sai chỗ quá sớm:</strong> Dành nhiều tuần thay <code>net/http.ServeMux</code> bằng thư viện zero-allocation router trong khi 95% độ trễ p99 nằm ở truy vấn <code>OFFSET</code> không có index hoặc thiếu connection pooling.</li>
+<li><strong>Dò rỉ tài nguyên do quên giới hạn outbound HTTP client:</strong> Server có timeout đầy đủ nhưng service lại dùng <code>http.DefaultClient</code> (timeout bằng 0) để gọi dịch vụ ngoài, khiến goroutine bị treo vĩnh viễn khi đối tác chậm.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Production server là một vòng đời tài nguyên hoàn chỉnh, không chỉ là tập hợp vài route trả JSON.</li><li>Độ tin cậy đến từ sự phối hợp đồng bộ của nhiều ranh giới nhỏ rõ ràng.</li><li>Đo p99 latency, error budget và profile trước khi tối ưu bất kỳ tầng nào.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Xây mini API <code>users</code> và <code>orders</code> hoàn chỉnh bằng <code>net/http</code> và <code>log/slog</code>, áp dụng đủ checklist của season này và chạy sạch bộ integration test với <code>go test -race ./...</code> kèm kịch bản <code>SIGTERM</code>.</div>

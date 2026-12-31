@@ -7,16 +7,24 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-09-rabbitmq-mental-model
+- season-08-messaging-11-message-schema-observability
+related:
+- season-08-messaging-10-nats-mental-model
+exercises:
+- go-worker-pool
+checkpoint_id: articles/messaging/messaging-capstone
 status: published
 url: /articles/messaging/messaging-capstone/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/12-messaging-capstone.html
+created_at: '2025-08-27'
+updated_at: '2026-12-09'
 schema_version: 1

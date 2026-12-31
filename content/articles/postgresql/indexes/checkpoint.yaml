@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-09-indexes
+article_slug: articles/postgresql/indexes
+title: "Indexes: từ B-tree đến Composite Index Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-composite-index
+    prompt: "For the frequent query SELECT id, title FROM jobs WHERE company_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT 50, which B-tree index column order best serves filtering and ordered LIMIT without extra sorting?"
+    prompt_vi: "Với truy vấn thường xuyên SELECT id, title FROM jobs WHERE company_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT 50, thứ tự cột B-tree index nào tối ưu cả lọc điều kiện lẫn sắp xếp LIMIT không cần Sort thêm?"
+    options:
+      - "(created_at DESC, company_id, status) — because ORDER BY columns must always lead every PostgreSQL composite B-tree index."
+      - "Three separate single-column indexes on (company_id), (status), and (created_at) so PostgreSQL merges them without sorting."
+      - "(company_id, status, created_at DESC) — leading equality columns narrow directly to rows already sorted by created_at DESC."
+      - "(status, created_at DESC) only, because equality predicates on company_id are evaluated in memory with zero I/O cost."
+    options_vi:
+      - "(created_at DESC, company_id, status) — vì cột trong ORDER BY luôn phải đứng đầu tiên ở mọi composite B-tree index."
+      - "Ba index đơn cột riêng biệt trên (company_id), (status) và (created_at) để PostgreSQL ghép lại mà không cần bước Sort."
+      - "(company_id, status, created_at DESC) — các cột lọc bằng (=) đặt trước giúp định vị ngay dải dòng đã sắp sẵn theo created_at DESC."
+      - "Chỉ cần (status, created_at DESC) vì phép so sánh bằng trên company_id được lọc trong RAM với chi phí I/O bằng 0."
+    correct_index: 2
+    explanation: "In a composite B-tree index, leading equality columns pinpoint a contiguous slice where the trailing column (created_at DESC) is already ordered, allowing an index scan to stop immediately after 50 rows."
+    explanation_vi: "Trong composite B-tree index, đặt cột so sánh bằng lên trước giúp nhảy thẳng vào dải liên tiếp nơi cột sau (created_at DESC) đã sắp sẵn, cho phép đọc đúng 50 dòng rồi dừng không cần Sort."
+  - id: q2
+    section_anchor: 4-index-cost
+    prompt: "A team adds single-column indexes to almost every column on a write-heavy orders table 'just in case.' Soon INSERT/UPDATE latency degrades, WAL grows, and storage swells. Why?"
+    prompt_vi: "Một team đánh index đơn cột cho gần như mọi cột trên bảng orders ghi rất nhiều để 'dự phòng'. Chẳng bao lâu độ trễ INSERT/UPDATE tăng vọt, WAL phình to và dung lượng đĩa tăng nhanh. Vì sao?"
+    options:
+      - "Each INSERT and indexed-column UPDATE must maintain every affected B-tree, causing write amplification, extra WAL/storage, and fewer HOT updates."
+      - "PostgreSQL acquires an ACCESS EXCLUSIVE table lock on every INSERT once a table has more than three indexes."
+      - "Having unused indexes automatically disables autovacuum on the table to conserve background I/O bandwidth."
+      - "PostgreSQL rebuilds all secondary B-tree indexes from scratch at every COMMIT when more than five indexes exist."
+    options_vi:
+      - "Mỗi lệnh INSERT và UPDATE chạm cột có index phải cập nhật toàn bộ B-tree liên quan, gây write amplification, tăng WAL/lưu trữ và giảm HOT update."
+      - "PostgreSQL lấy khóa ACCESS EXCLUSIVE toàn bảng cho mỗi lệnh INSERT khi một bảng có nhiều hơn ba index."
+      - "Tồn tại index không dùng tới khiến PostgreSQL tự động tắt autovacuum trên bảng đó để tiết kiệm băng thông I/O nền."
+      - "PostgreSQL xây dựng lại toàn bộ B-tree index phụ từ đầu ở mỗi lần COMMIT khi bảng có nhiều hơn năm index."
+    correct_index: 0
+    explanation: "Indexes speed up matching reads at the direct cost of write amplification, storage/RAM footprint, and vacuum work. Index concrete query patterns—never every column speculatively."
+    explanation_vi: "Index tăng tốc mẫu đọc phù hợp nhưng trả giá trực tiếp bằng write amplification, dung lượng đĩa/RAM và công việc cho autovacuum. Chỉ tạo index theo query pattern thực tế, không đánh index mọi cột."
+  - id: q3
+    section_anchor: 3-partial-index
+    prompt: "In a jobs table where 95% of rows are status = 'closed' and active endpoints only query WHERE status = 'open' ORDER BY created_at DESC, why is a partial index ON jobs (created_at DESC) WHERE status = 'open' superior to a full-table index?"
+    prompt_vi: "Trong bảng jobs có 95% dòng là status = 'closed' và các endpoint chính chỉ truy vấn WHERE status = 'open' ORDER BY created_at DESC, vì sao partial index ON jobs (created_at DESC) WHERE status = 'open' tốt hơn index toàn bảng?"
+    options:
+      - "PostgreSQL automatically applies the partial index even to queries filtering WHERE status = 'closed' for historical analytics."
+      - "It indexes only the 5% open rows—staying tiny in shared_buffers and skipping write overhead on closed rows when queries match the predicate."
+      - "Partial indexes bypass MVCC visibility checks completely so every lookup returns directly from RAM without visiting heap pages."
+      - "Partial indexes require zero locks during creation even when executed without the CONCURRENTLY keyword."
+    options_vi:
+      - "PostgreSQL tự động tận dụng partial index ngay cả với các truy vấn phân tích lịch sử lọc WHERE status = 'closed'."
+      - "Chỉ đánh index 5% dòng đang mở—giữ cây cực gọn trong shared_buffers và không tốn công ghi cho dòng đã đóng miễn truy vấn khớp predicate."
+      - "Partial index bỏ qua hoàn toàn kiểm tra visibility của MVCC nên mọi tra cứu trả thẳng từ RAM không bao giờ chạm heap."
+      - "Partial index không cần chiếm bất kỳ loại khóa nào lúc khởi tạo ngay cả khi chạy không có từ khóa CONCURRENTLY."
+    correct_index: 1
+    explanation: "Excluding 95% cold archived rows keeps the B-tree tiny, cache-resident, and cheap to maintain; the planner chooses it whenever the query's WHERE clause implies status = 'open'."
+    explanation_vi: "Loại bỏ 95% dòng đã đóng giúp B-tree rất nhỏ gọn, dễ nằm trong cache RAM và ít tốn chi phí cập nhật; planner sẽ dùng nó mỗi khi điều kiện WHERE bao hàm status = 'open'."

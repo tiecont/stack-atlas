@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-02-routing-resource-design
+article_slug: articles/golang/routing-resource-design
+title: "Routing và Resource Design Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-route-v-i-servemux
+    prompt: "Starting in Go 1.22, how does net/http.ServeMux handle routes like GET /orders/{id} and requests sent with an unsupported HTTP method?"
+    prompt_vi: "Từ Go 1.22, net/http.ServeMux xử lý các route như GET /orders/{id} và các request gửi sai HTTP method như thế nào?"
+    options:
+      - "It matches only path prefixes and still requires manual r.Method checks plus regex parsing for {id}"
+      - "It evaluates routes in registration order and returns 404 Not Found on any HTTP method mismatch"
+      - "It resolves ambiguous overlapping wildcards silently by picking whichever route was registered first"
+      - "It matches methods and {id} wildcards (r.PathValue), ranks by specificity, and returns 405 + Allow"
+    options_vi:
+      - "Nó chỉ khớp tiền tố path và vẫn đòi kiểm tra r.Method thủ công kèm regex để trích {id}"
+      - "Nó duyệt route theo thứ tự đăng ký và trả 404 Not Found mỗi khi không khớp HTTP method"
+      - "Nó tự xử lý êm các wildcard giao nhau mơ hồ bằng cách chọn route đăng ký trước"
+      - "Nó khớp method và wildcard {id} (r.PathValue), ưu tiên theo độ cụ thể và tự trả 405 kèm header Allow"
+    correct_index: 3
+    explanation: "Go 1.22's enhanced ServeMux natively handles method prefixes, path wildcards via r.PathValue, specificity precedence (panicking at startup on ambiguous overlaps), and RFC 9110-compliant 405 Method Not Allowed + Allow headers."
+    explanation_vi: "ServeMux từ Go 1.22 hỗ trợ sẵn tiền tố method, path wildcard qua r.PathValue, độ ưu tiên theo tính cụ thể (panic lúc khởi động nếu pattern giao nhau mơ hồ) và tự sinh 405 kèm header Allow chuẩn RFC 9110."
+  - id: q2
+    section_anchor: 3-method-semantics
+    prompt: "An API exposes GET /v1/orders/{id}/cancel to cancel orders, and orders start getting cancelled unexpectedly without users clicking confirm. Why does violating RFC 9110 GET semantics cause this?"
+    prompt_vi: "Một API mở endpoint GET /v1/orders/{id}/cancel để hủy đơn, rồi nhiều đơn hàng bất ngờ bị hủy dù người dùng không hề xác nhận. Vì sao vi phạm ngữ nghĩa GET theo RFC 9110 gây ra lỗi này?"
+    options:
+      - "Go 1.22 ServeMux automatically rewrites GET routes ending in /cancel into DELETE method handlers"
+      - "GET is safe and cacheable, so browser prefetch, crawlers, and proxy retries invoke it and mutate state"
+      - "GET responses cannot carry JSON payloads in HTTP/2, causing clients to misinterpret errors as cancels"
+      - "PUT and DELETE are RFC 9110's safe methods, while GET requires an Idempotency-Key header for retries"
+    options_vi:
+      - "ServeMux Go 1.22 tự động chuyển mọi route GET kết thúc bằng /cancel thành handler DELETE"
+      - "GET mang ngữ nghĩa safe và cacheable nên trình duyệt prefetch, crawler và proxy retry tự gọi làm đổi trạng thái"
+      - "Phản hồi GET không chứa được JSON body trong HTTP/2 khiến client hiểu nhầm lỗi thành xác nhận hủy"
+      - "PUT và DELETE mới là phương thức safe của RFC 9110, còn GET cần header Idempotency-Key mới retry được"
+    correct_index: 1
+    explanation: "Proxies, browsers, crawlers, and load balancers assume GET/HEAD have no side effects; state mutations belong on non-safe methods such as POST /v1/orders/{id}/cancellations or idempotent DELETE."
+    explanation_vi: "Trình duyệt, crawler và load balancer mặc định GET/HEAD không gây tác dụng phụ; thao tác hủy đơn phải dùng POST /v1/orders/{id}/cancellations hoặc DELETE idempotent."
+  - id: q3
+    section_anchor: 4-versioning-v-compatibility
+    prompt: "When evolving a production HTTP API used by older mobile apps and external partners, which versioning strategy prevents breaking live integrations?"
+    prompt_vi: "Khi tiến hóa một HTTP API production phục vụ các mobile app cũ và đối tác ngoài, chiến lược versioning nào giúp không làm gãy các tích hợp đang chạy?"
+    options:
+      - "Favor additive optional fields; use /v2/ with Deprecation and Sunset headers only for breaking shifts"
+      - "Change field types in place under /v1/ and rely on json.Decoder to auto-coerce mismatched client types"
+      - "Register trailing-slash POST /v1/orders/ so ServeMux 301-redirects older POST clients with full bodies"
+      - "Increment the URL major version (/v2/, /v3/) for every optional field and retire older versions at deploy"
+    options_vi:
+      - "Ưu tiên thêm trường optional (additive); chỉ mở /v2/ kèm header Deprecation và Sunset khi thay đổi breaking"
+      - "Đổi trực tiếp kiểu dữ liệu trường trên /v1/ và trông chờ json.Decoder tự ép kiểu cho client phiên bản cũ"
+      - "Đăng ký route POST /v1/orders/ có dấu / cuối để ServeMux trả 301 chuyển hướng mà vẫn giữ nguyên body"
+      - "Tăng major version (/v2/, /v3/) mỗi khi thêm một trường optional và tắt ngay phiên bản cũ lúc deploy"
+    correct_index: 0
+    explanation: "API contracts are hard cross-team dependencies: additive evolution keeps older clients running, while genuine breaking changes require a new major version with Deprecation/Sunset migration windows (and note 301 trailing-slash redirects often drop POST bodies)."
+    explanation_vi: "API contract là phụ thuộc cứng giữa các đội: ưu tiên thay đổi additive để không làm crash client cũ, còn thay đổi phá vỡ thực sự cần mở version mới kèm lịch Deprecation/Sunset rõ ràng (và tránh bẫy 301 redirect mất POST body)."

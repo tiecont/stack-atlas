@@ -1,3 +1,138 @@
-<section id="write-fanout"><h2>Write fanout</h2><div class="diagram"><pre>Post -&gt; followers&#x27; feed caches
-fast reads, expensive celebrity writes</pre></div></section><section id="read-fanout"><h2>Read fanout</h2><div class="diagram"><pre>Read -&gt; gather recent posts from followed users
-cheap writes, expensive reads</pre></div></section><section id="hybrid"><h2>Hybrid</h2><p>Thường dùng hybrid: normal users fanout-on-write, celebrity accounts handled differently.</p></section>
+<p class="lead">News Feed là bài toán điển hình về sự đánh đổi giữa chi phí lúc đăng bài và độ trễ lúc tải bảng tin. Với 50 triệu DAU, 100k feed read/giây (p99 &lt; 150ms) và 1k bài đăng/giây, mô hình fanout-on-write thuần sẽ tê liệt mỗi khi một tài khoản celebrity có 20 triệu follower đăng bài mới, buộc kiến trúc production phải chọn mô hình hybrid.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Hybrid news feed architecture combining fanout-on-write for normal users and fanout-on-read for celebrities">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Hybrid News Feed: Push (Normal) + Pull (Celebrity)</text>
+    <rect x="14" y="46" width="94" height="44" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="61" y="65" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Normal Post</text>
+    <text x="61" y="79" text-anchor="middle" fill="#334155" font-size="8">&lt; 10k followers</text>
+    <line x1="108" y1="68" x2="138" y2="68" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="140" y="44" width="124" height="48" rx="8" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="202" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Fanout Workers</text>
+    <text x="202" y="79" text-anchor="middle" fill="#334155" font-size="8">Kafka -&gt; Async Push</text>
+    <line x1="264" y1="68" x2="294" y2="68" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="296" y="44" width="132" height="48" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="362" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Follower ZSETs</text>
+    <text x="362" y="79" text-anchor="middle" fill="#334155" font-size="8">post_id + score (500)</text>
+    <rect x="14" y="114" width="94" height="46" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="61" y="133" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Celebrity Post</text>
+    <text x="61" y="147" text-anchor="middle" fill="#334155" font-size="8">&gt;= 10k followers</text>
+    <line x1="108" y1="137" x2="294" y2="137" stroke="#d97706" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <text x="202" y="131" text-anchor="middle" fill="#9a5c13" font-size="8" font-weight="700">No write fanout (O(1) write)</text>
+    <rect x="296" y="114" width="132" height="46" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="362" y="133" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Author Outbox</text>
+    <text x="362" y="147" text-anchor="middle" fill="#334155" font-size="8">Recent posts cache</text>
+    <line x1="428" y1="68" x2="466" y2="92" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <line x1="428" y1="137" x2="466" y2="112" stroke="#d97706" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="468" y="66" width="156" height="72" rx="10" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="546" y="88" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Feed Read Aggregator</text>
+    <text x="546" y="104" text-anchor="middle" fill="#334155" font-size="9">Merge + Rank + Dedup</text>
+    <text x="546" y="120" text-anchor="middle" fill="#087f70" font-size="9" font-weight="700">Hydrate Posts -&gt; Client</text>
+    <text x="320" y="184" text-anchor="middle" fill="#475569" font-size="9">Store only compact (post_id, score) in feed caches; hydrate post &amp; author payloads on read</text>
+  </svg>
+  <figcaption>Tài khoản thường đẩy post_id sẵn vào Redis ZSET của follower; tài khoản celebrity chỉ ghi vào outbox riêng và được gộp động lúc đọc.</figcaption>
+</figure>
+
+<section id="sec-architecture-capacity">
+  <h2 id="kien-truc-bo-nho-feed-va-luong-hybrid">Kiến trúc bộ nhớ feed và luồng hybrid</h2>
+  <p>Quy tắc vàng của News Feed là <strong>chỉ lưu con trỏ gọn trong feed cache</strong>: mỗi phần tử trong Redis Sorted Set (<code>ZSET</code>) của người dùng chỉ chứa <code>post_id</code> (8 bytes) và <code>timestamp/rank_score</code> (8 bytes), giới hạn tối đa 500 bài gần nhất. Với 50 triệu người dùng hoạt động, dung lượng RAM cần cho danh sách feed chỉ vào khoảng <code>50M × 500 × 16 B ≈ 400 GB</code> (chỉ bằng một cụm Redis Cluster 8–10 node 64 GB), nhỏ hơn hàng chục lần so với lưu nguyên JSON bài viết.</p>
+  <p>Ở mô hình <strong>Hybrid</strong>, khi người dùng thường (&lt; 10,000 follower) đăng bài, sự kiện đẩy qua Kafka để Fanout Worker chèn <code>post_id</code> vào feed của các follower đang hoạt động gần đây. Ngược lại, bài viết của celebrity (&gt;= 10,000 follower) chỉ ghi một lần vào Post DB và Author Outbox Cache. Khi một user tải bảng tin, Feed Aggregator đọc song song precomputed feed của user đó và outbox của danh sách celebrity mà họ đang follow, hợp nhất k-way theo điểm số (hoặc thời gian), loại trùng, áp ranking/filter (mute, block, xóa) rồi batch-hydrate nội dung bài viết và avatar tác giả qua Post/User Cache.</p>
+</section>
+
+<section id="sec-fanout-tradeoffs">
+  <h2 id="so-sanh-fanout-on-write-fanout-on-read-va-hybrid">So sánh Fanout-on-Write, Fanout-on-Read và Hybrid</h2>
+  <p>Lựa chọn chiến lược fanout phụ thuộc trực tiếp vào phân bố bậc của đồ thị follow (power-law distribution).</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Mô hình</th>
+        <th>Chi phí ghi (Post)</th>
+        <th>Độ trễ đọc p99</th>
+        <th>Ảnh hưởng của Celebrity</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Fanout-on-Write (Push)</strong></td>
+        <td><code>O(followers)</code>, rất đắt</td>
+        <td>Rất thấp (15–30ms, đọc 1 ZSET)</td>
+        <td>Nghiêm trọng: 20M lệnh <code>ZADD</code> gây trễ hàng phút</td>
+      </tr>
+      <tr>
+        <td><strong>Fanout-on-Read (Pull)</strong></td>
+        <td><code>O(1)</code>, cực rẻ</td>
+        <td>Cao (200–600ms, gom N tác giả)</td>
+        <td>Không bị nóng lúc ghi, nhưng đọc kẹt nếu user follow 2,000 người</td>
+      </tr>
+      <tr>
+        <td><strong>Hybrid (Push + Pull)</strong></td>
+        <td>Bị chặn trên (ví dụ &lt;= 10k ghi)</td>
+        <td>Ổn định (50–120ms)</td>
+        <td>Cách ly hoàn toàn điểm nóng, chi phí phần cứng tối ưu nhất</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-merge">
+  <h2 id="luong-gop-hybrid-va-hydrate-trong-go">Luồng gộp hybrid và hydrate trong Go</h2>
+  <p>Tách bước đọc ID ứng viên song song với bước batch hydrate giúp giữ số round-trip mạng thấp và áp dụng pagination bằng cursor ổn định.</p>
+  <pre><code class="language-go">func (s *FeedService) GetHomeFeed(ctx context.Context, userID int64, cursor int64, limit int) ([]PostDTO, error) {
+	g, ctx := errgroup.WithContext(ctx)
+	var precomputed, celebPosts []FeedItem
+
+	g.Go(func() error {
+		var err error
+		precomputed, err = s.feedCache.RangeBefore(ctx, userID, cursor, limit*2)
+		return err
+	})
+	g.Go(func() error {
+		celebs, err := s.socialGraph.FollowedCelebrities(ctx, userID)
+		if err != nil || len(celebs) == 0 {
+			return err
+		}
+		celebPosts, err = s.authorCache.BatchRecent(ctx, celebs, cursor, limit)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	merged := mergeDedupRank(precomputed, celebPosts, limit)
+	return s.hydrator.HydratePosts(ctx, userID, merged) // filters deleted/blocked
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="diem-nong-va-su-co-khi-van-hanh-feed">Điểm nóng và sự cố khi vận hành feed</h2>
+  <ul>
+    <li><strong>Lãng phí RAM cho người dùng không hoạt động:</strong> Đẩy bài viết vào ZSET của 30 triệu tài khoản đã bỏ app 6 tháng tốn hơn nửa tài nguyên ghi và RAM; chỉ fanout cho follower có <code>last_active &lt; 14 ngày</code>, còn tài khoản quay lại sau thời gian dài sẽ dựng lại feed lười (lazy backfill).</li>
+    <li><strong>Bão hydrate bài viết viral:</strong> Hàng trăm nghìn người dùng cùng tải một bài viết celebrity làm sập một key Post Cache; khắc phục bằng cache đa tầng (L1 local + Redis replica) và <code>singleflight</code> khi miss.</li>
+    <li><strong>Trùng lặp hoặc nhảy bài khi phân trang bằng offset:</strong> Dùng <code>LIMIT/OFFSET</code> khi có bài mới chèn lên đầu sẽ lặp bài ở trang 2; luôn phân trang bằng cursor (<code>before_score</code> hoặc opaque cursor gắn phiên ranking).</li>
+    <li><strong>Bài đã xóa hoặc tác giả bị chặn vẫn lộ trên feed:</strong> Không cần quét ngược 10 triệu ZSET để xóa; chỉ cần kiểm tra cờ <code>deleted</code> và <code>muted_authors</code> ở bước hydrate để loại bỏ tức thì với chi phí O(1).</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Tách chỉ mục Feed khỏi nội dung bài viết</strong>
+  Không bao giờ nhúng toàn bộ nội dung text, ảnh và số lượt thích vào từng feed cache của follower; lưu danh sách <code>post_id</code> nhẹ rồi hydrate tập trung giúp lượt thích mới, chỉnh sửa và lệnh xóa phản ánh đồng nhất ngay lập tức.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Đã định nghĩa ngưỡng follower (ví dụ 10k–50k) chuyển từ fanout-on-write sang fanout-on-read để bảo vệ độ trễ ghi.</li>
+    <li>Feed cache chỉ lưu <code>(post_id, score)</code> có giới hạn độ dài (ví dụ 500 phần tử) và bỏ qua người dùng không hoạt động lâu ngày.</li>
+    <li>Phân trang dùng cursor ổn định thay vì <code>OFFSET</code> để không lặp bài khi bảng tin cập nhật liên tục.</li>
+    <li>Bước hydrate xử lý đồng bộ quyền riêng tư, bài đã xóa, tài khoản bị mute/block và bộ đếm tương tác mới nhất.</li>
+    <li>Đã bảo vệ các bài viết viral khỏi hot-key stampede bằng read replicas và local cache tầng aggregator.</li>
+  </ul>
+</section>

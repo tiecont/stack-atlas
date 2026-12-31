@@ -1,22 +1,41 @@
-<p class="lead">UDP không cho bạn reliable ordered stream như TCP. Đổi lại nó có message boundary tự nhiên, overhead thấp và không cần thiết lập connection theo cách TCP làm.</p>
+<p class="lead">UDP không cung cấp reliable ordered stream như TCP. Đổi lại nó giữ nguyên ranh giới bản tin (message boundary), bỏ qua bắt tay thiết lập kết nối và giảm tối đa độ trễ kiểm soát ở tầng transport — nền tảng của DNS, telemetry thời gian thực và giao thức QUIC/HTTP/3.</p>
 <h2 id="compare">1. TCP và UDP giải quyết bài toán khác nhau</h2>
-<table style="width:100%;border-collapse:collapse;margin:24px 0"><tr><th style="text-align:left;border-bottom:1px solid #e2e8f0;padding:10px">TCP</th><th style="text-align:left;border-bottom:1px solid #e2e8f0;padding:10px">UDP</th></tr><tr><td style="padding:10px">Ordered byte stream</td><td style="padding:10px">Datagrams</td></tr><tr><td style="padding:10px">Reliability/retransmission</td><td style="padding:10px">Application tự quyết nếu cần reliability</td></tr><tr><td style="padding:10px">Connection state</td><td style="padding:10px">Connectionless semantics</td></tr></table>
-<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="Datagram giữ message boundary"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Datagram giữ message boundary</text><path d="M255 132.5 C285 132.5,330 132.5,360 132.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M540 132.5 C570 132.5,615 132.5,645 132.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="75" y="100" width="180" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="165.0" y="137.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">packet A</text><rect x="360" y="100" width="180" height="65" rx="16" fill="#f1f5f9" stroke="#cbd5e1"/><text x="450.0" y="137.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Network</text><rect x="645" y="100" width="180" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="735.0" y="137.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">packet A</text></svg><figcaption>Một datagram được nhận như một datagram; khác với TCP là byte stream liên tục.</figcaption></figure>
-<h2 id="go">2. UDP server trong Go</h2>
-<pre><span class="code-label">go</span><code>addr, _ := net.ResolveUDPAddr("udp", ":9999")
+<table><thead><tr><th>Tiêu chí kỹ thuật</th><th>TCP</th><th>UDP</th></tr></thead><tbody><tr><td>Mô hình dữ liệu</td><td>Ordered byte stream (phải tự framing)</td><td>Độc lập theo từng Datagram (giữ nguyên biên bản tin)</td></tr><tr><td>Độ tin cậy &amp; thứ tự</td><td>Kernel tự ACK, gửi lại gói mất và sắp xếp thứ tự</td><td>Best-effort: gói có thể mất, lặp lại hoặc đến sai thứ tự</td></tr><tr><td>Thiết lập &amp; trạng thái</td><td>Bắt tay 3 bước, duy trì trạng thái per-connection</td><td>Connectionless: gửi ngay gói đầu tiên không cần handshake</td></tr><tr><td>Head-of-Line Blocking</td><td>Một gói mất chặn toàn bộ byte phía sau trên cùng stream</td><td>Không chặn các datagram độc lập khác</td></tr><tr><td>Ứng dụng điển hình</td><td>HTTP/1.1, HTTP/2, PostgreSQL, gRPC, Kafka</td><td>DNS, StatsD/OTel metrics, VoIP/WebRTC, QUIC (HTTP/3)</td></tr></tbody></table>
+<figure class="figure"><svg viewBox="0 0 900 270" role="img" aria-label="Datagram giữ message boundary"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="36" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Datagram giữ message boundary</text><path d="M255 132.5 C285 132.5,330 132.5,360 132.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><path d="M540 132.5 C570 132.5,615 132.5,645 132.5" stroke="#38bdf8" stroke-width="4" fill="none" marker-end="url(#arr)"/><rect x="75" y="100" width="180" height="65" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="165.0" y="137.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">packet A</text><rect x="360" y="100" width="180" height="65" rx="16" fill="#f1f5f9" stroke="#cbd5e1"/><text x="450.0" y="137.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Network</text><rect x="645" y="100" width="180" height="65" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="735.0" y="137.5" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">packet A</text></svg><figcaption>Một lần gửi datagram tương ứng với một lần nhận datagram hoàn chỉnh (hoặc mất hẳn); không bao giờ bị cắt nửa gói như TCP stream.</figcaption></figure>
+<h2 id="go">2. UDP server và client trong Go</h2>
+<p>Với UDP, một socket duy nhất đọc datagram từ nhiều nguồn khác nhau thông qua <code>ReadFromUDPAddrPort</code> (tránh cấp phát bộ nhớ địa chỉ trên heap so với <code>ReadFromUDP</code> cũ trong hot path). Mỗi datagram nên giữ kích thước dưới ngưỡng an toàn Path MTU (~1200–1400 bytes) để tránh phân mảnh IP (IP fragmentation).</p>
+<pre><span class="code-label">go</span><code class="language-go">addr, err := net.ResolveUDPAddr("udp", ":9999")
+if err != nil {
+    log.Fatal(err)
+}
 conn, err := net.ListenUDP("udp", addr)
-if err != nil { log.Fatal(err) }
+if err != nil {
+    log.Fatal(err)
+}
 defer conn.Close()
 
-buf := make([]byte, 2048)
+// Tăng receive buffer của kernel khi hứng burst telemetry
+_ = conn.SetReadBuffer(4 &lt;&lt; 20)
+
+buf := make([]byte, 1472) // An toàn cho Ethernet MTU 1500 (trừ IP+UDP header)
 for {
-    n, peer, err := conn.ReadFromUDP(buf)
-    if err != nil { continue }
-    _, _ = conn.WriteToUDP(buf[:n], peer)
+    n, peer, err := conn.ReadFromUDPAddrPort(buf)
+    if err != nil {
+        if errors.Is(err, net.ErrClosed) {
+            return
+        }
+        continue
+    }
+    if n == 0 {
+        continue
+    }
+    _, _ = conn.WriteToUDPAddrPort(buf[:n], peer)
 }</code></pre>
+<p>Khi một ứng dụng cần gửi/nhận lặp lại với một địa chỉ cố định (như DNS client), bạn có thể dùng <code>net.DialUDP</code> để tạo "connected" UDP socket: kernel sẽ lọc sẵn gói tin chỉ từ đúng peer đó và trả lỗi ICMP <code>connection refused</code> nếu cổng đích không mở.</p>
 <h2 id="uses">3. UDP thường xuất hiện ở đâu?</h2>
-<p>DNS truyền thống thường dùng UDP cho nhiều query; telemetry, game networking, discovery protocol và transport hiện đại như QUIC cũng xây trên UDP nhưng tự bổ sung semantics cao hơn.</p>
-<div class="callout note"><strong>Không phải “UDP nhanh hơn TCP”</strong>Đó là cách nói quá đơn giản. UDP cung cấp semantics ít hơn. Nếu ứng dụng tự implement retransmission, ordering, congestion control... thì complexity quay trở lại ở tầng ứng dụng.</div>
+<p>DNS truyền thống dùng UDP cổng 53 cho hầu hết truy vấn nhỏ (và chỉ fallback sang TCP khi câu trả lời vượt giới hạn kích thước hoặc transfer zone). Ngoài ra, UDP rất phổ biến trong đẩy metric tần suất cao (StatsD/DogStatsD — mất 1 điểm dữ liệu vẫn tốt hơn làm treo request nghiệp vụ), game state sync, service discovery (mDNS/Gossip) và đặc biệt là <strong>QUIC / HTTP/3</strong> — nơi giao thức người dùng tự cài đặt mã hóa TLS 1.3, kiểm soát tắc nghẽn và đa luồng không bị TCP Head-of-Line blocking.</p>
+<div class="callout note"><strong>Không phải “UDP tự động nhanh hơn TCP”</strong>Đó là ngộ nhận kinh điển. UDP đơn giản là bỏ bớt bảo đảm ở tầng kernel. Nếu bạn tự viết lại cơ chế ACK, retransmission, thứ tự và congestion control trên UDP mà không có nền tảng vững như QUIC, hiệu năng thực tế thường kém hơn TCP stack đã được tối ưu hàng thập kỷ của Linux.</div>
 <h2 id="backend">4. Backend engineer nên học tới đâu?</h2>
-<p>Bạn không nhất thiết dùng UDP mỗi ngày, nhưng hiểu nó giúp bạn hiểu DNS, QUIC/HTTP/3 và lý do “không có connection” không đồng nghĩa “không có state ở application”.</p>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net#PacketConn" target="_blank" rel="noreferrer">net.PacketConn</a></li><li><a href="https://pkg.go.dev/net#UDPConn" target="_blank" rel="noreferrer">net.UDPConn</a></li></ul></section>
+<p>Ngay cả khi dịch vụ của bạn chủ yếu chạy REST/gRPC, hiểu UDP giúp bạn lý giải vì sao truy vấn DNS trong Kubernetes đôi lúc bị timeout 5 giây (conntrack UDP race), vì sao QUIC cải thiện trải nghiệm mạng di động yếu và vì sao StatsD agent nên đặt cùng node (loopback/localhost) thay vì bắn UDP xuyên mạng Internet.</p>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Cắt cụt dữ liệu thầm lặng (Silent Truncation) khi buffer đọc quá nhỏ:</strong> Nếu peer gửi datagram 2000 bytes nhưng ứng dụng Go truyền slice <code>make([]byte, 1024)</code> vào <code>ReadFromUDP</code>, hệ điều hành sẽ chỉ chép 1024 byte đầu và <strong>vứt bỏ phần dư của datagram đó vĩnh viễn</strong> (không giữ lại cho lần đọc sau như TCP). <em>Chẩn đoán:</em> payload JSON/protobuf bị lỗi parse cuối chuỗi; dùng <code>ReadMsgUDP</code> để kiểm tra cờ <code>MSG_TRUNC</code>. <em>Khắc phục:</em> cấp phát buffer lớn hơn kích thước datagram tối đa của giao thức và giới hạn payload phía gửi dưới 1200–1400 bytes.</li><li><strong>Rớt gói ngầm do tràn Kernel Socket Receive Buffer:</strong> Khi server Go xử lý chậm hơn burst UDP đổ vào, Linux kernel âm thầm drop gói tin ngay trước khi ứng dụng kịp đọc mà không gửi bất kỳ lỗi nào về phía client. <em>Chẩn đoán:</em> kiểm tra bộ đếm <code>packet receive errors</code> và <code>RcvbufErrors</code> trong <code>netstat -su</code> hoặc <code>nstat -az Udp*</code>. <em>Khắc phục:</em> tách goroutine đọc nhanh đẩy vào bounded ring buffer, tăng <code>SetReadBuffer</code> và cấu hình <code>net.core.rmem_max</code>.</li><li><strong>Lỗ hổng UDP Amplification / IP Spoofing:</strong> Vì UDP không có 3-way handshake, kẻ tấn công có thể giả mạo IP nguồn nạn nhân để gửi gói nhỏ tới server mở công khai và ép server phản hồi gói lớn gấp nhiều lần (DDoS phản xạ). <em>Khắc phục:</em> không expose dịch vụ UDP nội bộ ra Internet; với giao thức public (như QUIC), bắt buộc xác thực địa chỉ hoặc giới hạn kích thước phản hồi trước khi hoàn tất handshake.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net#PacketConn" target="_blank" rel="noreferrer">net.PacketConn</a></li><li><a href="https://pkg.go.dev/net#UDPConn" target="_blank" rel="noreferrer">net.UDPConn</a></li></ul></section>

@@ -1,0 +1,229 @@
+<p class="lead">Một tiến trình backend chạy mượt lúc khởi động là chưa đủ: trên production nó phải tự hồi phục khi crash, báo trạng thái sẵn sàng chính xác cho trình giám sát, xoay cấu hình hoặc kết thúc gọn gàng khi nhận <strong>POSIX Signal</strong> mà không làm đứt giữa chừng các giao dịch đang xử lý. Hiểu rõ cách <strong>systemd</strong> quản trị vòng đời daemon, cgroup và thứ tự tín hiệu giúp bạn xây dựng dịch vụ đạt zero-downtime deployment và khóa chặt bề mặt tấn công ngay ở lớp hệ điều hành.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ vòng đời dịch vụ systemd: Activation, Type=notify READY, Watchdog heartbeat và chuỗi Graceful Shutdown SIGTERM đến SIGKILL">
+    <defs>
+      <marker id="arr-linux-systemd-signals-daemons" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Systemd Service Lifecycle: Startup, Readiness Notify &amp; Graceful Drain</text>
+
+    <rect x="20" y="54" width="128" height="72" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="84" y="76" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">1. activating</text>
+    <text x="84" y="94" text-anchor="middle" fill="#0369a1" font-size="9">ExecStart + cgroup</text>
+    <text x="84" y="109" text-anchor="middle" fill="#0369a1" font-size="9">Sandboxing flags</text>
+
+    <rect x="176" y="54" width="150" height="72" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="251" y="76" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">2. active (running)</text>
+    <text x="251" y="94" text-anchor="middle" fill="#166534" font-size="9">sd_notify(READY=1)</text>
+    <text x="251" y="109" text-anchor="middle" fill="#166534" font-size="9">WATCHDOG=1 heartbeat</text>
+
+    <rect x="354" y="54" width="168" height="72" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="438" y="76" text-anchor="middle" fill="#78350f" font-size="10" font-weight="700">3. deactivating (Drain)</text>
+    <text x="438" y="94" text-anchor="middle" fill="#92400e" font-size="9">SIGTERM -&gt; stop accept</text>
+    <text x="438" y="109" text-anchor="middle" fill="#92400e" font-size="9">Finish in-flight &lt; Timeout</text>
+
+    <rect x="550" y="54" width="150" height="72" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="625" y="76" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">4. inactive / kill</text>
+    <text x="625" y="94" text-anchor="middle" fill="#991b1b" font-size="9">TimeoutStopSec expired</text>
+    <text x="625" y="109" text-anchor="middle" fill="#991b1b" font-size="9">SIGKILL whole cgroup</text>
+
+    <line x1="148" y1="90" x2="174" y2="90" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-linux-systemd-signals-daemons)"/>
+    <line x1="326" y1="90" x2="352" y2="90" stroke="#d97706" stroke-width="2" marker-end="url(#arr-linux-systemd-signals-daemons)"/>
+    <line x1="522" y1="90" x2="548" y2="90" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arr-linux-systemd-signals-daemons)"/>
+
+    <rect x="52" y="148" width="616" height="50" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="360" y="168" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Tín hiệu POSIX chuẩn hóa (PID 1 / Supervisor Contract)</text>
+    <text x="360" y="186" text-anchor="middle" fill="#475569" font-size="9">SIGHUP: reload config · SIGINT/SIGTERM: graceful stop · SIGPIPE: ignore on servers · SIGKILL: uncatchable force kill</text>
+  </svg>
+  <figcaption>Systemd tách rạch ròi pha kích hoạt (READY=1), giám sát sống còn (WATCHDOG=1) và pha rút tải có thời hạn (SIGTERM tới TimeoutStopSec trước khi gửi SIGKILL cho toàn bộ cgroup).</figcaption>
+</figure>
+
+<section id="posix-signals-semantics">
+  <h2>1. Bản chất POSIX Signals và những cạm bẫy khi viết Signal Handler</h2>
+  <p><strong>Signal</strong> là cơ chế ngắt phần mềm bất đồng bộ mà kernel gửi tới tiến trình (hoặc luồng cụ thể) để báo sự kiện hệ thống hay yêu cầu điều khiển. Trên máy chủ backend, năm tín hiệu tối quan trọng bạn phải thiết kế tường minh là:</p>
+  <ul>
+    <li><strong><code>SIGTERM (15)</code> và <code>SIGINT (2)</code>:</strong> Yêu cầu dừng lịch sự (graceful shutdown). Tiến trình có thể bắt (catch), chặn (block) và dùng tín hiệu này để ngừng nhận kết nối mới, chờ các request/transaction đang chạy hoàn tất rồi đóng connection pool sạch sẽ trước khi <code>exit(0)</code>.</li>
+    <li><strong><code>SIGKILL (9)</code> và <code>SIGSTOP (19)</code>:</strong> Hai tín hiệu duy nhất mà <strong>không tiến trình nào có thể bắt, chặn hay bỏ qua</strong>. Khi <code>SIGKILL</code> được phát, kernel kết thúc tiến trình ngay lập tức mà không chạy bất kỳ hàm <code>defer</code>, <code>finally</code> hay xả bộ đệm file nào.</li>
+    <li><strong><code>SIGHUP (1)</code>:</strong> Truyền thống báo ngắt terminal, nhưng với daemon hiện đại (Nginx, Prometheus, HAProxy) thường được quy ước là lệnh <em>reload cấu hình hoặc mở lại tệp log</em> (<code>ExecReload=/bin/kill -HUP $MAINPID</code>) mà không cắt kết nối.</li>
+    <li><strong><code>SIGPIPE (13)</code>:</strong> Khi server ghi vào một socket TCP mà phía client đã đóng đột ngột (nhận <code>RST</code>), hành vi mặc định của kernel là bắn <code>SIGPIPE</code> và <strong>giết chết luôn tiến trình server</strong>. Các runtime hiện đại (Go, Node.js) tự bỏ qua <code>SIGPIPE</code> trên socket và trả lỗi <code>EPIPE</code>, nhưng dịch vụ C/C++/Rust/Python tương tác socket thô phải chủ động đặt <code>SIG_IGN</code> hoặc cờ <code>MSG_NOSIGNAL</code>.</li>
+  </ul>
+  <p>Một ngoại lệ đặc biệt cực dễ gây lỗi trong container là <strong>quy tắc bảo vệ PID 1</strong>: Linux kernel <em>bỏ qua mặc định</em> các tín hiệu chết người có thể bắt (như <code>SIGTERM</code> và <code>SIGINT</code>) gửi tới PID 1 của một PID namespace nếu tiến trình PID 1 đó không đăng ký signal handler tường minh. Vì vậy, một binary chạy trực tiếp dưới dạng PID 1 trong container mà không cài handler cho <code>SIGTERM</code> sẽ hoàn toàn "điếc" trước <code>docker stop</code> hay <code>kubectl delete pod</code>, kéo dài thời gian dừng đủ 30 giây chờ tới khi bị cưỡng chế <code>SIGKILL</code>!</p>
+</section>
+
+<section id="systemd-architecture-and-types">
+  <h2>2. Kiến trúc Systemd Unit: Type, Readiness, Watchdog và Hardening</h2>
+  <p>Khác với SysV init cổ điển phải tự <em>double-fork</em>, ghi tệp PID thủ công và khó theo dõi tiến trình con, <strong>systemd</strong> đặt mỗi service vào một <strong>cgroup v2</strong> riêng biệt. Nhờ vậy systemd biết chính xác mọi tiến trình và con cháu của dịch vụ, không thể bị lừa bởi daemon đã fork, và thu hồi 100% tài nguyên khi stop (<code>KillMode=control-group</code>). Ngoài ra, systemd còn cung cấp hơn 30 chỉ thị <strong>hardening</strong> có sẵn (chạy bằng seccomp, Mount namespace và Linux capabilities) giúp khóa chặt daemon chỉ bằng vài dòng khai báo mà không cần sửa mã nguồn.</p>
+  <p>Chọn đúng tham số <code>Type=</code> quyết định trực tiếp độ chính xác của thứ tự khởi động và rollback:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Service Type</th>
+        <th>Thời điểm systemd coi là <code>active</code></th>
+        <th>Ưu / Nhược điểm</th>
+        <th>Khi nào sử dụng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>Type=simple</code></strong></td>
+        <td>Ngay sau khi <code>fork()</code> tiến trình <code>ExecStart</code></td>
+        <td>Đơn giản, nhưng báo sẵn sàng <em>quá sớm</em> trước khi dịch vụ kịp bind port hoặc nạp cache</td>
+        <td>Daemon đơn giản không có phụ thuộc khởi động phía sau</td>
+      </tr>
+      <tr>
+        <td><strong><code>Type=notify</code></strong></td>
+        <td>Chỉ khi tiến trình gửi <code>READY=1</code> qua <code>$NOTIFY_SOCKET</code></td>
+        <td>Báo sẵn sàng chính xác tuyệt đối; hỗ trợ <code>RELOADING=1</code> và <code>WATCHDOG=1</code></td>
+        <td><strong>Khuyến nghị chuẩn production</strong> cho API, database, worker</td>
+      </tr>
+      <tr>
+        <td><strong><code>Type=forking</code></strong></td>
+        <td>Khi tiến trình cha thoát sau khi tự daemonize</td>
+        <td>Dễ sai lệch nếu thiếu <code>PIDFile=</code>; di sản của phần mềm cũ</td>
+        <td>Chỉ dùng cho phần mềm legacy bắt buộc tự fork nền</td>
+      </tr>
+      <tr>
+        <td><strong><code>Type=oneshot</code></strong></td>
+        <td>Sau khi lệnh hoàn tất với exit code 0</td>
+        <td>Chặn các unit phụ thuộc cho tới khi tác vụ xong (migration, sinh cấu hình)</td>
+        <td>DB schema migration, bootstrap, systemd timer batch job</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="hardened-unit-and-graceful-go">
+  <h2>3. Cấu hình Systemd Hardened Unit và Graceful Shutdown trong Go</h2>
+  <p>Mẫu unit <code>/etc/systemd/system/order-api.service</code> dưới đây kết hợp đầy đủ các lớp phòng thủ chiều sâu (DynamicUser, read-only filesystem, chặn leo thang đặc quyền, lọc syscall, giới hạn cgroup v2 và khởi động lại có ngưỡng chống crash-loop):</p>
+  <pre><code class="language-ini">[Unit]
+Description=Order Processing API Service
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=notify
+User=orderapi
+Group=orderapi
+WorkingDirectory=/srv/order-api
+ExecStart=/usr/local/bin/order-api --addr=:8080
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Giám sát sức khỏe &amp; rút tải an toàn
+WatchdogSec=15s
+TimeoutStartSec=30s
+TimeoutStopSec=25s
+KillMode=control-group
+KillSignal=SIGTERM
+Restart=on-failure
+RestartSec=2s
+
+# Giới hạn tài nguyên cgroups v2 &amp; RLIMIT
+LimitNOFILE=65536
+MemoryHigh=400M
+MemoryMax=512M
+CPUQuota=200%
+TasksMax=256
+
+# Hardening bề mặt tấn công hệ điều hành
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/order-api
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service ~@privileged ~@resources
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+  <p>Ở phía ứng dụng, mã Go dưới đây minh họa mẫu chuẩn: gắn <code>signal.NotifyContext</code> cho <code>SIGTERM</code>/<code>SIGINT</code>, thông báo <code>READY=1</code> (nếu chạy dưới systemd), và dừng HTTP server với <code>Shutdown(drainCtx)</code> có thời hạn nhỏ hơn <code>TimeoutStopSec</code> (20s &lt; 25s) để đảm bảo mọi request đang chạy và connection pool đều được dọn dẹp gọn trước khi bị <code>SIGKILL</code>:</p>
+  <pre><code class="language-go">package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	srv := &amp;http.Server{
+		Addr:              ":8080",
+		Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) }),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Println("listening on :8080")
+		if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			errCh &lt;- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := &lt;-errCh:
+		if err != nil {
+			log.Fatalf("server failed: %v", err)
+		}
+	case &lt;-ctx.Done():
+		log.Println("received termination signal; draining in-flight requests")
+		drainCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(drainCtx); err != nil {
+			log.Printf("graceful shutdown timed out: %v", err)
+		}
+	}
+}</code></pre>
+  <p>Sau khi tạo unit file, bạn có thể chấm điểm mức độ phơi nhiễm an ninh của dịch vụ ngay lập tức bằng công cụ tích hợp sẵn <code>systemd-analyze security order-api.service</code> (mục tiêu dưới <code>2.0 SAFE</code>) và kiểm tra log tập trung bằng <code>journalctl -u order-api.service -n 100 --no-pager</code>.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các lỗi vận hành Daemon và Signals phổ biến trên Production</h2>
+  <ul>
+    <li><strong>Bọc lệnh khởi chạy bằng Shell (<code>/bin/sh -c "app"</code>) làm nuốt mất <code>SIGTERM</code>:</strong> Rất nhiều Dockerfile viết <code>CMD ./order-api</code> (shell form) thay vì <code>CMD ["/usr/local/bin/order-api"]</code> (exec form). Khi Kubernetes gửi <code>SIGTERM</code> tới PID 1 (là <code>/bin/sh</code>), shell mặc định không chuyển tiếp tín hiệu xuống tiến trình con, dẫn đến ứng dụng không bao giờ drain và bị <code>SIGKILL</code> sau 30 giây, làm rớt toàn bộ request đang chạy. <em>Khắc phục:</em> luôn dùng <em>exec form</em> hoặc dùng <code>exec "$@"</code> ở dòng cuối của entrypoint script.</li>
+    <li><strong>Đặt thời hạn drain của ứng dụng lớn hơn <code>TimeoutStopSec</code> (hoặc <code>terminationGracePeriodSeconds</code>):</strong> Nếu ứng dụng cố chờ 45 giây để đóng kết nối trong khi systemd đặt <code>TimeoutStopSec=25s</code>, systemd sẽ bắn <code>SIGKILL</code> cắt ngang đúng giây thứ 25 khiến commit DB hoặc flush Kafka offset dang dở. <em>Khắc phục:</em> luôn giữ ngân sách thời gian phân tầng: <code>readiness drain delay (5s) + in-flight HTTP timeout (15s) + DB/queue close (5s) &lt; TimeoutStopSec (30s)</code>.</li>
+    <li><strong>Không cắt traffic ở Load Balancer trước khi đóng Listener:</strong> Khi pod hoặc service nhận <code>SIGTERM</code> và lập tức đóng cổng 8080 trước khi endpoint controller (Kubernetes kube-proxy / ALB) kịp gỡ IP khỏi pool, các gói request mới gửi tới trong 2–5 giây đồng bộ sẽ nhận lỗi <code>Connection Refused (502 Bad Gateway)</code>. <em>Khắc phục:</em> đánh dấu readiness probe là <code>503</code> (hoặc dùng <code>preStop</code> sleep 5 giây) rồi mới gọi <code>srv.Shutdown()</code>.</li>
+    <li><strong>Cấu hình <code>Restart=always</code> thiếu giới hạn hoặc che giấu crash loop:</strong> Khi dịch vụ hỏng cấu hình lúc khởi động và thoát sau 50ms, <code>Restart=always</code> với <code>RestartSec=0</code> sẽ xoay vòng hàng trăm lần mỗi giây đốt CPU và làm ngập <code>journald</code>. <em>Khắc phục:</em> luôn kết hợp <code>Restart=on-failure</code>, <code>RestartSec=2s</code> (hoặc <code>RestartSteps</code>/<code>RestartMaxDelaySec</code> trên systemd 254+) và <code>StartLimitBurst</code>.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Kiểm chứng bảo mật bằng <code>systemd-analyze security</code>:</strong> Đừng đoán xem file unit đã an toàn hay chưa. Lệnh <code>systemd-analyze security &lt;unit&gt;</code> liệt kê chi tiết từng cờ thiếu sót (như thiếu <code>NoNewPrivileges</code>, <code>ProtectSystem=strict</code>, <code>CapabilityBoundingSet=</code>) và quy đổi thành điểm phơi nhiễm từ 0.0 đến 10.0, giúp bạn chuẩn hóa template unit cho toàn tổ chức.</div>
+
+<section id="checklist">
+  <h2>5. Checklist vận hành Systemd Daemon và Graceful Shutdown</h2>
+  <ul class="checklist">
+    <li>Luôn dùng <strong>exec form</strong> (hoặc <code>exec</code> trong wrapper script) để daemon nhận trực tiếp <code>SIGTERM</code>, <code>SIGINT</code> và <code>SIGHUP</code>.</li>
+    <li>Thiết kế đường rút tải phân tầng: chuyển readiness sang fail -&gt; chờ load balancer đồng bộ -&gt; gọi <code>Shutdown(drainCtx)</code> -&gt; đóng DB/queue pool -&gt; thoát trước <code>TimeoutStopSec</code>.</li>
+    <li>Dùng <code>Type=notify</code> kết hợp <code>WatchdogSec</code> cho các dịch vụ quan trọng để phát hiện sớm trạng thái deadlock dù tiến trình chưa crash.</li>
+    <li>Bật đầy đủ cờ hardening (<code>NoNewPrivileges=yes</code>, <code>ProtectSystem=strict</code>, <code>PrivateTmp=yes</code>, <code>CapabilityBoundingSet=</code>, <code>SystemCallFilter=</code>) và kiểm tra bằng <code>systemd-analyze security</code>.</li>
+    <li>Đặt rõ <code>LimitNOFILE</code>, <code>MemoryMax</code>, <code>TasksMax</code> và <code>KillMode=control-group</code> trong unit thay vì phụ thuộc vào <code>/etc/security/limits.conf</code>.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html">systemd.service(5) — Service unit configuration</a></li>
+    <li><a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html">systemd.exec(5) — Execution environment &amp; sandboxing directives</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man7/signal.7.html">Linux man-pages: signal(7) — Overview of POSIX signals</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man3/sd_notify.3.html">sd_notify(3) — Notify service manager about start-up completion &amp; watchdog</a></li>
+  </ul>
+</section>

@@ -6,9 +6,23 @@ import {
   safeRedirectTarget,
 } from '../../features/content/public-content.service.ts';
 
-test('catalog redirect lookup resolves canonical article targets and skips path-module redirects', async () => {
-  const service = createPublicContentService({
+test('redirect lookup uses O(1) redirects/resolve endpoint and falls back to catalog only on 404', async () => {
+  const resolveService = createPublicContentService({
     get: async (path) => {
+      assert.equal(path, 'content/redirects/resolve?slug=articles%2Fgolang%2Ftypes-zero-values');
+      return { targetSlug: 'articles/golang/types-and-zero-values' };
+    },
+  });
+  assert.equal(
+    await resolveService.getPublishedArticleRedirect('articles/golang/types-zero-values'),
+    '/articles/golang/types-and-zero-values/',
+  );
+
+  const fallbackService = createPublicContentService({
+    get: async (path) => {
+      if (path.startsWith('content/redirects/resolve')) {
+        throw new ApiError(404, { type: 'about:blank', title: 'Not Found', status: 404 });
+      }
       assert.equal(path, 'content/catalog');
       return {
         schema_version: 1,
@@ -34,11 +48,11 @@ test('catalog redirect lookup resolves canonical article targets and skips path-
   });
 
   assert.equal(
-    await service.getPublishedArticleRedirect('articles/golang/types-zero-values'),
+    await fallbackService.getPublishedArticleRedirect('articles/golang/types-zero-values'),
     '/articles/golang/types-and-zero-values/',
   );
   assert.equal(
-    await service.getPublishedArticleRedirect('articles/golang/legacy-module-collision'),
+    await fallbackService.getPublishedArticleRedirect('articles/golang/legacy-module-collision'),
     null,
   );
 });
@@ -56,7 +70,7 @@ test('safeRedirectTarget blocks open redirects, credentials, queries, and contro
   assert.equal(safeRedirectTarget('/articles/golang/..\\admin/'), null);
 });
 
-test('catalog redirect lookup fails safely to null on API errors', async () => {
+test('redirect lookup fails safely to null on API 503 errors', async () => {
   const service = createPublicContentService({
     get: async () => {
       throw new ApiError(503, {

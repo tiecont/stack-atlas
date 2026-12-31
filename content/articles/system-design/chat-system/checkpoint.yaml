@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-07-chat-system
+article_slug: articles/system-design/chat-system
+title: "Design Real-time Chat Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-ket-noi-thu-tu-va-dong-bo-da-thiet-bi"
+    prompt: "At 10M WebSocket connections and 200k msg/s, how do decoupled Gateways, Kafka, and storage guarantee consistent multi-device message ordering and offline sync?"
+    prompt_vi: "Ở quy mô 10 triệu kết nối WebSocket và 200k tin/giây, lớp Gateway tách rời, Kafka và lưu trữ phối hợp thế nào để đảm bảo thứ tự tin nhắn đa thiết bị và đồng bộ offline?"
+    options:
+      - "Register user_id → [(device_id, gateway_id)] in Redis (60s TTL + heartbeat), partition Kafka by conversation_id with server seq_id + client_msg_id dedup, and sync offline via after_seq=N"
+      - "Embed PostgreSQL inside each WebSocket Gateway node and sort multi-device timelines globally using each mobile client's SentAtMs timestamp"
+      - "Delete messages immediately once one user device sends an ACK, and serialize every platform message through one global lock for total ordering"
+      - "Persist open WebSocket file descriptors inside Kafka partitions and fall back to 1-second REST polling instead of maintaining a Redis Session Registry"
+    options_vi:
+      - "Đăng ký user_id → [(device_id, gateway_id)] vào Redis (TTL 60s + heartbeat), phân vùng Kafka theo conversation_id gắn seq_id từ server + chống trùng client_msg_id và đồng bộ offline qua after_seq=N"
+      - "Nhúng PostgreSQL trực tiếp trong từng node WebSocket Gateway và sắp xếp tin nhắn đa thiết bị toàn hệ thống theo timestamp SentAtMs trên điện thoại client"
+      - "Xóa tin nhắn khỏi DB ngay khi một thiết bị của user gửi ACK, và dùng một khóa toàn cục duy nhất ép thứ tự tuyệt đối cho mọi cuộc hội thoại"
+      - "Lưu socket WebSocket trực tiếp trong các partition Kafka và dùng REST polling mỗi giây thay cho Redis Session Registry"
+    correct_index: 0
+    explanation: "Decoupled gateways track live sockets in Redis (60s TTL + heartbeat). Partitioning Kafka by conversation_id provides strict per-conversation ordering via server-assigned seq_id (avoiding client clock skew and global locks), client_msg_id deduplicates retries, and after_seq=N syncs offline devices."
+    explanation_vi: "Tách WebSocket Gateway khỏi lưu trữ giúp scale và drain độc lập. Phân vùng Kafka theo conversation_id kết hợp seq_id do server cấp (tránh lệch đồng hồ client và global lock), client_msg_id chống gửi trùng khi retry, và con trỏ after_seq=N đồng bộ chuẩn trên nhiều thiết bị."
+  - id: q2
+    section_anchor: "diem-nghen-ket-noi-va-su-co-thuc-te"
+    prompt: "A crashing WebSocket Gateway (100k sockets) triggers a reconnect flood that downs Auth and DB, while 500-member groups cause write explosions on receipts and presence. What stops all three?"
+    prompt_vi: "Một WebSocket Gateway giữ 100k socket sập gây bão reconnect đánh sập Auth và DB, đồng thời nhóm 500 người gây bùng nổ ghi read receipt và bão sự kiện presence. Cách xử lý cả ba là gì?"
+    options:
+      - "Reconnect with 0ms delay so users recover instantly, write one DB row per (message_id, user_id) receipt, and push online/offline changes to all 500 friends immediately"
+      - "Sort history using client timestamps to avoid DB sync queries, keep read receipts in Kafka without persistence, and raise Session Registry TTL to 24 hours"
+      - "Force manual re-login after any gateway restart, disable multi-device sync for group chats, and broadcast presence status on a 1-second interval"
+      - "Use jittered exponential reconnect backoff + graceful draining, replace per-message receipt rows with one last_read_seq cursor per member, and debounce presence (10–15s) for visible chats only"
+    options_vi:
+      - "Để client reconnect ngay sau 0ms để vào lại tức thì, ghi mỗi dòng DB cho từng (message_id, user_id) receipt và phát trạng thái online/offline ngay cho cả 500 bạn bè"
+      - "Sắp xếp lịch sử theo đồng hồ client để bỏ truy vấn sync DB, đẩy read receipt vào Kafka không lưu bền vững và tăng TTL Session Registry lên 24 giờ"
+      - "Bắt người dùng tự đăng nhập lại sau khi gateway khởi động lại, tắt đồng bộ đa thiết bị cho nhóm chat và phát định kỳ presence mỗi 1 giây"
+      - "Áp exponential backoff có random jitter khi reconnect + graceful draining, thay bảng receipt từng tin bằng một con trỏ last_read_seq mỗi thành viên, và debounce presence (10–15s) chỉ cho hội thoại đang hiển thị"
+    correct_index: 3
+    explanation: "Jittered exponential backoff spreads 100k TLS handshakes and sync queries over time, a single last_read_seq watermark per member prevents receipt write explosion, and 10–15s presence debouncing + viewport subscription prevents presence storms."
+    explanation_vi: "Exponential backoff có jitter trải đều 100k TLS handshake/sync tránh sập Auth và DB, con trỏ last_read_seq mỗi thành viên xóa bỏ bùng nổ ghi receipt, còn debounce 10–15 giây và chỉ subscribe presence cho hội thoại đang mở trên màn hình triệt tiêu presence storm."
+  - id: q3
+    section_anchor: "so-sanh-mo-hinh-fanout-1-1-nhom-nho-va-kenh-lon"
+    prompt: "How must message distribution and receipt tracking adapt across 1:1 chats, small groups (< 500), and large channels (> 1,000 members)?"
+    prompt_vi: "Cơ chế phân phối tin nhắn và theo dõi read receipt phải thay đổi ra sao giữa chat 1:1, nhóm nhỏ (< 500) và kênh lớn (> 1,000 thành viên)?"
+    options:
+      - "Run uniform fanout-on-write and per-message sent/delivered/read tracking across all three sizes so mobile clients use one code path"
+      - "1:1 uses direct push + per-message receipts; small groups (< 500) use fanout-on-write + last_read_seq watermark; large channels (> 1,000) use Pub/Sub + pull on open and disable per-message receipts/typing storms"
+      - "1:1 uses pull-only polling to conserve gateway RAM, while 50,000-member channels use fanout-on-write with full typing indicators for every subscriber"
+      - "Enforce global total ordering across all conversations inside one Kafka partition so 1:1 chats and large channels share identical delivery semantics"
+    options_vi:
+      - "Áp dụng đồng nhất fanout-on-write và theo dõi sent/delivered/read cho từng tin nhắn trên cả ba quy mô để client chỉ cần một luồng code"
+      - "1:1 push trực tiếp + theo dõi từng tin; nhóm nhỏ (< 500) dùng fanout-on-write + watermark last_read_seq; kênh lớn (> 1,000) dùng Pub/Sub + client pull khi mở và tắt per-message receipt/bão typing"
+      - "1:1 dùng client pull định kỳ để tiết kiệm RAM gateway, còn kênh 50,000 thành viên dùng fanout-on-write kèm đẩy đầy đủ trạng thái đang gõ tới mọi người"
+      - "Ép thứ tự toàn hệ thống trên một partition Kafka duy nhất để chat 1:1 và kênh lớn có cùng cơ chế phân phối tin nhắn"
+    correct_index: 1
+    explanation: "Write and broadcast amplification grow rapidly with member count: direct push + per-message receipts suit 1:1, bounded fanout-on-write + last_read_seq suits < 500 members, and > 1,000-member channels need Pub/Sub + pull without per-message receipts or full presence/typing broadcasts."
+    explanation_vi: "Chi phí ghi và broadcast tăng bùng nổ theo số thành viên: chat 1:1 dùng push trực tiếp + receipt từng tin, nhóm < 500 dùng fanout-on-write + watermark last_read_seq, còn kênh > 1,000 cần Pub/Sub + pull khi mở và tắt per-message receipt cũng như bão presence/typing."

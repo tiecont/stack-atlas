@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-01-production-mental-model
+article_slug: articles/golang/production-mental-model
+title: "Production Go Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: tu-duy-van-hanh
+    prompt: "According to the Production Go Mental Model, what separates a truly production-ready Go service from a compiled binary that merely runs cleanly on a developer laptop?"
+    prompt_vi: "Theo tư duy Production Go Mental Model, điều gì phân biệt một Go service thực sự sẵn sàng cho production với một binary chỉ biên dịch và chạy ổn trên laptop lập trình viên?"
+    options:
+      - "Compiling the binary with the newest Go release so the runtime eliminates all network errors and database outages automatically"
+      - "Predictable lifecycle behavior: fail-fast config validation, bounded CPU/RAM operation, telemetry without SSH, and clean SIGTERM drain"
+      - "Ensuring zero runtime errors occur under static happy-path load tests before turning off structured logging in production"
+      - "Bundling a full shell, debugger, and source code inside the container so on-call engineers can patch binaries live over SSH"
+    options_vi:
+      - "Biên dịch binary bằng phiên bản Go mới nhất để runtime tự động triệt tiêu mọi lỗi mạng và sự cố database"
+      - "Hành vi vòng đời dự đoán được: khởi động fail-fast, vận hành trong biên CPU/RAM, chẩn đoán không cần SSH và drain SIGTERM sạch sẽ"
+      - "Đảm bảo không phát sinh lỗi runtime trong bài tải tĩnh happy-path rồi tắt structured logging khi lên production"
+      - "Đóng gói đủ shell, debugger và mã nguồn vào container để kỹ sư on-call có thể SSH vào sửa nóng binary trực tiếp"
+    correct_index: 1
+    explanation: "A production service is not one that never encounters faults, but one that behaves predictably when infrastructure acts on it—validating config before binding ports, respecting cgroup limits, exposing telemetry, and draining cleanly on SIGTERM."
+    explanation_vi: "Một Go service chuẩn production không phải service không bao giờ gặp lỗi, mà là service luôn predictable trước hạ tầng: fail-fast lúc boot, sống đúng biên tài nguyên cgroup, quan sát được và terminate/rollback sạch sẽ."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go service calls http.DefaultClient for downstream requests and invokes log.Fatal inside a background goroutine when a transient error occurs. Under an upstream slowdown, pods run out of file descriptors and abruptly sever in-flight DB transactions. Why?"
+    prompt_vi: "Một Go service dùng http.DefaultClient cho các lời gọi downstream và gọi log.Fatal trong goroutine con khi gặp lỗi. Khi upstream chậm lại, các pod cạn file descriptor và đột ngột cắt ngang các giao dịch DB đang chạy. Nguyên nhân gốc là gì?"
+    options:
+      - "http.DefaultClient disables HTTP connection pooling by default, and log.Fatal triggers a panic that only HTTP middleware can catch"
+      - "log.Fatal waits for http.DefaultClient connections to expire after 60 minutes, blocking Kubernetes from delivering SIGTERM"
+      - "Calling log.Fatal inside a child goroutine leaks the parent main() stack frame while leaving the HTTP server on a zombie port"
+      - "http.DefaultClient has zero timeout (leaking goroutines and FDs), and log.Fatal calls os.Exit(1), skipping every cleanup defer"
+    options_vi:
+      - "http.DefaultClient tắt connection pooling theo mặc định, còn log.Fatal sinh ra panic mà chỉ HTTP middleware mới bắt được"
+      - "log.Fatal chờ toàn bộ kết nối của http.DefaultClient hết hạn sau 60 phút nên chặn Kubernetes gửi tín hiệu SIGTERM"
+      - "Gọi log.Fatal trong goroutine con làm rò rỉ stack frame của main() trong khi vẫn giữ HTTP server lắng nghe trên cổng zombie"
+      - "http.DefaultClient không đặt timeout (làm treo goroutine và FD), còn log.Fatal gọi thẳng os.Exit(1) bỏ qua toàn bộ defer dọn dẹp"
+    correct_index: 3
+    explanation: "Both mistakes violate lifecycle discipline: unbounded client calls leak goroutines and file descriptors during upstream stalls, while log.Fatal hard-exits via os.Exit(1) without executing deferred cleanup (closing DB pools, flushing traces, draining requests) in the composition root."
+    explanation_vi: "Cả hai đều phá vỡ kỷ luật vòng đời: outbound client thiếu timeout làm rò rỉ goroutine và file descriptor khi upstream chậm, còn log.Fatal thoát cưỡng bức bằng os.Exit(1) bỏ qua mọi bước dọn dẹp trong defer (đóng DB pool, xả trace, drain request)."
+  - id: q3
+    section_anchor: so-sanh-dev-vs-prod
+    prompt: "Why does the production checklist require attaching version/git commit metadata to startup telemetry and periodically rehearsing pod kills and rollbacks in staging?"
+    prompt_vi: "Vì sao checklist production yêu cầu gắn version/git commit vào startup telemetry và định kỳ diễn tập kill pod, mất mạng tạm thời cùng rollback trên staging?"
+    options:
+      - "Static load tests miss drain, schema-coupling, and rollback faults; commit metadata and drills verify safe triage before peak load"
+      - "Kubernetes refuses to schedule pods unless the application logs a Git SHA string to stdout within the first 500ms of startup"
+      - "Tagging images with :latest while rehearsing rollbacks guarantees Kubernetes always pulls the previous working binary automatically"
+      - "Embedding build metadata into metrics eliminates the need to place context timeouts on outbound HTTP and database queries"
+    options_vi:
+      - "Test tải tĩnh bỏ sót lỗi drain, khớp nối schema và rollback; metadata commit cùng diễn tập kiểm chứng khả năng ứng phó trước giờ cao điểm"
+      - "Kubernetes từ chối lập lịch pod nếu ứng dụng không in chuỗi Git SHA ra stdout trong 500ms đầu tiên khi khởi động"
+      - "Gắn tag :latest cho image kết hợp diễn tập rollback đảm bảo Kubernetes luôn tự động kéo lại binary cũ đang chạy ổn"
+      - "Nhúng metadata bản build vào metrics giúp loại bỏ nhu cầu đặt context timeout cho các lời gọi HTTP outbound và truy vấn database"
+    correct_index: 0
+    explanation: "Operational failures—dropping columns during rolling updates, hanging drains, or untraceable binaries—rarely surface in static happy-path tests. Embedding immutable build identity and drilling failure scenarios on staging validate production readiness."
+    explanation_vi: "Các lỗi vận hành như xóa cột khi rolling update, treo drain hay không truy vết được binary hiếm khi lộ ra trong bài test tĩnh. Gắn định danh build rõ ràng và diễn tập các kịch bản sự cố trên staging giúp xác minh thực chất khả năng vận hành."

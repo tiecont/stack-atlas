@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-15-grpc-debugging-lab
+article_slug: articles/networking/grpc-debugging-lab
+title: "gRPC + Network Debugging: Bài tốt nghiệp Season 04 Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "grpc"
+    prompt: "When a Go service calls a generated gRPC stub like client.GetUser(ctx, req), what remains true beneath the ergonomic RPC method signature?"
+    prompt_vi: "Khi một dịch vụ Go gọi phương thức gRPC sinh sẵn như client.GetUser(ctx, req), bản chất nào vẫn tồn tại phía dưới giao diện gọi hàm tiện lợi đó?"
+    options:
+      - "It executes a network call over HTTP/2, TLS, and TCP, so it can still fail with DNS errors, connect timeouts, TLS mismatches, deadline exceeded, or server unavailable"
+      - "Protobuf code generation compiles the remote handler into the same binary so network timeouts can no longer occur"
+      - "gRPC eliminates schema versioning concerns permanently because proto3 messages automatically adapt to incompatible field type changes"
+      - "The stub bypasses TCP sockets and communicates directly through Linux shared memory whenever client and server run in Go"
+    options_vi:
+      - "Nó vẫn thực hiện lời gọi mạng qua HTTP/2, TLS và TCP nên vẫn có thể gặp lỗi DNS, timeout kết nối, lỗi TLS, quá hạn deadline hoặc máy chủ không sẵn sàng"
+      - "Quá trình sinh mã Protobuf biên dịch gộp handler từ xa vào cùng tệp nhị phân nên timeout mạng không còn xảy ra"
+      - "gRPC loại bỏ vĩnh viễn bài toán quản lý phiên bản schema vì thông điệp proto3 tự thích ứng với mọi thay đổi kiểu dữ liệu không tương thích"
+      - "Stub bỏ qua hoàn toàn socket TCP và giao tiếp qua bộ nhớ dùng chung của Linux bất cứ khi nào client và server đều viết bằng Go"
+    correct_index: 0
+    explanation: "gRPC and Protocol Buffers provide typed contracts and ergonomic stubs, but they sit directly on top of HTTP/2, TLS, and TCP. Every transport failure mode—DNS, dial, TLS, deadline, and unavailability—still applies and schema evolution still requires compatibility discipline."
+    explanation_vi: "gRPC và Protocol Buffers mang lại hợp đồng kiểu rõ ràng và stub dễ gọi, nhưng vẫn chạy trên HTTP/2, TLS và TCP. Mọi lỗi mạng từ DNS, kết nối, TLS đến quá hạn deadline đều vẫn xảy ra, và tiến hóa schema vẫn cần kỷ luật tương thích."
+  - id: q2
+    section_anchor: "toolbox"
+    prompt: "An outbound HTTPS call from your Go gateway takes 800ms and occasionally fails with certificate verification errors in production. Which combination of tools directly pinpoints the Go client phase timing, inspects the remote TLS certificate chain, and checks live Linux TCP socket states?"
+    prompt_vi: "Một lời gọi HTTPS ra ngoài từ gateway Go mất tới 800ms và thỉnh thoảng gặp lỗi xác thực chứng chỉ trên production. Bộ công cụ nào giúp tách trực tiếp thời gian từng pha trong Go client, kiểm tra chuỗi chứng chỉ TLS phía xa và xem trạng thái socket TCP trên Linux?"
+    options:
+      - "go fmt for client timing, ping for TLS chain inspection, and chmod for inspecting Linux TCP sockets"
+      - "httptrace.ClientTrace (DNSStart/GotConn) for client phase timing, openssl s_client for TLS certificate inspection, and ss -tnp for Linux TCP sockets"
+      - "proto3 compiler for phase latency, httptest.NewServer for production certificate chains, and dig for active TCP socket states"
+      - "curl -v exclusively, because it captures kernel-level goroutine connection reuse inside an already-running Go binary"
+    options_vi:
+      - "Dùng go fmt để đo pha client, ping để kiểm tra chuỗi TLS và chmod để xem trạng thái socket TCP trên Linux"
+      - "Dùng httptrace.ClientTrace (DNSStart/GotConn) để tách pha trong Go client, openssl s_client để soi chứng chỉ TLS và ss -tnp để xem socket TCP trên Linux"
+      - "Dùng trình biên dịch proto3 để đo độ trễ pha, httptest.NewServer để soi chuỗi chứng chỉ production và dig để xem socket TCP đang mở"
+      - "Chỉ cần dùng curl -v vì công cụ này đọc được trực tiếp trạng thái tái sử dụng kết nối của goroutine bên trong binary Go đang chạy"
+    correct_index: 1
+    explanation: "httptrace breaks a single 800ms client.Do call into DNS, dial, TLS, and connection-reuse events; openssl s_client inspects the server's TLS handshake and certificate chain; and ss -tnp lists active Linux TCP sockets and owning processes."
+    explanation_vi: "httptrace chia nhỏ lời gọi client.Do 800ms thành các sự kiện DNS, dial, TLS và tái sử dụng kết nối; openssl s_client kiểm tra bắt tay và chuỗi chứng chỉ TLS; còn ss -tnp liệt kê trạng thái socket TCP và tiến trình sở hữu trên Linux."
+  - id: q3
+    section_anchor: "testing"
+    prompt: "Why should you use httptest.NewServer and httptest.NewTLSServer when validating timeout, cancellation, and TLS error handling in a Go gateway instead of testing only against live staging services?"
+    prompt_vi: "Vì sao bạn nên dùng httptest.NewServer và httptest.NewTLSServer để kiểm thử hành vi timeout, hủy request và lỗi TLS trong Go gateway thay vì chỉ test trên dịch vụ staging thật?"
+    options:
+      - "Because httptest disables Go's context cancellation so every test runs faster without timing out"
+      - "Because httptest automatically deploys a mock gRPC load balancer inside Kubernetes without writing Go code"
+      - "Because httptest lets you deterministically reproduce slow upstream responses, specific HTTP statuses, and TLS behaviors locally without external service dependencies"
+      - "Because httptest replaces net/http/httptrace in production binaries to log socket states automatically"
+    options_vi:
+      - "Vì httptest vô hiệu hóa cơ chế hủy context của Go giúp mọi bài kiểm thử chạy nhanh hơn mà không bị timeout"
+      - "Vì httptest tự động triển khai một bộ cân bằng tải gRPC giả lập trên Kubernetes mà không cần viết mã Go"
+      - "Vì httptest cho phép tái hiện ổn định phản hồi chậm, mã trạng thái HTTP cụ thể và hành vi TLS ngay cục bộ mà không phụ thuộc dịch vụ bên ngoài"
+      - "Vì httptest thay thế net/http/httptrace trong binary production để tự động ghi nhật ký trạng thái socket"
+    correct_index: 2
+    explanation: "httptest.NewServer and httptest.NewTLSServer spin up real local loopback HTTP/TLS listeners inside tests, making artificial delays, error statuses, and TLS verification paths fast, repeatable, and independent of flaky external networks."
+    explanation_vi: "httptest.NewServer và httptest.NewTLSServer dựng listener HTTP/TLS thật ngay trên loopback trong bài test, giúp tái hiện độ trễ nhân tạo, mã lỗi và kiểm chứng TLS nhanh chóng, ổn định và không lệ thuộc mạng ngoài."

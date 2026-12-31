@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-16-capstone-distributed-design
+article_slug: articles/distributed-systems/capstone-distributed-design
+title: "Capstone: thiết kế một hệ thống chịu failure Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "mot-design-kha-thi"
+    prompt: "In the Order Reservation Service capstone design, how do PostgreSQL, the outbox relay, and downstream consumers collaborate so that an API timeout never causes lost events or duplicate reservations when the client retries?"
+    prompt_vi: "Trong bản thiết kế capstone Order Reservation Service, PostgreSQL, outbox relay và các consumer hạ nguồn phối hợp thế nào để một lỗi API timeout không bao giờ làm mất event hay tạo trùng reservation khi client retry?"
+    options:
+      - "The API publishes to Kafka first, then writes PostgreSQL without an idempotency key because Kafka deduplicates client retries"
+      - "PostgreSQL commits reservation, unique idempotency key, and outbox atomically; relay publishes to Kafka and consumers are idempotent"
+      - "The API holds a distributed 2PC lock across PostgreSQL and Kafka until every downstream consumer finishes processing"
+      - "The client sends a fresh idempotency key on every retry while PostgreSQL reads from an async replica to check duplicates"
+    options_vi:
+      - "API publish sang Kafka trước rồi ghi PostgreSQL không cần idempotency key vì Kafka tự lọc trùng mọi lần client retry"
+      - "PostgreSQL commit nguyên tử reservation, unique idempotency key và outbox; relay publish sang Kafka và consumer xử lý idempotent"
+      - "API giữ khóa phân tán 2PC xuyên PostgreSQL và Kafka cho tới khi mọi consumer hạ nguồn xác nhận xử lý xong"
+      - "Client gửi idempotency key mới ở mỗi lần retry còn PostgreSQL đọc từ async replica để kiểm tra trùng lặp"
+    correct_index: 1
+    explanation: "Committing the reservation with a unique idempotency key and its outbox row in one PostgreSQL transaction lets clients safely retry with the same key after API timeouts, while the relay + idempotent consumers make event propagation across Kafka reliable."
+    explanation_vi: "Ghi reservation kèm unique idempotency key và dòng outbox trong cùng một transaction PostgreSQL giúp client retry cùng key an toàn khi API timeout, trong khi relay kết hợp consumer idempotent đảm bảo truyền sự kiện đáng tin cậy qua Kafka."
+  - id: q2
+    section_anchor: "failure-drills"
+    prompt: "During the capstone failure drills, you inject a crash right after the outbox relay publishes a message to Kafka but before it marks the outbox row as published, and another crash after a consumer applies a side effect but before committing its progress. What happens in both drills and what invariant preserves correctness?"
+    prompt_vi: "Trong diễn tập failure drills của bài capstone, bạn tiêm hai lỗi: outbox relay crash ngay sau khi publish sang Kafka nhưng chưa đánh dấu đã gửi, và consumer crash sau khi thực thi side effect nhưng chưa commit tiến độ. Điều gì xảy ra ở cả hai bài drill và bất biến nào giữ hệ thống đúng đắn?"
+    options:
+      - "Both messages are permanently lost, forcing the client to submit a brand-new order with a different key"
+      - "PostgreSQL automatically rolls back the already-committed reservation row once the crashed relay restarts"
+      - "Kafka pauses all consumer partitions until an engineer manually deletes the unmarked outbox record"
+      - "Both crashes trigger duplicate redelivery on restart, so idempotent consumers are essential for one logical outcome"
+    options_vi:
+      - "Cả hai message bị mất vĩnh viễn, buộc client phải gửi lại một đơn hàng hoàn toàn mới với key khác"
+      - "PostgreSQL tự động rollback dòng reservation đã commit ngay khi tiến trình relay khởi động lại"
+      - "Kafka tạm dừng toàn bộ các partition cho tới khi kỹ sư xóa thủ công bản ghi outbox chưa đánh dấu"
+      - "Cả hai crash đều dẫn đến giao lặp message khi khởi động lại, nên consumer idempotent là bắt buộc để giữ một kết quả logic"
+    correct_index: 3
+    explanation: "Crashing between external delivery/side-effect and local state marking guarantees at-least-once redelivery upon recovery. Making consumers explicitly idempotent ensures both failure drills converge without duplicate side effects."
+    explanation_vi: "Crash nằm giữa bước gửi/thực thi side-effect và bước đánh dấu hoàn tất chắc chắn dẫn tới gửi lại ít nhất một lần khi phục hồi. Thiết kế consumer idempotent giúp cả hai failure drill hội tụ sạch mà không sinh tác dụng phụ trùng lặp."
+  - id: q3
+    section_anchor: "review-checklist"
+    prompt: "What is the completion standard in the capstone architecture review checklist for every arrow (network edge) on a distributed system diagram?"
+    prompt_vi: "Tiêu chuẩn hoàn thành trong review checklist của bài capstone yêu cầu điều gì đối với mỗi mũi tên (network edge) trên sơ đồ kiến trúc hệ phân tán?"
+    options:
+      - "Specify timeout, retry owner, idempotency, consistency, durability, observability, and failure state transitions per edge"
+      - "Confirm every arrow uses synchronous RPC with automatic infinite retries configured at every service hop"
+      - "Guarantee all boxes share one global database cluster so no cross-service failure semantics need documentation"
+      - "Record only peak QPS and mean response latency for each service box under healthy network conditions"
+    options_vi:
+      - "Ghi rõ timeout, retry owner, idempotency, consistency, durability, observability và state transition khi mỗi edge/box lỗi"
+      - "Xác nhận mọi mũi tên đều dùng RPC đồng bộ kèm cấu hình tự động retry vô hạn tại mỗi tầng dịch vụ"
+      - "Đảm bảo mọi box dùng chung một cụm database toàn cục để không cần tài liệu hóa failure semantics xuyên service"
+      - "Chỉ ghi nhận QPS đỉnh và độ trễ trung bình của từng service box trong điều kiện mạng hoàn toàn khỏe mạnh"
+    correct_index: 0
+    explanation: "A production distributed design isn't just boxes and arrows: every network edge needs an explicit failure contract (timeout, retry owner, idempotency, consistency, durability, observability, behavior when dependency is unavailable) so state transitions under partial failure are completely specified."
+    explanation_vi: "Một bản thiết kế phân tán chuẩn không chỉ là vẽ các hộp và mũi tên: mỗi đường mạng phải có hợp đồng lỗi rõ ràng (timeout, retry owner, idempotency, consistency, durability, observability, hành vi khi dependency unavailable) để mô tả tường minh state transition khi sự cố xảy ra."

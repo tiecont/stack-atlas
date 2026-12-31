@@ -1,16 +1,85 @@
-<h2 id="s1">1. Pipeline là gì?</h2><p class="lead">Pipeline chia xử lý thành các stage; output của stage trước trở thành input của stage sau.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Concurrent Pipeline">
+<h2 id="s1">1. Pipeline là gì?</h2>
+<p class="lead">Pipeline tách một chuỗi xử lý dữ liệu thành nhiều stage nối tiếp nhau qua channel: đầu ra của stage trước là đầu vào của stage sau, cho phép các công đoạn chạy gối đầu đồng thời.</p>
+<p>Trong ETL và ingest log, pipeline tách rõ <code>Read</code>, <code>Transform</code> và <code>Persist</code>, cho phép fan-out riêng stage chậm nhất mà không phải sửa toàn hệ thống.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Concurrent Pipeline">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Concurrent Pipeline</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Read</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Transform</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Persist</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Mỗi stage có thể có goroutine riêng và giao tiếp bằng channel.</text></svg><figcaption>Mỗi stage có thể có goroutine riêng và giao tiếp bằng channel.</figcaption></figure><h2 id="s2">2. Mỗi stage có contract rõ ràng</h2><pre><span class="code-label">Go</span><code>func transform(in &lt;-chan Item) &lt;-chan Item {
-    out := make(chan Item)
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Mỗi stage có thể có goroutine riêng và giao tiếp bằng channel.</text></svg><figcaption>Mỗi stage có thể có goroutine riêng và giao tiếp bằng channel.</figcaption></figure>
+
+<h2 id="s2">2. Mỗi stage có contract rõ ràng và gom lô để tăng throughput</h2>
+<p>Mỗi stage nhận <code>ctx</code> cùng kênh đọc <code>&lt;-chan T</code>, tự tạo kênh <code>out</code> và <code>defer close(out)</code>. Với thông lượng cao, truyền từng phần tử tạo chi phí khóa <code>hchan</code> lớn; gom lô <code>chan []Event</code> (256–1.024 phần tử) giảm chi phí đồng bộ hàng trăm lần và hỗ trợ bulk insert.</p>
+<pre><span class="code-label">go</span><code class="language-go">func batchStage(ctx context.Context, in &lt;-chan Event, maxBatch int, flushEvery time.Duration) &lt;-chan []Event {
+    out := make(chan []Event, 4)
     go func() {
         defer close(out)
-        for item := range in {
-            out &lt;- mutate(item)
+        ticker := time.NewTicker(flushEvery)
+        defer ticker.Stop()
+
+        buf := make([]Event, 0, maxBatch)
+        flush := func() bool {
+            if len(buf) == 0 {
+                return true
+            }
+            select {
+            case out &lt;- buf:
+                buf = make([]Event, 0, maxBatch)
+                return true
+            case &lt;-ctx.Done():
+                return false
+            }
+        }
+
+        for {
+            select {
+            case &lt;-ctx.Done():
+                return
+            case &lt;-ticker.C:
+                if !flush() {
+                    return
+                }
+            case ev, ok := &lt;-in:
+                if !ok {
+                    _ = flush()
+                    return
+                }
+                buf = append(buf, ev)
+                if len(buf) &gt;= maxBatch &amp;&amp; !flush() {
+                    return
+                }
+            }
         }
     }()
     return out
-}</code></pre><h2 id="s3">3. Backpressure chạy ngược pipeline</h2><p>Nếu Persist chậm, output channel của Transform đầy, Transform block; rồi input của nó đầy và Read cũng chậm lại. Đây là backpressure tự nhiên.</p><h2 id="s4">4. Close đúng phía</h2><p>Stage tạo ra output channel thường chịu trách nhiệm đóng nó khi không còn gửi thêm dữ liệu.</p><h2 id="s5">5. Pipeline production cần cancellation</h2><p>Mỗi send/receive dài hạn nên cân nhắc <code>select</code> với <code>ctx.Done()</code> để pipeline không bị treo khi request bị hủy.</p>
+}</code></pre>
+
+<h2 id="s3">3. Backpressure chạy ngược tự nhiên theo chiều pipeline</h2>
+<p>Nếu stage <code>Persist</code> chậm do database tải cao, kênh đầu ra của <code>Transform</code> sẽ nhanh chóng đầy và làm <code>Transform</code> dừng lại; kéo theo kênh từ <code>Read</code> cũng đầy và ép nguồn đọc chậm lại. Bộ nhớ toàn tiến trình nhờ đó luôn bị chặn trên theo tổng kích thước buffer của các stage thay vì phình vô hạn.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Kiến trúc xử lý</th><th>Chi phí đồng bộ</th><th>Độ phức tạp cancel</th><th>Phù hợp nhất cho</th></tr></thead>
+<tbody>
+<tr><td>Vòng lặp tuần tự 1 goroutine</td><td>Bằng 0</td><td>Đơn giản nhất</td><td>Tác vụ CPU nhẹ, biến đổi thuần bộ nhớ</td></tr>
+<tr><td>Per-item channel pipeline</td><td>Cao (~100–300ns / item)</td><td>Cần <code>select</code> ở mọi stage</td><td>Luồng sự kiện vừa, I/O độc lập theo item</td></tr>
+<tr><td>Batched pipeline (<code>chan []T</code>)</td><td>Rất thấp (chia đều cho N item)</td><td>Trung bình (xử lý flush cuối)</td><td>ETL, log ingestion, bulk DB/ClickHouse write</td></tr>
+<tr><td>Pipeline + Fan-out ở stage nặng</td><td>Thấp tới trung bình</td><td>Cao (cần merge + <code>errgroup</code>)</td><td>Stage giữa tốn CPU/HTTP, hai đầu I/O nhanh</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s4">4. Quy tắc sở hữu và đóng channel</h2>
+<p>Stage nào tạo ra kênh đầu ra thì stage đó chịu trách nhiệm đóng kênh khi đã đọc cạn input hoặc nhận tín hiệu dừng. Không bao giờ để stage nhận tự đóng kênh đầu vào, vì sender phía trước đang ghi sẽ gây <code>panic: send on closed channel</code>.</p>
+
+<h2 id="s5">5. Pipeline production bắt buộc có cancellation xuyên suốt</h2>
+<p>Mọi phép nhận từ <code>in</code> và phép gửi vào <code>out</code> phải nằm trong <code>select</code> kèm <code>&lt;-ctx.Done()</code>. Nếu một stage cuối gặp lỗi ghi DB và kết thúc sớm, nó chỉ cần gọi <code>cancel()</code> (thường thông qua <code>errgroup.WithContext</code>) để toàn bộ stage phía trước dừng sạch mà không treo goroutine.</p>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Goroutine leak ở stage đầu khi stage cuối lỗi:</strong> Consumer thoát sớm nhưng quên gọi <code>cancel()</code> khiến các stage trước treo mãi ở <code>chansend</code>. Truyền chung context hủy được và kiểm thử với <code>goleak.VerifyNone(t)</code>.</li>
+<li><strong>Over-pipelining làm chậm hệ thống:</strong> Tách 3 hàm nhẹ (~50ns) thành 3 goroutine nối channel thường chậm hơn vòng lặp tuần tự do khóa kênh và cache miss. Đo bằng <code>go test -bench</code> và <code>go tool trace</code>.</li>
+<li><strong>Mất batch cuối lúc đóng luồng:</strong> Thoát ngay khi <code>!ok</code> mà quên <code>flush()</code> sẽ nuốt mất các phần tử lẻ cuối stream. Phân biệt rõ EOF sạch (phải flush) và hủy gấp (<code>ctx.Done()</code>).</li>
+</ul>
+</section>

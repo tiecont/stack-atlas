@@ -6,16 +6,25 @@ domain: distributed-systems
 category: distributed-systems
 tags:
 - distributed-systems
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: distributed-systems
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-fundamentals
+prerequisites:
+- season-10-distributed-systems-01-why-distributed-is-hard
+related:
+- season-10-distributed-systems-03-time-clocks-ordering
+- season-10-distributed-systems-04-consistency-models
+exercises:
+- go-retry-backoff
+- js-circuit-breaker
+checkpoint_id: articles/distributed-systems/latency-partial-failure
 status: published
 url: /articles/distributed-systems/latency-partial-failure/
 authors:
 - tiecont
 legacy_urls:
 - /season-10-distributed-systems/02-latency-partial-failure.html
+created_at: '2025-10-26'
+updated_at: '2026-09-04'
 schema_version: 1

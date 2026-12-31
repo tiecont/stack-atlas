@@ -1,3 +1,92 @@
-<p class="lead">“Thêm index” không phải phép thuật. Index hữu ích khi match predicate/order/join pattern. Sai index có thể không được planner dùng hoặc chỉ tăng write amplification.</p><h2 id="1-b-tree-default">1. B-tree default</h2><p>Phù hợp equality và range trên ordered values. Đây là index bạn gặp nhiều nhất.</p><h2 id="2-composite-index">2. Composite index</h2><p>Thứ tự columns quan trọng. Index <code>(status, created_at)</code> khác <code>(created_at, status)</code> về access patterns.</p><h2 id="3-partial-index">3. Partial index</h2><pre><span class="code-label">sql</span><code>CREATE INDEX jobs_open_created_idx
-ON jobs (created_at DESC)
-WHERE status = 'open';</code></pre><h2 id="4-index-cost">4. Index cost</h2><p>Mỗi insert/update có thể phải cập nhật index liên quan. Hãy giữ indexes phục vụ workload thật.</p><div class="callout "><strong>Rule</strong>Index query pattern, không index tất cả columns.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Index phục vụ query pattern.</li><li>Composite order quan trọng.</li><li>Index tăng write/storage cost.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Đề xuất index cho query jobs WHERE company_id=? AND status=? ORDER BY created_at DESC LIMIT 50.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/indexes.html" target="_blank" rel="noopener">PostgreSQL Indexes</a></li></ul></div>
+<p class="lead">“Thêm index” không phải phép màu. Index chỉ hiệu quả khi khớp predicate, thứ tự sắp xếp hoặc phép join; sai index vừa bị planner bỏ qua vừa khuếch đại chi phí ghi, WAL và phá vỡ tối ưu HOT update.</p>
+
+<h2 id="1-b-tree-default">1. B-Tree mặc định và index chuyên dụng</h2>
+<p><strong>B-Tree</strong> phục vụ tốt nhất cho <code>=</code>, range (<code>&lt;</code>, <code>&gt;</code>, <code>BETWEEN</code>), <code>ORDER BY</code> và prefix <code>LIKE 'abc%'</code>. Dùng <strong>GIN</strong> cho <code>jsonb</code>, mảng <code>text[]</code> và <code>tsvector</code>; dùng <strong>BRIN</strong> cho bảng log/time-series chèn tuần tự hàng trăm GB để tiết kiệm gấp trăm lần dung lượng so với B-Tree.</p>
+
+<h2 id="2-composite-index">2. Composite index và covering index</h2>
+<p>Thứ tự cột tuân theo quy tắc <strong>leftmost prefix</strong> và <strong>Equality trước, Range/Sort sau</strong>: <code>(company_id, created_at DESC)</code> vừa lọc vừa bỏ bước Sort, khác hẳn <code>(created_at DESC, company_id)</code>. Bổ sung <code>INCLUDE (title)</code> tạo <strong>covering index</strong> giúp bật <em>Index Only Scan</em> bỏ qua truy cập heap khi Visibility Map sạch.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Cấu trúc Composite Covering Partial Index theo thứ tự Equality, Sort, INCLUDE và WHERE"><defs><marker id="idx-arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Thiết kế Composite + Covering + Partial B-Tree Index</text><rect x="24" y="44" width="672" height="34" rx="8" fill="#0f172a"/><text x="360" y="65" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">SELECT id, title FROM jobs WHERE company_id = $1 AND status = 'open' ORDER BY created_at DESC LIMIT 50</text><rect x="24" y="102" width="154" height="86" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/><text x="101" y="124" text-anchor="middle" fill="#0369a1" font-size="12" font-weight="700">1. Equality Key</text><text x="101" y="146" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">company_id</text><text x="101" y="168" text-anchor="middle" fill="#334155" font-size="10">Khoanh hẹp nhánh cây</text><path d="M178 145 L194 145" stroke="#0284c7" stroke-width="2" marker-end="url(#idx-arr)"/><rect x="200" y="102" width="154" height="86" rx="10" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/><text x="277" y="124" text-anchor="middle" fill="#5b21b6" font-size="12" font-weight="700">2. Range / Sort</text><text x="277" y="146" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">created_at DESC</text><text x="277" y="168" text-anchor="middle" fill="#334155" font-size="10">Đọc sẵn thứ tự, bỏ Sort</text><path d="M354 145 L370 145" stroke="#0284c7" stroke-width="2" marker-end="url(#idx-arr)"/><rect x="376" y="102" width="150" height="86" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/><text x="451" y="124" text-anchor="middle" fill="#166534" font-size="12" font-weight="700">3. Covering Payload</text><text x="451" y="146" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">INCLUDE (title)</text><text x="451" y="168" text-anchor="middle" fill="#334155" font-size="10">Bật Index Only Scan</text><path d="M526 145 L542 145" stroke="#0284c7" stroke-width="2" marker-end="url(#idx-arr)"/><rect x="548" y="102" width="148" height="86" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/><text x="622" y="124" text-anchor="middle" fill="#92400e" font-size="12" font-weight="700">4. Partial Filter</text><text x="622" y="146" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">WHERE status='open'</text><text x="622" y="168" text-anchor="middle" fill="#334155" font-size="10">Giảm 90% dung lượng</text></svg><figcaption>Kết hợp thứ tự cột chuẩn, INCLUDE và Partial WHERE giúp trả về top 50 dòng chỉ trong vài trang nhớ.</figcaption></figure>
+
+<h2 id="3-partial-index">3. Partial index</h2>
+<p>Khi chỉ 5% dữ liệu đang <code>status = 'open'</code>, partial index giữ cây B-Tree gọn trong <code>shared_buffers</code> và bỏ qua chi phí cập nhật cho 95% dòng đã đóng:</p>
+<pre><span class="code-label">sql</span><code class="language-sql">CREATE INDEX CONCURRENTLY jobs_open_company_created_idx
+ON jobs (company_id, created_at DESC) INCLUDE (title)
+WHERE status = 'open';
+
+-- Tìm index không được dùng để dọn bớt chi phí ghi
+SELECT relname, indexrelname, idx_scan, pg_size_pretty(pg_relation_size(indexrelid))
+FROM pg_stat_user_indexes
+WHERE idx_scan = 0 AND indexrelname NOT LIKE '%_pkey'
+ORDER BY pg_relation_size(indexrelid) DESC;</code></pre>
+
+<h2 id="4-index-cost">4. Index cost và HOT update</h2>
+<p>Mỗi index thừa không chỉ tốn đĩa và WAL khi <code>INSERT</code> mà còn vô hiệu hóa tối ưu <strong>HOT (Heap-Only Tuple)</strong>: PostgreSQL chỉ cập nhật nội trang không chạm index nếu cột bị <code>UPDATE</code> <em>không nằm trong bất kỳ index nào</em>.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Loại Index</th>
+      <th>Mạnh nhất cho</th>
+      <th>Chi phí ghi</th>
+      <th>Lưu ý production</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>B-Tree / Covering</td>
+      <td><code>=</code>, range, <code>ORDER BY</code></td>
+      <td>Trung bình</td>
+      <td>Equality trước range; dùng <code>INCLUDE</code> cho payload</td>
+    </tr>
+    <tr>
+      <td>Partial Index</td>
+      <td>Tập con nóng (<code>status = 'open'</code>)</td>
+      <td>Rất thấp</td>
+      <td>Query phải lặp đúng mệnh đề <code>WHERE</code></td>
+    </tr>
+    <tr>
+      <td>GIN</td>
+      <td><code>jsonb</code> (<code>@&gt;</code>), mảng, <code>tsvector</code></td>
+      <td>Cao</td>
+      <td>Cẩn thận spike từ <code>fastupdate</code> pending list</td>
+    </tr>
+    <tr>
+      <td>BRIN</td>
+      <td>Bảng thời gian chèn tuần tự lớn</td>
+      <td>Cực thấp</td>
+      <td>Kém hiệu quả nếu dữ liệu xáo trộn vật lý</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout note"><strong>Rule</strong>Đánh index theo mẫu truy vấn thật từ <code>pg_stat_statements</code>, không đánh index mọi cột.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Bọc hàm lên cột vô hiệu hóa B-Tree index</h3>
+  <p><strong>Nguyên nhân:</strong> Viết <code>WHERE LOWER(email) = $1</code> hoặc <code>DATE(created_at) = ...</code> khiến planner rơi về <code>Seq Scan</code>. <strong>Tín hiệu:</strong> <code>EXPLAIN</code> báo <code>Seq Scan</code>, <code>pg_stat_user_indexes.idx_scan = 0</code>. <strong>Khắc phục:</strong> Viết lại điều kiện dạng khoảng sargable hoặc tạo expression index <code>(lower(email))</code>.</p>
+
+  <h3>5.2. Thừa index phá vỡ HOT update và tăng write amplification</h3>
+  <p><strong>Nguyên nhân:</strong> Đánh 12 index trùng tiền tố (kể cả trên <code>updated_at</code>) khiến mỗi <code>UPDATE</code> ghi lại hàng loạt trang index. <strong>Tín hiệu:</strong> Tỷ lệ <code>n_tup_hot_upd / n_tup_upd</code> trong <code>pg_stat_user_tables</code> gần 0%, WAL phình nhanh. <strong>Khắc phục:</strong> Rà soát <code>pg_stat_user_indexes</code> và <code>DROP INDEX CONCURRENTLY</code> các index thừa.</p>
+
+  <h3>5.3. Spike độ trễ ghi trên bảng dùng GIN (<code>fastupdate</code>)</h3>
+  <p><strong>Nguyên nhân:</strong> Khi pending list vượt <code>gin_pending_list_limit</code> (4 MB), một lệnh <code>INSERT</code> bất kỳ phải gánh toàn bộ chi phí xả xuống cây GIN. <strong>Tín hiệu:</strong> p99 <code>INSERT</code> vọt hàng trăm ms theo chu kỳ. <strong>Khắc phục:</strong> Tắt <code>fastupdate = off</code> hoặc hạ <code>gin_pending_list_limit</code> kèm vacuum thường xuyên hơn.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Composite index theo thứ tự Equality trước, Range/Sort sau; thêm <code>INCLUDE</code> để bật Index Only Scan.</li>
+  <li>Partial index tiết kiệm mạnh RAM và chi phí ghi cho tập dữ liệu nóng/lạnh rõ rệt.</li>
+  <li>Định kỳ kiểm tra <code>pg_stat_user_indexes</code> để giữ tỷ lệ HOT update cao.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>Checklist trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Xác nhận bằng <code>EXPLAIN (ANALYZE, BUFFERS)</code> trên bản sao dữ liệu thật rằng planner chọn index mới.</li>
+    <li>Tạo/xóa index trên bảng lớn bằng <code>CONCURRENTLY</code> và kiểm tra <code>pg_index.indisvalid = true</code>.</li>
+    <li>Gom các index bị bao trùm tiền tố để tránh phình dung lượng và phá vỡ HOT update.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/indexes.html" target="_blank" rel="noopener">PostgreSQL Indexes</a></li><li><a href="https://www.postgresql.org/docs/current/indexes-index-only-scans.html" target="_blank" rel="noopener">Index-Only Scans</a></li></ul></div>

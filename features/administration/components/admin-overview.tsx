@@ -8,13 +8,19 @@ import {
 } from '@/features/admin-content/admin-content.service';
 import { AdminContentError } from '@/features/admin-content/components/admin-content-error';
 import { ContentStatusLabel } from '@/features/admin-content/components/content-status';
-import { sortRecentAdminContent, summarizeAdminContent } from '../admin-overview-model';
+import {
+  sortRecentAdminContent,
+  summarizeAdminContent,
+  type AdminContentMetrics,
+} from '../admin-overview-model';
 import styles from '../administration.module.css';
 
 const service = createAdminContentService();
+const LEARNER_SITE_URL = process.env.NEXT_PUBLIC_LEARNER_SITE_URL?.trim() || '';
 
 export function AdminOverview() {
   const [items, setItems] = useState<ContentItem[]>([]);
+  const [serverMetrics, setServerMetrics] = useState<AdminContentMetrics | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown | null>(null);
@@ -22,12 +28,22 @@ export function AdminOverview() {
 
   useEffect(() => {
     let active = true;
-    void service
-      .listContent({ limit: 50 })
-      .then((page) => {
+    void Promise.all([service.listContent({ limit: 12 }), service.getMetrics().catch(() => null)])
+      .then(([page, metricsSummary]) => {
         if (!active) return;
         setItems(page.items);
         setHasMore(Boolean(page.nextCursor));
+        if (metricsSummary) {
+          setServerMetrics({
+            total: metricsSummary.total,
+            published: metricsSummary.published,
+            drafts: metricsSummary.draft,
+            inReview: metricsSummary.inReview,
+            archived: metricsSummary.archived,
+          });
+        } else {
+          setServerMetrics(null);
+        }
         setError(null);
       })
       .catch((cause: unknown) => {
@@ -43,7 +59,10 @@ export function AdminOverview() {
     };
   }, [refreshTick]);
 
-  const metrics = useMemo(() => summarizeAdminContent(items), [items]);
+  const metrics = useMemo(
+    () => serverMetrics ?? summarizeAdminContent(items),
+    [serverMetrics, items],
+  );
   const recentItems = useMemo(() => sortRecentAdminContent(items, 8), [items]);
 
   function retry() {
@@ -84,7 +103,7 @@ export function AdminOverview() {
             <span className={styles.kpiLabel}>Total Items</span>
             <strong className={styles.kpiValue}>
               {metrics.total}
-              {hasMore ? '+' : ''}
+              {!serverMetrics && hasMore ? '+' : ''}
             </strong>
             <span className={styles.kpiHint}>Structured content items</span>
           </article>
@@ -94,10 +113,12 @@ export function AdminOverview() {
             <span className={styles.kpiHint}>Live on learner platform</span>
           </article>
           <article className={styles.kpiCard}>
-            <span className={styles.kpiLabel}>Drafts</span>
-            <strong className={styles.kpiValue}>{metrics.drafts}</strong>
+            <span className={styles.kpiLabel}>Drafts &amp; Review</span>
+            <strong className={styles.kpiValue}>{metrics.drafts + metrics.inReview}</strong>
             <span className={styles.kpiHint}>
-              {metrics.inReview > 0 ? `${metrics.inReview} in review` : 'Active authoring drafts'}
+              {metrics.inReview > 0
+                ? `${metrics.drafts} drafts · ${metrics.inReview} awaiting review`
+                : 'Active authoring drafts'}
             </span>
           </article>
           <article className={styles.kpiCard}>
@@ -125,11 +146,24 @@ export function AdminOverview() {
             </p>
             <span className={styles.actionCardLink}>Open content list →</span>
           </Link>
-          <Link className={styles.actionCard} href="/">
-            <strong>Public catalog</strong>
-            <p>Preview learner-facing engineering topics, learning paths, and Go Practice IDE.</p>
-            <span className={styles.actionCardLink}>Visit learner site →</span>
-          </Link>
+          {LEARNER_SITE_URL ? (
+            <a
+              className={styles.actionCard}
+              href={LEARNER_SITE_URL}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              <strong>Learner platform</strong>
+              <p>Open the learner-facing engineering catalog and interactive Practice IDE.</p>
+              <span className={styles.actionCardLink}>Visit learner site ↗</span>
+            </a>
+          ) : (
+            <Link className={styles.actionCard} href="/admin/content/">
+              <strong>Editorial queue</strong>
+              <p>Review drafts in IN_REVIEW status, compare block diffs, and approve releases.</p>
+              <span className={styles.actionCardLink}>Open review queue →</span>
+            </Link>
+          )}
         </div>
       </section>
 

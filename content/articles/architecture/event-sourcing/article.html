@@ -1,6 +1,129 @@
-<section id="event-log"><h2>Event log</h2><div class="diagram"><pre>OrderCreated
-ItemAdded
-PaymentAuthorized
-OrderConfirmed
-   |
-replay -&gt; current state</pre></div></section><section id="strengths"><h2>Strengths</h2><ul><li>audit/history</li><li>temporal reconstruction</li><li>event-driven integration</li></ul></section><section id="challenges"><h2>Challenges</h2><ul><li>event schema evolution</li><li>replay cost</li><li>snapshotting</li><li>debugging</li><li>privacy/deletion concerns</li></ul></section>
+<p class="lead"><strong>Event Sourcing</strong> lưu toàn bộ chuỗi sự kiện bất biến làm source of truth thay vì ghi đè trạng thái hiện tại trong bảng. Mô hình này mạnh vượt trội về audit và tái dựng lịch sử theo thời gian, nhưng kéo theo chi phí schema evolution, replay và xóa dữ liệu riêng tư.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Chuỗi Event Store bất biến kết hợp Snapshot và Replay để tái dựng trạng thái Aggregate">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Event Sourcing: Append-only Stream + Snapshot + Replay</text>
+<rect x="16" y="42" width="446" height="68" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="30" y="58" fill="#7e22ce" font-size="10" font-weight="700">Append-Only Event Store (Stream: order-42)</text>
+<rect x="26" y="66" width="96" height="34" rx="5" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+<text x="74" y="81" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">v1 Created</text>
+<text x="74" y="93" text-anchor="middle" fill="#475569" font-size="8">total: 0</text>
+<line x1="122" y1="83" x2="134" y2="83" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+<rect x="138" y="66" width="96" height="34" rx="5" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+<text x="186" y="81" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">v2 ItemAdded</text>
+<text x="186" y="93" text-anchor="middle" fill="#475569" font-size="8">+500k VND</text>
+<line x1="234" y1="83" x2="246" y2="83" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+<rect x="250" y="66" width="96" height="34" rx="5" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+<text x="298" y="81" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">v3 PaidAuth</text>
+<text x="298" y="93" text-anchor="middle" fill="#475569" font-size="8">tx-991</text>
+<line x1="346" y1="83" x2="358" y2="83" stroke="#9333ea" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+<rect x="362" y="66" width="90" height="34" rx="5" fill="#ffffff" stroke="#9333ea" stroke-width="1"/>
+<text x="407" y="81" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">v4 Confirmed</text>
+<text x="407" y="93" text-anchor="middle" fill="#475569" font-size="8">locked</text>
+<line x1="462" y1="76" x2="500" y2="76" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<rect x="506" y="42" width="118" height="68" rx="8" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="565" y="66" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Current State</text>
+<text x="565" y="82" text-anchor="middle" fill="#0f766e" font-size="9">Fold(events)</text>
+<text x="565" y="96" text-anchor="middle" fill="#475569" font-size="8">Version = 4</text>
+<rect x="16" y="128" width="212" height="50" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="122" y="148" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Snapshot Store (v100)</text>
+<text x="122" y="164" text-anchor="middle" fill="#475569" font-size="8">Load snapshot + replay delta only</text>
+<line x1="228" y1="153" x2="294" y2="153" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-teal)"/>
+<rect x="300" y="128" width="324" height="50" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="462" y="148" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Audit Trail &amp; Temporal Reconstruction</text>
+<text x="462" y="164" text-anchor="middle" fill="#475569" font-size="8">Tái dựng chính xác trạng thái tại bất kỳ mốc thời gian quá khứ nào</text>
+</svg>
+<figcaption>Trạng thái hiện tại là hàm gộp (left-fold) của chuỗi sự kiện đã ghi; snapshot giúp giới hạn chi phí replay khi stream dài.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-event-sourcing">Cơ chế Event Log, Replay và Snapshotting</h2>
+<p>Trong hệ thống lưu trạng thái truyền thống, khi một đơn hàng chuyển từ <code>DRAFT</code> sang <code>PAID</code> rồi <code>REFUNDED</code>, lệnh <code>UPDATE</code> ghi đè dữ liệu cũ và làm mất bối cảnh quá khứ. <strong>Event Sourcing</strong> biến bảng lưu trữ thành nhật ký chỉ ghi thêm (append-only): mỗi thay đổi được ghi thành một event có số thứ tự tăng dần theo stream (<code>version = 1, 2, 3...</code>) với ràng buộc khóa duy nhất <code>(stream_id, version)</code> để đảm bảo optimistic concurrency.</p>
+<p>Khi cần xử lý command mới, ứng dụng nạp lại chuỗi sự kiện rồi chạy hàm thuần <code>Apply(ev)</code> để dựng trạng thái hiện tại. Với những stream dài hàng nghìn sự kiện như ví tài chính hoặc sổ cái, hệ thống lưu định kỳ <strong>Snapshot</strong> để chỉ phải replay phần chênh lệch từ mốc snapshot gần nhất.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-state-vs-event">So sánh State Storage và Event Sourcing</h2>
+<table>
+<thead>
+<tr><th>Khía cạnh</th><th>State-based (CRUD + Audit Table)</th><th>Event Sourcing</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Lịch sử &amp; Audit</strong></td><td>Dễ lệch giữa bảng chính và bảng audit</td><td>100% chính xác; lịch sử chính là dữ liệu gốc</td></tr>
+<tr><td><strong>Truy vấn dữ liệu</strong></td><td>Truy vấn SQL trực tiếp dễ dàng</td><td>Bắt buộc cần CQRS read projection</td></tr>
+<tr><td><strong>Tiến hóa Schema</strong></td><td>Chạy SQL <code>ALTER TABLE</code> một lần</td><td>Phải viết upcaster cho event cũ tồn tại vĩnh viễn</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-reducer-go">Hàm Apply thuần và Optimistic Append trong Go</h2>
+<p>Tách rõ logic quyết định command với hàm <code>Apply</code> tất định (không gọi I/O hay <code>time.Now()</code>) để kết quả replay luôn nhất quán:</p>
+<pre><code class="language-go">package ledger
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+type Event struct {
+	Version int64
+	Type    string
+	Amount  int64
+}
+
+type Account struct {
+	Version int64
+	Balance int64
+}
+
+func (a *Account) Apply(ev Event) {
+	switch ev.Type {
+	case "Deposited":
+		a.Balance += ev.Amount
+	case "Withdrawn":
+		a.Balance -= ev.Amount
+	}
+	a.Version = ev.Version
+}
+
+func AppendEvent(ctx context.Context, db *sql.DB, streamID string, expectedVer int64, ev Event) error {
+	// Ràng buộc UNIQUE(stream_id, version) chặn race condition khi hai command ghi đồng thời.
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO event_store(stream_id, version, event_type, amount) VALUES($1, $2, $3, $4)`,
+		streamID, expectedVer+1, ev.Type, ev.Amount,
+	)
+	if err != nil {
+		return errors.New("concurrency conflict or append failed")
+	}
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Thách thức và Failure Modes thực tế</h2>
+<ul>
+<li><strong>Schema evolution kéo dài nhiều năm:</strong> Event đã ghi xuống store là bất biến; đổi định dạng trường đòi hỏi tầng <strong>upcaster</strong> chuyển đổi v1 sang v2 khi đọc lại.</li>
+<li><strong>Yêu cầu xóa dữ liệu cá nhân (GDPR / Privacy):</strong> Không thể xóa trực tiếp PII khỏi log bất biến nếu không áp dụng <strong>crypto-shredding</strong> (mã hóa PII bằng khóa riêng theo user rồi hủy khóa khi cần xóa).</li>
+<li><strong>Replay lỗi vì side-effect:</strong> Đặt lời gọi API ngoài hay sinh UUID ngẫu nhiên bên trong hàm <code>Apply</code> làm sai lệch trạng thái mỗi lần replay.</li>
+<li><strong>Stream không giới hạn độ dài:</strong> Không tạo snapshot hoặc không chia ranh giới stream theo chu kỳ (ví dụ theo tháng cho sổ cái) khiến thời gian load tăng tuyến tính theo năm tháng.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Chọn đúng bài toán:</strong> Event Sourcing tỏa sáng ở sổ cái tài chính, thanh toán, quản lý tồn kho và quy trình cần audit nghiêm ngặt. Đừng áp nó cho hồ sơ người dùng hay CMS đơn giản chỉ vì muốn có log lịch sử.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist triển khai Event Sourcing</h2>
+<ul class="checklist">
+<li>Đảm bảo ràng buộc duy nhất <code>(stream_id, version)</code> ở tầng lưu trữ để ngăn split-brain write.</li>
+<li>Giữ hàm <code>Apply</code> hoàn toàn thuần túy, không chứa I/O, clock hệ thống hay logic gọi service ngoài.</li>
+<li>Thiết kế sẵn chiến lược upcasting cho event schema và crypto-shredding cho mọi trường PII.</li>
+<li>Đặt ngưỡng tạo snapshot tự động (ví dụ mỗi 100–200 event) và giám sát thời gian rebuild projection.</li>
+</ul>
+</section>

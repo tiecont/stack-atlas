@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>“Idiomatic Go” không có nghĩa viết code theo một bộ luật bí mật. Nó thường là những lựa chọn làm code dễ đọc với ecosystem: tên ngắn ở scope ngắn, error tường minh, interface nhỏ, zero value hữu ích, composition và standard library trước abstraction lớn.</p><p>Bài cuối Season 01 nên biến kiến thức rời rạc thành một project chạy được.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>“Idiomatic Go” là tập lựa chọn ưu tiên khả năng đọc và vận hành dài hạn: tên gọn trong scope nhỏ, error tường minh, interface nhỏ đặt phía sử dụng, zero value hữu ích và standard library trước abstraction nặng.</p><p>Bài cuối Season 01 gom toàn bộ nền tảng thành một CLI/service thực thụ với cấu trúc <code>cmd/</code> + <code>internal/</code>, dependency injection qua constructor và graceful shutdown an toàn.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,22 +6,78 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Input boundary</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Domain logic</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Output boundary</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>type Store interface {
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">type Store interface {
     Add(ctx context.Context, t Task) error
     List(ctx context.Context) ([]Task, error)
 }
 
-type App struct { store Store }
+type App struct {
+    store Store
+    log   *slog.Logger
+}
+
+func NewApp(store Store, log *slog.Logger) *App {
+    return &amp;App{store: store, log: log}
+}
 
 func (a *App) Add(ctx context.Context, title string) error {
     title = strings.TrimSpace(title)
-    if title == &quot;&quot; { return ErrEmptyTitle }
-    return a.store.Add(ctx, Task{Title: title})
+    if title == "" { return ErrEmptyTitle }
+    if err := a.store.Add(ctx, Task{Title: title}); err != nil {
+        return fmt.Errorf("add task %q: %w", title, err)
+    }
+    return nil
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Mini project gợi ý: CLI Task Manager lưu JSON/file hoặc một HTTP notes service rất nhỏ. Mục tiêu không phải feature nhiều, mà là dùng package, struct, interface có lý do, errors, I/O và tests.</p><p>Sau khi chạy được, dùng `go vet`, `go test`, `go fmt` và đọc lại package boundaries. Bạn đã sẵn sàng sang Season 02 khi bắt đầu hỏi: value của mình nằm ở đâu trong memory, append vì sao allocate, GC làm gì?</p><pre><span class="code-label">Example</span><code>go fmt ./...
-go vet ./...
-go test ./...
-go build ./...</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Thói quen production bắt đầu từ project nhỏ: context ở boundary, errors có context, resource lifecycle rõ, config explicit và tests chạy bằng một command. Framework không thể thay thế những nền tảng này.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Copy “clean architecture template” 40 folder cho app 300 dòng.</li><li>Interface ở mọi layer mà không có behavior abstraction thực.</li><li>Tối ưu structure trước khi domain có shape rõ.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Readability là feature.</li><li>Abstraction nên xuất hiện sau khi pattern/pressure xuất hiện.</li><li>Season 01 kết thúc khi bạn viết Go rõ ràng; Season 02 bắt đầu khi bạn muốn hiểu nó chạy thế nào.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Giữ <code>main()</code> thật mỏng — chỉ gọi <code>run(ctx, os.Args)</code> và xử lý exit code. Toàn bộ wiring config, logger, store nằm trong <code>run</code> giúp bạn integration-test trọn vòng đời ứng dụng mà không bị <code>os.Exit</code> hay biến global trong <code>init()</code> cản trở.</p><p>Tại biên vận hành, dùng <code>signal.NotifyContext</code> nghe <code>SIGINT</code>/<code>SIGTERM</code> và gọi <code>srv.Shutdown</code> với timeout giới hạn để xả sạch request đang chạy trước khi đóng DB pool.</p><pre><span class="code-label">go</span><code class="language-go">func run(ctx context.Context, addr string, h http.Handler) error {
+    ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+    defer stop()
+    srv := &amp;http.Server{
+        Addr: addr, Handler: h,
+        ReadHeaderTimeout: 5 * time.Second,
+    }
+    errCh := make(chan error, 1)
+    go func() { errCh &lt;- srv.ListenAndServe() }()
+    select {
+    case err := &lt;-errCh:
+        if errors.Is(err, http.ErrServerClosed) { return nil }
+        return err
+    case &lt;-ctx.Done():
+        shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+        defer cancel()
+        return srv.Shutdown(shutCtx)
+    }
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Cấu trúc project</th>
+      <th>Điều hướng</th>
+      <th>Bảo vệ boundary</th>
+      <th>Khi nào dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Flat package gốc</td>
+      <td>Rất nhanh</td>
+      <td>Export/unexport nội bộ</td>
+      <td>CLI nhỏ, thư viện đơn mục đích</td>
+    </tr>
+    <tr>
+      <td><code>cmd/</code> + <code>internal/&lt;domain&gt;</code></td>
+      <td>Rõ hướng phụ thuộc</td>
+      <td>Compiler enforce qua <code>internal/</code></td>
+      <td>Hầu hết API service và worker production</td>
+    </tr>
+    <tr>
+      <td>Template 5–6 tầng (dto/vo/impl)</td>
+      <td>Nhiều boilerplate</td>
+      <td>Dễ sinh interface thừa</td>
+      <td>Hiếm khi hợp với Go</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Thói quen production bắt đầu ngay từ project nhỏ: kiểm tra bằng <code>gofmt -l .</code>, <code>go vet ./...</code>, <code>go test -race ./...</code> và <code>go build ./cmd/...</code>. Truyền <code>context.Context</code> xuyên suốt từ handler xuống store và inject dependency tường minh thay vì dùng DI container dựa trên reflection.</p><div class="callout"><strong>Production note:</strong> Trước khi thêm một interface hoặc tách package mới, hãy hỏi đã có hai implementation thật (hoặc nhu cầu decouple test) chưa. Khả năng đọc rõ ràng sáu tháng sau quan trọng hơn sự cầu kỳ ban đầu.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Copy template “Clean Architecture” 30 thư mục cho service 400 dòng.</li><li>Tạo cặp <code>Service</code> interface / <code>serviceImpl</code> struct 1-đối-1 ở mọi layer.</li><li>Khởi tạo DB/config toàn cục trong <code>init()</code> làm mất khả năng test song song.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Wiring tường minh trong <code>main()</code> + <code>run()</code> giúp ứng dụng gọn và dễ test.</li><li>Graceful shutdown và timeout tường minh là tiêu chuẩn bắt buộc.</li><li>Kết thúc Season 01 ở sự rõ ràng; sang Season 02 để hiểu compiler và runtime.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Bùng phát 502/connection reset khi rolling deploy:</strong> Gọi thẳng <code>http.ListenAndServe</code> không bắt <code>SIGTERM</code> khiến Kubernetes cắt ngang request đang xử lý. <em>Chẩn đoán:</em> log ingress báo <code>upstream prematurely closed connection</code> lúc pod terminate. <em>Khắc phục:</em> dùng <code>signal.NotifyContext</code> + <code>srv.Shutdown</code> nhỏ hơn <code>terminationGracePeriodSeconds</code>.</li><li><strong>Test nhiễm chéo và lỗi boot ẩn do global state trong <code>init()</code>:</strong> Hai package có <code>init()</code> phụ thuộc ẩn vào env hoặc DB global gây fail bất định. <em>Chẩn đoán:</em> <code>go test -race -shuffle=on ./...</code>. <em>Khắc phục:</em> bỏ mutable global, inject tường minh qua constructor.</li><li><strong>Cạn socket do bỏ trống timeout của <code>http.Server</code>:</strong> Client chậm giữ kết nối mở vô hạn khi <code>ReadHeaderTimeout</code> bằng 0. <em>Chẩn đoán:</em> <code>pprof/goroutine</code> tăng dần và <code>go vet</code>. <em>Khắc phục:</em> khởi tạo server/client qua factory chuẩn có sẵn timeout.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

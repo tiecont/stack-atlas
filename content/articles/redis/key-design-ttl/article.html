@@ -1,3 +1,100 @@
-<p class="lead">Một cache entry không có lifecycle rõ rất dễ trở thành dữ liệu stale vĩnh viễn. TTL là một phần của business semantics, không phải con số ngẫu nhiên.</p><h2 id="1-namespace-key">1. Namespace key</h2><pre><span class="code-label">text</span><code>user:profile:42
-job:detail:991
-search:v2:golang:hcm:page:1</code></pre><h2 id="2-ttl-l-freshness-budget">2. TTL là freshness budget</h2><p>Nếu profile có TTL 5 phút, bạn đang chấp nhận rằng một user có thể thấy dữ liệu cũ tối đa gần 5 phút nếu không invalidate chủ động.</p><h2 id="3-jitter-expiration">3. Jitter expiration</h2><p>Nếu hàng triệu key cùng TTL và được tạo cùng lúc, chúng có thể expire cùng lúc. Thêm jitter giúp spread reload load.</p><pre><span class="code-label">go</span><code>ttl := 5*time.Minute + time.Duration(rand.IntN(60))*time.Second</code></pre><h2 id="4-kh-ng-ph-i-key-n-o-c-ng-c-n-ttl-gi-ng-nhau">4. Không phải key nào cũng cần TTL giống nhau</h2><div class="callout good"><strong>Design rule</strong>TTL phải xuất phát từ cost của stale data và cost của reload, không phải “Redis thường để 5 phút”.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Key naming cần predictable namespace.</li><li>TTL thể hiện freshness contract.</li><li>Jitter giúp tránh synchronized expiration.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Định nghĩa key + TTL cho user profile, job detail, homepage feed và feature flags.</div>
+<p class="lead">Một cache entry không có quy ước đặt tên và vòng đời (lifecycle) rõ ràng rất dễ trở thành dữ liệu cũ vĩnh viễn hoặc ăn mòn RAM cho đến khi Redis bắt đầu đuổi nhầm các khóa nóng. Quy ước key namespace và TTL là một phần của hợp đồng nghiệp vụ (business semantics), không phải con số gõ đại theo thói quen.</p>
+
+<h2 id="1-namespace-key">1. Thiết kế Namespace Key có kỷ luật</h2>
+<p>Một key chuẩn production cần chứa đủ bốn thông tin: <strong>miền dịch vụ (domain/service)</strong>, <strong>phiên bản schema</strong>, <strong>loại thực thể</strong> và <strong>định danh duy nhất</strong>, phân tách nhất quán bằng dấu hai chấm <code>:</code>. Quy ước này giúp đọc <code>redis-cli --memkeys</code> biết ngay nhóm tính năng nào đang ngốn RAM, cô lập nhiều microservice dùng chung cụm Redis, và cho phép nâng cấp cấu trúc dữ liệu an toàn bằng cách tăng số phiên bản (<code>v1 → v2</code>) mà không cần quét xóa toàn bộ key cũ.</p>
+<pre><code class="language-bash"># Quy ước: &lt;service&gt;:&lt;entity&gt;:&lt;schema_ver&gt;:&lt;id&gt;[:&lt;subkey&gt;]
+user:profile:v2:42
+job:detail:v1:991
+search:jobs:v3:golang:hcm:p1
+
+# Với Redis Cluster, dùng hash tag {tenant_id} nếu cần MGET / Lua nhiều khóa cùng slot
+{tenant:88}:quota:api:2026-05
+{tenant:88}:plan:limits:v1</code></pre>
+<p>Lưu ý giữ chiều dài tên khóa gọn gàng: trên một cụm 50 triệu khóa, chỉ riêng việc kéo dài key từ 20 byte lên 100 byte đã làm tiêu tốn thêm gần 4 GB RAM thuần túy cho tên khóa trước cả khi lưu giá trị.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Vòng đời TTL có Jitter và hai cơ chế hết hạn Passive và Active trong Redis">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">TTL Jitter &amp; Cơ chế Expiration trong Redis</text>
+<rect x="24" y="42" width="320" height="72" rx="10" fill="#fee2e2" stroke="#f87171" stroke-width="1.5"/>
+<text x="184" y="61" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Không Jitter: cùng TTL = 300s</text>
+<line x1="48" y1="98" x2="320" y2="98" stroke="#94a3b8" stroke-width="2"/>
+<rect x="248" y="72" width="16" height="26" rx="3" fill="#dc2626"/>
+<text x="256" y="110" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">t=300s: 100k keys expire cùng lúc</text>
+<rect x="376" y="42" width="320" height="72" rx="10" fill="#dcfce7" stroke="#4ade80" stroke-width="1.5"/>
+<text x="536" y="61" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">Có Jitter: TTL = 300s + rand(0..60s)</text>
+<line x1="400" y1="98" x2="672" y2="98" stroke="#94a3b8" stroke-width="2"/>
+<rect x="440" y="84" width="22" height="14" rx="3" fill="#16a34a"/>
+<rect x="478" y="80" width="22" height="18" rx="3" fill="#16a34a"/>
+<rect x="516" y="83" width="22" height="15" rx="3" fill="#16a34a"/>
+<rect x="554" y="82" width="22" height="16" rx="3" fill="#16a34a"/>
+<rect x="592" y="85" width="22" height="13" rx="3" fill="#16a34a"/>
+<text x="536" y="110" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">Tải reload trải đều trên cửa sổ 60s</text>
+<rect x="24" y="130" width="320" height="72" rx="10" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/>
+<text x="184" y="150" text-anchor="middle" fill="#075985" font-size="11" font-weight="700">1. Passive Expiration (Lazy)</text>
+<text x="184" y="169" text-anchor="middle" fill="#0f172a" font-size="10">Khi client gọi GET: Redis kiểm tra đồng hồ</text>
+<text x="184" y="186" text-anchor="middle" fill="#475569" font-size="10">Quá hạn → xóa ngay và trả về redis.Nil</text>
+<rect x="376" y="130" width="320" height="72" rx="10" fill="#f3e8ff" stroke="#c084fc" stroke-width="1.5"/>
+<text x="536" y="150" text-anchor="middle" fill="#6b21a8" font-size="11" font-weight="700">2. Active Expiration (Background Sampling)</text>
+<text x="536" y="169" text-anchor="middle" fill="#0f172a" font-size="10">10 lần/giây lấy mẫu 20 khóa có TTL</text>
+<text x="536" y="186" text-anchor="middle" fill="#475569" font-size="10">Nếu &gt;25% hết hạn → lặp lại (giới hạn 25% CPU)</text>
+</svg>
+<figcaption>Jitter làm phẳng đỉnh miss đồng loạt; Redis dọn khóa hết hạn bằng cơ chế kết hợp passive khi đọc và active sampling định kỳ.</figcaption>
+</figure>
+
+<h2 id="2-ttl-l-freshness-budget">2. TTL là freshness budget và cơ chế hết hạn của Redis</h2>
+<p>Đặt TTL 5 phút cho hồ sơ người dùng có nghĩa bạn ký một cam kết rõ ràng: trong trường hợp xấu nhất khi thao tác xóa chủ động thất bại, người dùng có thể nhìn thấy dữ liệu lệch tối đa 5 phút. Ở tầng động cơ, Redis không đặt hẹn giờ riêng cho từng khóa (vì tốn quá nhiều bộ nhớ), mà kết hợp <strong>Passive Expiration</strong> (chỉ xóa khi có lệnh chạm tới khóa đã quá hạn) và <strong>Active Expiration</strong> (định kỳ 10 lần/giây theo tham số <code>hz</code> lấy ngẫu nhiên 20 khóa trong từ điển expires, xóa khóa hết hạn, và lặp lại nếu tỷ lệ quá hạn vượt 25%).</p>
+
+<h2 id="3-jitter-expiration">3. Jitter expiration để phá vỡ đồng bộ hóa</h2>
+<p>Khi một job làm ấm cache (cache warmer) hoặc đợt restart nạp hàng trăm nghìn khóa vào cùng một giây với cùng TTL cứng 300 giây, toàn bộ chúng sẽ cùng hết hạn ở phút thứ năm, gây ra cơn sóng cache miss đánh sập PostgreSQL. Cộng thêm độ nhiễu ngẫu nhiên (jitter) khoảng 10–20% của TTL gốc sẽ trải phẳng tải nạp lại theo thời gian:</p>
+<pre><code class="language-go">func TTLWithJitter(base time.Duration, maxJitterRatio float64) time.Duration {
+	if base &lt;= 0 || maxJitterRatio &lt;= 0 {
+		return base
+	}
+	spread := int64(float64(base) * maxJitterRatio)
+	if spread &lt;= 0 {
+		return base
+	}
+	// math/rand/v2 an toàn concurrency, không cần mutex
+	return base + time.Duration(rand.Int64N(spread))
+}
+
+// Ví dụ: base 5m + jitter 0..60s (20%)
+ttl := TTLWithJitter(5*time.Minute, 0.20)
+err := rdb.Set(ctx, "user:profile:v2:42", payload, ttl).Err()</code></pre>
+
+<h2 id="4-kh-ng-ph-i-key-n-o-c-ng-c-n-ttl-gi-ng-nhau">4. Chọn TTL theo bản chất dữ liệu và chi phí tái tạo</h2>
+<div class="callout note"><strong>Design rule:</strong> TTL phải được suy ra từ độ nhạy freshness của nghiệp vụ, tần suất thay đổi dữ liệu và chi phí truy vấn origin — tuyệt đối không đặt mặc định "5 phút cho mọi thứ".</div>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Loại dữ liệu</th><th>Gợi ý TTL + Jitter</th><th>Chiến lược invalidation</th><th>Lý do kỹ thuật</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>User Profile</strong></td><td>5–15 phút (+15% jitter)</td><td>Delete-on-write + TTL safety net</td><td>Ít sửa, đọc nhiều; sai lệch ngắn chấp nhận nếu xóa lỗi</td></tr>
+<tr><td><strong>Negative Cache (Not Found)</strong></td><td>15–60 giây (+20% jitter)</td><td>Delete khi tạo mới bản ghi</td><td>Chặn penetration nhưng không che mất bản ghi mới tạo lâu</td></tr>
+<tr><td><strong>Homepage Feed / Ranking</strong></td><td>30–120 giây (+15% jitter)</td><td>Chỉ dùng TTL / soft-refresh nền</td><td>Chấp nhận trễ nhẹ; chi phí tính toán SQL phức tạp</td></tr>
+<tr><td><strong>Feature Flags / Pricing Config</strong></td><td>1–5 phút (+10% jitter)</td><td>Event/PubSub invalidate + TTL</td><td>Ít khóa nhưng cần đồng bộ nhanh khi bật tắt khẩn cấp</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Khóa bất tử (Immortal Keys) do lệnh <code>SET</code> làm mất TTL cũ:</strong> Trong Redis, gọi <code>SET key new_val</code> mà quên truyền cờ <code>KEEPTTL</code> hoặc tham số <code>EX</code> sẽ âm thầm xóa sạch TTL trước đó (<code>TTL key</code> trả về <code>-1</code>). Lâu dần hàng triệu khóa vĩnh viễn chiếm hết RAM; nếu cụm cấu hình <code>volatile-lru</code>, Redis không thể đuổi khóa không có TTL và bắt đầu trả lỗi <code>OOM command not allowed</code>. <em>Khắc phục:</em> bọc hàm helper <code>SetWithTTL</code> bắt buộc <code>ttl &gt; 0</code>, hoặc dùng cờ <code>KEEPTTL</code> và cấu hình <code>allkeys-lfu</code> cho cụm cache thuần.</li>
+<li><strong>Bão Active Expiration gây gai latency:</strong> Khi hơn 25% số khóa có TTL hết hạn trong cùng một giây (do batch job gán cùng <code>EXPIREAT</code> vào đúng 00:00), vòng lặp active expiration chạy liên tục tối đa 25% thời gian CPU event loop, đẩy độ trễ mọi lệnh khác tăng đột biến. <em>Khắc phục:</em> luôn rải jitter vào <code>EXPIRE</code>/<code>EXPIREAT</code> thay vì đặt mốc giờ tròn.</li>
+<li><strong>Lệch slot trên Redis Cluster vì đặt hash tag quá rộng:</strong> Dùng hash tag chung như <code>{prod}:user:42</code> khiến 100% khóa rơi vào duy nhất 1 hash slot trên 1 shard duy nhất, vô hiệu hóa hoàn toàn khả năng scale ngang của Redis Cluster. <em>Khắc phục:</em> chỉ dùng dấu ngoặc nhọn <code>{...}</code> khi thật sự cần thao tác đa khóa nguyên tử và luôn gắn trên thực thể có cardinality cao như <code>{user:42}</code>.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>INFO keyspace</code> (so sánh tổng <code>keys</code> với <code>expires</code> để phát hiện khóa không có TTL), <code>expired_keys</code>, <code>expired_time_cap_reached_count</code> (cảnh báo active expiration chạm trần CPU) và <code>evicted_keys</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chuẩn kiểm duyệt code:</strong> Mọi lệnh ghi cache trong Go phải đi qua wrapper kiểm tra namespace hợp lệ, có version schema và bắt buộc truyền TTL dương kèm jitter; từ chối PR gọi <code>rdb.Set(..., 0)</code> trên cụm cache.</div>
+<ul class="checklist">
+<li>Chuẩn hóa định dạng key <code>&lt;domain&gt;:&lt;entity&gt;:&lt;version&gt;:&lt;id&gt;</code> để dễ phân tích RAM và nâng cấp schema không gián đoạn.</li>
+<li>Không bao giờ để khóa cache sống vô thời hạn (<code>TTL = -1</code>); kiểm tra tỷ lệ <code>expires/keys</code> định kỳ trên <code>INFO keyspace</code>.</li>
+<li>Cộng thêm 10–20% jitter cho mọi TTL nạp hàng loạt để tránh đồng bộ hóa thời điểm hết hạn và gai CPU active expiration.</li>
+<li>Điều chỉnh TTL riêng biệt theo freshness budget của từng nhóm dữ liệu, đặc biệt giữ ngắn với negative cache.</li>
+</ul>

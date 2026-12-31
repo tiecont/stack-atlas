@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-02-layered-architecture
+article_slug: articles/architecture/layered-architecture
+title: "Layered Architecture Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trach-nhiem-tung-tang"
+    prompt: "In a clean Go Layered Architecture flow (JobHandler -> JobService -> JobRepo), how should responsibilities be strictly divided across the three layers?"
+    prompt_vi: "Trong luồng Layered Architecture gọn gàng bằng Go (JobHandler -> JobService -> JobRepo), trách nhiệm giữa ba tầng phải được phân định rành mạch như thế nào?"
+    options:
+      - "Handler opens database transactions and runs SQL validation; Service serializes HTTP JSON; Repository checks business invariants like title length"
+      - "Handler decodes JSON, performs basic input parsing, and maps domain errors (such as ErrEmptyTitle) to HTTP status codes; Service enforces business rules, authorization, and transactions; Repository only runs SQL or external client calls without making business decisions"
+      - "Handler calls Repository directly for simple writes to avoid latency, while Service only wraps read-only queries"
+      - "Repository parses *http.Request headers directly so context.Context does not have to pass through Service"
+    options_vi:
+      - "Handler mở transaction database và chạy câu SQL kiểm tra; Service tuần tự hóa JSON HTTP; Repository kiểm tra quy tắc nghiệp vụ như độ dài tiêu đề"
+      - "Handler chỉ decode JSON, kiểm tra định dạng cơ bản và ánh xạ lỗi domain (như ErrEmptyTitle) sang HTTP status; Service giữ business rules, kiểm tra quyền và điều phối transaction; Repository chỉ chạy truy vấn SQL hoặc gọi API ngoài mà không tự quyết quy tắc nghiệp vụ"
+      - "Handler gọi thẳng xuống Repository cho các thao tác ghi đơn giản để giảm độ trễ, còn Service chỉ bọc các truy vấn đọc"
+      - "Repository đọc thẳng header từ *http.Request để không phải chuyển tiếp context.Context đi qua tầng Service"
+    correct_index: 1
+    explanation: "Strict downward layering keeps HTTP transport parsing/status mapping in Handlers, domain invariants and transaction boundaries in Services, and pure persistence/data mapping in Repositories."
+    explanation_vi: "Phân tầng chặt từ trên xuống giữ phần parse và ánh xạ mã HTTP ở Handler, toàn bộ invariant và điều phối transaction ở Service, còn Repository chỉ đảm nhận truy vấn và ánh xạ dữ liệu thuần túy."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go repo has handlers/, services/, and repositories/ folders, yet over 80% of Service functions only forward calls verbatim to Repositories, Services accept *http.Request parameters, and core business if/else rules live in Handlers and hidden SQL WHERE clauses. Which anti-patterns are present?"
+    prompt_vi: "Một repo Go có đủ thư mục handlers/, services/, repositories/, nhưng hơn 80% hàm ở Service chỉ chuyển tiếp y nguyên lời gọi xuống Repository, Service nhận thẳng tham số *http.Request, còn các điều kiện if/else nghiệp vụ nằm trong Handler và câu WHERE ẩn trong SQL. Những anti-pattern nào đang hiện diện?"
+    options:
+      - "Over-abstraction caused by Hexagonal Ports and excessive in-memory unit testing"
+      - "Premature microservice decomposition and asynchronous eventual consistency lag"
+      - "Grouping packages by business module instead of placing every file into three global technical folders"
+      - "Folder-only Architecture, Architecture Sinkhole (pass-through services adding zero value), and HTTP transport leakage that prevents reusing Services from gRPC or Kafka workers"
+    options_vi:
+      - "Trừu tượng hóa quá mức do áp dụng Hexagonal Port và viết quá nhiều unit test in-memory"
+      - "Tách microservice quá sớm cùng độ trễ eventual consistency của hệ bất đồng bộ"
+      - "Gom package theo module nghiệp vụ thay vì đặt toàn bộ dự án trong ba thư mục kỹ thuật toàn cục"
+      - "Folder-only Architecture, Architecture Sinkhole (tầng Service chỉ chuyển tiếp không tạo giá trị) và rò rỉ kiểu transport HTTP khiến không thể tái sử dụng Service từ gRPC hay Kafka worker"
+    correct_index: 3
+    explanation: "Putting rules in handlers or SQL turns layers into empty folders (Folder-only Architecture), pass-through services create an Architecture Sinkhole, and leaking `*http.Request` locks business logic tightly to HTTP."
+    explanation_vi: "Rải quy tắc nghiệp vụ trong handler hay SQL biến phân tầng thành thư mục hình thức (Folder-only Architecture), service chỉ chuyển tiếp tạo nên Architecture Sinkhole, còn rò rỉ `*http.Request` khóa chết logic vào giao thức HTTP."
+  - id: q3
+    section_anchor: "so-sanh-trade-off"
+    prompt: "When a layered backend grows to 10 domains and 40 handlers where every feature change spans three giant global technical folders (handlers/, services/, repositories/), how should the team evolve package organization?"
+    prompt_vi: "Khi một backend phân tầng phình lên 10 domain và 40 handler khiến mỗi thay đổi tính năng phải chạm đồng thời ba thư mục kỹ thuật khổng lồ (handlers/, services/, repositories/), đội ngũ nên tổ chức lại package ra sao?"
+    options:
+      - "Reorganize by business module/feature first (such as billing/, orders/) with lightweight layering inside each module, and adopt Hexagonal where domain logic outgrows CRUD"
+      - "Split each technical layer (handlers, services, repositories) into three separate network microservices"
+      - "Delete the Service layer completely and put all business validation inside Repository SQL queries"
+      - "Keep the three global technical folders and merge all 40 handlers into a single Go file to speed up onboarding"
+    options_vi:
+      - "Tổ chức lại theo module nghiệp vụ trước (như billing/, orders/) rồi áp dụng phân tầng gọn ngay bên trong từng module, và chuyển sang Hexagonal ở nơi logic phức tạp vượt mức CRUD"
+      - "Tách riêng từng tầng kỹ thuật (handlers, services, repositories) thành ba microservice giao tiếp qua mạng"
+      - "Xóa bỏ hoàn toàn tầng Service và dồn mọi bước kiểm tra nghiệp vụ vào câu truy vấn SQL của Repository"
+      - "Giữ nguyên ba thư mục kỹ thuật toàn cục và gộp cả 40 handler vào chung một tệp Go để onboarding nhanh hơn"
+    correct_index: 0
+    explanation: "Horizontal top-level folders dilute domain boundaries at scale; grouping by domain module first preserves cohesion while retaining simple layering internally, upgrading to Hexagonal only for complex core domains."
+    explanation_vi: "Ba thư mục kỹ thuật khổng lồ ở cấp cao làm loãng ranh giới domain khi hệ thống lớn; gom theo module nghiệp vụ trước giúp giữ độ gắn kết mà vẫn phân tầng gọn bên trong, chỉ nâng lên Hexagonal cho core domain phức tạp."

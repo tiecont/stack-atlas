@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-08-quorum-leaderless
+article_slug: articles/distributed-systems/quorum-leaderless
+title: "Quorum và Leaderless Replication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sloppy-quorum"
+    prompt: "In a leaderless cluster with N=3, W=2, R=2, a network partition isolates 2 of a key's 3 home replicas. How does enabling Sloppy Quorum with Hinted Handoff change write availability and read visibility during the partition?"
+    prompt_vi: "Trong cụm leaderless có N=3, W=2, R=2, sự cố phân vùng mạng cô lập 2 trong 3 home replica của một key. Việc bật Sloppy Quorum kèm Hinted Handoff thay đổi khả năng ghi và khả năng nhìn thấy dữ liệu khi đọc trong lúc phân vùng như thế nào?"
+    options:
+      - "It blocks all writes until at least 2 home replicas reconnect, preserving strict linearizability on every read"
+      - "It automatically lowers N from 3 to 1 and permanently deletes the partitioned home replicas from the ring"
+      - "It lets the coordinator accept the write on healthy non-home nodes tagged with a handoff hint to stay write-available, but breaks strict `W + R > N` overlap so reads on the home set will not see the new write until handoff completes"
+      - "It triggers a Raft leader election among the remaining nodes so reads automatically redirect to the temporary node"
+    options_vi:
+      - "Nó chặn toàn bộ lệnh ghi cho tới khi ít nhất 2 home replica kết nối lại, bảo toàn tính tuyến tính chặt cho mọi lệnh đọc"
+      - "Nó tự động giảm N từ 3 xuống 1 và xóa vĩnh viễn các home replica bị cô lập khỏi vòng băm"
+      - "Nó cho phép coordinator ghi tạm lên các node khỏe mạnh ngoài tập home kèm nhãn handoff để duy trì tính sẵn sàng ghi, nhưng tạm phá vỡ giao nhau `W + R > N` khiến lệnh đọc trên tập home không thấy dữ liệu mới cho tới khi handoff hoàn tất"
+      - "Nó kích hoạt bầu cử Raft leader giữa các node còn lại để lệnh đọc tự động chuyển hướng sang node giữ tạm"
+    correct_index: 2
+    explanation: "Strict quorum (W=2) must reject writes when 2 of 3 home replicas are unreachable. Sloppy quorum trades read freshness for write availability by writing hints to non-home nodes, meaning reads hitting home replicas miss the write until hinted handoff transfers it back after healing."
+    explanation_vi: "Strict quorum (W=2) buộc phải từ chối ghi khi 2 trên 3 home replica mất kết nối. Sloppy quorum đổi độ tươi mới khi đọc lấy tính sẵn sàng ghi bằng cách ghi tạm kèm hint ra node ngoài tập home, nên lệnh đọc trên tập home sẽ chưa thấy bản ghi mới cho đến khi hinted handoff trả dữ liệu về."
+  - id: q2
+    section_anchor: "read-repair-anti-entropy"
+    prompt: "A client sends a write requiring W=2 across replicas A, B, and C. Replica A persists the value, B and C time out, and the API returns HTTP 500 to the client. Minutes later, the 'failed' value mysteriously appears on all three replicas. What caused this partial-write resurrection?"
+    prompt_vi: "Client gửi lệnh ghi yêu cầu W=2 tới ba replica A, B và C. Replica A lưu thành công, B và C timeout nên API trả HTTP 500 báo lỗi cho client. Vài phút sau, giá trị 'đã báo lỗi' đó lại xuất hiện trên cả ba replica. Nguyên nhân nào gây ra hiện tượng hồi sinh lệnh ghi thất bại này?"
+    options:
+      - "Replica A automatically triggered a 2PC COMMIT PREPARED broadcast after the API returned HTTP 500"
+      - "The coordinator retried the write infinitely in the background even after the client context was canceled"
+      - "A clock-skewed LWW merge invented the value from old tombstones past `gc_grace_seconds`"
+      - "Because leaderless writes do not roll back partial replicas on failure, a later `QuorumRead` touched Replica A, picked its higher version, and ran read-repair that copied the supposedly failed write onto B and C"
+    options_vi:
+      - "Replica A tự động phát lệnh 2PC COMMIT PREPARED sau khi API đã trả về HTTP 500"
+      - "Coordinator tự động retry vô hạn ở chế độ nền ngay cả sau khi context của client đã bị hủy"
+      - "Cơ chế gộp LWW bị lệch đồng hồ đã tự dựng lại giá trị từ các tombstone cũ quá hạn `gc_grace_seconds`"
+      - "Vì lệnh ghi leaderless không rollback các replica đã ghi dở khi báo lỗi, một lệnh `QuorumRead` sau đó chạm trúng Replica A, chọn phiên bản cao hơn của nó và kích hoạt read-repair nhân bản giá trị 'đã lỗi' đó sang B và C"
+    correct_index: 3
+    explanation: "In a leaderless quorum store, failing to reach W ACKs does not undo writes already committed on Replica A. When a subsequent read queries A and another replica, it sees A's newer version and propagates it to B and C via read-repair—one reason raw quorum is unsafe for unverified financial mutations."
+    explanation_vi: "Trong hệ leaderless quorum, không đủ W xác nhận không hề rollback bản ghi đã kịp lưu trên Replica A. Khi lệnh đọc sau chạm vào A cùng replica khác, nó chọn version mới hơn từ A và kích hoạt read-repair chép giá trị đó sang B và C — lý do không nên dùng quorum thô cho giao dịch tài chính."
+  - id: q3
+    section_anchor: "conflict"
+    prompt: "Two clients concurrently modify the same shopping-cart key via different coordinators in a leaderless store, and one server's NTP clock is drifted ahead. Which conflict-resolution strategy prevents silent data loss?"
+    prompt_vi: "Hai client sửa đồng thời cùng một khóa giỏ hàng thông qua hai coordinator khác nhau trong hệ leaderless, trong khi đồng hồ NTP của một máy bị chạy nhanh hơn. Chiến lược phân giải xung đột nào ngăn mất dữ liệu âm thầm?"
+    options:
+      - "Track causal concurrency with version metadata (e.g., Dotted Version Vectors) and preserve siblings for deterministic application/CRDT merge (such as unioning cart items), rather than relying on wall-clock Last-Write-Wins (LWW)"
+      - "Switch to wall-clock LWW with `W=1, R=1` so the server with the fastest clock always settles conflicts instantly"
+      - "Disable both read repair and anti-entropy so each replica keeps its own copy permanently isolated"
+      - "Set `W=3, R=1` because higher write quorum automatically prevents concurrent clients from hitting different coordinators"
+    options_vi:
+      - "Theo dõi đồng thời nhân quả bằng siêu dữ liệu phiên bản (như Dotted Version Vector) và giữ các phiên bản song song để ứng dụng hoặc CRDT hợp nhất xác định (ví dụ hợp hai giỏ hàng), thay vì dựa vào Last-Write-Wins (LWW) theo đồng hồ tường"
+      - "Chuyển sang LWW theo đồng hồ tường với `W=1, R=1` để máy có đồng hồ nhanh nhất tự chốt xung đột ngay lập tức"
+      - "Tắt cả read repair lẫn anti-entropy để mỗi replica giữ bản sao riêng biệt vĩnh viễn"
+      - "Đặt `W=3, R=1` vì write quorum lớn hơn tự động ngăn các client đồng thời gọi vào hai coordinator khác nhau"
+    correct_index: 0
+    explanation: "Wall-clock LWW silently drops valid updates whenever one node's clock runs ahead. Preserving concurrent versions via Dotted Version Vectors and merging them via domain logic or CRDTs prevents silent overwrites (whereas strict single-value CAS requires LWT/consensus)."
+    explanation_vi: "LWW dựa trên đồng hồ tường âm thầm nuốt chửng các cập nhật hợp lệ khi một máy chạy nhanh giờ. Giữ lại các phiên bản đồng thời bằng Dotted Version Vector rồi hợp nhất theo logic nghiệp vụ hoặc CRDT giúp tránh ghi đè im lặng (còn CAS đơn giá trị chặt cần LWT/consensus)."

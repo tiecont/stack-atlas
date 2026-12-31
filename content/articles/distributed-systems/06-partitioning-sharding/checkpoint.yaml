@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-06-partitioning-sharding
+article_slug: articles/distributed-systems/06-partitioning-sharding
+title: "Partitioning và Sharding Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "slot-router-go"
+    prompt: "Why does the Go `Router` map keys with `crc32.ChecksumIEEE(partitionKey) % TotalSlots` (1024 fixed virtual slots) and swap `atomic.Pointer[RoutingTable]` during `MigrateSlot`, rather than computing `hash(key) % numShards` directly?"
+    prompt_vi: "Vì sao `Router` trong Go ánh xạ khóa qua `crc32.ChecksumIEEE(partitionKey) % TotalSlots` (1024 slot ảo cố định) và hoán đổi `atomic.Pointer[RoutingTable]` trong `MigrateSlot`, thay vì tính trực tiếp `hash(key) % numShards`?"
+    options:
+      - "Because `crc32` preserves chronological ordering so range scans on `created_at` always hit a single shard"
+      - "Because `atomic.Pointer` automatically runs a Two-Phase Commit transaction across shards on every insert"
+      - "Because decoupling fixed logical slots from physical shards moves only ~1/N data on scaling, unlike `hash % N` remapping >90%"
+      - "Because modulo hashing by `numShards` cannot balance load evenly even when the shard key has high cardinality"
+    options_vi:
+      - "Vì `crc32` bảo toàn thứ tự thời gian nên truy vấn range scan theo `created_at` luôn chỉ chạm đúng một shard"
+      - "Vì `atomic.Pointer` tự động chạy giao dịch Two-Phase Commit xuyên shard mỗi khi có bản ghi mới được chèn"
+      - "Vì tách slot logic cố định khỏi máy vật lý chỉ di chuyển ~1/N dữ liệu khi scale, khác với `hash % N` đổi đích hơn 90% khóa"
+      - "Vì phép băm modulo theo `numShards` không thể chia tải đều ngay cả khi shard key có cardinality cao"
+    correct_index: 2
+    explanation: "Fixed virtual partitions decouple routing from cluster topology: adding a shard (e.g., going from 10 to 11 nodes) only migrates ~1/N slots via snapshot + CDC catch-up and an atomic routing flip, avoiding the >90% key remapping storm of `hash(key) % N`."
+    explanation_vi: "Tập slot ảo cố định tách rời hàm định tuyến khỏi số máy vật lý: khi thêm node (vd từ 10 lên 11) chỉ chuyển khoảng ~1/N slot qua snapshot, đồng bộ CDC và cắt bảng định tuyến atomic, tránh di chuyển trên 90% khóa như công thức `hash(key) % N`."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A 32-shard order database shows healthy per-shard metrics (only 1% of queries per shard exceed the latency threshold), yet 27.5% of checkout-history API calls are slow. What sharding failure mode explains this exact number?"
+    prompt_vi: "Một cơ sở dữ liệu đơn hàng gồm 32 shard có chỉ số từng shard rất tốt (chỉ 1% truy vấn trên mỗi shard vượt ngưỡng độ trễ), nhưng 27.5% lời gọi API lịch sử mua hàng lại bị chậm. Failure mode sharding nào giải thích chính xác con số này?"
+    options:
+      - "Using `(tenant_id, created_at)` as a compound shard key forced all reads into one sequential partition"
+      - "An outdated `RoutingTable.Version` routed 27.5% of traffic to an unmigrated virtual slot"
+      - "Global Secondary Indexes updated asynchronously on write caused read retries across 32 nodes"
+      - "Omitting the partition key triggered a 32-shard scatter-gather, amplifying slow probability to `1 - 0.99^32 = 27.5%`"
+    options_vi:
+      - "Dùng khóa kết hợp `(tenant_id, created_at)` làm shard key đã dồn toàn bộ truy vấn đọc vào một phân mảnh tuần tự"
+      - "Trường `RoutingTable.Version` bị cũ khiến 27.5% lưu lượng đi nhầm sang một slot ảo chưa di chuyển xong"
+      - "Global Secondary Index cập nhật bất đồng bộ lúc ghi gây ra retry đọc trên cả 32 node"
+      - "Thiếu partition key buộc hệ thống scatter-gather cả 32 shard, khuếch đại xác suất chậm lên `1 - 0.99^32 = 27.5%`"
+    correct_index: 3
+    explanation: "A scatter-gather query must wait for the slowest of all 32 shards. With a 1% slow rate per shard, the probability that at least one shard is slow is `1 - (1 - 0.01)^32 = 27.5%`. Hot OLTP paths must carry the shard key."
+    explanation_vi: "Truy vấn scatter-gather phải chờ shard chậm nhất trong cả 32 shard. Với xác suất chậm 1% mỗi shard, xác suất ít nhất một shard bị chậm là `1 - (1 - 0.01)^32 = 27.5%`. Các truy vấn OLTP đường nóng bắt buộc phải mang theo shard key."
+  - id: q3
+    section_anchor: "shard-key-hash-va-rebalancing"
+    prompt: "Your sharded orders cluster must support lookups by a secondary column (`tracking_code`) in addition to the primary `tenant_id` key. How do Local Secondary Indexes and Global Secondary Indexes trade off read vs write paths?"
+    prompt_vi: "Cụm đơn hàng đã sharding cần hỗ trợ tra cứu theo cột phụ (`tracking_code`) bên cạnh khóa chính `tenant_id`. Local Secondary Index và Global Secondary Index đánh đổi giữa đường đọc và đường ghi như thế nào?"
+    options:
+      - "Local Index writes stay on 1 shard but reads scatter-gather all shards; Global Index reads hit 1 shard but writes fan out asynchronously"
+      - "Local Index shards by `tracking_code` for 1-shard reads, while Global Index keeps entries on the base shard to avoid cross-shard writes"
+      - "Both index types avoid scatter-gather on reads and differ only in whether `created_at` is appended as a sort key"
+      - "Global Index ensures synchronous ACID visibility across all shards in 1 RTT, whereas Local Index is always eventually consistent"
+    options_vi:
+      - "Local Index ghi nhanh trong 1 shard nhưng đọc phải scatter-gather mọi shard; Global Index đọc 1 shard nhưng ghi cập nhật bất đồng bộ nhiều shard"
+      - "Local Index phân mảnh theo `tracking_code` để đọc 1 shard, còn Global Index lưu tại shard gốc để tránh ghi xuyên shard"
+      - "Cả hai loại chỉ mục đều tránh scatter-gather khi đọc và chỉ khác nhau ở việc có gắn `created_at` làm sort key hay không"
+      - "Global Index đảm bảo hiển thị ACID đồng bộ mọi shard trong 1 RTT, trong khi Local Index luôn eventually consistent"
+    correct_index: 0
+    explanation: "Local (document-partitioned) indexes stay co-located on each shard for fast single-shard writes at the cost of scatter-gather secondary reads; Global (term-partitioned) indexes partition by indexed value so secondary reads touch one shard while writes update index shards asynchronously."
+    explanation_vi: "Local Index lưu cục bộ ở mỗi shard nên ghi nhanh trong 1 shard nhưng truy vấn cột phụ phải scatter-gather; Global Index phân mảnh theo giá trị cột phụ giúp đọc chạm đúng 1 shard nhưng ghi phải cập nhật bất đồng bộ sang các shard khác."

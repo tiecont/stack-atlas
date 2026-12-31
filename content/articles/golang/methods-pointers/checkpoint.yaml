@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-07-methods-pointers
+article_slug: articles/golang/methods-pointers
+title: "Methods, Receivers và Pointers Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "Why can you write 'c := Counter{}; c.Inc()' when Inc has a pointer receiver 'func (c *Counter) Inc()', yet passing value 'c' to a function expecting an interface containing 'Inc()' fails to compile?"
+    prompt_vi: "Vì sao bạn vẫn gọi được 'c := Counter{}; c.Inc()' khi Inc dùng pointer receiver 'func (c *Counter) Inc()', nhưng truyền giá trị 'c' vào hàm nhận interface yêu cầu 'Inc()' lại lỗi biên dịch?"
+    options:
+      - "Direct calls auto-take (&c), but interface satisfaction checks method sets—T includes only value receivers while *T includes both"
+      - "Interface dispatch copies the receiver into read-only static memory, which disables pointer field updates inside Inc()"
+      - "Value type Counter satisfies the interface only after declaring a compile-time assertion 'var _ I = Counter{}' in the same file"
+      - "The Go compiler strips pointer-receiver methods from value types whenever a struct also defines at least one value-receiver method"
+    options_vi:
+      - "Lời gọi trực tiếp tự lấy địa chỉ (&c), còn interface kiểm tra method set—T chỉ gồm value receiver trong khi *T gồm cả hai"
+      - "Interface dispatch sao chép receiver vào vùng nhớ tĩnh chỉ đọc nên vô hiệu hóa mọi cập nhật trường qua con trỏ trong Inc()"
+      - "Kiểu giá trị Counter chỉ thỏa mãn interface sau khi khai báo compile-time assertion 'var _ I = Counter{}' trong cùng file"
+      - "Trình biên dịch Go tự lược bỏ các method có pointer receiver khỏi kiểu giá trị mỗi khi struct khai báo thêm một value receiver"
+    correct_index: 0
+    explanation: "Syntactic sugar lets addressable values invoke pointer methods directly, but the Go spec defines T's method set as value-receiver methods only (because a value stored inside an interface is not addressable). Pass &c (type *Counter) to satisfy the interface."
+    explanation_vi: "Cú pháp tiện lợi cho phép biến addressable gọi trực tiếp pointer method, nhưng spec Go quy định method set của T chỉ gồm các value receiver (vì giá trị nằm trong interface không addressable). Phải truyền &c (kiểu *Counter) để thỏa mãn interface."
+  - id: q2
+    section_anchor: s5
+    prompt: "A metrics aggregator defines 'func (c Counter) Add(delta int) { c.n += delta }' using a value receiver. Under production traffic, counters are called millions of times yet always report 0. What happened?"
+    prompt_vi: "Một bộ gom metrics định nghĩa 'func (c Counter) Add(delta int) { c.n += delta }' bằng value receiver. Khi chạy production, hàm được gọi hàng triệu lần nhưng giá trị vẫn luôn bằng 0. Chuyện gì đã xảy ra?"
+    options:
+      - "Go's escape analysis eliminated the c.n += delta statement because the Counter struct never escaped to the heap"
+      - "Add() receives a fresh copy of Counter per call, increments that copy's c.n, and discards it without mutating the caller's struct"
+      - "Value receivers automatically acquire a copy-on-write snapshot that rolls back whenever the method has no return values"
+      - "Invoking a value-receiver method through a '*Counter' pointer variable silently turns field assignments into no-ops"
+    options_vi:
+      - "Escape analysis của Go đã tối ưu bỏ câu lệnh c.n += delta vì struct Counter không bị escape lên heap"
+      - "Add() nhận một bản sao mới của Counter ở mỗi lần gọi, tăng c.n trên bản sao rồi hủy mà không đổi struct của caller"
+      - "Value receiver tự động tạo snapshot copy-on-write và rollback lại mỗi khi method không trả về bất kỳ giá trị nào"
+      - "Gọi một method dùng value receiver thông qua biến con trỏ '*Counter' sẽ âm thầm biến mọi phép gán field thành no-op"
+    correct_index: 1
+    explanation: "Value receivers operate on a copy of the receiver value. Any method that must mutate receiver state (or belong to a type with shared identity/non-copyable fields) must declare a pointer receiver 'func (c *Counter) Add(delta int)'."
+    explanation_vi: "Value receiver làm việc trên bản sao của receiver. Bất kỳ method nào cần thay đổi trạng thái của receiver (hoặc thuộc kiểu có identity/field không được copy) đều phải khai báo pointer receiver 'func (c *Counter) Add(delta int)'."
+  - id: q3
+    section_anchor: s4
+    prompt: "What is the idiomatic rule for deciding between value receivers and pointer receivers when designing Go domain types and backend services?"
+    prompt_vi: "Nguyên tắc chuẩn mực khi chọn giữa value receiver và pointer receiver cho domain type và backend service trong Go là gì?"
+    options:
+      - "Attach pointer receivers to every single type in a codebase by default to guarantee zero memory copies and prevent heap escapes"
+      - "Mix value and pointer receivers freely on mutable structs so callers can toggle copy versus reference semantics per call"
+      - "Choose by semantics: pointer receivers for mutation, identity, or stateful services/repos; value receivers for small immutable values"
+      - "Default every struct including repositories and mutex-bearing stores to value receivers until CPU profiling flags copy overhead"
+    options_vi:
+      - "Gắn pointer receiver cho mọi kiểu trong codebase theo thói quen để đảm bảo không sao chép bộ nhớ và tránh heap escape"
+      - "Trộn lẫn value và pointer receiver tùy ý trên struct có trạng thái để caller tự chọn hành vi copy hay tham chiếu ở từng lời gọi"
+      - "Chọn theo ngữ nghĩa: pointer receiver khi mutate, có identity hoặc là service/repo; value receiver cho value object nhỏ bất biến"
+      - "Mặc định dùng value receiver cho mọi struct kể cả repository và store chứa mutex cho tới khi CPU profile báo tốn chi phí copy"
+    correct_index: 2
+    explanation: "Receiver choice is primarily about semantics and consistency: stateful services/repositories have identity and must not be copied (pointer receivers), whereas small immutable values like Money behave naturally as values without pointer overhead."
+    explanation_vi: "Lựa chọn receiver trước hết dựa trên semantics và tính nhất quán: service/repository mang trạng thái và identity nên không được copy (dùng pointer receiver), còn value object nhỏ bất biến như Money hoạt động tự nhiên theo giá trị."

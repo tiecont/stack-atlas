@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-06-requests-limits
+article_slug: articles/kubernetes/requests-limits
+title: "CPU/Memory Requests và Limits Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cgroup-mechanics"
+    prompt: "How do requests and limits govern kube-scheduler and cgroups v2, and why does a Go container with limits.cpu: 1000m on a 64-core host hit severe P99 latency spikes if GOMAXPROCS is not container-aware?"
+    prompt_vi: "requests và limits tác động thế nào lên kube-scheduler và cgroups v2, và vì sao container Go đặt limits.cpu: 1000m trên máy 64 nhân bị spike p99 latency nặng nếu GOMAXPROCS chưa nhận biết container?"
+    options:
+      - "kube-scheduler uses only requests for placement while cgroups enforce limits (throttling CPU, OOMKilling Memory); if GOMAXPROCS defaults to 64 host cores, 64 threads burn the 100ms CFS quota in ~2ms and freeze for ~98ms"
+      - "kube-scheduler places Pods using limits and ignores requests; exceeding limits.cpu causes the kernel to send SIGKILL (exit 137)"
+      - "Memory limits smoothly throttle allocations in 100ms CFS periods like CPU, while GOMAXPROCS sets the GC heap threshold"
+      - "BestEffort Pods (no requests/limits) are evicted last under memory pressure, whereas Guaranteed Pods are evicted first"
+    options_vi:
+      - "kube-scheduler chỉ dùng requests để tìm node còn cgroups cưỡng chế limits (throttle CPU, OOMKill Memory); nếu GOMAXPROCS mặc định lấy 64 nhân host, 64 thread đốt sạch 100ms quota CFS chỉ trong ~2ms rồi bị đóng băng ~98ms còn lại"
+      - "kube-scheduler xếp Pod dựa trên limits và bỏ qua requests; vượt limits.cpu khiến Linux kernel bắn SIGKILL (exit 137)"
+      - "Giới hạn Memory kìm hãm mượt việc cấp phát bộ nhớ theo cửa sổ 100ms của CFS giống CPU, còn GOMAXPROCS đặt ngưỡng GC heap"
+      - "Pod hạng BestEffort (không khai báo requests/limits) bị evict sau cùng khi thiếu RAM, còn hạng Guaranteed bị giết đầu tiên"
+    correct_index: 0
+    explanation: "CPU limits throttle via CFS 100ms windows while Memory limits trigger OOMKill; align GOMAXPROCS with container CPU budget (automaxprocs or Go 1.25+ container-aware GOMAXPROCS) so parallel threads do not burn quota in milliseconds."
+    explanation_vi: "Giới hạn CPU gây CFS throttling theo chu kỳ 100ms trong khi Memory chạm trần gây OOMKill; cần đồng bộ GOMAXPROCS theo CPU budget (dùng automaxprocs hoặc Go 1.25+) để tránh nhiều thread đốt sạch quota ngay đầu chu kỳ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go container with limits.memory: 512Mi repeatedly dies with OOMKilled (Exit 137) at GOMEMLIMIT=512MiB despite Go heap staying under 400MiB; lowering GOMEMLIMIT to 390MiB when live heap is 380MiB drives CPU to 100%. What are these two failure modes?"
+    prompt_vi: "Một container Go có limits.memory: 512Mi liên tục bị OOMKilled (Exit 137) khi đặt GOMEMLIMIT=512MiB dù Go heap dưới 400MiB; hạ GOMEMLIMIT xuống 390MiB khi live heap là 380MiB lại đẩy CPU lên 100%. Đây là hai sự cố nào?"
+    options:
+      - "Exceeding container_cpu_cfs_throttled_periods_total triggers exit code 137 whenever Go GC starts"
+      - "Setting requests.memory == limits.memory downgraded the Pod to BestEffort QoS, causing early Kubelet OOMKills"
+      - "GOMEMLIMIT is a hard cgroups v2 kernel ceiling that sends SIGKILL the instant live heap touches 380MiB"
+      - "GOMEMLIMIT at 100% of limits.memory leaves zero headroom for off-heap memory (stacks, binary, CGO/buffers -> OOMKill; target ~80–85%), while setting GOMEMLIMIT barely above live heap causes GC Thrashing (Death Spiral) burning ~100% CPU"
+    options_vi:
+      - "Vượt ngưỡng container_cpu_cfs_throttled_periods_total kích hoạt mã thoát 137 bất cứ khi nào Go GC chạy"
+      - "Đặt requests.memory == limits.memory làm hạ cấp Pod xuống hạng BestEffort khiến Kubelet OOMKill sớm"
+      - "GOMEMLIMIT là trần cứng của kernel cgroups v2 lập tức gửi SIGKILL ngay khi live heap chạm 380MiB"
+      - "Đặt GOMEMLIMIT bằng 100% limits.memory không chừa phần cho bộ nhớ ngoài heap (stack, binary, CGO/buffer -> OOMKill; nên đặt ~80–85%), còn đặt GOMEMLIMIT sát live heap gây GC Thrashing (Death Spiral) đốt gần 100% CPU"
+    correct_index: 3
+    explanation: "Keep GOMEMLIMIT at ~80–85% of limits.memory to accommodate non-heap/runtime overhead, and leave safe headroom above live heap (measured via load tests + pprof + VPA Recommendation) to prevent GC thrashing."
+    explanation_vi: "Đặt GOMEMLIMIT khoảng 80–85% limits.memory để chừa 15–20% cho stack, binary, CGO và overhead ngoài Go heap, đồng thời giữ khoảng trống đủ rộng trên live heap (đo bằng load test + pprof) để tránh vòng xoáy GC Thrashing."
+  - id: q3
+    section_anchor: "qos-tradeoffs"
+    prompt: "Which resource strategy fits latency-sensitive Go production APIs, and what QoS class results when requests.memory == limits.memory, requests.cpu is set, and limits.cpu is omitted?"
+    prompt_vi: "Chiến lược khai báo tài nguyên nào phù hợp cho Go API nhạy độ trễ ở production, và Pod nhận hạng QoS nào khi đặt requests.memory == limits.memory, có requests.cpu nhưng bỏ limits.cpu?"
+    options:
+      - "Set requests.memory to half of limits.memory for memory bursts, and set tight limits.cpu equal to average CPU to reach BestEffort QoS"
+      - "Set requests.memory == limits.memory (avoiding overcommit OOMKills), set requests.cpu to normal P95 usage (for scheduling shares and HPA), and relax/omit limits.cpu on well-isolated clusters to avoid CFS throttling—resulting in Burstable QoS"
+      - "Omit all CPU and Memory requests/limits so VPA automatically promotes the Pod to Guaranteed QoS at runtime"
+      - "Set limits.cpu: 100m and ignore container_cpu_cfs_throttled_seconds_total whenever average CPU stays around 30%"
+    options_vi:
+      - "Đặt requests.memory bằng nửa limits.memory để cho burst bộ nhớ, và đặt limits.cpu sát mức CPU trung bình để đạt BestEffort QoS"
+      - "Đặt requests.memory == limits.memory (loại rủi ro overcommit OOM), đặt requests.cpu theo mức tiêu thụ p95 (làm chuẩn shares và HPA) và nới thoáng hoặc bỏ limits.cpu ở cụm cách ly tốt để tránh CFS throttling—tạo hạng Burstable QoS"
+      - "Bỏ trống toàn bộ requests và limits cho cả CPU lẫn Memory để VPA tự động nâng hạng Pod lên Guaranteed QoS"
+      - "Đặt limits.cpu: 100m và bỏ qua metric container_cpu_cfs_throttled_seconds_total miễn CPU trung bình khoảng 30%"
+    correct_index: 1
+    explanation: "Memory is incompressible, so requests.memory == limits.memory prevents surprise overcommit OOMs, while relaxing/omitting limits.cpu avoids invisible CFS throttling spikes (yielding Burstable QoS; Guaranteed requires requests == limits for both CPU and Memory)."
+    explanation_vi: "Memory không thể nén nên đặt requests.memory == limits.memory ngăn OOM do overcommit, còn nới thoáng hoặc bỏ limits.cpu loại bỏ CFS throttling vô hình (thuộc hạng Burstable QoS; Guaranteed đòi hỏi requests == limits cho cả CPU lẫn Memory)."

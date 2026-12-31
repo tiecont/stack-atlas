@@ -7,16 +7,22 @@ category: consensus
 tags:
 - distributed-systems
 - consensus
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: consensus
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-consensus-coordination
+prerequisites:
+- season-21-consensus-coordination-04-leader-election
+related:
+- season-21-consensus-coordination-06-raft-mental-model
+- season-21-consensus-coordination-07-log-matching
+checkpoint_id: articles/distributed-systems/replicated-log
 status: published
 url: /articles/distributed-systems/replicated-log/
 authors:
 - tiecont
 legacy_urls:
 - /season-21-consensus-coordination/05-replicated-log.html
+created_at: '2026-01-12'
+updated_at: '2026-11-21'
 schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-05-dns-resolution
+article_slug: articles/networking/dns-resolution
+title: "DNS: Trước TCP còn có bước tìm IP Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "multiple"
+    prompt: "Why does a production Go service typically let net.Dialer and http.Transport handle hostname resolution instead of calling net.LookupIP once at startup and hard-coding the first returned IP?"
+    prompt_vi: "Vì sao dịch vụ Go chạy production thường để net.Dialer và http.Transport tự thực hiện phân giải hostname thay vì gọi net.LookupIP một lần lúc khởi động rồi gán cứng địa chỉ IP đầu tiên?"
+    options:
+      - "Because net.LookupIP only resolves IPv6 AAAA records and ignores IPv4 A records"
+      - "Because Go's http.Transport cannot send a Host header when dialing a raw IP address"
+      - "Because TCP sockets require passing a DNS hostname string directly to the kernel connect() syscall"
+      - "Because a hostname can resolve to multiple IPs for redundancy, geo-routing, and load distribution, and DNS records change as TTL expires"
+    options_vi:
+      - "Vì net.LookupIP chỉ phân giải bản ghi IPv6 AAAA và bỏ qua hoàn toàn bản ghi IPv4 A"
+      - "Vì http.Transport của Go không thể gửi header Host khi dial trực tiếp tới một địa chỉ IP"
+      - "Vì socket TCP yêu cầu truyền thẳng chuỗi hostname DNS vào lời gọi hệ thống connect() của kernel"
+      - "Vì một hostname có thể phân giải ra nhiều IP để dự phòng, định tuyến theo vùng địa lý và phân tải, đồng thời bản ghi DNS thay đổi khi hết TTL"
+    correct_index: 3
+    explanation: "A hostname frequently maps to multiple backing IPs that rotate or fail over across DNS TTL windows. Delegating resolution to net.Dialer and http.Transport allows fresh lookups, fallback across addresses, and proper TLS/Host alignment."
+    explanation_vi: "Một hostname thường ánh xạ tới nhiều IP phía sau và có thể xoay vòng hoặc chuyển dự phòng theo chu kỳ TTL của DNS. Giao việc phân giải cho net.Dialer và http.Transport giúp cập nhật bản ghi mới, dự phòng qua nhiều IP và giữ đúng ngữ cảnh Host/TLS."
+  - id: q2
+    section_anchor: "failure"
+    prompt: "Outbound HTTPS calls from a Go pod intermittently time out before any TCP connection is established, while direct requests to a known backend IP succeed immediately. How should you isolate whether DNS latency or TCP connect latency is causing the outage?"
+    prompt_vi: "Các lời gọi HTTPS ra ngoài từ một pod Go thỉnh thoảng bị timeout trước khi thiết lập được kết nối TCP, trong khi gọi trực tiếp tới một IP backend đã biết lại thành công ngay. Bạn nên cô lập xem độ trễ DNS hay độ trễ TCP connect là thủ phạm bằng cách nào?"
+    options:
+      - "Replace http.Client with net.ListenTCP so the client bypasses the cluster DNS resolver"
+      - "Increase http.Client.Timeout to 60 seconds and inspect the HTTP status code in the response body"
+      - "Attach net/http/httptrace hooks to separate DNS lookup duration from TCP dial timing and verify which IPv4/IPv6 IP was resolved"
+      - "Disable keep-alive connections in http.Transport so every request forces a fresh kernel ARP lookup"
+    options_vi:
+      - "Thay http.Client bằng net.ListenTCP để client bỏ qua hoàn toàn DNS resolver của cụm"
+      - "Tăng http.Client.Timeout lên 60 giây rồi kiểm tra mã trạng thái HTTP trong response body"
+      - "Gắn các hook của net/http/httptrace để tách riêng thời gian tra cứu DNS với thời gian TCP dial, đồng thời kiểm tra IPv4/IPv6 nào đã được phân giải"
+      - "Tắt kết nối keep-alive trong http.Transport để mỗi request ép thực hiện lại tra cứu ARP của kernel"
+    correct_index: 2
+    explanation: "Failures before TCP connect can come from NXDOMAIN, resolver timeouts, stale TTL caches, IPv4/IPv6 path differences, or Kubernetes DNS saturation. net/http/httptrace instruments DNS and connect phases independently so you do not conflate them."
+    explanation_vi: "Lỗi xảy ra trước khi kết nối TCP có thể bắt nguồn từ NXDOMAIN, timeout ở resolver, cache chưa hết TTL, khác biệt giữa đường IPv4/IPv6 hoặc quá tải DNS trong Kubernetes. net/http/httptrace đo tách biệt pha DNS và pha TCP connect để khoanh vùng chính xác."
+  - id: q3
+    section_anchor: "resolver"
+    prompt: "Why should backend engineers treat the DNS resolver as a production distributed dependency rather than assuming ping to a single IP proves network health?"
+    prompt_vi: "Vì sao kỹ sư backend phải coi DNS resolver là một dependency phân tán trên production thay vì cho rằng ping tới một IP đơn lẻ là đủ chứng minh mạng khỏe mạnh?"
+    options:
+      - "Because DNS sits on the critical path of uncached connections and can suffer upstream saturation, resolver timeouts, or partial stale-IP failures even when one backend IP responds to ping"
+      - "Because ICMP ping packets automatically flush every Kubernetes CoreDNS cache entry across the cluster"
+      - "Because DNS resolution runs after the TLS handshake completes, hiding certificate expiration errors from ping"
+      - "Because ping uses HTTP/2 multiplexing while production Go services resolve hostnames exclusively over TCP port 443"
+    options_vi:
+      - "Vì DNS nằm trên đường găng của các kết nối chưa có sẵn và có thể gặp nghẽn upstream, timeout resolver hoặc trả về IP cũ gây lỗi cục bộ ngay cả khi một IP backend vẫn trả lời ping"
+      - "Vì gói tin ICMP ping tự động xóa sạch mọi bản ghi cache của CoreDNS trên toàn cụm Kubernetes"
+      - "Vì phân giải DNS chỉ chạy sau khi bắt tay TLS hoàn tất nên ping không thể hiện lỗi chứng chỉ hết hạn"
+      - "Vì ping sử dụng ghép kênh HTTP/2 trong khi dịch vụ Go production chỉ phân giải hostname qua cổng TCP 443"
+    correct_index: 0
+    explanation: "DNS is a separate distributed system on the critical path of fresh connections. A single backend IP answering ping does not detect CoreDNS saturation, NXDOMAIN typos, stale TTL records, or one unhealthy IP among multiple A/AAAA records."
+    explanation_vi: "DNS là một hệ thống phân tán độc lập nằm trên critical path của các kết nối mới. Một IP backend còn trả lời ping không hề phát hiện được tình trạng quá tải CoreDNS, lỗi NXDOMAIN, bản ghi cache hết hạn chậm hay một IP lỗi trong danh sách nhiều bản ghi."

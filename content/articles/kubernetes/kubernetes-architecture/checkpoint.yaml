@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: k8s-kubernetes-architecture
+article_slug: articles/kubernetes/kubernetes-architecture
+title: "Kiến trúc Kubernetes: API Server, control plane và node Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "control-plane"
+    prompt: "In Kubernetes cluster architecture, which component communicates directly with etcd, and how do kube-scheduler and kubelet split placement versus execution?"
+    prompt_vi: "Trong kiến trúc Kubernetes, thành phần nào giao tiếp trực tiếp với etcd, và kube-scheduler với kubelet phân chia vai trò gán node với thực thi Pod ra sao?"
+    options:
+      - "Only kube-apiserver talks to etcd (after AuthN, RBAC, Admission, Schema Validation); kube-scheduler watches Pods with empty spec.nodeName, runs Filtering/Scoring, and writes a Binding; kubelet watches bound Pods and runs containers via CRI"
+      - "kube-controller-manager and kube-scheduler write directly to etcd via Raft while kube-apiserver serves read-only kubectl requests"
+      - "kube-scheduler connects to worker nodes to pull images and start containers, while kubelet programs Service iptables rules only"
+      - "kubelet watches Deployments directly in etcd and populates spec.nodeName whenever local node capacity is free"
+    options_vi:
+      - "Chỉ duy nhất kube-apiserver giao tiếp trực tiếp với etcd (qua AuthN, RBAC, Admission, Schema Validation); kube-scheduler watch Pod trống spec.nodeName, chạy Filtering/Scoring rồi ghi Binding; kubelet watch Pod gán cho node mình và chạy container qua CRI"
+      - "kube-controller-manager và kube-scheduler ghi thẳng xuống etcd qua Raft còn kube-apiserver chỉ phục vụ lệnh đọc từ kubectl"
+      - "kube-scheduler kết nối tới worker node để kéo image và chạy container, còn kubelet chỉ lập trình quy tắc iptables cho Service"
+      - "kubelet đọc trực tiếp Deployment từ etcd và tự điền spec.nodeName mỗi khi thấy máy mình còn CPU/RAM trống"
+    correct_index: 0
+    explanation: "kube-apiserver is the sole gateway to etcd: controllers and kube-scheduler only mutate API objects, while kubelet on each worker node calls containerd/CRI-O via CRI, runs probes, and reports Pod status back to the API."
+    explanation_vi: "kube-apiserver là cổng duy nhất nói chuyện với etcd: controller và kube-scheduler chỉ tạo/cập nhật API object, còn kubelet trên mỗi worker node gọi containerd/CRI-O qua CRI, chạy probe và báo trạng thái ngược lên API."
+  - id: q2
+    section_anchor: "control-plane"
+    prompt: "During an upgrade, kube-apiserver is unreachable for 90 seconds; on another self-managed cluster, placing etcd on a slow shared disk pushes etcd_disk_wal_fsync_duration_seconds P99 past 50ms. What is the real impact of each?"
+    prompt_vi: "Trong lúc nâng cấp, kube-apiserver mất kết nối 90 giây; ở cụm tự vận hành khác, đặt etcd chung ổ đĩa chậm đẩy p99 của etcd_disk_wal_fsync_duration_seconds vượt 50ms. Tác động thực tế của từng sự cố là gì?"
+    options:
+      - "A 90-second kube-apiserver outage immediately kills all live user traffic because data packets traverse kube-apiserver"
+      - "A brief kube-apiserver outage pauses control-plane mutations (deploy/scale/EndpointSlice updates) while running Pods and node dataplanes keep serving traffic; high etcd wal_fsync latency breaks Raft heartbeats, triggering cascading leader elections, lease loss, and API 500/504 freezes"
+      - "High etcd wal_fsync latency slows only kubectl get events and never impacts kube-controller-manager leader leases"
+      - "Unpaginated cluster-wide LIST pods calls only overload kubelet on worker nodes and cannot OOM kube-apiserver"
+    options_vi:
+      - "Mất kube-apiserver 90 giây lập tức đánh sập toàn bộ lưu lượng người dùng vì mọi gói tin ứng dụng đều đi qua kube-apiserver"
+      - "Gián đoạn ngắn kube-apiserver chỉ làm dừng thay đổi mới (deploy/scale/cập nhật EndpointSlice) trong khi Pod đang chạy và dataplane trên worker vẫn phục vụ traffic cũ; còn độ trễ wal_fsync cao ở etcd phá vỡ Raft heartbeat, gây leader election dây chuyền, mất lease và API trả 500/504"
+      - "Độ trễ đĩa wal_fsync cao ở etcd chỉ làm chậm lệnh kubectl get events và không ảnh hưởng lease của controller-manager"
+      - "Lệnh LIST pods toàn cluster không phân trang chỉ làm quá tải kubelet trên worker node chứ không thể gây OOM cho kube-apiserver"
+    correct_index: 1
+    explanation: "Separate dataplane SLO monitoring from control-plane health so API maintenance blips are not mistaken for total outages, and isolate etcd on dedicated low-latency SSD/NVMe disks (<10ms p99 fsync) with regular compaction and tested snapshots."
+    explanation_vi: "Hãy tách giám sát SLO người dùng (dataplane) khỏi control plane để không nhầm gián đoạn API ngắn với sập toàn bộ dịch vụ, đồng thời cấp ổ SSD/NVMe riêng cho etcd (giữ p99 fsync < 10ms) kèm compaction và snapshot định kỳ."
+  - id: q3
+    section_anchor: "nodes"
+    prompt: "Which pluggable interfaces decouple Kubernetes node contracts from specific implementations, and why must agents/controllers use SharedInformers instead of unpaginated cluster-wide LIST calls?"
+    prompt_vi: "Những giao diện mở rộng nào tách biệt hợp đồng trên worker node khỏi cài đặt cụ thể, và vì sao agent/controller phải dùng SharedInformer thay vì gọi LIST toàn cluster không phân trang?"
+    options:
+      - "CRI attaches block disks, CSI assigns Pod IPs and NetworkPolicies, and CNI launches containers; raw LIST calls use less RAM than SharedInformers"
+      - "Kubernetes hardcodes Docker, Calico, and cloud disks inside kubelet; SharedInformer is only needed on kind clusters"
+      - "CRI runs containers (containerd/CRI-O), CNI handles Pod IPs and NetworkPolicies (Cilium/Calico), and CSI attaches volumes; SharedInformer caches with narrow selectors (plus API Priority & Fairness) stop unbounded LIST calls from OOMing kube-apiserver"
+      - "kube-proxy in iptables mode is strictly mandatory on every cluster and cannot be replaced by an eBPF CNI"
+    options_vi:
+      - "CRI gắn ổ đĩa block, CSI cấp IP Pod và thực thi NetworkPolicy, còn CNI chạy container; lệnh LIST thô tốn ít RAM hơn SharedInformer"
+      - "Kubernetes đóng cứng Docker, Calico và đĩa cloud bên trong kubelet; SharedInformer chỉ cần thiết trên cụm kind local"
+      - "CRI chạy container (containerd/CRI-O), CNI cấp IP Pod và thực thi NetworkPolicy (Cilium/Calico), còn CSI gắn volume; SharedInformer có cache kèm selector hẹp (cùng API Priority & Fairness) ngăn các lệnh LIST không phân trang làm OOM kube-apiserver"
+      - "kube-proxy chế độ iptables là thành phần bắt buộc trên mọi cụm Kubernetes và không thể thay thế bằng CNI chạy eBPF"
+    correct_index: 2
+    explanation: "CRI, CNI, and CSI provide clean extension boundaries (and eBPF CNIs like Cilium can replace kube-proxy), while SharedInformers, narrow label selectors, and APF FlowSchemas protect kube-apiserver from memory exhaustion."
+    explanation_vi: "CRI, CNI và CSI định nghĩa điểm cắm chuẩn trên node (và CNI eBPF như Cilium có thể thay thế kube-proxy), còn SharedInformer, label selector hẹp và APF bảo vệ kube-apiserver khỏi OOM do bão truy vấn LIST."

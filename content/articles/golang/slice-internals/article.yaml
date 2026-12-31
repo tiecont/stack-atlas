@@ -7,16 +7,25 @@ category: runtime
 tags:
 - golang
 - runtime
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: go-runtime
-prerequisites: []
-related: []
+prerequisites:
+- season-02-runtime-01-source-to-binary
+related:
+- season-02-runtime-06-map-internals
+- season-02-runtime-07-string-bytes
+exercises:
+- go-basics-dedupe
+- go-ring-buffer
+checkpoint_id: articles/golang/slice-internals
 status: published
 url: /articles/golang/slice-internals/
 authors:
 - tiecont
 legacy_urls:
 - /season-02-runtime/05-slice-internals.html
+created_at: '2025-10-17'
+updated_at: '2026-11-26'
 schema_version: 1

@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>String trong Go là immutable sequence of bytes, thường chứa UTF-8 nhưng type không bắt buộc content hợp lệ UTF-8. `len(s)` đếm bytes, không phải số ký tự người dùng nhìn thấy.</p><p>`[]byte` mutable. Conversion giữa string và byte slice có thể tạo allocation/copy tùy context và optimization; hãy đo nếu nằm ở hot path.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><code>string</code> trong Go là header 2 từ máy (<code>ptr</code>, <code>len</code>) trỏ tới dãy byte <strong>bất biến</strong>. Dù mã nguồn dùng UTF-8, <code>len(s)</code> và <code>s[i]</code> luôn tính theo byte chứ không phải ký tự hiển thị.</p><p><code>[]byte</code> là slice 3 từ máy (<code>ptr</code>, <code>len</code>, <code>cap</code>) có thể sửa đổi tại chỗ. Để bảo vệ tính bất biến, chuyển đổi <code>string(b)</code> và <code>[]byte(s)</code> mặc định cấp phát và copy byte — trừ vài fast-path compiler chứng minh không escape.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,12 +6,70 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">String / bytes</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Decode / process</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Output</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>s := &quot;Xin chào 👋&quot;
-fmt.Println(len(s))                    // bytes
-fmt.Println(utf8.RuneCountInString(s)) // runes</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>`range` trên string decode UTF-8 thành rune positions/values. Index `s[i]` trả byte. Với protocol/text ASCII-ish, byte operations có thể đúng; với user text, cần Unicode-aware semantics.</p><p>`strings.Builder` hoặc `bytes.Buffer` giúp xây output nhiều phần hiệu quả hơn nối string lặp trong hot loop.</p><pre><span class="code-label">Example</span><code>var b strings.Builder
-for _, part := range parts { b.WriteString(part) }
-out := b.String()</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>JSON/HTTP headers/IDs thường là bytes/string. Log pipeline hoặc parser có thể tốn allocation vì convert qua lại. Nhưng correctness encoding quan trọng hơn tối ưu; chỉ dùng unsafe zero-copy trick khi thực sự bắt buộc và hiểu lifetime rất sâu.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>`len(string)` như character count.</li><li>Index byte rồi cắt giữa UTF-8 code point.</li><li>Convert `string(b)`/`[]byte(s)` hàng loạt trong hot loop mà không đo.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>String là bytes immutable; Unicode là layer semantics phía trên.</li><li>Measure conversion/allocation ở hot path.</li><li>Ưu tiên safe standard APIs trước zero-copy tricks.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">s := &quot;Xin chào 👋&quot;
+fmt.Println(len(s), utf8.RuneCountInString(s)) // 14 bytes, 10 runes
+
+// Cắt substring từ chuỗi lớn: Clone để giải phóng mảng byte gốc
+traceID := strings.Clone(largePayload[0:32])
+
+var b strings.Builder
+b.Grow(128)
+for _, part := range parts {
+    b.WriteString(part)
+}
+out := b.String() // stdlib trả về zero-copy an toàn</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p><code>for i, r := range s</code> giải mã UTF-8 thành <code>rune</code>, trong khi <code>s[i]</code> đọc byte thô. Với protocol ASCII thao tác byte nhanh và chính xác, nhưng cắt ngắn văn bản người dùng theo byte rất dễ chẻ đôi ký tự đa byte.</p><p>Compiler tự tối ưu không copy ở một số mẫu không escape như <code>v, ok := m[string(rawKey)]</code> hoặc <code>string(a) == string(b)</code>. Ngoài các mẫu đó, hãy dùng <code>strings.Builder</code> hoặc <code>bytes.Buffer</code>. Kỹ thuật zero-copy bằng <code>unsafe.String</code>/<code>unsafe.Slice</code> phá vỡ immutability nếu buffer nguồn bị ghi đè sau đó, chỉ nên dùng khi benchmark chứng minh bắt buộc.</p><pre><span class="code-label">go</span><code class="language-go">// Compiler fast-path: 0 alloc khi chỉ tra cứu map
+func lookup(table map[string]int, rawKey []byte) (int, bool) {
+    return table[string(rawKey)]
+}
+
+func writeLines(w io.Writer, lines [][]byte) error {
+    var buf bytes.Buffer
+    buf.Grow(4096)
+    for _, line := range lines {
+        buf.Write(line)
+        buf.WriteByte(&apos;\n&apos;)
+    }
+    _, err := w.Write(buf.Bytes())
+    return err
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Kỹ thuật</th>
+      <th>Chi phí alloc</th>
+      <th>Độ an toàn</th>
+      <th>Khi nào nên dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Nối <code>+=</code> trong loop</td>
+      <td>O(N^2) copy</td>
+      <td>An toàn</td>
+      <td>Chỉ nối 2–3 chuỗi cố định ngoài hot path</td>
+    </tr>
+    <tr>
+      <td><code>strings.Builder</code> (+ <code>Grow</code>)</td>
+      <td>O(N), 1 alloc</td>
+      <td>An toàn</td>
+      <td>Ghép nhiều mảnh để tạo kết quả <code>string</code></td>
+    </tr>
+    <tr>
+      <td><code>bytes.Buffer</code> / <code>io.Writer</code></td>
+      <td>Tái sử dụng qua <code>Reset</code></td>
+      <td>Mutable</td>
+      <td>JSON/log pipeline, streaming I/O</td>
+    </tr>
+    <tr>
+      <td><code>unsafe.String</code> zero-copy</td>
+      <td>0 alloc</td>
+      <td>Rủi ro race/SIGSEGV</td>
+      <td>Parser cực nóng đã đo profile, đảm bảo nguồn bất biến</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>API gateway, log pipeline và JSON serializer thường đứng đầu <code>alloc_space</code> vì ép kiểu qua lại giữa <code>string</code> và <code>[]byte</code> ở từng tầng. Giải pháp bền vững là thống nhất thao tác bằng gói <code>bytes</code> và <code>strconv.Append*</code> xuyên suốt pipeline rồi mới chuyển sang <code>string</code> ở biên cuối.</p><div class="callout"><strong>Production note:</strong> Substring <code>s[a:b]</code> giữ tham chiếu tới toàn bộ mảng byte của <code>s</code>. Mọi ID hay header trích từ response lớn đưa vào cache/metrics đều nên đi qua <code>strings.Clone</code>.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng <code>len(s)</code> như số ký tự rồi cắt <code>s[:n]</code> làm hỏng UTF-8 tiếng Việt/emoji.</li><li>Convert <code>string(b)</code> và <code>[]byte(s)</code> liên tục trong hot loop mà không đo <code>alloc_space</code>.</li><li>Dùng <code>unsafe.String</code> trên buffer tái sử dụng của <code>bufio.Scanner</code> hoặc <code>sync.Pool</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li><code>string</code> là byte bất biến; Unicode và rune nằm ở tầng decode phía trên.</li><li>Tận dụng <code>strings.Builder</code>, <code>bytes.Buffer</code>, <code>strings.Clone</code> và <code>m[string(b)]</code> trước khi đụng <code>unsafe</code>.</li><li>Đồng nhất <code>[]byte</code> streaming trên hot path giảm mạnh áp lực GC.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Substring retention phình heap:</strong> Cắt <code>reqID := body[8:24]</code> từ chuỗi JSON 5 MiB đưa vào cache giữ sống toàn bộ 5 MiB. <em>Chẩn đoán:</em> <code>pprof -inuse_space</code> trỏ vào hàm đọc response. <em>Khắc phục:</em> gọi <code>strings.Clone(reqID)</code> trước khi lưu.</li><li><strong>Conversion storm đẩy GC CPU tăng vọt:</strong> Middleware ép kiểu <code>string(b)</code>/<code>[]byte(s)</code> lặp trong mỗi request tạo hàng GB/s rác. <em>Chẩn đoán:</em> <code>pprof -alloc_space</code> thấy <code>runtime.slicebytetostring</code> đứng đầu. <em>Khắc phục:</em> dùng xuyên suốt <code>[]byte</code>, gói <code>bytes</code> và <code>io.Writer</code>.</li><li><strong>Hỏng map key hoặc <code>SIGSEGV</code> do <code>unsafe</code> zero-copy:</strong> Sửa <code>[]byte</code> nguồn sau khi đã ép thành key map, hoặc ghi vào byte backing của string literal read-only. <em>Chẩn đoán:</em> <code>go test -race</code> và audit toàn bộ <code>unsafe</code>. <em>Khắc phục:</em> loại bỏ <code>unsafe</code> nếu benchmark không chứng minh lợi ích vượt trội.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

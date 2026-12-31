@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-04-udp-datagrams
+article_slug: articles/networking/udp-datagrams
+title: "UDP và Datagram: Khi không có Connection Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "compare"
+    prompt: "What is the key wire-level semantic difference between reading from a TCP net.Conn versus reading from a UDP net.UDPConn (conn.ReadFromUDP(buf)) in Go?"
+    prompt_vi: "Đâu là khác biệt cốt lõi về ngữ nghĩa trên đường truyền giữa việc đọc từ TCP net.Conn so với đọc từ UDP net.UDPConn (conn.ReadFromUDP(buf)) trong Go?"
+    options:
+      - "UDP guarantees ordered delivery with automatic kernel retransmission while TCP leaves reliability to the application"
+      - "UDP is connectionless and preserves natural message boundaries (each datagram is received as a discrete datagram with the sender's peer address), whereas TCP provides a connection-oriented reliable ordered byte stream without message boundaries"
+      - "ReadFromUDP blocks until the client finishes a three-way handshake and returns an io.EOF after every datagram"
+      - "UDP datagrams have unlimited payload size and automatically stream across multiple WriteToUDP calls"
+    options_vi:
+      - "UDP đảm bảo truyền đúng thứ tự và tự động gửi lại ở mức kernel còn TCP để tầng ứng dụng tự lo độ tin cậy"
+      - "UDP không thiết lập kết nối và giữ nguyên ranh giới thông điệp tự nhiên (mỗi datagram được nhận như một gói rời kèm địa chỉ peer gửi), còn TCP cung cấp dòng byte có kết nối, tin cậy, đúng thứ tự nhưng không có ranh giới thông điệp"
+      - "ReadFromUDP chặn chờ cho tới khi client xong bắt tay ba bước và trả về io.EOF sau mỗi datagram"
+      - "Datagram UDP có kích thước payload không giới hạn và tự động truyền thành dòng xuyên nhiều lời gọi WriteToUDP"
+    correct_index: 1
+    explanation: "UDP trades away TCP's connection state, ordering, and automatic retransmission in exchange for low overhead and preserved datagram boundaries; ReadFromUDP returns one datagram and the sender's UDP address directly."
+    explanation_vi: "UDP đánh đổi trạng thái kết nối, thứ tự và tự động gửi lại của TCP để lấy chi phí thấp và ranh giới datagram tự nhiên; mỗi lần ReadFromUDP nhận một datagram rời kèm địa chỉ UDP của peer gửi."
+  - id: q2
+    section_anchor: "go"
+    prompt: "In a Go UDP echo server using net.ListenUDP(\"udp\", addr), a client sends a 4,096-byte datagram, while the server reads into buf := make([]byte, 2048) via conn.ReadFromUDP(buf) and assumes any dropped packets will be resent automatically. What two production bugs arise from this design?"
+    prompt_vi: "Trong một UDP echo server Go dùng net.ListenUDP(\"udp\", addr), client gửi một datagram 4.096 byte trong khi server đọc vào buf := make([]byte, 2048) bằng conn.ReadFromUDP(buf) và giả định gói tin bị rơi sẽ tự được gửi lại. Hai lỗi production nào phát sinh từ thiết kế này?"
+    options:
+      - "Go automatically resizes buf to 4,096 bytes and TCP congestion control throttles the UDP socket to 1 packet/sec"
+      - "WriteToUDP converts the datagram into a TCP stream and leaks a listening socket on every call"
+      - "A buffer smaller than the incoming datagram truncates excess bytes (unlike TCP streams where the rest can be read next), and UDP provides no built-in retransmission or ordering so lost packets vanish unless the application handles reliability"
+      - "ReadFromUDP returns io.EOF on the first 2,048 bytes and closes the underlying UDP listener permanently"
+    options_vi:
+      - "Go tự động mở rộng kích thước buf lên 4.096 byte và cơ chế kiểm soát tắc nghẽn TCP bóp socket UDP xuống 1 gói/giây"
+      - "WriteToUDP tự chuyển datagram sang dòng TCP và làm rò rỉ một listening socket ở mỗi lời gọi"
+      - "Bộ đệm nhỏ hơn kích thước datagram đến sẽ làm cắt cụt phần dữ liệu thừa (khác với dòng TCP có thể đọc nốt lần sau), đồng thời UDP không tự gửi lại hay sắp thứ tự nên gói mất sẽ biến mất hẳn trừ khi ứng dụng tự xử lý độ tin cậy"
+      - "ReadFromUDP trả về io.EOF ở 2.048 byte đầu tiên và đóng vĩnh viễn UDP listener bên dưới"
+    correct_index: 2
+    explanation: "Because UDP delivers discrete datagrams without stream buffering or retransmission, reading into a buffer smaller than the datagram discards trailing bytes and dropped/reordered packets are never recovered by UDP itself."
+    explanation_vi: "Vì UDP truyền từng datagram rời mà không có bộ đệm dòng hay tự gửi lại, bộ đệm nhỏ hơn datagram sẽ làm mất phần byte vượt quá và các gói bị rơi hay đảo thứ tự sẽ không bao giờ được UDP tự khôi phục."
+  - id: q3
+    section_anchor: "uses"
+    prompt: "Why is the blanket claim \"UDP is always faster than TCP, so we should rewrite our RPC protocol on UDP\" an engineering oversimplification?"
+    prompt_vi: "Vì sao nhận định chung chung \"UDP luôn nhanh hơn TCP, nên ta hãy viết lại giao thức RPC trên UDP\" là một cách đơn giản hóa quá mức về mặt kỹ thuật?"
+    options:
+      - "Because Linux kernels intentionally throttle UDP throughput below 10 Mbps on production servers"
+      - "Because Go's net.PacketConn cannot send replies back to the originating peer address"
+      - "Because UDP cannot be used for modern protocols like DNS, telemetry, or QUIC/HTTP/3"
+      - "Because UDP only has lower overhead by omitting semantics—if your application still needs reliability, ordering, congestion control, and state (like QUIC does), that complexity and cost move into the application layer"
+    options_vi:
+      - "Vì nhân Linux cố tình bóp băng thông UDP xuống dưới 10 Mbps trên các máy chủ production"
+      - "Vì net.PacketConn của Go không hỗ trợ gửi phản hồi ngược lại đúng địa chỉ peer đã gửi"
+      - "Vì UDP không thể dùng làm nền cho các giao thức hiện đại như DNS, telemetry hay QUIC/HTTP/3"
+      - "Vì UDP chỉ nhẹ hơn nhờ cung cấp ít đảm bảo hơn—nếu ứng dụng vẫn cần độ tin cậy, đúng thứ tự, kiểm soát tắc nghẽn và trạng thái (như QUIC làm), toàn bộ độ phức tạp và chi phí đó sẽ quay trở lại ở tầng ứng dụng"
+    correct_index: 3
+    explanation: "UDP is leaner because it provides fewer transport guarantees. Where loss tolerance fits (DNS queries, telemetry, real-time state updates) it shines; when full reliability, ordering, and congestion control are needed (as in QUIC), implementing them shifts substantial state and complexity into application space."
+    explanation_vi: "UDP nhẹ hơn chỉ vì nó bỏ bớt các đảm bảo của tầng vận chuyển. Nó phù hợp khi chấp nhận mất gói hoặc tự kiểm soát ngữ nghĩa (DNS, telemetry, game), còn nếu ứng dụng phải tự xây lại gửi lại, sắp thứ tự và kiểm soát tắc nghẽn (như QUIC) thì độ phức tạp và trạng thái lại dồn lên tầng ứng dụng."

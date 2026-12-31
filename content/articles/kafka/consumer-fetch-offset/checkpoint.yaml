@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-07-consumer-fetch-offset
+article_slug: articles/kafka/consumer-fetch-offset
+title: "Consumer: fetch, position và committed offset Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: current-position-vs-committed-offset
+    prompt: "What is the critical distinction between a Kafka consumer's current fetch position and its committed offset?"
+    prompt_vi: "Điểm khác biệt cốt lõi giữa current fetch position và committed offset của một Kafka consumer là gì?"
+    options:
+      - "Current position is persisted on broker disk while committed offset is kept solely in the consumer's local RAM"
+      - "Current position is shared across all partitions of a topic while committed offset is a cluster-wide timestamp"
+      - "Current position always trails behind the committed offset until the consumer finishes a group rebalance"
+      - "Current position tracks where the live session reads next, whereas committed offset is the recovery checkpoint"
+    options_vi:
+      - "Current position được lưu bền vững trên đĩa broker còn committed offset chỉ tồn tại trong RAM của consumer"
+      - "Current position dùng chung cho mọi partition trong topic còn committed offset là mốc timestamp toàn cụm"
+      - "Current position luôn đi sau committed offset cho tới khi consumer hoàn tất một chu kỳ rebalance"
+      - "Current position là vị trí đọc tiếp theo của phiên đang chạy, còn committed offset là checkpoint khôi phục sau crash/rebalance"
+    correct_index: 3
+    explanation: "In a running consumer, current fetch position advances as records are polled, independently of the committed offset stored as a recovery checkpoint. Confusing the two leads to wrong assumptions about what will be replayed or lost on restart."
+    explanation_vi: "Trong phiên chạy hiện tại, current position tăng lên theo từng lần fetch, độc lập với committed offset được lưu làm mốc khôi phục. Nhầm lẫn hai vị trí này dễ dẫn tới đánh giá sai phạm vi dữ liệu bị mất hoặc replay sau sự cố."
+  - id: q2
+    section_anchor: commit-qua-som
+    prompt: "A consumer commits offsets immediately after poll() returns, before writing state changes to PostgreSQL. Midway through processing the batch, the container receives SIGKILL. What happens on restart?"
+    prompt_vi: "Một consumer commit offset ngay sau khi poll() trả về, trước khi ghi thay đổi xuống PostgreSQL. Giữa lúc xử lý batch, container bị SIGKILL. Điều gì xảy ra khi pod khởi động lại?"
+    options:
+      - "The new pod resumes at the already-committed offset past unfinished records, permanently losing their processing"
+      - "Kafka detects the incomplete PostgreSQL transaction and automatically rolls the consumer offset back to batch start"
+      - "The new pod replays the partition from offset 0 because an unclean SIGKILL invalidates __consumer_offsets"
+      - "The broker buffers all unapplied batch records in a temporary dead-letter log until the new pod reconnects"
+    options_vi:
+      - "Pod mới tiếp tục đọc từ offset đã commit vượt qua các bản ghi dở dang, làm mất vĩnh viễn phần xử lý đó"
+      - "Kafka phát hiện transaction PostgreSQL chưa hoàn tất và tự động lùi offset consumer về đầu batch"
+      - "Pod mới phải replay lại partition từ offset 0 vì tín hiệu SIGKILL làm mất hiệu lực __consumer_offsets"
+      - "Broker tự giữ các bản ghi chưa xử lý xong vào vùng đệm dead-letter tạm cho tới khi pod mới kết nối lại"
+    correct_index: 0
+    explanation: "Commit timing defines failure semantics. Committing before side effects finish creates at-most-once behavior: a crash leaves work permanently lost because the checkpoint has already moved past those offsets."
+    explanation_vi: "Thời điểm commit quyết định failure semantics. Commit trước khi side effect hoàn tất tạo ra hành vi at-most-once: nếu pod crash giữa chừng, checkpoint đã trôi qua nên phần việc chưa ghi DB sẽ mất vĩnh viễn."
+  - id: q3
+    section_anchor: batch-processing
+    prompt: "Why does increasing consumer batch size to boost throughput complicate offset checkpointing when a single record fails halfway through the batch?"
+    prompt_vi: "Vì sao tăng kích thước batch xử lý của consumer để đẩy throughput lại làm bài toán checkpoint offset phức tạp hơn khi một bản ghi bị lỗi giữa chừng?"
+    options:
+      - "Because Kafka forbids committing partition offsets whenever a single poll() call returns more than 10 records"
+      - "Because a single linear offset must align with the side effect's unit of atomicity, or earlier records must tolerate replay"
+      - "Because any mid-batch handler error forces Kafka to advance the consumer's current position to Log End Offset"
+      - "Because brokers delete every record in a fetched batch as soon as the consumer begins processing record zero"
+    options_vi:
+      - "Vì Kafka cấm commit offset partition mỗi khi một lần poll() trả về nhiều hơn 10 bản ghi"
+      - "Vì offset tuyến tính phải khớp với đơn vị nguyên tử của side effect, hoặc các bản ghi trước điểm lỗi phải chịu được replay"
+      - "Vì mọi lỗi giữa batch buộc Kafka đẩy current position của consumer nhảy thẳng tới Log End Offset"
+      - "Vì broker lập tức xóa mọi bản ghi trong batch vừa fetch ngay khi consumer bắt đầu xử lý bản ghi đầu tiên"
+    correct_index: 1
+    explanation: "Offsets are single linear checkpoints per partition, not per-record bitmaps. If record 60 of a 100-record batch fails, either the whole batch must commit atomically as one business unit, or earlier records must be replay-safe when resuming from the last committed offset."
+    explanation_vi: "Offset là mốc tuyến tính trên mỗi partition chứ không đánh dấu lẻ từng bản ghi. Khi bản ghi thứ 60 trong batch 100 cái bị lỗi, bạn phải gom side effect cùng một đơn vị nguyên tử hoặc thiết kế consumer chịu được replay các bản ghi đã chạy trước đó."

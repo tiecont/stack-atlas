@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-09-rolling-deployments
+article_slug: articles/golang/rolling-deployments
+title: "Rolling Deployment và Zero-downtime Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: co-che-zero-downtime
+    prompt: "In a Kubernetes RollingUpdate configured with maxUnavailable: 0, maxSurge: 25%, readinessProbe, and minReadySeconds: 10, how does the controller prevent both capacity drops and rapid rollout of a crashing v2 binary?"
+    prompt_vi: "Trong chiến lược RollingUpdate của Kubernetes với maxUnavailable: 0, maxSurge: 25%, readinessProbe và minReadySeconds: 10, controller ngăn chặn đồng thời việc sụt giảm năng lực phục vụ và việc rollout nhanh một bản v2 hay crash như thế nào?"
+    options:
+      - "It terminates 25% of v1 pods immediately to free cluster CPU headroom, then waits 10 seconds before scheduling v2 pods"
+      - "minReadySeconds delays kubelet from calling /readyz for 10 seconds while immediately routing 100% of live traffic to v2"
+      - "maxUnavailable: 0 automatically rewrites shared Redis keys with version prefixes whenever v1 and v2 pods coexist"
+      - "It brings up surge v2 pods while keeping 100% of v1 serving, and waits minReadySeconds of steady readiness before draining any v1 pod"
+    options_vi:
+      - "Nó terminate ngay 25% pod v1 để giải phóng CPU headroom trên cụm, sau đó chờ 10 giây rồi mới lập lịch tạo các pod v2"
+      - "minReadySeconds trì hoãn kubelet gọi /readyz trong 10 giây nhưng lập tức chuyển 100% lưu lượng thật sang các pod v2"
+      - "maxUnavailable: 0 tự động gắn tiền tố phiên bản cho các khóa Redis dùng chung mỗi khi pod v1 và v2 chạy song song"
+      - "Nó tạo pod surge v2 trước trong khi giữ 100% pod v1 phục vụ, và chờ pod mới ổn định suốt minReadySeconds rồi mới rút dần pod v1"
+    correct_index: 3
+    explanation: "With maxUnavailable: 0, serving capacity never drops below 100%. Without minReadySeconds, a pod that passes one /readyz check and crashes 3 seconds later on real traffic would still trigger termination of healthy v1 pods."
+    explanation_vi: "maxUnavailable: 0 đảm bảo năng lực phục vụ không bao giờ tụt dưới 100%. Nếu thiếu minReadySeconds, một pod mới vừa trả 200 ở /readyz rồi crash sau 3 giây khi gặp request thật vẫn khiến Kubernetes kịp xóa các pod v1 đang khỏe."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "During a rolling update from v1 to v2, v1 pods suddenly fail unmarshaling user profiles read from Redis; separately, a cluster upgrade stalls forever unable to drain a node hosting a single-replica service with PodDisruptionBudget minAvailable: 1. What caused both issues?"
+    prompt_vi: "Trong lúc rolling update từ v1 lên v2, các pod v1 đột ngột lỗi unmarshal hồ sơ người dùng đọc từ Redis; ở một dịch vụ khác chỉ có 1 replica với PodDisruptionBudget minAvailable: 1, quá trình nâng cấp cụm bị treo vĩnh viễn không thể drain node. Nguyên nhân của hai sự cố này là gì?"
+    options:
+      - "v2 wrote an incompatible struct to the unversioned cache key (needs v2:user:profile:42), and minAvailable: 1 on 1 replica blocks drain"
+      - "PodDisruptionBudget blocks Redis writes from v1 pods during rollouts unless topologySpreadConstraints uses ScheduleAnyway"
+      - "RollingUpdate resets progressDeadlineSeconds whenever Redis returns a JSON unmarshal error on an older replica"
+      - "Kubernetes requires replicas: 1 Deployments to set maxSurge: 0 in order for kubectl drain to move them across nodes"
+    options_vi:
+      - "v2 ghi struct định dạng mới vào cache key không đánh phiên bản (cần v2:user:profile:42), còn minAvailable: 1 trên 1 replica chặn drain node"
+      - "PodDisruptionBudget chặn lệnh ghi Redis từ các pod v1 trong lúc rollout trừ khi topologySpreadConstraints đặt ScheduleAnyway"
+      - "RollingUpdate đặt lại progressDeadlineSeconds mỗi khi Redis trả về lỗi unmarshal JSON trên một replica phiên bản cũ"
+      - "Kubernetes yêu cầu Deployment có replicas: 1 phải đặt maxSurge: 0 thì lệnh kubectl drain mới di chuyển pod sang node khác được"
+    correct_index: 0
+    explanation: "During rolling updates, vN and vN-1 share Redis, queues, and DBs simultaneously, so incompatible serialization changes must use versioned cache keys (e.g., v2:user:profile:42). And a PDB must always allow at least 1 disruption (so minAvailable: 1 with replicas: 1 deadlocks voluntary node drains)."
+    explanation_vi: "Trong rolling update, vN và vN-1 dùng chung Redis, hàng đợi và DB nên thay đổi cấu trúc serialization phải đánh phiên bản trên cache key (vd: v2:user:profile:42). Ngoài ra PDB đặt minAvailable: 1 cho dịch vụ chỉ có 1 replica sẽ chặn cứng mọi thao tác drain node bảo trì."
+  - id: q3
+    section_anchor: so-sanh-chien-luoc-deploy
+    prompt: "Comparing Rolling (maxUnavailable: 0), Blue/Green, and Canary Progressive deployments, what is the key architectural trade-off among them?"
+    prompt_vi: "Khi so sánh Rolling (maxUnavailable: 0), Blue/Green và Canary Progressive deployment, đánh đổi kiến trúc cốt lõi giữa chúng là gì?"
+    options:
+      - "Blue/Green removes any need for backward-compatible DB migrations because the Green stack clones and syncs production databases live"
+      - "Rolling needs 10-25% surge + N/N-1 parity; Blue/Green trades 2x compute for instant switchback; Canary cuts blast radius via mesh/metric gates"
+      - "Rolling (maxUnavailable: 25%) is safer than maxUnavailable: 0 during peak load because it deletes old pods first to save cluster headroom"
+      - "Canary Progressive deployments work out of the box on standard Kubernetes Deployments without ingress traffic splitting or metric gates"
+    options_vi:
+      - "Blue/Green loại bỏ hoàn toàn yêu cầu migration DB tương thích ngược vì cụm Green tự động nhân bản và đồng bộ DB production trực tiếp"
+      - "Rolling cần 10-25% surge và tương thích N/N-1; Blue/Green đổi gấp đôi hạ tầng lấy rollback tức thì; Canary giảm vùng ảnh hưởng nhờ mesh/metric gate"
+      - "Rolling (maxUnavailable: 25%) an toàn hơn maxUnavailable: 0 lúc cao điểm vì nó xóa pod cũ trước để tiết kiệm headroom trên cụm"
+      - "Canary Progressive hoạt động sẵn trên Kubernetes Deployment chuẩn mà không cần ingress chia trọng số hay cổng kiểm tra metric"
+    correct_index: 1
+    explanation: "Each deployment strategy trades infrastructure headroom, tooling complexity, and blast radius—and none of them removes the requirement for backward-compatible database changes when both versions share stateful storage."
+    explanation_vi: "Mỗi chiến lược deploy đánh đổi giữa chi phí headroom hạ tầng, độ phức tạp công cụ điều phối và vùng ảnh hưởng sự cố—và không chiến lược nào miễn trừ yêu cầu tương thích ngược ở tầng cơ sở dữ liệu dùng chung."

@@ -1,1 +1,82 @@
-<p class="lead">Async system khó debug hơn sync call vì producer và consumer không cùng request stack. Vì vậy message metadata và observability phải được thiết kế từ đầu.</p><h2 id="1-trace-context">1. Trace context</h2><p>Propagate trace/correlation metadata qua message headers/envelope để nối producer span và consumer processing.</p><h2 id="2-metrics">2. Metrics</h2><p>Publish rate, consume rate, processing latency, error rate, retry count, DLQ size và lag/backlog là baseline.</p><h2 id="3-structured-logs">3. Structured logs</h2><p>Log event ID, type, key, consumer name và attempt. Tránh log full payload nếu có PII/secrets.</p><h2 id="4-schema-compatibility">4. Schema compatibility</h2><p>Consumer tolerant reader + additive fields giúp rolling deployments. Với ecosystem lớn, schema registry/Protobuf/Avro có thể formalize compatibility.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Async trace cần metadata propagation.</li><li>Lag + retry + DLQ là core signals.</li><li>Schema evolution là deployment problem.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế dashboard và log fields cho OrderCreated consumer.</div>
+<p class="lead">Hệ thống bất đồng bộ khó debug hơn gọi đồng bộ vì producer và consumer không dùng chung request stack hay thời điểm thực thi. Do đó, truyền ngữ cảnh trace, quản trị schema và tập chỉ số cốt lõi phải được thiết kế ngay từ ngày đầu.</p>
+
+<h2 id="1-trace-context">1. Trace context</h2>
+<p>Để nhìn thấy toàn bộ hành trình từ HTTP request tới consumer chạy 10 giây sau đó, producer phải bơm chuẩn W3C <code>traceparent</code> (và <code>tracestate</code>) vào header của message thông qua OpenTelemetry <code>TextMapPropagator</code>. Phía consumer trích xuất ngữ cảnh này để tạo child span hoặc <strong>Span Link</strong> (khi xử lý theo lô nhiều message cùng lúc), giúp nối liền timeline latency giữa thời gian chờ trong queue và thời gian thực thi thật.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="W3C traceparent propagation across async messaging"><defs><marker id="arr-obs" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#0284c7"/></marker></defs><rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc" stroke="#e2e8f0"/><text x="360" y="26" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">W3C Trace Propagation &amp; Async Telemetry Pipeline</text><rect x="18" y="54" width="142" height="72" rx="10" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/><text x="89" y="82" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Producer Span</text><text x="89" y="101" text-anchor="middle" fill="#334155" font-size="10">Inject traceparent</text><line x1="160" y1="90" x2="206" y2="90" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-obs)"/><rect x="214" y="54" width="166" height="72" rx="10" fill="#f3e8ff" stroke="#a855f7" stroke-width="1.5"/><text x="297" y="79" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Broker + Headers</text><text x="297" y="96" text-anchor="middle" fill="#475569" font-size="10">traceparent: 00-4bf9...</text><text x="297" y="112" text-anchor="middle" fill="#6b21a8" font-size="10">Queue Wait | Lag | DLQ</text><line x1="380" y1="90" x2="426" y2="90" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-obs)"/><rect x="434" y="54" width="150" height="72" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/><text x="509" y="82" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Consumer Span</text><text x="509" y="101" text-anchor="middle" fill="#334155" font-size="10">Extract &amp; Child/Link</text><path d="M89 126 L89 164 L274 164" stroke="#64748b" stroke-width="2" stroke-dasharray="4,3" fill="none" marker-end="url(#arr-obs)"/><path d="M509 126 L509 164 L446 164" stroke="#64748b" stroke-width="2" stroke-dasharray="4,3" fill="none" marker-end="url(#arr-obs)"/><rect x="282" y="144" width="156" height="44" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/><text x="360" y="164" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">OTel Collector</text><text x="360" y="179" text-anchor="middle" fill="#475569" font-size="10">Traces + Metrics + Logs</text><rect x="602" y="54" width="102" height="72" rx="10" fill="#fee2e2" stroke="#f87171" stroke-width="1.5"/><text x="653" y="82" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Schema CI</text><text x="653" y="101" text-anchor="middle" fill="#334155" font-size="10">Backward/Full</text></svg><figcaption>Bơm và trích xuất header W3C traceparent nối liền producer span với consumer span qua ranh giới broker.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">// Inject ở producer và Extract ở consumer theo chuẩn OpenTelemetry W3C
+func publishWithTrace(ctx context.Context, pub Publisher, ev CloudEvent) error {
+	headers := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(ctx, headers) // Ghi header "traceparent"
+	return pub.Publish(ctx, ev.Type, headers, ev)
+}
+
+func consumeWithTrace(headers map[string]string, ev CloudEvent) error {
+	parentCtx := otel.GetTextMapPropagator().Extract(context.Background(), propagation.MapCarrier(headers))
+	ctx, span := tracer.Start(parentCtx, "consume "+ev.Type,
+		trace.WithAttributes(attribute.String("messaging.message.id", ev.ID)))
+	defer span.End()
+	return handleEvent(ctx, ev)
+}</code></pre>
+
+<h2 id="2-metrics">2. Metrics</h2>
+<p>Bộ chỉ số tối thiểu cho mọi pipeline gồm: tốc độ publish/consume, <strong>queue wait time</strong> (<code>now - event.time</code>) để thấy độ trễ thực tế tới người dùng, handler duration p99, tỷ lệ lỗi phân theo loại, số lần retry, kích thước DLQ và độ tuổi message lag cũ nhất.</p>
+
+<h2 id="3-structured-logs">3. Structured logs</h2>
+<p>Ghi log JSON cố định các trường tương quan: <code>event_id</code>, <code>trace_id</code>, <code>event_type</code>, <code>partition_key</code>, <code>consumer_group</code> và <code>attempt</code>. Tuyệt đối không dump nguyên payload JSON chứa email, SĐT, token hay dữ liệu thẻ ra hệ thống log tập trung.</p>
+
+<h2 id="4-schema-compatibility">4. Schema compatibility</h2>
+<p>Tiến hóa schema là bài toán triển khai không gián đoạn. Dùng Protobuf/Avro hoặc JSON Schema kèm kiểm tra tự động trong CI giúp chặn thay đổi phá vỡ trước khi merge. Chế độ <strong>Full compatibility</strong> là lựa chọn an toàn nhất khi đồng thời tồn tại rolling deploy và nhu cầu replay log cũ.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Chế độ tương thích</th>
+      <th>Khả năng đọc chéo</th>
+      <th>Thứ tự deploy an toàn</th>
+      <th>Quy tắc thay đổi schema</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Backward</td>
+      <td>Consumer mới đọc dữ liệu cũ</td>
+      <td>Deploy Consumer trước, Producer sau</td>
+      <td>Thêm field optional, xóa field không dùng</td>
+    </tr>
+    <tr>
+      <td>Forward</td>
+      <td>Consumer cũ đọc dữ liệu mới</td>
+      <td>Deploy Producer trước, Consumer sau</td>
+      <td>Thêm field mới (consumer bỏ qua được)</td>
+    </tr>
+    <tr>
+      <td>Full</td>
+      <td>Cả hai chiều cũ &lt;-&gt; mới</td>
+      <td>Deploy độc lập bất kỳ thứ tự nào</td>
+      <td>Chỉ thêm/xóa field optional có default</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Đứt chuỗi trace qua broker khiến điều tra sự cố mù mờ</h3>
+  <p><strong>Nguyên nhân:</strong> Producer chỉ ghi log <code>request_id</code> mà không truyền header <code>traceparent</code> vào message; khi đơn hàng trễ 4 phút, kỹ sư không xác định được nghẽn ở queue wait hay ở truy vấn DB của consumer. <strong>Khắc phục:</strong> Chuẩn hóa OTel propagator ở thư viện messaging dùng chung. <strong>Tín hiệu giám sát:</strong> <code>otel_missing_traceparent_headers_total</code>.</p>
+
+  <h3>5.2. Gắn nhãn high-cardinality lên Prometheus metric làm sập TSDB</h3>
+  <p><strong>Nguyên nhân:</strong> Developer đưa <code>order_id</code> và <code>event_id</code> vào label của counter <code>consumer_processed_total</code>, sinh ra hàng triệu time-series khiến Prometheus OOM. <strong>Khắc phục:</strong> Chỉ giữ nhãn low-cardinality (<code>topic</code>, <code>event_type</code>, <code>status</code>) trên metric; đẩy ID định danh vào trace và structured log. <strong>Tín hiệu giám sát:</strong> <code>prometheus_tsdb_head_series</code>.</p>
+
+  <h3>5.3. Lộ PII trong log consumer khi báo lỗi giải mã</h3>
+  <p><strong>Nguyên nhân:</strong> Handler in nguyên <code>string(msg.Body)</code> vào log lỗi mỗi khi fail validation, đưa dữ liệu cá nhân vào kho log chia sẻ rộng rãi. <strong>Khắc phục:</strong> Chỉ log metadata envelope, mã lỗi và hash payload; lưu nguyên bản có mã hóa trong DLQ hạn chế quyền truy cập. <strong>Tín hiệu giám sát:</strong> <code>log_pii_detection_alerts_total</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí observability và quản trị schema trước khi production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Bơm và trích xuất chuẩn W3C <code>traceparent</code> qua header message trong mọi thư viện producer/consumer nội bộ.</li>
+    <li>Theo dõi đồng thời <code>queue_wait_duration_seconds</code>, <code>handler_duration_p99</code>, <code>retry_rate</code> và <code>dlq_depth</code> với các nhãn low-cardinality.</li>
+    <li>Chạy kiểm tra tương thích schema (Backward/Full) bắt buộc trong CI pipeline trước khi phát hành producer mới.</li>
+    <li>Cấm log raw message payload; chỉ ghi structured log với <code>event_id</code>, <code>trace_id</code>, <code>event_type</code> và <code>attempt</code>.</li>
+  </ul>

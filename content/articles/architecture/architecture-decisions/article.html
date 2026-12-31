@@ -1,6 +1,121 @@
-<section id="adr"><h2>ADR</h2><pre><code>Title: Use Kafka for domain events
-Context: consumers need replay + independent scaling
-Decision: Kafka with 7-day retention
-Consequences:
-- stronger operational burden
-- schema/versioning required</code></pre></section><section id="value"><h2>Value</h2><p>Sau 12 tháng, team cần biết constraint ban đầu để quyết định còn đúng hay không.</p></section><section id="rule"><h2>Rule</h2><p>ADR ngắn, có context, alternatives và consequences thường hữu ích hơn document 50 trang.</p></section>
+<p class="lead"><strong>Architecture Decision Record (ADR)</strong> lưu lại <em>tại sao</em> một quyết định kiến trúc được chọn trong bối cảnh cụ thể, chứ không chỉ mô tả hệ thống đang dùng công nghệ gì. Giá trị lớn nhất của ADR đến sau 12 tháng, khi ràng buộc ban đầu thay đổi và team cần biết quyết định cũ còn hợp lệ hay không.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Vòng đời bất biến của ADR trong Git từ Proposed đến Accepted và Superseded">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">ADR Lifecycle: Immutable Decision Log trong Repository</text>
+<rect x="18" y="48" width="122" height="66" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="79" y="68" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">1. Proposed</text>
+<text x="79" y="84" text-anchor="middle" fill="#0f172a" font-size="9">ADR-014 PR</text>
+<text x="79" y="99" text-anchor="middle" fill="#475569" font-size="8">Context + Options</text>
+<line x1="140" y1="81" x2="176" y2="81" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="182" y="48" width="136" height="66" rx="8" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="250" y="68" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">2. Accepted</text>
+<text x="250" y="84" text-anchor="middle" fill="#0f172a" font-size="9">Kafka 7d Retention</text>
+<text x="250" y="99" text-anchor="middle" fill="#475569" font-size="8">Merged in docs/adr/</text>
+<line x1="318" y1="81" x2="354" y2="81" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="360" y="48" width="122" height="66" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="421" y="68" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">3. Re-evaluate</text>
+<text x="421" y="84" text-anchor="middle" fill="#0f172a" font-size="9">12 Months Later</text>
+<text x="421" y="99" text-anchor="middle" fill="#475569" font-size="8">Constraints shifted</text>
+<line x1="482" y1="81" x2="512" y2="81" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+<rect x="518" y="48" width="106" height="66" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="571" y="68" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">4. Superseded</text>
+<text x="571" y="84" text-anchor="middle" fill="#0f172a" font-size="9">By ADR-029</text>
+<text x="571" y="99" text-anchor="middle" fill="#475569" font-size="8">History preserved</text>
+<rect x="18" y="132" width="606" height="50" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+<text x="320" y="152" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Cấu trúc chuẩn 1 trang: Status | Context | Decision | Alternatives Considered | Consequences</text>
+<text x="320" y="170" text-anchor="middle" fill="#475569" font-size="9">Không bao giờ xóa hay sửa nội dung ADR cũ đã chốt; viết ADR mới trỏ ngược lại để giữ mạch lập luận lịch sử</text>
+</svg>
+<figcaption>ADR sống cùng mã nguồn trong Git và tuân theo mô hình append-only: thay đổi kiến trúc tạo ADR mới supersede ADR cũ thay vì ghi đè lịch sử.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="cau-truc-va-gia-tri-adr">Cấu trúc và giá trị thực tế của ADR</h2>
+<p>Tài liệu thiết kế dài 50 trang trên wiki thường lỗi thời ngay sau sprint đầu tiên. Ngược lại, một <strong>ADR ngắn (1–2 trang Markdown)</strong> nằm ngay trong thư mục <code>docs/adr/</code> của repository được review qua Pull Request cùng lúc với thay đổi mã nguồn.</p>
+<p>Mỗi ADR trả lời đủ bốn mục: <strong>Context</strong> (ràng buộc về tải, team, yêu cầu replay), <strong>Decision</strong> (chọn Kafka retention 7 ngày cho domain events), <strong>Alternatives</strong> (vì sao loại RabbitMQ hay polling DB) và <strong>Consequences</strong> (gánh nặng vận hành cluster và kỷ luật schema versioning). Sau một năm, kỹ sư mới có thể kiểm chứng ngay giả định gốc xem quyết định còn đúng hay không.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-tai-lieu-kien-truc">So sánh ADR với các hình thức ghi chép khác</h2>
+<table>
+<thead>
+<tr><th>Hình thức</th><th>Độ cập nhật với code</th><th>Khả năng truy vết lý do</th><th>Chi phí duy trì</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>ADR trong Git</strong> (<code>docs/adr/</code>)</td><td>Cao; review qua PR, gắn lịch sử commit</td><td>Rất cao; ghi rõ context, options, trade-offs</td><td>Thấp; chỉ viết cho quyết định khó đảo ngược</td></tr>
+<tr><td><strong>Spec 50 trang trên Wiki</strong></td><td>Thấp; nhanh chóng lệch khỏi hệ thống thật</td><td>Trung bình; thông tin bị chôn trong văn bản dài</td><td>Rất cao; tốn thời gian viết và cập nhật</td></tr>
+<tr><td><strong>Thảo luận trên Chat / Slack</strong></td><td>Không đồng bộ với vòng đời mã nguồn</td><td>Rất thấp; trôi mất bối cảnh sau vài tuần</td><td>Thấp lúc viết nhưng tốn gấp bội khi tranh luận lại</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="tu-dong-kiem-tra-adr">Kiểm tra chất lượng ADR tự động trong CI bằng Go</h2>
+<p>Để ADR không biến thành ghi chú sơ sài thiếu phần hệ quả và phương án thay thế, bạn có thể thêm một bộ lint nhỏ chạy trong CI cho thư mục <code>docs/adr/</code>:</p>
+<pre><code class="language-go">package adrlint
+
+import (
+	"fmt"
+	"strings"
+)
+
+type ADR struct {
+	Number string
+	Title  string
+	Status string // Proposed | Accepted | Superseded
+	Body   string
+}
+
+var requiredHeadings = []string{
+	"## Context",
+	"## Decision",
+	"## Alternatives",
+	"## Consequences",
+}
+
+func Validate(adr ADR) error {
+	switch adr.Status {
+	case "Proposed", "Accepted", "Superseded":
+	default:
+		return fmt.Errorf("adr %s: invalid status %q", adr.Number, adr.Status)
+	}
+	for _, heading := range requiredHeadings {
+		if !strings.Contains(adr.Body, heading) {
+			return fmt.Errorf("adr %s (%s): missing section %s", adr.Number, adr.Title, heading)
+		}
+	}
+	// Đảm bảo Consequences không bị bỏ trống như mẫu hình thức.
+	parts := strings.SplitN(adr.Body, "## Consequences", 2)
+	if len(parts) &lt; 2 || len(strings.TrimSpace(parts[1])) &lt; 40 {
+		return fmt.Errorf("adr %s: consequences must document concrete trade-offs", adr.Number)
+	}
+	return nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes và Anti-patterns khi áp dụng ADR</h2>
+<ul>
+<li><strong>Viết ADR cho mọi thay đổi nhỏ:</strong> Ghi ADR cho việc đặt tên biến hay đổi thư viện lint tạo ra "ADR fatigue" khiến team ngừng viết cho các quyết định thực sự quan trọng.</li>
+<li><strong>Chỉ liệt kê ưu điểm của phương án đã chọn:</strong> Bỏ qua mục <code>Alternatives</code> và <code>Consequences</code> biến ADR thành bài biện minh sau khi đã code xong thay vì công cụ phân tích trade-off.</li>
+<li><strong>Chỉnh sửa trực tiếp ADR cũ:</strong> Ghi đè nội dung ADR đã <code>Accepted</code> làm mất dấu bối cảnh lịch sử; lẽ ra phải giữ nguyên bản gốc và tạo ADR mới gắn nhãn <code>Supersedes ADR-014</code>.</li>
+<li><strong>Để ADR ngoài repository code:</strong> Cất tài liệu ở drive riêng tách biệt với PR khiến reviewer không đối chiếu được thiết kế với mã nguồn triển khai.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Quy tắc thực chiến:</strong> Một ADR dài 40 dòng nêu rõ bối cảnh, hai phương án bị loại và cái giá phải trả luôn hữu ích hơn bản kiến trúc 50 trang không ai mở lại. Chỉ viết ADR cho những quyết định ảnh hưởng boundary, data model, protocol hoặc hạ tầng khó đảo ngược.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist viết và quản trị ADR</h2>
+<ul class="checklist">
+<li>Lưu ADR tăng dần theo số thứ tự trong <code>docs/adr/</code> ngay trong repository chính.</li>
+<li>Ghi cụ thể số liệu bối cảnh (QPS, retention, SLA, số team) để đánh giá lại sau 12 tháng.</li>
+<li>Nêu ít nhất hai phương án thay thế nghiêm túc cùng hệ quả tiêu cực trung thực của lựa chọn.</li>
+<li>Giữ nguyên ADR cũ ở trạng thái <code>Superseded</code> và trỏ sang ADR mới thay vì ghi đè lịch sử.</li>
+</ul>
+</section>

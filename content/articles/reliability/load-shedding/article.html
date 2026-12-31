@@ -1,5 +1,125 @@
-<section id="overload-collapse"><h2>Overload collapse</h2><p>Queue dài làm latency tăng; latency cao giữ tài nguyên lâu hơn; tài nguyên cạn lại làm latency tăng tiếp.</p></section><section id="shedding"><h2>Shedding</h2><div class="diagram"><pre>Incoming 100k rps
-   |
-Capacity 60k
-   |------&gt; accept 60k
-   +------&gt; reject 40k quickly (429/503)</pre></div></section><section id="u-ti-n"><h2>Ưu tiên</h2><p>Có thể giữ traffic quan trọng và shed analytics, background work hoặc endpoint không thiết yếu trước.</p></section>
+<p class="lead">Khi lưu lượng thực vượt quá năng lực phục vụ tối đa của cluster, chấp nhận mọi request sẽ kéo toàn bộ hệ thống vào <strong>Overload Collapse (Goodput rơi về 0)</strong>. <strong>Load Shedding</strong> chủ động từ chối nhanh phần tải dư thừa ngay tại cửa vào để giữ 100% tải trong ngưỡng năng lực chạy nhanh và ổn định.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Biểu đồ Goodput vs Incoming Load cho thấy Overload Collapse khi thiếu Load Shedding và đường phẳng ổn định khi có Priority Load Shedding">
+    <defs>
+      <marker id="rel-arr-6" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Load Shedding: Duy trì Goodput Đỉnh thay vì Overload Collapse</text>
+    <rect x="20" y="42" width="286" height="138" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="163" y="60" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Goodput vs Incoming Traffic</text>
+    <line x1="48" y1="156" x2="288" y2="156" stroke="#475569" stroke-width="1.5"/>
+    <line x1="48" y1="156" x2="48" y2="70" stroke="#475569" stroke-width="1.5"/>
+    <polyline points="48,156 150,82 280,82" fill="none" stroke="#16a34a" stroke-width="2.5"/>
+    <polyline points="48,156 150,82 195,112 240,144 280,152" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3"/>
+    <text x="220" y="76" fill="#166534" font-size="9" font-weight="700">Có Load Shedding</text>
+    <text x="222" y="132" fill="#991b1b" font-size="9" font-weight="700">Collapse!</text>
+    <text x="168" y="172" text-anchor="middle" fill="#475569" font-size="9">Incoming Load (RPS) -&gt;</text>
+    <rect x="334" y="42" width="286" height="138" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="477" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Priority-Based Shedding (P0 -&gt; P3)</text>
+    <rect x="354" y="74" width="246" height="22" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1"/>
+    <text x="477" y="89" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">P0: Checkout, Auth, Health (Giữ tới cùng)</text>
+    <rect x="354" y="102" width="246" height="22" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+    <text x="477" y="117" text-anchor="middle" fill="#0369a1" font-size="10">P1: Product Detail, Search (Shed sau P2)</text>
+    <rect x="354" y="130" width="246" height="22" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1"/>
+    <text x="477" y="145" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">P2/P3: Analytics, Export, Batch (Shed trước!)</text>
+    <text x="477" y="170" text-anchor="middle" fill="#92400e" font-size="9">Ưu tiên LIFO/CoDel cho queue đang tắc</text>
+  </svg>
+  <figcaption>Thay vì để 100% request đều timeout (0% goodput), Load Shedding từ chối nhanh lưu lượng ưu tiên thấp bằng 503 để 60k RPS quan trọng nhất vẫn hoàn tất.</figcaption>
+</figure>
+
+<section id="shedding-mechanics">
+  <h2>1. Phân biệt Rate Limiting và Load Shedding</h2>
+  <p>Nhiều kỹ sư hay trộn lẫn hai khái niệm này, nhưng chúng giải quyết hai bài toán khác nhau: <strong>Rate Limiting</strong> kiểm soát <em>ai được gọi bao nhiêu</em> (theo tenant/IP, ngay cả khi server đang rảnh), còn <strong>Load Shedding</strong> bảo vệ <em>chính sức khỏe hiện tại của từng Pod/Cluster</em> dựa trên áp lực thực tế (in-flight concurrency, queue latency, CPU utilization). Ngay cả khi mọi tenant đều tuân thủ rate limit riêng, tổng lưu lượng đồng loạt vào giờ Flash Sale vẫn có thể vượt gấp đôi sức chịu đựng của cluster — lúc đó chỉ có Load Shedding mới cứu được hệ thống.</p>
+  <p>Một kỹ thuật sắc bén của Google SRE và Netflix là kết hợp <strong>Adaptive Concurrency Limiting (Little's Law / AIMD / Vegas)</strong> với <strong>Priority Shedding</strong> và <strong>CoDel (Controlled Delay)</strong>: nếu một request đã nằm chờ trong hàng đợi quá lâu (ví dụ &gt; 100ms) hoặc độ ưu tiên thấp (P2/P3 như tracking, recommendation), server lập tức trả <code>503 Service Unavailable</code> ngay tại middleware ngoài cùng với chi phí gần bằng 0 trước khi chạm vào database.</p>
+</section>
+
+<section id="shedding-tradeoffs">
+  <h2>2. So sánh các Tín hiệu kích hoạt Load Shedding</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tín hiệu kích hoạt</th>
+        <th>Ưu điểm</th>
+        <th>Nhược điểm cần lưu ý</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Max In-Flight Concurrency</strong></td>
+        <td>Phản ứng tức thời (&lt;1ms), bảo vệ trực tiếp RAM và DB pool</td>
+        <td>Giới hạn tĩnh cần đo lại khi thay đổi cấu hình máy/Pod</td>
+      </tr>
+      <tr>
+        <td><strong>Adaptive Concurrency (AIMD/Vegas)</strong></td>
+        <td>Tự điều chỉnh giới hạn dựa trên độ trễ p95/minRTT thực tế</td>
+        <td>Cần tinh chỉnh để không dao động khi latency có nhiễu ngắn</td>
+      </tr>
+      <tr>
+        <td><strong>Queue Sojourn Time (CoDel)</strong></td>
+        <td>Phát hiện chính xác bufferbloat (hàng đợi đứng im)</td>
+        <td>Chỉ áp dụng khi hệ thống có hàng đợi rõ ràng (worker/broker)</td>
+      </tr>
+      <tr>
+        <td><strong>FIFO vs LIFO khi quá tải</strong></td>
+        <td>LIFO giúp request mới nhất kịp hoàn thành trước client timeout</td>
+        <td>Có thể làm request cũ bị bỏ đói; chỉ kích hoạt LIFO khi đang quá tải</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-shedding-code">
+  <h2>3. Priority Load Shedding Middleware trong Go</h2>
+  <p>Khi mức concurrency vượt 75% ngưỡng trần, lập tức xả toàn bộ request ưu tiên thấp (P2) nhưng vẫn giữ 25% công suất cuối cùng cho đường critical (P0: thanh toán, xác thực).</p>
+  <pre><code class="language-go">type LoadShedder struct {
+	inFlight atomic.Int64
+	maxLimit int64
+}
+
+func (ls *LoadShedder) Middleware(priority int) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cur := ls.inFlight.Add(1)
+			defer ls.inFlight.Add(-1)
+
+			// Priority 0 (Critical): cho tới 100% | Priority 1: 85% | Priority 2 (Low): 70%
+			threshold := ls.maxLimit
+			if priority == 1 {
+				threshold = ls.maxLimit * 85 / 100
+			} else if priority &gt;= 2 {
+				threshold = ls.maxLimit * 70 / 100
+			}
+			if cur &gt; threshold {
+				loadShedTotal.WithLabelValues(strconv.Itoa(priority)).Inc()
+				w.Header().Set("Retry-After", "2")
+				http.Error(w, "server overloaded, please retry later", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes khi triển khai Load Shedding</h2>
+  <ul>
+    <li><strong>Shed luôn cả Liveness/Readiness Probes:</strong> Nếu đặt middleware load shedding lên cả đường <code>/healthz</code>, lúc cao tải Kubelet sẽ tưởng Pod chết và khởi động lại hàng loạt Pod đúng lúc hệ thống cần công suất nhất! Luôn miễn trừ health/metrics endpoints khỏi load shedder.</li>
+    <li><strong>Shed quá muộn sau khi đã giải mã JSON/Auth DB lookup:</strong> Nếu chi phí từ chối một request tốn 30% CPU như xử lý request thật, server vẫn sẽ chết vì tải từ chối. Load shedding phải nằm ở middleware ngoài cùng, trước cả JSON unmarshal.</li>
+    <li><strong>Gây vòng xoáy Retry từ Client:</strong> Trả <code>503</code> mà client lại lập tức retry không backoff sẽ khuếch đại tải đầu vào; cần gắn header hướng dẫn (<code>Retry-After</code>) và truyền tín hiệu không retry khi ở trạng thái overload.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc LIFO khi gặp Overload</strong>Trong hàng đợi bị quá tải, các request nằm đầu hàng (FIFO) thường đã vượt quá timeout của người dùng từ lâu — xử lý chúng chỉ tạo ra kết quả bị vứt bỏ. Chuyển sang LIFO hoặc bỏ các request vượt ngưỡng chờ giúp tối đa hóa số người dùng thực sự nhận được phản hồi kịp lúc.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Load Shedding</h2>
+  <ul class="checklist">
+    <li>Phân hạng ưu tiên rõ ràng cho mọi API route (P0 Critical, P1 Core Read, P2 Best-Effort/Analytics).</li>
+    <li>Đặt bộ đếm in-flight load shedding ở middleware ngoài cùng, miễn trừ tuyệt đối cho <code>/healthz</code>, <code>/readyz</code> và <code>/metrics</code>.</li>
+    <li>Xác định ngưỡng <code>maxLimit</code> thực nghiệm bằng bài kiểm tra bão hòa tải (stress test) tìm điểm uốn trước khi p99 vọt lên.</li>
+    <li>Xuất metric <code>load_shed_total{priority}</code> và liên kết với cảnh báo autoscaling/capacity.</li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-10-health-degradation
+article_slug: articles/reliability/health-degradation
+title: "Graceful Degradation và Health Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: health-semantics
+    prompt: "A checkout service uses PostgreSQL (critical Tier 0) and a personalized Recommendations service (optional Tier 2). Why is tying the Kubernetes Readiness Probe to Recommendations a dangerous anti-pattern?"
+    prompt_vi: "Một dịch vụ checkout phụ thuộc vào PostgreSQL (Tier 0 cốt lõi) và dịch vụ Gợi ý sản phẩm (Tier 2 phụ trợ). Vì sao gắn Kubernetes Readiness Probe vào trạng thái của dịch vụ Gợi ý là một anti-pattern nguy hiểm?"
+    options:
+      - "If Recommendations fails, every Checkout pod marks itself NotReady and Kubernetes strips all pods from the Service endpoints, turning a minor optional feature outage into a 100% total checkout blackout"
+      - "Readiness Probes automatically restart containers with SIGKILL whenever any HTTP dependency is slow"
+      - "Kubernetes requires every Tier 2 dependency to pass Liveness before allowing traffic to PostgreSQL"
+      - "Decoupling soft dependencies from Readiness prevents the service from emitting degraded_feature_total metrics"
+    options_vi:
+      - "Khi dịch vụ Gợi ý hỏng, toàn bộ Pod Checkout báo NotReady khiến Kubernetes rút sạch mọi Pod khỏi Service endpoints, biến sự cố của một tính năng phụ thành sập hoàn toàn 100% luồng checkout"
+      - "Readiness Probe tự động gửi SIGKILL khởi động lại container bất cứ khi nào một HTTP dependency chạy chậm"
+      - "Kubernetes yêu cầu mọi dependency Tier 2 phải đạt Liveness trước khi cho phép kết nối tới PostgreSQL"
+      - "Tách dependency mềm khỏi Readiness làm dịch vụ không thể xuất chỉ số degraded_feature_total"
+    correct_index: 0
+    explanation: "Readiness probes must reflect whether the pod can serve its core critical path — never soft/degradable dependencies. When Recommendations is down, Checkout should stay Ready in DEGRADED mode (skipping or serving static recommendations) and emit degraded_feature_total telemetry."
+    explanation_vi: "Readiness Probe chỉ nên phản ánh khả năng phục vụ luồng cốt lõi, tuyệt đối không trói vào các phụ thuộc mềm. Khi dịch vụ Gợi ý hỏng, Checkout vẫn giữ trạng thái Ready ở chế độ DEGRADED (bỏ qua hoặc trả gợi ý tĩnh) và xuất metric degraded_feature_total."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "When Elasticsearch goes down, a storefront's fallback routes all 3,000 QPS of keyword searches directly to `SELECT ... WHERE name LIKE '%q%'` on the PostgreSQL Primary; meanwhile, another fallback branch has never been exercised in 8 months. What two hidden degradation risks are present?"
+    prompt_vi: "Khi Elasticsearch chết, nhánh fallback của sàn thương mại điện tử chuyển toàn bộ 3,000 QPS tìm kiếm sang chạy `LIKE '%q%'` trên PostgreSQL Primary; đồng thời một nhánh fallback khác chưa từng được chạy thử suốt 8 tháng. Hai rủi ro ẩn nào đang tồn tại?"
+    options:
+      - "PostgreSQL B-tree indexes natively accelerate leading-wildcard LIKE '%q%' at 3,000 QPS with zero CPU impact"
+      - "The fallback shifts heavy full-table-scan search load onto PostgreSQL Primary and takes down the payment database too, while untested fallback code suffers bit-rot (nil panics or drifted schemas) and fails precisely during a real incident"
+      - "Fallback code paths cannot suffer nil pointer panics in Go because the compiler guarantees runtime fallback safety"
+      - "Serving static cached search results uses more database connections than querying PostgreSQL Primary directly"
+    options_vi:
+      - "B-tree index của PostgreSQL tăng tốc trực tiếp cho leading-wildcard LIKE '%q%' ở 3,000 QPS mà không tốn CPU"
+      - "Fallback đẩy bão truy vấn quét toàn bảng lên PostgreSQL Primary làm sập luôn cả database thanh toán, còn nhánh fallback không được kiểm thử bị mục dần theo thời gian (nil panic hoặc lệch schema) và gãy đúng lúc xảy ra sự cố thật"
+      - "Nhánh code fallback trong Go không thể gặp nil pointer panic vì trình biên dịch đã đảm bảo an toàn runtime"
+      - "Trả kết quả tìm kiếm tĩnh từ cache tốn nhiều kết nối database hơn so với truy vấn trực tiếp PostgreSQL Primary"
+    correct_index: 1
+    explanation: "A fallback is valid only if it is simpler, has fewer dependencies, does not overload another critical datastore, and is continuously tested via automated tests and Game Day fault injection."
+    explanation_vi: "Một phương án fallback chỉ đạt chuẩn khi nó đơn giản hơn, ít phụ thuộc hơn, không chuyển bão tải sang hệ thống cốt lõi khác và được diễn tập/kiểm thử định kỳ bằng automated test và Game Day / Fault Injection."
+  - id: q3
+    section_anchor: fallback-tradeoffs
+    prompt: "Which property MUST every Graceful Degradation fallback satisfy so operators never lose visibility into degraded revenue features?"
+    prompt_vi: "Thuộc tính nào BẮT BUỘC phải có ở mọi nhánh Graceful Degradation để đội vận hành không bao giờ bị mù thông tin khi một tính năng ảnh hưởng doanh thu đang bị giảm cấp?"
+    options:
+      - "Suppress all logs and Prometheus counters inside fallback branches so SLO dashboards always stay green"
+      - "Chain three additional external microservices as backup providers inside the synchronous fallback"
+      - "Require a full container image rebuild and deploy to toggle degradation mode on or off"
+      - "Emit explicit degradation metrics (e.g., degraded_feature_total) with alerts, pair it with a runtime kill-switch feature flag, and keep the fallback simpler than the primary path (e.g., cached/static response or omitting non-essential UI blocks)"
+    options_vi:
+      - "Tắt toàn bộ log và bộ đếm Prometheus trong nhánh fallback để dashboard SLO luôn hiển thị màu xanh"
+      - "Nối tiếp thêm ba microservice bên ngoài khác làm nhà cung cấp dự phòng ngay trong nhánh fallback đồng bộ"
+      - "Yêu cầu phải build lại toàn bộ container image và deploy lại mỗi khi muốn bật hoặc tắt chế độ giảm cấp"
+      - "Bắn metric giảm cấp tường minh (như degraded_feature_total) kèm cảnh báo, đi cùng feature flag kill-switch chạy động, và giữ cơ chế fallback đơn giản hơn luồng chính (trả cache/dữ liệu tĩnh hoặc ẩn phần tử phụ)"
+    correct_index: 3
+    explanation: "Silent degradation can leave revenue-driving features disabled for days unnoticed. Explicit degraded_feature_total counters, runtime kill switches, and simple static/cached fallbacks keep degradation safe, reversible, and observable."
+    explanation_vi: "Giảm cấp âm thầm khiến tính năng tạo doanh thu có thể bị tắt nhiều ngày mà không ai hay biết. Metric degraded_feature_total, kill switch động và fallback tĩnh/cache đơn giản giúp giảm cấp an toàn, đảo ngược nhanh và quan sát rõ ràng."

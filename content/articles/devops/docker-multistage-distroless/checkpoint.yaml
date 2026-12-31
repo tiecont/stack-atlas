@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: docker-multistage-distroless
+article_slug: articles/devops/docker-multistage-distroless
+title: "Docker Multi-stage Build, Distroless và Tối ưu Layer Cache Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: layer-cache-mechanics
+    prompt: "Why should `COPY go.mod go.sum ./` and `go mod download` appear before `COPY . .` in a production Dockerfile?"
+    prompt_vi: "Tại sao nên đặt `COPY go.mod go.sum ./` và `go mod download` trước lệnh `COPY . .` trong Dockerfile chuẩn production?"
+    options:
+      - "Because Go forbids downloading modules after source files exist in the working directory"
+      - "So routine source-code edits do not invalidate the dependency layer cache and force repeated module downloads"
+      - "Because BuildKit can only execute `COPY` commands in alphabetical order"
+      - "To embed the Go compiler cache directly into the final Distroless runtime layer"
+    options_vi:
+      - "Vì Go cấm tải module sau khi các file mã nguồn đã tồn tại trong thư mục làm việc"
+      - "Để các chỉnh sửa mã nguồn thông thường không làm mất hiệu lực cache của tầng dependency và tránh phải tải lại thư viện liên tục"
+      - "Vì BuildKit chỉ thực thi các chỉ thị `COPY` theo thứ tự bảng chữ cái"
+      - "Để nhúng trực tiếp bộ nhớ đệm biên dịch Go vào tầng runtime Distroless cuối cùng"
+    correct_index: 1
+    explanation: "Layer cache invalidation cascades downward: isolating rarely changing dependency manifests lets BuildKit reuse the downloaded dependency layer across normal code changes."
+    explanation_vi: "Cache invalidation lan truyền từ trên xuống dưới: tách riêng tệp khai báo dependency ít thay đổi giúp BuildKit tái sử dụng tầng thư viện giữa các lần sửa code thông thường."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go service moved from `debian-slim` to `scratch` passes local HTTP health checks, but every outbound HTTPS call in staging fails with `x509: certificate signed by unknown authority`. What is the root cause?"
+    prompt_vi: "Một dịch vụ Go chuyển từ `debian-slim` sang `scratch` vượt qua health check HTTP cục bộ, nhưng mọi cuộc gọi HTTPS ra ngoài trên staging đều lỗi `x509: certificate signed by unknown authority`. Nguyên nhân gốc là gì?"
+    options:
+      - "The Go compiler disabled TLS 1.3 because `CGO_ENABLED=0` was set"
+      - "Kubernetes strips TLS certificates from all static binaries during pod scheduling"
+      - "The `scratch` base image is completely empty and lacks root CA certificate bundles unless explicitly copied or provided via Distroless"
+      - "Exec-form `ENTRYPOINT` blocks outbound TCP port 443 by default"
+    options_vi:
+      - "Trình biên dịch Go đã tắt TLS 1.3 khi cấu hình `CGO_ENABLED=0`"
+      - "Kubernetes tự động gỡ bỏ chứng chỉ TLS khỏi mọi binary tĩnh khi lập lịch Pod"
+      - "Base image `scratch` hoàn toàn trống và không có bộ chứng chỉ CA gốc nếu không copy thủ công hoặc chuyển sang Distroless"
+      - "Cú pháp Exec-form của `ENTRYPOINT` mặc định chặn kết nối TCP chiều đi trên cổng 443"
+    correct_index: 2
+    explanation: "`scratch` contains zero OS files, including `/etc/ssl/certs/ca-certificates.crt`. Using `distroless/static-debian12:nonroot` includes trusted CA roots, tzdata, and a non-root user automatically."
+    explanation_vi: "`scratch` hoàn toàn không có tệp hệ điều hành nào, kể cả `/etc/ssl/certs/ca-certificates.crt`. Dùng `distroless/static-debian12:nonroot` sẽ có sẵn CA root, tzdata và tài khoản non-root."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "How should a CI build pass a private registry token needed only during `npm ci` or private Go module fetching inside a Dockerfile?"
+    prompt_vi: "Làm thế nào để bước build CI truyền token của private registry chỉ cần thiết lúc chạy `npm ci` hoặc tải Go module nội bộ trong Dockerfile?"
+    options:
+      - "Store the token in an `ENV` instruction in the builder stage so child processes inherit it"
+      - "Pass the token via `--build-arg` and unset it at the end of the same `RUN` step"
+      - "Commit the token into `.env` and exclude it only from the final stage"
+      - "Mount it ephemerally with BuildKit `RUN --mount=type=secret` so it is never persisted in image layers or history"
+    options_vi:
+      - "Lưu token trong chỉ thị `ENV` của stage builder để các tiến trình con kế thừa"
+      - "Truyền token qua `--build-arg` rồi xóa biến ở cuối cùng một lệnh `RUN`"
+      - "Commit token vào file `.env` và chỉ loại bỏ nó ở stage cuối cùng"
+      - "Mount tạm thời bằng BuildKit `RUN --mount=type=secret` để token không bao giờ lưu lại trong layer hoặc lịch sử image"
+    correct_index: 3
+    explanation: "BuildKit secret mounts expose credentials only during the execution of that specific `RUN` instruction without baking them into layer tarballs or image metadata history."
+    explanation_vi: "BuildKit secret mount chỉ cấp thông tin bí mật trong đúng thời điểm chạy lệnh `RUN` đó, tuyệt đối không lưu vết trong layer hay metadata lịch sử của image."

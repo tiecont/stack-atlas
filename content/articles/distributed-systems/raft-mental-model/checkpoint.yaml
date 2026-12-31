@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-06-raft-mental-model
+article_slug: articles/distributed-systems/raft-mental-model
+title: "Raft Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "nam-bat-bien-va-quy-tac-figure-8"
+    prompt: "According to Raft's Figure 8 Commit Rule (Section 5.4.2), why is a newly elected leader FORBIDDEN from directly advancing `commitIndex` to an index `N` belonging to a previous term even when `matchIndex >= N` on a majority of nodes?"
+    prompt_vi: "Theo Quy tắc Commit Figure 8 của Raft (mục 5.4.2), vì sao một leader mới đắc cử BỊ CẤM trực tiếp nâng `commitIndex` tới vị trí `N` thuộc một term cũ ngay cả khi thấy `matchIndex >= N` trên đa số node?"
+    options:
+      - "Because another candidate with a higher-term entry at an overlapping prefix could still legally win a future election and overwrite that old-term entry, violating State Machine Safety; the leader must append a `no-op` entry at `currentTerm` and only commit directly when `logTermAt(N) == currentTerm` reaches quorum"
+      - "Because followers delete all entries from previous terms as soon as a new leader sends its first heartbeat"
+      - "Because Raft's Leader Append-Only invariant prevents leaders from reading `matchIndex` values from earlier terms"
+      - "Because `commitIndex` can only be updated after running a full `InstallSnapshot` across the quorum"
+    options_vi:
+      - "Vì một candidate khác mang entry thuộc term cao hơn vẫn có thể thắng cử hợp pháp ở term sau và ghi đè entry term cũ đó, phá vỡ State Machine Safety; leader phải ghi một `no-op` entry ở `currentTerm` và chỉ commit trực tiếp khi entry có `logTermAt(N) == currentTerm` đạt quorum"
+      - "Vì các follower tự động xóa sạch mọi entry thuộc các term trước ngay khi nhận heartbeat đầu tiên từ leader mới"
+      - "Vì bất biến Leader Append-Only của Raft cấm leader đọc các chỉ số `matchIndex` từ những term cũ"
+      - "Vì `commitIndex` chỉ được phép cập nhật sau khi chạy một vòng `InstallSnapshot` trên toàn quorum"
+    correct_index: 0
+    explanation: "In Raft Figure 8, an old-term entry replicated on a majority can still be overwritten by a future leader carrying a higher-term entry. Restricting direct commitment to `r.logTermAt(quorumIdx) == r.currentTerm` and appending a `no-op` entry on leader election indirectly commits all prior entries safely via Log Matching."
+    explanation_vi: "Trong kịch bản Figure 8 của Raft, một entry thuộc term cũ dù nằm trên đa số node vẫn có thể bị leader kế tiếp ở term cao hơn ghi đè. Việc khóa điều kiện `r.logTermAt(quorumIdx) == r.currentTerm` kết hợp ghi ngay `no-op` entry ở `currentTerm` sẽ gián tiếp commit an toàn mọi entry trước đó nhờ Log Matching."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Raft cluster running on shared disks experiences constant leader elections despite zero packet loss on the network; simultaneously, clients hitting a briefly partitioned former leader observe stale `GET` results. What two Raft failure modes are occurring?"
+    prompt_vi: "Một cụm Raft chạy trên ổ đĩa dùng chung liên tục xảy ra bầu cử leader mới dù mạng hoàn toàn không rớt gói tin; đồng thời các client gửi `GET` tới leader cũ vừa bị cô lập lại nhận dữ liệu cũ (stale). Hai failure mode nào của Raft đang xảy ra?"
+    options:
+      - "Split-vote PRNG seed collision and missing `XTerm`/`XIndex` conflict hints during log backtracking"
+      - "Group commit batching exceeded WAL capacity and `ReadIndex` triggered unnecessary disk fsyncs"
+      - "Application disk I/O contention pushed WAL `fsync` latencies past 50ms triggering false election timeouts, and the deposed leader served local RAM reads without `ReadIndex` majority heartbeat confirmation"
+      - "Leader Append-Only was violated by `no-op` entries and Follower Local Read blocked the apply loop"
+    options_vi:
+      - "Trùng PRNG seed gây split vote và thiếu trường gợi ý xung đột `XTerm`/`XIndex` khi backtracking log"
+      - "Kỹ thuật group commit gom lô vượt quá sức chứa WAL và `ReadIndex` gây ra quá nhiều lần fsync đĩa không cần thiết"
+      - "Tranh chấp disk I/O từ ứng dụng đẩy độ trễ `fsync` WAL vượt 50ms kích hoạt bầu cử giả liên hồi, còn leader cũ bị cô lập trả lời `GET` trực tiếp từ RAM cục bộ mà không xác nhận đa số qua `ReadIndex`"
+      - "Các `no-op` entry phá vỡ bất biến Leader Append-Only và Follower Local Read làm nghẽn vòng lặp apply"
+    correct_index: 2
+    explanation: "Co-locating heavy app disk I/O with Raft WAL stalls `fsync` past election timers and causes spurious elections on a healthy network. Serving reads straight from a partitioned leader's memory breaks linearizability unless the leader confirms it still holds a majority (via `ReadIndex`) and waits for `lastApplied >= readIndex`."
+    explanation_vi: "Chạy chung disk I/O nặng của ứng dụng với Raft WAL khiến `fsync` kéo dài vượt ngưỡng election timeout, gây bầu cử giả dù mạng khỏe. Trả lời đọc thẳng từ RAM của leader bị cô lập làm mất linearizability trừ khi xác nhận vẫn giữ đa số qua `ReadIndex` và chờ `lastApplied >= readIndex`."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-doc-trong-raft"
+    prompt: "Why do production Raft engines like etcd and TiKV default to `ReadIndex` rather than `Log-Round Read` or `Leader Lease Read` for linearizable reads?"
+    prompt_vi: "Vì sao các engine Raft production như etcd và TiKV chọn `ReadIndex` làm mặc định cho linearizable read thay vì `Log-Round Read` hay `Leader Lease Read`?"
+    options:
+      - "Because `ReadIndex` serves reads in 0 RTT locally with zero network communication"
+      - "Because `ReadIndex` lets followers serve linearizable reads completely offline without contacting the leader"
+      - "Because `Log-Round Read` cannot provide linearizability and `Leader Lease Read` requires 2 RTT plus WAL fsync"
+      - "Because `ReadIndex` guarantees linearizability in 1 RTT via heartbeat quorum without incurring disk `fsync` (unlike Log-Round Read) and without depending on bounded clock skew or pause-free timers (unlike Leader Lease Read)"
+    options_vi:
+      - "Vì `ReadIndex` phục vụ lệnh đọc trong 0 RTT cục bộ mà hoàn toàn không cần trao đổi mạng"
+      - "Vì `ReadIndex` cho phép follower phục vụ linearizable read hoàn toàn ngoại tuyến không cần liên lạc leader"
+      - "Vì `Log-Round Read` không đảm bảo linearizability còn `Leader Lease Read` tốn tới 2 RTT kèm fsync WAL"
+      - "Vì `ReadIndex` đảm bảo linearizability trong 1 RTT qua xác nhận heartbeat đa số mà không cần ghi đĩa `fsync` (nhẹ hơn Log-Round Read) và không chịu rủi ro lệch đồng hồ NTP hay pause tiến trình (an toàn hơn Leader Lease Read)"
+    correct_index: 3
+    explanation: "`Log-Round Read` pays disk `fsync` for every read, while `Leader Lease Read` risks stale reads if NTP jumps or the leader pauses past the lease window. `ReadIndex` confirms leadership with a lightweight majority heartbeat round (1 RTT, no disk write) and waits until `lastApplied >= readIndex`, giving clock-independent linearizability."
+    explanation_vi: "`Log-Round Read` tốn chi phí `fsync` đĩa cho mỗi lệnh đọc, còn `Leader Lease Read` có nguy cơ đọc cũ nếu NTP nhảy giờ hoặc leader bị pause quá hạn lease. `ReadIndex` xác nhận quyền leader bằng một vòng heartbeat đa số nhẹ (1 RTT, không ghi đĩa) rồi chờ `lastApplied >= readIndex`, đảm bảo linearizability không phụ thuộc đồng hồ."

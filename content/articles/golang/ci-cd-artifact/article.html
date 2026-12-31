@@ -1,7 +1,146 @@
-<section id="pipeline"><h2>Pipeline</h2><div class="diagram"><pre>commit
-  -&gt; test
-  -&gt; build image
-  -&gt; scan/sign
-  -&gt; registry
-  -&gt; staging
-  -&gt; production</pre></div></section><section id="why"><h2>Why</h2><p>Rebuild riêng cho production tạo khác biệt artifact khó audit.</p></section><section id="gate"><h2>Gate</h2><ul><li>tests</li><li>vulnerability policy</li><li>migration checks</li><li>deployment health</li><li>rollback path</li></ul></section>
+<p class="lead">Một sai lầm kinh điển trong phát hành phần mềm là biên dịch lại mã nguồn một lần cho staging rồi biên dịch lại lần nữa cho production. Khi đó, thứ bạn vừa kiểm thử kỹ trên staging không còn là cùng một binary sẽ phục vụ người dùng. Nguyên tắc cốt lõi của CI/CD hiện đại là <strong>Build once, sign once, promote the exact immutable artifact digest across environments</strong>.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Pipeline CI/CD build một lần, ký xác thực và promote cùng một OCI digest bất biến qua staging đến production">
+<defs>
+<marker id="cd-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="cd-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="cd-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="cd-arr-rose" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#e11d48"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Build Once, Promote Immutable Digest (@sha256) Pipeline</text>
+<rect x="16" y="48" width="98" height="68" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="65" y="69" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">1. Verify CI</text>
+<text x="65" y="85" text-anchor="middle" fill="#0f172a" font-size="8">go test -race</text>
+<text x="65" y="99" text-anchor="middle" fill="#0f172a" font-size="8">govulncheck</text>
+<line x1="114" y1="82" x2="132" y2="82" stroke="#0284c7" stroke-width="1.6" marker-end="url(#cd-arr-sky)"/>
+<rect x="136" y="48" width="114" height="68" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.6"/>
+<text x="193" y="69" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">2. Build &amp; Sign</text>
+<text x="193" y="85" text-anchor="middle" fill="#0f172a" font-size="8">Single OCI Build</text>
+<text x="193" y="99" text-anchor="middle" fill="#0f172a" font-size="8">SBOM + Cosign</text>
+<line x1="250" y1="82" x2="268" y2="82" stroke="#0d9488" stroke-width="1.6" marker-end="url(#cd-arr-teal)"/>
+<rect x="272" y="44" width="108" height="76" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="2"/>
+<text x="326" y="65" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">3. Registry</text>
+<text x="326" y="83" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">@sha256:9f86..</text>
+<text x="326" y="101" text-anchor="middle" fill="#475569" font-size="8">Immutable Artifact</text>
+<line x1="380" y1="82" x2="398" y2="82" stroke="#d97706" stroke-width="1.6" marker-end="url(#cd-arr-amber)"/>
+<rect x="402" y="48" width="102" height="68" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="453" y="69" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">4. Staging</text>
+<text x="453" y="85" text-anchor="middle" fill="#0f172a" font-size="8">Migrate + Smoke</text>
+<text x="453" y="99" text-anchor="middle" fill="#0f172a" font-size="8">Same @sha256</text>
+<line x1="504" y1="82" x2="522" y2="82" stroke="#0d9488" stroke-width="1.6" marker-end="url(#cd-arr-teal)"/>
+<rect x="526" y="48" width="98" height="68" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.8"/>
+<text x="575" y="69" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">5. Production</text>
+<text x="575" y="85" text-anchor="middle" fill="#0f172a" font-size="8">Promote @sha256</text>
+<text x="575" y="99" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">Health Gate OK</text>
+<path d="M575 116 L575 154 L326 154 L326 126" fill="none" stroke="#e11d48" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#cd-arr-rose)"/>
+<rect x="364" y="142" width="188" height="24" rx="5" fill="#ffe4e6" stroke="#e11d48" stroke-width="1"/>
+<text x="458" y="158" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Fast Rollback =&gt; prev @sha256</text>
+<rect x="16" y="138" width="286" height="44" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>
+<text x="159" y="156" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">Release Gates (Automated Blockers)</text>
+<text x="159" y="172" text-anchor="middle" fill="#475569" font-size="8">Race Tests | CVE Policy | Schema Check | Verify Sig</text>
+</svg>
+<figcaption>Một commit chỉ sinh duy nhất một OCI image bất biến được quét lỗ hổng và ký số; staging và production triển khai chính xác cùng mã băm @sha256 và chỉ khác cấu hình runtime.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="build-once-promote">Cơ chế Artifact Promotion và Chuỗi Gate kiểm soát</h2>
+<p>Khi một PR được merge vào <code>main</code>, pipeline CI thực hiện đầy đủ kiểm thử (<code>go test -race</code>, <code>go vet</code>, integration tests), kiểm tra lỗ hổng phụ thuộc theo call graph bằng <code>govulncheck</code> (giảm báo động giả so với chỉ đọc <code>go.mod</code>), rồi biên dịch và đẩy <strong>duy nhất một container image</strong> lên registry. Ngay sau bước push, pipeline thu lại mã băm bất biến <code>@sha256:...</code>, quét OS/binary CVE bằng Trivy, sinh SBOM (CycloneDX/SPDX) và ký xác thực image bằng <code>cosign</code>.</p>
+<p>Từ đây trở đi, việc triển khai lên staging rồi lên production không chạy lại lệnh <code>docker build</code> nào nữa. Quá trình <strong>promotion</strong> đơn giản là cập nhật manifest/GitOps repo trỏ sang đúng chuỗi <code>image@sha256:...</code> đã vượt qua cổng kiểm tra ở staging, kết hợp cấu hình riêng của môi trường qua ConfigMap/Secret. Tại cluster production, admission controller (Kyverno/OPA) xác minh chữ ký <code>cosign</code> và từ chối mọi image dùng mutable tag như <code>:latest</code>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-promote-vs-rebuild">So sánh Promote Immutable Artifact và Rebuild theo Environment</h2>
+<table>
+<thead>
+<tr><th>Tiêu chí vận hành</th><th>Build Once &amp; Promote <code>@sha256</code></th><th>Rebuild riêng cho Staging và Prod</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Tính đồng nhất kiểm thử</strong></td><td>100% giống nhau từng byte giữa staging và prod</td><td>Có thể lệch base image, dependency hoặc biến build</td></tr>
+<tr><td><strong>Tốc độ Rollback</strong></td><td>Tính bằng giây (trỏ lại <code>@sha256</code> cũ đã xác minh)</td><td>Phải chạy lại CI build cũ hoặc revert Git rất chậm</td></tr>
+<tr><td><strong>Audit &amp; Supply Chain</strong></td><td>Dễ truy vết commit -&gt; SBOM -&gt; chữ ký -&gt; pod đang chạy</td><td>Mỗi môi trường sinh hash khác nhau, khó đối soát</td></tr>
+<tr><td><strong>Yêu cầu kiến trúc Go</strong></td><td>Bắt buộc tách 100% config khỏi binary/image</td><td>Dễ trượt vào anti-pattern nhúng config vào build-arg</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="ci-cd-pipeline-yaml">CI/CD Promotion Pipeline chuẩn cho Go Service</h2>
+<p>Workflow dưới đây minh họa luồng kiểm tra Go, build một lần ra immutable digest, ký xác thực và promote đúng digest đó từ staging sang production:</p>
+<pre><code class="language-yaml">name: build-and-promote
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build-artifact:
+    runs-on: ubuntu-latest
+    outputs:
+      image_ref: ${{ steps.push.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test and Vulnerability Gate
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          govulncheck ./...
+      - name: Build, Push and Capture Immutable Digest
+        id: push
+        run: |
+          IMAGE="registry.example.com/orders-api"
+          docker build --build-arg APP_VERSION="${GITHUB_SHA::12}" -t "${IMAGE}:${GITHUB_SHA}" .
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}:${GITHUB_SHA}")
+          echo "image_ref=${DIGEST}" &gt;&gt; "$GITHUB_OUTPUT"
+      - name: Scan and Sign Artifact
+        run: |
+          trivy image --exit-code 1 --severity CRITICAL,HIGH "${{ steps.push.outputs.image_ref }}"
+          cosign sign --yes "${{ steps.push.outputs.image_ref }}"
+
+  deploy-staging:
+    needs: build-artifact
+    environment: staging
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote Digest to Staging &amp; Verify Rollout
+        run: |
+          kubectl set image deployment/orders-api api="${{ needs.build-artifact.outputs.image_ref }}" -n staging
+          kubectl rollout status deployment/orders-api -n staging --timeout=180s
+
+  promote-production:
+    needs: [build-artifact, deploy-staging]
+    environment: production # Manual approval / automated canary gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote Exact Same Digest to Production
+        run: |
+          kubectl set image deployment/orders-api api="${{ needs.build-artifact.outputs.image_ref }}" -n prod
+          kubectl rollout status deployment/orders-api -n prod --timeout=240s</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp trong CI/CD và Artifact</h2>
+<ul>
+<li><strong>Deploy bằng mutable tag (<code>:main</code>, <code>:v1</code>, <code>:latest</code>):</strong> Khi HPA scale thêm pod mới sau 2 ngày, node mới có thể kéo phiên bản tag đã bị ghi đè, khiến cùng một Deployment chạy song song hai phiên bản binary khác nhau ngoài kiểm soát.</li>
+<li><strong>Bỏ qua cờ <code>-race</code> trên CI vì sợ chạy chậm:</strong> Các lỗi data race âm thầm lọt lên production và chỉ phát nổ thành panic <code>concurrent map read and map write</code> khi tải thực tế tăng cao.</li>
+<li><strong>Thiếu gate kiểm tra migration tương thích:</strong> Pipeline tự động rollout pod mới nhưng quên kiểm tra xem job schema migration đã chạy thành công hay chưa, gây lỗi truy vấn hàng loạt.</li>
+<li><strong>Không giữ lịch sử digest và kiểm thử đường rollback:</strong> Khi bản phát hành mới gây tăng lỗi 5xx, đội vận hành phải sửa nóng rồi chờ 15 phút chạy lại toàn bộ CI thay vì chuyển ngay về digest trước đó.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Quy tắc chuỗi cung ứng:</strong> Tuyệt đối không cấu hình khác biệt giữa staging và production ở bước <code>docker build</code>. Nếu thấy cần truyền <code>--build-arg ENV=prod</code>, hãy dừng lại và chuyển tham số đó sang tầng runtime configuration.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-cicd">Checklist cho CI/CD và Artifact Promotion</h2>
+<ul class="checklist">
+<li>Chạy bắt buộc <code>go vet</code>, <code>go test -race</code> và <code>govulncheck</code> làm quality gate trước khi đóng gói container.</li>
+<li>Biên dịch và đẩy image đúng một lần mỗi commit; chỉ sử dụng immutable <code>@sha256:...</code> cho mọi lệnh deploy.</li>
+<li>Tích hợp quét lỗ hổng container (Trivy), xuất SBOM và ký số <code>cosign</code> có xác minh ở Admission Controller.</li>
+<li>Kiểm tra tự động migration job, rollout status và smoke tests trên staging trước khi mở cổng promote lên production.</li>
+<li>Duy trì đường rollback một bước về digest trước đó và diễn tập định kỳ trên staging.</li>
+</ul>
+</section>

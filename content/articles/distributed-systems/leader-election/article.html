@@ -1,4 +1,128 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>followers -&gt; election timeout
-candidate requests votes
-majority votes
-=&gt; leader</pre></div></section><section id="split-votes"><h2>Split votes</h2><p>Randomized election timeout giúp giảm khả năng nhiều candidate tranh nhau liên tục.</p></section><section id="term-epoch"><h2>Term/Epoch</h2><p>Mỗi nhiệm kỳ tăng term/epoch để phân biệt leader cũ và mới.</p></section>
+<p class="lead"><strong>Leader Election</strong> chọn ra một coordinator duy nhất cho mỗi nhiệm kỳ (<code>Term</code>/<code>Epoch</code>) để tuần tự hóa toàn bộ thao tác ghi trong một vòng mạng. Bất biến tối thượng của pha bầu cử là <strong>Election Safety</strong>: trong bất kỳ term nào, tối đa chỉ một leader được bầu, và leader đó bắt buộc phải sở hữu đầy đủ mọi entry đã commit trước đó.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ chuyển trạng thái Follower sang Candidate sang Leader kèm cơ chế Split Vote và quay về Follower khi thấy Term cao hơn">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#475569"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Leader Election State Machine &amp; Term Transitions</text>
+<rect x="24" y="64" width="144" height="66" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="96" y="88" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Follower</text>
+<text x="96" y="106" text-anchor="middle" fill="#0369a1" font-size="9">Nhận Heartbeat</text>
+<text x="96" y="120" text-anchor="middle" fill="#475569" font-size="9">Reset timer</text>
+<line x1="168" y1="88" x2="236" y2="88" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+<text x="202" y="70" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Timeout</text>
+<text x="202" y="82" text-anchor="middle" fill="#92400e" font-size="8">[T..2T]</text>
+<rect x="242" y="64" width="156" height="66" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="320" y="88" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Candidate</text>
+<text x="320" y="106" text-anchor="middle" fill="#92400e" font-size="9">Term++, Vote Self</text>
+<text x="320" y="120" text-anchor="middle" fill="#78350f" font-size="9">Gửi RequestVote</text>
+<path d="M294,64 C294,38 346,38 346,62" fill="none" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-amber)"/>
+<text x="320" y="38" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Split Vote: Retry Jitter</text>
+<line x1="398" y1="88" x2="466" y2="88" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<text x="432" y="70" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Majority</text>
+<text x="432" y="82" text-anchor="middle" fill="#0f766e" font-size="8">&gt;= N/2 + 1</text>
+<rect x="472" y="64" width="144" height="66" rx="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="544" y="88" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Leader</text>
+<text x="544" y="106" text-anchor="middle" fill="#0f766e" font-size="9">Gửi Heartbeat định kỳ</text>
+<text x="544" y="120" text-anchor="middle" fill="#475569" font-size="9">Serialize writes</text>
+<path d="M544,130 L544,164 L96,164 L96,132" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arr-slate)"/>
+<line x1="320" y1="130" x2="320" y2="164" stroke="#475569" stroke-width="1.6" stroke-dasharray="5,3"/>
+<rect x="148" y="152" width="344" height="22" rx="5" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+<text x="320" y="167" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">Thấy RPC có Term cao hơn =&gt; Step down ngay về Follower</text>
+</svg>
+<figcaption>Mọi nút chuyển trạng thái đều gắn với Term tăng đơn điệu; randomized timeout phá vỡ thế bế tắc khi xảy ra split vote.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-bau-cu-va-log-up-to-date">Cơ chế Term, bỏ phiếu duy nhất và điều kiện Log Up-to-Date</h2>
+<p>Mỗi node luôn ở một trong ba trạng thái: <strong>Follower</strong>, <strong>Candidate</strong> hoặc <strong>Leader</strong>. Khi follower không nhận được heartbeat hợp lệ trong khoảng <code>electionTimeout</code>, nó chuyển sang Candidate, tăng <code>currentTerm</code>, tự bỏ phiếu cho mình và gửi <code>RequestVote</code> tới các peer còn lại. Ba quy tắc then chốt giữ vững Safety trong suốt pha này:</p>
+<ul>
+<li><strong>Một phiếu mỗi Term:</strong> Mỗi voter chỉ được cấp <code>VoteGranted = true</code> cho tối đa một candidate trong mỗi <code>Term</code>, và bắt buộc <code>fsync</code> cặp <code>(currentTerm, votedFor)</code> xuống đĩa trước khi gửi phản hồi.</li>
+<li><strong>Log Up-to-Date Restriction:</strong> Voter từ chối candidate nếu log của candidate kém cập nhật hơn log của chính voter. Log A mới hơn log B nếu <code>lastTerm(A) &gt; lastTerm(B)</code>, hoặc cùng <code>lastTerm</code> nhưng <code>lastIndex(A) &gt;= lastIndex(B)</code>. Quy tắc này đảm bảo <strong>Leader Completeness</strong> mà không cần chuyển log trong pha bầu cử.</li>
+<li><strong>Randomized Election Timeout:</strong> Mỗi node chọn timeout ngẫu nhiên trong khoảng <code>[T, 2T]</code> (ví dụ 150–300ms cho LAN hoặc 1000–2000ms cho cloud multi-AZ) để tránh nhiều candidate cùng tranh phiếu dẫn tới <em>split vote</em> liên tiếp.</li>
+</ul>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-chien-luoc-election">So sánh các biến thể Leader Election</h2>
+<table>
+<thead>
+<tr><th>Biến thể Election</th><th>Ảnh hưởng khi Partition hồi phục</th><th>Thời gian Failover</th><th>Mức độ phức tạp</th><th>Ứng dụng thực tế</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Raft cơ bản</strong></td><td>Node tách mạng có thể gây rớt leader bằng term cao</td><td>Nhanh (1–2 timeout)</td><td>Thấp</td><td>Học thuật, triển khai tối giản</td></tr>
+<tr><td><strong>Raft + Pre-Vote</strong></td><td>Không làm gián đoạn leader khỏe mạnh</td><td>Thêm 1 RTT trước bầu cử</td><td>Trung bình</td><td>etcd, TiKV, CockroachDB</td></tr>
+<tr><td><strong>Leadership Transfer</strong></td><td>Chủ động bàn giao trước khi bảo trì</td><td>Gần như tức thời (~1 RTT)</td><td>Trung bình</td><td>Rolling upgrade không timeout</td></tr>
+<tr><td><strong>Leaderless (Basic Paxos)</strong></td><td>Không có pha bầu cử riêng</td><td>Không có failover leader</td><td>Cao; dễ dueling proposers</td><td>Hệ thống ghi phân tán đa vùng</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="xu-ly-requestvote-trong-go">Xử lý <code>RequestVote</code> an toàn trong Go</h2>
+<p>Đoạn mã dưới đây minh họa đúng trình tự cập nhật term, kiểm tra log up-to-date và persist trạng thái bầu cử trước khi cấp phiếu:</p>
+<pre><code class="language-go">package raft
+
+type VoteRequest struct {
+	Term         uint64
+	CandidateID  string
+	LastLogIndex uint64
+	LastLogTerm  uint64
+}
+
+type VoteResponse struct {
+	Term        uint64
+	VoteGranted bool
+}
+
+func (n *Node) HandleRequestVote(req VoteRequest) VoteResponse {
+	if req.Term &lt; n.currentTerm {
+		return VoteResponse{Term: n.currentTerm, VoteGranted: false}
+	}
+	if req.Term &gt; n.currentTerm {
+		n.becomeFollower(req.Term) // reset votedFor = ""
+	}
+	canVote := n.votedFor == "" || n.votedFor == req.CandidateID
+	if canVote &amp;&amp; n.isCandidateUpToDate(req.LastLogTerm, req.LastLogIndex) {
+		n.votedFor = req.CandidateID
+		n.mustPersistHardState() // fsync currentTerm &amp; votedFor trước khi trả lời
+		n.resetElectionTimer()
+		return VoteResponse{Term: n.currentTerm, VoteGranted: true}
+	}
+	return VoteResponse{Term: n.currentTerm, VoteGranted: false}
+}
+
+func (n *Node) isCandidateUpToDate(cTerm, cIndex uint64) bool {
+	myTerm, myIndex := n.lastLogMeta()
+	if cTerm != myTerm {
+		return cTerm &gt; myTerm
+	}
+	return cIndex &gt;= myIndex
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes nghiêm trọng khi bầu cử</h2>
+<ul>
+<li><strong>Không <code>fsync</code> <code>votedFor</code> trước khi gửi phản hồi:</strong> Node bầu cho A ở Term 7, crash trước khi ghi đĩa, khởi động lại rồi bầu tiếp cho B ở cùng Term 7, tạo ra hai leader hợp lệ cùng lúc.</li>
+<li><strong>Bỏ quên điều kiện <code>LastLogTerm</code> ưu tiên hơn <code>LastLogIndex</code>:</strong> Nếu chỉ so sánh độ dài log, một node mang nhiều entry rác chưa commit ở term cũ có thể thắng cử và xóa sạch dữ liệu đã commit.</li>
+<li><strong>Trùng seed ngẫu nhiên giữa các container:</strong> Khởi động đồng loạt nhiều pod với cùng PRNG seed làm thời gian timeout trùng khớp và rơi vào vòng lặp split vote.</li>
+<li><strong>Tắt leader đột ngột khi bảo trì mà không dùng Leadership Transfer:</strong> Buộc toàn bộ client chịu nghẽn ghi suốt một chu kỳ election timeout thay vì bàn giao mượt trong vài mili-giây.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Đừng bao giờ bỏ qua <code>fsync</code> cho HardState:</strong> Nếu <code>currentTerm</code> và <code>votedFor</code> chưa nằm bền vững trên đĩa trước khi packet <code>VoteGranted=true</code> rời NIC, toàn bộ bảo chứng Election Safety sẽ sụp đổ khi xảy ra mất điện hoặc restart đột ngột.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-election">Checklist vận hành Leader Election</h2>
+<ul class="checklist">
+<li>Đảm bảo <code>currentTerm</code> và <code>votedFor</code> được persist và <code>fsync</code> nguyên tử trước khi phản hồi <code>RequestVote</code>.</li>
+<li>Bật <code>Pre-Vote</code> và dùng nguồn entropy tốt (<code>crypto/rand</code>) để jitter election timeout.</li>
+<li>Sử dụng chủ động <code>TransferLeadership</code> (ví dụ <code>etcdctl move-leader</code>) trước khi drain hoặc reboot node leader.</li>
+<li>Cảnh báo sớm khi metric <code>leader_changes_seen_total</code> tăng bất thường trong cửa sổ 5 phút.</li>
+</ul>
+</section>

@@ -1,0 +1,23 @@
+{
+  "name": "@stack-atlas/nestjs-modular-rls-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reference NestJS modular monolith enforcing Dual-Principal PostgreSQL FORCE RLS via Unit-of-Work transactions",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "pg": "^8.13.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.7.2"
+  }
+}

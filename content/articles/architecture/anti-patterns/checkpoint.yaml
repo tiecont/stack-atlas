@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-11-anti-patterns
+article_slug: articles/architecture/anti-patterns
+title: "Microservices Anti-patterns Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "dau-hieu-distributed-monolith"
+    prompt: "A checkout endpoint fans out sequentially across 5 synchronous hops (API -> A -> B -> C -> D) of table-wrapper nano-services, each at 99.5% availability and 40ms p99 latency. What is the direct operational impact?"
+    prompt_vi: "Một endpoint phải gọi tuần tự qua 5 hop đồng bộ (API -> A -> B -> C -> D) giữa các nano-service bọc từng bảng, mỗi hop đạt độ khả dụng 99.5% và p99 là 40ms. Hậu quả vận hành trực tiếp là gì?"
+    options:
+      - "Composite availability remains 99.5% as long as all five services share the same PostgreSQL instance"
+      - "Composite availability drops to roughly 97.5% (0.995^5) and tail latency exceeds 200ms even before retry amplification, exhibiting chatty distributed monolith coupling"
+      - "Network serialization overhead disappears because internal hops run inside the same Kubernetes cluster"
+      - "Tail latency stays capped at 40ms because synchronous sequential calls automatically pipeline in HTTP/1.1"
+    options_vi:
+      - "Độ khả dụng tổ hợp vẫn giữ nguyên 99.5% miễn là cả năm service dùng chung một instance PostgreSQL"
+      - "Độ khả dụng tổ hợp giảm xuống khoảng 97.5% (0.995^5) và tail latency vượt quá 200ms ngay cả trước khi tính retry amplification, phản ánh rõ coupling của distributed monolith chatty"
+      - "Chi phí tuần tự hóa qua mạng triệt tiêu hoàn toàn vì các hop nội bộ chạy trong cùng một cụm Kubernetes"
+      - "Độ trễ đuôi vẫn giữ ở mức 40ms vì các lời gọi đồng bộ tuần tự tự động chạy song song trên HTTP/1.1"
+    correct_index: 1
+    explanation: "In synchronous chains, failure probabilities compound multiplicatively (0.995^5 ≈ 97.5%) and p99 latencies add up across hops, making nano-services wrapped around single SQL tables fragile and slow."
+    explanation_vi: "Trong chuỗi gọi đồng bộ, xác suất lỗi nhân dồn theo cấp số nhân (0.995^5 ≈ 97.5%) và độ trễ p99 cộng dồn qua từng hop, khiến các nano-service bọc từng bảng SQL vừa chậm vừa dễ sập."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "To eliminate synchronous HTTP calls and a shared DB, a team pushes requests to Kafka while blocking HTTP handlers for a reply topic, and adds a nightly cron job that queries another service's database directly for reconciliation. Why does this fail to fix the distributed monolith?"
+    prompt_vi: "Để bỏ gọi HTTP đồng bộ và shared DB, một nhóm đẩy request vào Kafka rồi block HTTP handler chờ reply topic, đồng thời viết cron job ban đêm chọc thẳng sang database của service khác để đối soát. Vì sao cách sửa này thất bại?"
+    options:
+      - "Because Kafka topics cannot retain messages long enough for nightly cron jobs to finish"
+      - "Because blocking HTTP handlers in Go automatically triggers database deadlocks on the local connection pool"
+      - "Because reconciliation must always happen synchronously inside a distributed 2PC transaction across all services"
+      - "Because request/reply over Kafka merely hides synchronous coupling behind heavier broker infrastructure, while cross-DB cron scripts recreate hidden schema coupling"
+    options_vi:
+      - "Vì các topic Kafka không thể lưu trữ bản tin đủ lâu để cron job ban đêm chạy xong"
+      - "Vì block HTTP handler trong Go sẽ tự động gây deadlock trên connection pool database cục bộ"
+      - "Vì đối soát luôn phải thực hiện đồng bộ trong một giao dịch phân tán 2PC xuyên tất cả service"
+      - "Vì request/reply qua Kafka chỉ che giấu coupling đồng bộ cũ dưới lớp broker phức tạp hơn, còn batch script chọc thẳng DB dịch vụ khác tái tạo hidden schema coupling"
+    correct_index: 3
+    explanation: "Turning Kafka into synchronous RPC preserves temporal coupling while adding broker latency and timeout complexity, and letting cron scripts read another service's tables breaks data ownership whenever that schema evolves."
+    explanation_vi: "Biến Kafka thành RPC đồng bộ vẫn giữ nguyên temporal coupling nhưng tăng độ trễ và phức tạp quản lý timeout, còn cron job đọc thẳng bảng dịch vụ khác sẽ phá vỡ data ownership mỗi khi schema thay đổi."
+  - id: q3
+    section_anchor: "refactoring-chatty-calls"
+    prompt: "How does the LocalProjectionReader pattern replace chatty fan-out to User, Pricing, and Shipping services while safely handling duplicate or out-of-order CustomerRenamed events?"
+    prompt_vi: "Mẫu LocalProjectionReader thay thế chuỗi fan-out chatty tới User, Pricing và Shipping như thế nào, đồng thời xử lý an toàn các sự kiện CustomerRenamed bị trùng hoặc đến lệch thứ tự?"
+    options:
+      - "It reads order summaries from a local projection table maintained asynchronously via domain events, using a monotonic sequence check (WHERE customer_id = $3 AND customer_event_seq < $2) for idempotent updates"
+      - "It caches raw HTTP responses from all three entity-services inside a shared domain library imported by every repo"
+      - "It executes a synchronous cross-database SQL JOIN inside a 150ms context timeout to avoid eventual consistency"
+      - "It drops duplicate CustomerRenamed messages at the API Gateway before routing them to the database"
+    options_vi:
+      - "Nó đọc bản tóm tắt đơn hàng từ bảng projection cục bộ được cập nhật bất đồng bộ qua domain event, kèm điều kiện số thứ tự tăng dần (WHERE customer_id = $3 AND customer_event_seq < $2) để cập nhật idempotent"
+      - "Nó cache toàn bộ HTTP response thô của cả ba entity-service trong một thư viện domain dùng chung cho mọi repo"
+      - "Nó thực thi câu lệnh SQL JOIN đồng bộ xuyên database trong giới hạn timeout 150ms để tránh eventual consistency"
+      - "Nó lọc bỏ các bản tin CustomerRenamed trùng lặp ngay tại API Gateway trước khi định tuyến vào database"
+    correct_index: 0
+    explanation: "Serving reads from a local projection cuts multi-hop sync fan-out to a single local query, and guarding updates with `customer_event_seq < $2` prevents older or replayed events from overwriting newer customer names."
+    explanation_vi: "Phục vụ đọc từ bảng projection cục bộ rút gọn chuỗi fan-out nhiều hop thành một truy vấn tại chỗ, và điều kiện `customer_event_seq < $2` ngăn sự kiện cũ hoặc sự kiện replay ghi đè dữ liệu mới hơn."

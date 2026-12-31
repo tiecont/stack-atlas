@@ -7,16 +7,25 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-tuning-production
+prerequisites:
+- season-06-postgresql-with-go-01-postgres-mental-model
+related:
+- season-06-postgresql-with-go-19-sqlc-repository-design
+- season-06-postgresql-with-go-20-postgres-capstone
+exercises:
+- sql-cohort-retention
+- sql-top-k-per-group
+checkpoint_id: articles/postgresql/pool-sizing-under-load
 status: published
 url: /articles/postgresql/pool-sizing-under-load/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/18-pool-sizing-under-load.html
+created_at: '2025-06-10'
+updated_at: '2026-10-06'
 schema_version: 1

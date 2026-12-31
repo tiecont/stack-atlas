@@ -1,6 +1,125 @@
-<p class="lead">Pattern “SELECT xem có chưa rồi INSERT” có race window. PostgreSQL cung cấp conflict handling ngay trong statement.</p><h2 id="1-do-nothing">1. DO NOTHING</h2><pre><span class="code-label">sql</span><code>INSERT INTO bookmarks(user_id, job_id)
+<p class="lead">Mô hình “<code>SELECT</code> kiểm tra rồi <code>INSERT</code>” luôn hở race window giữa hai request đồng thời. PostgreSQL cung cấp <code>INSERT ... ON CONFLICT</code> để xử lý xung đột nguyên tử ngay trong một câu lệnh.</p>
+
+<h2 id="1-do-nothing">1. DO NOTHING</h2>
+<p><code>DO NOTHING</code> phù hợp cho ghi idempotent như bookmark hoặc chống trùng webhook theo <code>event_id</code>. Lưu ý: khi gặp xung đột, <code>RETURNING</code> trả về 0 dòng — nếu cần ID hiện có, chạy <code>SELECT</code> phụ thay vì cập nhật giả gây tốn WAL.</p>
+<pre><span class="code-label">sql</span><code class="language-sql">INSERT INTO bookmarks (user_id, job_id)
 VALUES ($1, $2)
-ON CONFLICT (user_id, job_id) DO NOTHING;</code></pre><h2 id="2-do-update">2. DO UPDATE</h2><pre><span class="code-label">sql</span><code>INSERT INTO counters(key, value) VALUES ($1, 1)
-ON CONFLICT (key)
-DO UPDATE SET value = counters.value + 1
-RETURNING value;</code></pre><h2 id="3-constraint-quy-t-nh-conflict-target">3. Constraint quyết định conflict target</h2><p>UPSERT dựa trên unique/exclusion constraints phù hợp. Data model và operation semantics đi cùng nhau.</p><h2 id="4-kh-ng-d-ng-upsert-che-business-ambiguity">4. Không dùng UPSERT để che business ambiguity</h2><p>Nếu duplicate phải là lỗi business, hãy surface conflict thay vì silently update.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Check-then-insert có race.</li><li>ON CONFLICT dùng unique semantics.</li><li>Chọn DO NOTHING/UPDATE theo business meaning.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Implement bookmark idempotent bằng unique(user_id, job_id) + ON CONFLICT.</div>
+ON CONFLICT (user_id, job_id) DO NOTHING;</code></pre>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Luồng xử lý INSERT ON CONFLICT của PostgreSQL với speculative insertion, xmax và sequence allocation">
+    <defs>
+      <marker id="arr-up" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc"/>
+    <text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Luồng thực thi INSERT ... ON CONFLICT trong PostgreSQL</text>
+    <rect x="20" y="82" width="124" height="54" rx="8" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="82" y="105" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="800">1. Cấp nextval()</text>
+    <text x="82" y="123" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">(tăng trước check)</text>
+    <line x1="144" y1="109" x2="178" y2="109" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-up)"/>
+    <rect x="182" y="76" width="152" height="66" rx="8" fill="#f3e8ff" stroke="#c084fc" stroke-width="1.5"/>
+    <text x="258" y="103" text-anchor="middle" fill="#581c87" font-size="11" font-weight="800">2. Speculative Check</text>
+    <text x="258" y="122" text-anchor="middle" fill="#6b21a8" font-size="10" font-weight="700">Unique / Partial Index</text>
+    <line x1="334" y1="92" x2="394" y2="68" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-up)"/>
+    <line x1="334" y1="126" x2="394" y2="152" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-up)"/>
+    <text x="364" y="70" text-anchor="middle" fill="#166534" font-size="10" font-weight="800">Không trùng</text>
+    <text x="364" y="156" text-anchor="middle" fill="#b45309" font-size="10" font-weight="800">Xung đột</text>
+    <rect x="400" y="44" width="300" height="48" rx="8" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/>
+    <text x="550" y="65" text-anchor="middle" fill="#14532d" font-size="11" font-weight="800">Chèn tuple mới vào Heap &amp; Index</text>
+    <text x="550" y="81" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">RETURNING (xmax = 0) → inserted = true</text>
+    <rect x="400" y="114" width="300" height="42" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="550" y="132" text-anchor="middle" fill="#92400e" font-size="11" font-weight="800">DO NOTHING: Hủy speculative tuple</text>
+    <text x="550" y="147" text-anchor="middle" fill="#b45309" font-size="10" font-weight="700">0 dòng trả về; sequence đã tăng không hoàn lại</text>
+    <rect x="400" y="164" width="300" height="44" rx="8" fill="#fee2e2" stroke="#ef4444" stroke-width="1.5"/>
+    <text x="550" y="183" text-anchor="middle" fill="#7f1d1d" font-size="11" font-weight="800">DO UPDATE WHERE IS DISTINCT FROM</text>
+    <text x="550" y="198" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Khóa dòng cũ, ghi bản mới → (xmax = 0) = false</text>
+  </svg>
+  <figcaption>PostgreSQL cấp phát sequence trước khi kiểm tra xung đột và phân biệt insert/update qua cột hệ thống xmax.</figcaption>
+</figure>
+
+<h2 id="2-do-update">2. DO UPDATE</h2>
+<p><code>DO UPDATE</code> cập nhật bản ghi trùng qua <code>EXCLUDED</code>. Luôn kèm <code>WHERE ... IS DISTINCT FROM</code> để tránh ghi lại tuple không đổi (giảm dead tuples và WAL), và dùng <code>(xmax = 0) AS inserted</code> trong <code>RETURNING</code> khi cần biết dòng vừa chèn hay cập nhật.</p>
+<pre><span class="code-label">sql</span><code class="language-sql">INSERT INTO job_imports (external_id, title, salary_min, updated_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (external_id) DO UPDATE SET
+    title = EXCLUDED.title,
+    salary_min = EXCLUDED.salary_min,
+    updated_at = now()
+WHERE (job_imports.title, job_imports.salary_min)
+      IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.salary_min)
+RETURNING id, (xmax = 0) AS inserted;</code></pre>
+
+<h2 id="3-constraint-quy-t-nh-conflict-target">3. Constraint quyết định conflict target</h2>
+<p><code>ON CONFLICT</code> đòi hỏi unique index khớp chính xác (kể cả predicate <code>WHERE deleted_at IS NULL</code> với partial index). Vì PostgreSQL đánh giá <code>DEFAULT nextval(...)</code> trước khi phát hiện trùng, workload có tỷ lệ conflict cao sẽ đốt sequence và tạo sequence gap liên tục.</p>
+
+<h2 id="4-kh-ng-d-ng-upsert-che-business-ambiguity">4. Không dùng UPSERT để che business ambiguity</h2>
+<p>Chỉ dùng upsert khi ngữ nghĩa là đồng bộ trạng thái mới nhất. Nếu bản ghi trùng là lỗi nghiệp vụ (tạo user đã tồn tại), hãy để <code>INSERT</code> báo mã <code>23505</code> và trả HTTP 409 thay vì âm thầm ghi đè.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Mẫu xử lý</th>
+      <th>Concurrency</th>
+      <th>WAL / Dead tuples</th>
+      <th>Trả dòng cũ</th>
+      <th>Đốt sequence</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>DO NOTHING</code></td>
+      <td>Nguyên tử</td>
+      <td>Thấp</td>
+      <td>Không (0 rows)</td>
+      <td>Có nếu dùng SERIAL</td>
+    </tr>
+    <tr>
+      <td><code>DO UPDATE</code> không <code>WHERE</code></td>
+      <td>Nguyên tử</td>
+      <td>Cao (ghi cả dòng không đổi)</td>
+      <td>Có</td>
+      <td>Có</td>
+    </tr>
+    <tr>
+      <td><code>DO UPDATE WHERE IS DISTINCT FROM</code></td>
+      <td>Nguyên tử</td>
+      <td>Tối ưu (chỉ ghi khi khác)</td>
+      <td>Khi có thay đổi</td>
+      <td>Có</td>
+    </tr>
+    <tr>
+      <td><code>MERGE</code> (PG 15+)</td>
+      <td>Cần unique chống race</td>
+      <td>Tùy nhánh <code>MATCHED</code></td>
+      <td>Từ PG 17</td>
+      <td>Chỉ nhánh <code>INSERT</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>Cạn sequence 32-bit <code>SERIAL</code> do upsert trùng liên tục:</strong> Pipeline chạy <code>ON CONFLICT DO NOTHING</code> hàng triệu lần mỗi ngày vẫn gọi <code>nextval()</code> trên mọi dòng trùng, chạm trần 2,14 tỷ và làm dừng toàn bộ lệnh ghi. <em>Khắc phục:</em> dùng <code>BIGINT GENERATED ALWAYS AS IDENTITY</code> hoặc UUIDv7. <em>Giám sát:</em> tỷ lệ <code>last_value / max_value</code> trên <code>pg_sequences</code>.</li>
+    <li><strong>Phình bảng và tắc autovacuum vì <code>DO UPDATE</code> thừa:</strong> Ghi đè hàng chục nghìn bản ghi giống hệt nhau tạo dead tuples liên tục và tăng vọt WAL. <em>Khắc phục:</em> thêm điều kiện <code>IS DISTINCT FROM</code>. <em>Giám sát:</em> <code>pg_stat_user_tables.n_dead_tup</code>, tỷ lệ HOT update và WAL MB/s.</li>
+    <li><strong>Batch upsert vỡ với mã <code>21000</code> hoặc deadlock <code>40P01</code>:</strong> Hai dòng trùng khóa trong cùng batch <code>DO UPDATE</code> gây lỗi <code>cannot affect row a second time</code>; hai batch khóa khác thứ tự gây deadlock. <em>Khắc phục:</em> loại trùng và sắp xếp slice theo conflict key tăng dần trước khi gửi. <em>Giám sát:</em> bộ đếm SQLSTATE <code>21000</code> và <code>40P01</code>.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Conflict target khớp chính xác unique index (bao gồm mệnh đề <code>WHERE</code> của partial index).</li>
+    <li>Bảng upsert tần suất cao dùng <code>BIGINT</code> identity hoặc UUID, không dùng sequence 32-bit.</li>
+    <li><code>DO UPDATE</code> có <code>IS DISTINCT FROM</code> để tránh ghi WAL thừa khi dữ liệu không đổi.</li>
+    <li>Batch upsert nhiều dòng đã được loại trùng và sắp xếp khóa tăng dần trong Go.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://www.postgresql.org/docs/current/sql-insert.html#SQL-ON-CONFLICT" target="_blank" rel="noopener">PostgreSQL INSERT ON CONFLICT</a></li>
+  </ul>
+</div>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-production-capstone
+article_slug: articles/nestjs/nestjs-production-capstone
+title: "Capstone NestJS: Kiến trúc SaaS Multi-tenant Chịu tải Production Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: end-to-end-blueprint
+    prompt: "Why should a Node.js / NestJS HTTP server behind a 60-second idle-timeout Load Balancer (such as AWS ALB) set server.keepAliveTimeout to 65 seconds and headersTimeout to 66 seconds?"
+    prompt_vi: "Tại sao một HTTP server Node.js / NestJS đứng sau Load Balancer có idle timeout 60 giây (như AWS ALB) nên đặt server.keepAliveTimeout bằng 65 giây và headersTimeout bằng 66 giây?"
+    options:
+      - "To prevent PostgreSQL connections from timing out during idle periods"
+      - "Because Express refuses to start if keepAliveTimeout is shorter than 60 seconds"
+      - "To disable HTTP keep-alive completely and force a new TCP handshake per request"
+      - "To prevent sporadic 502 Bad Gateway race conditions caused by Node.js closing an idle keep-alive socket at the exact moment the Load Balancer reuses it for a new request"
+    options_vi:
+      - "Để ngăn kết nối PostgreSQL bị timeout trong lúc nhàn rỗi"
+      - "Vì Express từ chối khởi động nếu keepAliveTimeout ngắn hơn 60 giây"
+      - "Để tắt hoàn toàn HTTP keep-alive và ép bắt tay TCP mới cho mỗi request"
+      - "Để ngăn lỗi 502 Bad Gateway ngẫu nhiên xảy ra khi Node.js đóng socket keep-alive nhàn rỗi đúng khoảnh khắc Load Balancer tái sử dụng socket đó cho request mới"
+    correct_index: 3
+    explanation: "Node.js defaults keepAliveTimeout to 5 seconds; setting it slightly higher than the upstream LB idle timeout ensures the LB always closes idle sockets first, eliminating 502 race conditions."
+    explanation_vi: "Node.js mặc định đặt keepAliveTimeout chỉ 5 giây; cấu hình cao hơn nhẹ so với idle timeout của LB đảm bảo LB luôn là bên chủ động đóng socket trước, triệt tiêu lỗi 502 do race condition."
+  - id: q2
+    section_anchor: capstone-production-code
+    prompt: "Why does the OutboxRelayWorker commit its FOR UPDATE SKIP LOCKED lease transaction BEFORE dispatching external HTTP/broker calls?"
+    prompt_vi: "Tại sao OutboxRelayWorker phải commit giao dịch thuê lease với FOR UPDATE SKIP LOCKED TRƯỚC KHI gửi lời gọi HTTP/broker ra bên ngoài?"
+    options:
+      - "Because PostgreSQL does not allow SELECT queries inside transactions that perform UPDATE"
+      - "To avoid holding PostgreSQL row locks and scarce pool connections open across unpredictable network I/O latency, while still preventing duplicate concurrent claims across worker pods"
+      - "Because FOR UPDATE SKIP LOCKED only works when auto-commit is disabled permanently on the pool"
+      - "To guarantee that failed external deliveries are immediately deleted from the outbox table"
+    options_vi:
+      - "Vì PostgreSQL không cho phép chạy truy vấn SELECT trong cùng transaction có câu lệnh UPDATE"
+      - "Để tránh giữ khóa hàng PostgreSQL và kết nối pool khan hiếm suốt thời gian network I/O khó lường, trong khi vẫn ngăn các worker pod tranh chấp cùng bản ghi"
+      - "Vì FOR UPDATE SKIP LOCKED chỉ hoạt động khi tắt hoàn toàn auto-commit trên pool"
+      - "Để đảm bảo các lần gửi lỗi ra ngoài sẽ lập tức bị xóa khỏi bảng outbox"
+    correct_index: 1
+    explanation: "Committing the lease first keeps DB lock hold times in milliseconds and protects the connection pool from downstream slowness; if the worker crashes mid-dispatch, the lease expires cleanly for retry."
+    explanation_vi: "Commit lease trước giữ thời gian chiếm khóa DB ở mức vài mili-giây và bảo vệ connection pool khỏi downstream chậm; nếu worker crash giữa chừng, lease sẽ tự hết hạn để pod khác retry an toàn."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "Why is running heavy batch jobs or Outbox polling inside the same Node.js process as latency-sensitive HTTP API pods risky at scale?"
+    prompt_vi: "Tại sao chạy các batch job nặng hoặc Outbox polling chung trong cùng tiến trình Node.js với các pod HTTP API nhạy độ trễ lại rủi ro khi tải cao?"
+    options:
+      - "Because CPU-heavy synchronous work and large JSON serialization can starve the single-threaded V8 event loop, spiking API p99 latency and triggering liveness probe failures"
+      - "Because NestFactory.createApplicationContext() cannot connect to PostgreSQL"
+      - "Because Kubernetes prohibits running more than one NestJS module per container image"
+      - "Because HTTP API pods cannot read environment variables when workers are active"
+    options_vi:
+      - "Vì tác vụ đồng bộ nặng CPU và serialize JSON lớn có thể làm đói event loop đơn luồng của V8, kéo vọt p99 latency của API và kích hoạt lỗi liveness probe"
+      - "Vì NestFactory.createApplicationContext() không thể kết nối tới PostgreSQL"
+      - "Vì Kubernetes cấm chạy nhiều hơn một NestJS module trong cùng một container image"
+      - "Vì các pod HTTP API không thể đọc biến môi trường khi worker đang chạy"
+    correct_index: 0
+    explanation: "Separating API pods and standalone Worker pods from the same Modular Monolith codebase isolates the HTTP event loop and allows independent autoscaling on RPS vs queue backlog."
+    explanation_vi: "Tách riêng API pods và standalone Worker pods từ chung codebase Modular Monolith cô lập event loop của HTTP và cho phép autoscale độc lập theo RPS so với độ dài hàng đợi."

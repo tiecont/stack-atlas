@@ -1,17 +1,49 @@
-<p class="lead">HTTP/2 thay đổi cách nhiều request dùng một connection. Thay vì nghĩ “mỗi request cần một TCP connection”, hãy nghĩ nhiều logical streams có thể multiplex trên cùng connection.</p>
+<p class="lead">HTTP/2 thay đổi căn bản cách nhiều request chia sẻ hạ tầng mạng. Thay vì tư duy “mỗi request đồng thời cần một kết nối TCP riêng” như HTTP/1.1, HTTP/2 sử dụng khung nhị phân (binary framing) để ghép kênh hàng trăm luồng logic (streams) song song trên cùng một kết nối TCP/TLS duy nhất.</p>
 <figure class="figure"><svg viewBox="0 0 900 330"><text x="450" y="34" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">HTTP/1.1 vs HTTP/2</text>
         <text x="160" y="82" text-anchor="middle" font-weight="800">HTTP/1.1</text><rect x="60" y="100" width="200" height="42" rx="12" fill="#e0f2fe"/><rect x="60" y="154" width="200" height="42" rx="12" fill="#e0f2fe"/><rect x="60" y="208" width="200" height="42" rx="12" fill="#e0f2fe"/><text x="160" y="127" text-anchor="middle">connection A</text><text x="160" y="181" text-anchor="middle">connection B</text><text x="160" y="235" text-anchor="middle">connection C</text>
-        <text x="650" y="82" text-anchor="middle" font-weight="800">HTTP/2</text><rect x="530" y="112" width="240" height="120" rx="18" fill="#dcfce7" stroke="#86efac"/><text x="650" y="144" text-anchor="middle" font-weight="800">1 connection</text><text x="650" y="174" text-anchor="middle">stream 1</text><text x="650" y="198" text-anchor="middle">stream 3</text><text x="650" y="222" text-anchor="middle">stream 5</text><path d="M360 170 L450 170" stroke="#64748b" stroke-width="4"/><text x="405" y="151" text-anchor="middle" fill="#64748b">multiplex</text><text x="450" y="292" text-anchor="middle" fill="#475569">HTTP/2 multiplexes nhiều streams trên một connection.</text></svg><figcaption>Sơ đồ đơn giản hóa: HTTP/2 giảm nhu cầu mở nhiều parallel TCP connections chỉ để có concurrency ở tầng HTTP.</figcaption></figure>
-<h2 id="streams">1. Stream là logical request/response channel</h2>
-<p>Các frame của nhiều streams có thể xen kẽ trên cùng connection. Điều này giúp concurrency tốt hơn ở tầng protocol nhưng không loại bỏ mọi dạng head-of-line blocking vì TCP phía dưới vẫn là ordered stream.</p>
-<h2 id="go127">2. Go 1.27 và net/http</h2>
-<p>Ở Go 1.27, HTTP/2 implementation nằm trong standard library <code>net/http</code>; tài liệu hiện tại cũng cung cấp cấu hình protocol/HTTP2 trực tiếp trên <code>Server</code> và <code>Transport</code>. Phần lớn application không cần import <code>x/net/http2</code> trực tiếp.</p>
-<div class="callout note"><strong>Đừng hard-code assumption cũ</strong>HTTP stack của Go tiến hóa theo version. Khi tuning HTTP/2, hãy đọc docs đúng version toolchain của bạn thay vì dựa vào bài viết cũ.</div>
-<h2 id="pool">3. Pool sizing thay đổi mental model</h2>
-<p>Trong HTTP/1.1, nhiều concurrent requests thường cần nhiều connections per host. HTTP/2 cho phép nhiều streams cùng connection, nên “50 concurrent request = 50 TCP connections” không còn là assumption đúng.</p>
-<h2 id="debug">4. Quan sát protocol thật sự được negotiate</h2>
-<pre><span class="code-label">go</span><code>resp, err := client.Do(req)
-if err != nil { return err }
-fmt.Println(resp.Proto) // ví dụ HTTP/2.0</code></pre>
-<p>Khi benchmark, xác nhận protocol version trước khi diễn giải connection count hoặc latency.</p>
-<section id="sources" class="sources"><h3>Nguồn & đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http" target="_blank" rel="noreferrer">net/http HTTP/2 docs</a></li><li><a href="https://go.dev/src/net/http/http2.go" target="_blank" rel="noreferrer">Go 1.27 HTTP/2 source note</a></li><li><a href="https://pkg.go.dev/golang.org/x/net/http2" target="_blank" rel="noreferrer">x/net/http2 Go 1.27 note</a></li></ul></section>
+        <text x="650" y="82" text-anchor="middle" font-weight="800">HTTP/2</text><rect x="530" y="112" width="240" height="120" rx="18" fill="#dcfce7" stroke="#86efac"/><text x="650" y="144" text-anchor="middle" font-weight="800">1 connection</text><text x="650" y="174" text-anchor="middle">stream 1</text><text x="650" y="198" text-anchor="middle">stream 3</text><text x="650" y="222" text-anchor="middle">stream 5</text><path d="M360 170 L450 170" stroke="#64748b" stroke-width="4"/><text x="405" y="151" text-anchor="middle" fill="#64748b">multiplex</text><text x="450" y="292" text-anchor="middle" fill="#475569">HTTP/2 multiplexes nhiều streams trên một connection.</text></svg><figcaption>HTTP/2 loại bỏ nhu cầu mở hàng chục TCP connection song song chỉ để đạt độ đồng thời ở tầng ứng dụng, đồng thời nén header bằng HPACK.</figcaption></figure>
+<h2 id="streams">1. Stream, Binary Framing và Flow Control</h2>
+<p>Trong HTTP/2, mỗi cặp request/response là một <strong>stream</strong> được gán mã số nguyên dương (client tạo số lẻ 1, 3, 5...). Dữ liệu trên mỗi stream được băm nhỏ thành các khung nhị phân (<code>HEADERS</code>, <code>DATA</code>, <code>WINDOW_UPDATE</code>, <code>PING</code>, <code>RST_STREAM</code>, <code>GOAWAY</code>) và xen kẽ nhau trên dây mạng. Cơ chế nén <strong>HPACK</strong> cắt giảm đáng kể chi phí lặp lại các header dài như <code>Authorization</code> hay <code>Cookie</code>.</p>
+<p>Tuy nhiên, HTTP/2 chỉ giải quyết <em>HTTP-level Head-of-Line blocking</em>, <strong>không loại bỏ được TCP-level Head-of-Line blocking</strong>: nếu một gói TCP đơn lẻ bị rơi trên mạng yếu, Linux kernel buộc phải giữ toàn bộ các gói đến sau cho tới khi gói mất được truyền lại — đồng nghĩa mọi stream HTTP/2 đang đi chung socket đó đều bị chững lại cùng lúc (đây chính là bài toán mà QUIC/HTTP/3 trên UDP ra đời để giải quyết).</p>
+<h2 id="go127">2. Go 1.27 và cấu hình HTTP/2 trực tiếp trong net/http</h2>
+<p>Từ Go 1.24 trở lên (và hiện hành trên Go 1.27), standard library cung cấp trực tiếp struct <code>http.Protocols</code> và <code>http.HTTP2Config</code> ngay trên <code>http.Server</code> và <code>http.Transport</code> (kể cả hỗ trợ <code>h2c</code> — HTTP/2 không mã hóa cho traffic nội bộ sau proxy!). Phần lớn dịch vụ không còn cần import thủ công <code>golang.org/x/net/http2</code>:</p>
+<pre><span class="code-label">go</span><code class="language-go">var protocols http.Protocols
+protocols.SetHTTP1(true)
+protocols.SetHTTP2(true)
+// Bật thêm h2c cho traffic nội bộ không qua TLS nếu cần:
+// protocols.SetUnencryptedHTTP2(true)
+
+srv := &amp;http.Server{
+    Addr:              ":8443",
+    Handler:           mux,
+    ReadHeaderTimeout: 5 * time.Second,
+    Protocols:         &amp;protocols,
+    HTTP2: &amp;http.HTTP2Config{
+        MaxConcurrentStreams: 250,
+        MaxReadFrameSize:     1 &lt;&lt; 20, // 1 MiB
+        ReadIdleTimeout:      30 * time.Second,
+        PingTimeout:          15 * time.Second,
+    },
+}</code></pre>
+<div class="callout note"><strong>Đừng hard-code assumption từ blog cũ</strong>Stack HTTP/2 của Go đã tiến hóa rất nhiều qua các bản phát hành (đặc biệt về <code>http.HTTP2Config</code>, <code>Protocols</code> và sửa lỗ hổng Rapid Reset). Luôn đối chiếu tài liệu đúng phiên bản Go toolchain bạn đang chạy.</div>
+<h2 id="tradeoffs">So sánh HTTP/1.1, HTTP/2 và HTTP/3 (QUIC) trong thực chiến</h2>
+<table><thead><tr><th>Tiêu chí</th><th>HTTP/1.1</th><th>HTTP/2 (trên TCP)</th><th>HTTP/3 (trên QUIC/UDP)</th></tr></thead><tbody><tr><td>Multiplexing</td><td>Không (1 request/conn tại một thời điểm)</td><td>Có (hàng trăm stream trên 1 TCP conn)</td><td>Có (các stream độc lập hoàn toàn)</td></tr><tr><td>Head-of-Line Blocking</td><td>Bị ở cả tầng HTTP lẫn TCP</td><td>Hết ở tầng HTTP, vẫn bị ở tầng TCP</td><td>Loại bỏ hoàn toàn cả hai tầng</td></tr><tr><td>Cân bằng tải L4 (Kubernetes Service)</td><td>Tự phân tán đều nhờ mở nhiều kết nối TCP</td><td>Dễ bị dính toàn bộ stream vào 1 Pod duy nhất</td><td>Cần L7 proxy hoặc client-side LB nhận diện QUIC</td></tr><tr><td>Hệ sinh thái Go</td><td>Mặc định trong <code>net/http</code></td><td>Tích hợp sẵn trong <code>net/http</code> và gRPC</td><td>Cần thư viện bổ sung (như <code>quic-go</code>) ở biên</td></tr></tbody></table>
+<h2 id="pool">3. Pool sizing và Load Balancing thay đổi hoàn toàn mental model</h2>
+<p>Với HTTP/1.1, 100 request đồng thời đòi hỏi tới 100 kết nối TCP song song. Với HTTP/2, Go <code>http.Transport</code> cố gắng dồn toàn bộ 100 stream đó lên <strong>duy nhất 1 kết nối TCP</strong> cho mỗi host (cho tới khi chạm giới hạn <code>SETTINGS_MAX_CONCURRENT_STREAMS</code> của server, thường 100–250, lúc đó client mới mở kết nối thứ hai). Điều này rất tiết kiệm socket nhưng tạo ra một hệ quả lớn trong Kubernetes: kết nối L4 (như ClusterIP Service) chỉ chọn Pod một lần lúc bắt tay TCP, khiến toàn bộ lưu lượng HTTP/2 hoặc gRPC từ một client Pod có thể đổ dồn vào đúng 1 backend Pod!</p>
+<h2 id="debug">4. Quan sát protocol thực sự được negotiate</h2>
+<pre><span class="code-label">go</span><code class="language-go">tr := http.DefaultTransport.(*http.Transport).Clone()
+tr.HTTP2 = &amp;http.HTTP2Config{
+    ReadIdleTimeout: 30 * time.Second, // Gửi PING kiểm tra kết nối rỗi còn sống không
+    PingTimeout:     10 * time.Second,
+}
+client := &amp;http.Client{Transport: tr, Timeout: 5 * time.Second}
+
+resp, err := client.Do(req)
+if err != nil {
+    return err
+}
+defer resp.Body.Close()
+log.Printf("negotiated proto=%s status=%d", resp.Proto, resp.StatusCode)</code></pre>
+<p>Khi đo benchmark hoặc tối ưu p99, luôn in ra <code>resp.Proto</code> (hoặc chạy <code>curl -v --http2</code>) để chắc chắn hệ thống đang chạy <code>HTTP/2.0</code> chứ không âm thầm hạ xuống <code>HTTP/1.1</code> do proxy trung gian hoặc thiếu ALPN.</p>
+<section id="failure-modes"><h2>Failure Modes &amp; Production Pitfalls</h2><ul><li><strong>Lệch tải nghiêm trọng (Sticky L4 Load Balancing) trong Kubernetes:</strong> Khi scale backend gRPC/HTTP/2 từ 2 lên 10 Pod, các client đang mở sẵn kết nối TCP tới 2 Pod cũ vẫn tiếp tục dồn 100% stream mới qua 2 kết nối cũ đó, để 8 Pod mới hoàn toàn nhàn rỗi. <em>Chẩn đoán:</em> CPU giữa các Pod chênh lệch 90% vs 5% dù Kubernetes Service có đủ 10 Endpoint. <em>Khắc phục:</em> dùng L7 load balancer (Envoy/Ingress/Gateway API), headless Service + client-side round-robin (gRPC), hoặc cấu hình phía server xoay vòng kết nối bằng <code>GOAWAY</code> định kỳ (<code>MaxConnectionAge</code>).</li><li><strong>Bão lỗi <code>HTTP/2 Rapid Reset</code> (CVE-2023-44487) hoặc nghẽn <code>MaxConcurrentStreams</code>:</strong> Client gửi lượng stream vượt trần <code>MaxConcurrentStreams</code> buộc các request mới bị xếp hàng chờ phía client mà không rõ nguyên nhân, hoặc kẻ tấn công mở/hủy stream liên tục đốt CPU server. <em>Khắc phục:</em> luôn cập nhật bản vá Go runtime mới nhất và giám sát metric số concurrent streams trên mỗi kết nối.</li><li><strong>Treo stream trên kết nối HTTP/2 bị firewall/NAT cắt ngầm:</strong> Vì HTTP/2 tái dùng một TCP socket rất lâu, nếu thiết bị NAT giữa đường xóa trạng thái mà không gửi RST, mọi stream mới gửi vào socket đó sẽ chờ tới khi timeout. <em>Khắc phục:</em> bật <code>ReadIdleTimeout</code> và <code>PingTimeout</code> trong <code>http.HTTP2Config</code> để Go tự động gửi frame <code>PING</code> phát hiện kết nối chết và mở lại kết nối sạch.</li></ul></section>
+<section id="sources" class="sources"><h3>Nguồn &amp; đọc thêm</h3><ul><li><a href="https://pkg.go.dev/net/http" target="_blank" rel="noreferrer">net/http HTTP/2 docs</a></li><li><a href="https://go.dev/src/net/http/http2.go" target="_blank" rel="noreferrer">Go 1.27 HTTP/2 source note</a></li><li><a href="https://pkg.go.dev/golang.org/x/net/http2" target="_blank" rel="noreferrer">x/net/http2 Go 1.27 note</a></li></ul></section>

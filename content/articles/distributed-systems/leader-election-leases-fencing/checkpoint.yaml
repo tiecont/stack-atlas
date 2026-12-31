@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-11-leader-election-leases-fencing
+article_slug: articles/distributed-systems/leader-election-leases-fencing
+title: "Leader Election, Lease và Fencing Token Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "fencing-token"
+    prompt: "Why does a Fencing Token succeed in blocking a stale leader from corrupting state where a coordinator-issued time lease alone fails?"
+    prompt_vi: "Vì sao Fencing Token chặn được leader cũ làm hỏng dữ liệu trong khi lease theo thời gian do coordinator cấp lại thất bại?"
+    options:
+      - "Because the fencing token extends the coordinator's lease TTL automatically whenever network latency spikes"
+      - "Because the coordinator sends a remote SIGKILL to the old leader process before issuing a new token"
+      - "Because the client validates the fencing token against its own local wall clock right before issuing every write"
+      - "Because each leadership grant carries a monotonically increasing token/generation that the downstream storage resource itself enforces by rejecting any write with a lower token than the highest seen"
+    options_vi:
+      - "Vì fencing token tự động gia hạn TTL của lease tại coordinator mỗi khi độ trễ mạng tăng vọt"
+      - "Vì coordinator gửi tín hiệu SIGKILL từ xa tới tiến trình leader cũ trước khi cấp token mới"
+      - "Vì client tự kiểm tra fencing token theo đồng hồ cục bộ ngay trước mỗi thao tác ghi"
+      - "Vì mỗi lần cấp quyền lãnh đạo đi kèm một token/generation tăng dần và chính tài nguyên lưu trữ hạ nguồn từ chối mọi lệnh ghi mang token nhỏ hơn token cao nhất đã thấy"
+    correct_index: 3
+    explanation: "Correctness must be enforced at the protected resource, not just inside the coordinator or client. Because the downstream storage tracks the highest generation token seen and rejects lower tokens, a delayed write from an older leader is blocked regardless of pauses."
+    explanation_vi: "Tính đúng đắn phải được thực thi ngay tại tài nguyên lưu trữ đích chứ không chỉ ở coordinator hay client. Khi storage lưu token cao nhất từng thấy và từ chối mọi token nhỏ hơn, lệnh ghi đến trễ của leader cũ luôn bị chặn bất kể độ trễ hay tạm dừng."
+  - id: q2
+    section_anchor: "split-brain-writer"
+    prompt: "A distributed job coordinator holds an active lease from the coordination service, then pauses unexpectedly due to a network stall or process pause. The coordinator expires the lease and elects Leader B, after which Leader A resumes and writes to storage. What failure mode has occurred?"
+    prompt_vi: "Một distributed job coordinator đang giữ lease hợp lệ từ dịch vụ điều phối, rồi bất ngờ bị treo do nghẽn mạng hoặc tạm dừng tiến trình. Coordinator cho hết hạn lease và bầu Leader B, sau đó Leader A tỉnh lại và tiếp tục ghi xuống storage. Failure mode nào đã xảy ra?"
+    options:
+      - "A split-brain writer scenario where two active leaders concurrently mutate storage because lease expiration uncertainty is not enforced at the resource layer"
+      - "A quorum intersection failure where the coordination service elected two leaders in the same generation"
+      - "A read-your-writes anomaly caused solely by asynchronous follower replication lag"
+      - "A hash ring collision caused by missing virtual nodes on the storage shard"
+    options_vi:
+      - "Tình huống split-brain writer khi hai leader cùng ghi vào storage vì sự bất định hết hạn lease không được bảo vệ ở tầng tài nguyên"
+      - "Lỗi không giao nhau quorum khiến dịch vụ điều phối bầu ra hai leader trong cùng một generation"
+      - "Dị thường read-your-writes chỉ xuất phát từ độ trễ replication bất đồng bộ ở follower"
+      - "Xung đột vòng băm do thiếu virtual nodes trên shard lưu trữ"
+    correct_index: 0
+    explanation: "Even when the coordinator elects only one leader at a time, clock or network pauses mean the old leader still believes its lease is valid. Without resource-side fencing, waking up creates two simultaneous writers (split-brain writer)."
+    explanation_vi: "Ngay cả khi coordinator chỉ bầu một leader tại một thời điểm, việc tạm dừng tiến trình hoặc nghẽn mạng khiến leader cũ vẫn tin lease còn hiệu lực. Thiếu fencing ở phía tài nguyên sẽ tạo ra hai luồng ghi đồng thời (split-brain writer)."
+  - id: q3
+    section_anchor: "use-cases"
+    prompt: "Which architectural rule determines whether a workload such as a singleton scheduler, shard owner, or external resource controller requires fencing tokens rather than just an advisory lease?"
+    prompt_vi: "Quy tắc kiến trúc nào quyết định liệu một workload như scheduler singleton, chủ sở hữu shard hay bộ điều khiển tài nguyên ngoài có cần fencing token thay vì chỉ dùng lease thông thường hay không?"
+    options:
+      - "Use fencing tokens only when the coordination service runs on fewer than five nodes"
+      - "Require downstream-enforced generation/fencing tokens whenever a duplicate owner performing overlapping side effects can corrupt shared state or trigger dangerous duplicate actions"
+      - "Rely solely on shorter client-side lease TTLs whenever duplicate ownership would cause data corruption"
+      - "Skip fencing tokens for external storage systems because leader election guarantees mutual exclusion end-to-end"
+    options_vi:
+      - "Chỉ dùng fencing token khi cụm dịch vụ điều phối chạy ít hơn năm node"
+      - "Bắt buộc thực thi generation/fencing token ở hạ nguồn bất cứ khi nào việc hai chủ sở hữu chạy trùng lặp có thể làm hỏng dữ liệu chung hoặc gây hành động lặp nguy hiểm"
+      - "Chỉ cần rút ngắn TTL lease ở phía client mỗi khi quyền sở hữu trùng lặp có nguy cơ làm hỏng dữ liệu"
+      - "Bỏ qua fencing token cho hệ lưu trữ bên ngoài vì leader election đã bảo đảm loại trừ tương hỗ đầu-cuối"
+    correct_index: 1
+    explanation: "Advisory leases are fine only if occasional duplicate work is harmless (pure efficiency). Whenever duplicate ownership over a shard, singleton scheduler, or external resource causes corruption or hazardous side effects, generation-based fencing enforced at the downstream resource is mandatory."
+    explanation_vi: "Lease thông thường chỉ đủ khi việc chạy lặp thỉnh thoảng là vô hại (chỉ tối ưu hiệu năng). Bất cứ khi nào chủ sở hữu trùng lặp trên shard, scheduler singleton hay tài nguyên ngoài có thể làm hỏng dữ liệu hoặc gây tác động nguy hiểm, bắt buộc phải thực thi fencing theo generation tại hạ nguồn."

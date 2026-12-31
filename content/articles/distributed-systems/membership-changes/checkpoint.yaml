@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-08-membership-changes
+article_slug: articles/distributed-systems/membership-changes
+title: "Cluster Membership Changes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "joint-consensus-va-single-server-change"
+    prompt: "Why does switching a 3-node cluster `{N1, N2, N3}` directly to a 5-node cluster `{N1..N5}` by editing config files risk split-brain in the same term, and how does Joint Consensus (`C_old,new`) prevent it?"
+    prompt_vi: "Vì sao đổi trực tiếp cụm 3 node `{N1, N2, N3}` sang cụm 5 node `{N1..N5}` bằng cách sửa file config có nguy cơ gây split-brain trong cùng một term, và Joint Consensus (`C_old,new`) ngăn chặn điều đó ra sao?"
+    options:
+      - "Because nodes apply the config at different times, allowing `{N1, N2}` (2/3 of C_old) and `{N3, N4, N5}` (3/5 of C_new) to form disjoint majorities; Joint Consensus first commits `C_old,new`, requiring simultaneous majorities in BOTH C_old and C_new before committing C_new"
+      - "Because 5-node clusters use an even quorum size that overlaps with 3-node clusters only after a snapshot is taken"
+      - "Because editing config files resets every node's currentTerm to 0, whereas Joint Consensus freezes term numbers permanently"
+      - "Because Joint Consensus shuts down all old nodes in C_old before booting the two new nodes in C_new"
+    options_vi:
+      - "Vì các node áp dụng cấu hình ở thời điểm khác nhau nên `{N1, N2}` (2/3 của C_old) và `{N3, N4, N5}` (3/5 của C_new) có thể tạo hai đa số rời nhau; Joint Consensus commit cấu hình chuyển tiếp `C_old,new` đòi hỏi đồng thời đa số ở CẢ C_old lẫn C_new trước khi commit C_new"
+      - "Vì cụm 5 node có kích thước quorum chẵn chỉ giao nhau với cụm 3 node sau khi lập snapshot"
+      - "Vì sửa file config đặt lại currentTerm của mọi node về 0, trong khi Joint Consensus đóng băng số term vĩnh viễn"
+      - "Vì Joint Consensus tắt toàn bộ node cũ trong C_old rồi mới khởi động hai node mới trong C_new"
+    correct_index: 0
+    explanation: "Direct multi-node reconfiguration lets two disjoint subsets (`{N1, N2}` under C_old and `{N3, N4, N5}` under C_new) simultaneously achieve majorities and elect two leaders in one term. Joint Consensus enforces dual-quorum intersection through the intermediate `C_old,new` log entry before moving to `C_new`."
+    explanation_vi: "Đổi cấu hình trực tiếp nhiều node cho phép hai tập rời nhau (`{N1, N2}` theo C_old và `{N3, N4, N5}` theo C_new) cùng đạt đa số và bầu hai leader trong một term. Joint Consensus buộc đạt đồng thời đa số kép qua bản ghi trung gian `C_old,new` trước khi chuyển sang `C_new`."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An operator adds a brand-new empty node directly as a voting member to a healthy 3-node etcd cluster (jumping immediately to 4 voters). While the new node is still downloading a 4GB snapshot, one existing node suffers a disk failure and the entire cluster loses quorum. Why did this outage happen?"
+    prompt_vi: "Một kỹ sư vận hành thêm trực tiếp một node trắng dữ liệu làm voting member vào cụm etcd 3 node đang khỏe (nhảy ngay lên 4 voter). Trong lúc node mới đang tải snapshot 4GB, một node cũ hỏng ổ đĩa khiến toàn cụm mất quorum lập tức. Vì sao sự cố mất dịch vụ này xảy ra?"
+    options:
+      - "Because adding a fourth voter automatically triggered Joint Consensus and locked the log against writes"
+      - "Because the new node had a higher Term than the leader and caused a Pre-Vote rejection loop"
+      - "Because etcd requires an odd number of learners before promoting a voter"
+      - "Because jumping from 3 to 4 voters immediately raised the quorum from 2 to 3 while the empty node could not yet participate effectively, leaving zero fault tolerance across the 3 original nodes"
+    options_vi:
+      - "Vì thêm voter thứ tư tự động kích hoạt Joint Consensus và khóa log không cho ghi"
+      - "Vì node mới có Term cao hơn leader nên gây ra vòng lặp từ chối Pre-Vote"
+      - "Vì etcd bắt buộc phải có số lẻ learner trước khi thăng cấp thành voter"
+      - "Vì tăng trực tiếp từ 3 lên 4 voter lập tức nâng ngưỡng quorum từ 2 lên 3 trong khi node trắng chưa bắt kịp snapshot, làm cụm mất sạch biên chịu lỗi trên 3 node cũ"
+    correct_index: 3
+    explanation: "A 4-voter cluster requires a quorum of 3. Since the newly added empty node is busy streaming the snapshot and cannot commit yet, losing any 1 of the 3 existing nodes drops available caught-up voters to 2 < 3—instantly breaking quorum. Adding it first as `--learner` avoids raising the quorum until caught up."
+    explanation_vi: "Cụm 4 voter đòi hỏi quorum là 3. Vì node mới thêm vẫn đang kéo snapshot nên chưa sẵn sàng tham gia commit, chỉ cần mất 1 trong 3 node cũ là số voter sẵn sàng tụt xuống 2 < 3, làm mất quorum ngay lập tức. Thêm node ở chế độ `--learner` trước sẽ không làm tăng ngưỡng quorum cho đến khi nó bắt kịp."
+  - id: q3
+    section_anchor: "quy-trinh-etcd-learner-promote"
+    prompt: "What is the safest operational sequence for adding a replacement node to an etcd cluster and retiring an old member without jeopardizing quorum or creating zombie election traffic?"
+    prompt_vi: "Trình tự vận hành nào an toàn nhất để thêm node thay thế vào cụm etcd và loại bỏ node cũ mà không đe dọa quorum hay tạo ra lưu lượng bầu cử từ node zombie?"
+    options:
+      - "Remove the failed node, add two new voting members in parallel, and leave the old node's process running as a passive backup"
+      - "Verify healthy quorum, add the replacement with `--learner`, wait until its `RAFT APPLIED INDEX` catches up to the leader, run `etcdctl member promote`, remove the old member sequentially, and shut down + wipe the removed node's data directory"
+      - "Issue `member promote` before the learner finishes `InstallSnapshot` so it can vote on its own catch-up entries"
+      - "Edit the `--initial-cluster` flag on all remaining nodes simultaneously and restart the etcd systemd units together"
+    options_vi:
+      - "Xóa node hỏng, thêm song song hai voting member mới cùng lúc và giữ tiến trình node cũ chạy làm bản dự phòng thụ động"
+      - "Kiểm tra cụm đủ quorum khỏe mạnh, thêm node mới với `--learner`, chờ `RAFT APPLIED INDEX` bám sát leader, chạy `etcdctl member promote`, gỡ bỏ node cũ tuần tự rồi tắt hẳn tiến trình và xóa thư mục dữ liệu của node đã bị gỡ"
+      - "Chạy `member promote` trước khi learner tải xong `InstallSnapshot` để nó có thể tự bỏ phiếu cho các entry bắt kịp"
+      - "Sửa đồng loạt cờ `--initial-cluster` trên mọi node còn lại và khởi động lại dịch vụ systemd etcd cùng lúc"
+    correct_index: 1
+    explanation: "Single-server changes must proceed sequentially (only after the prior config change commits). Adding via `--learner` prevents quorum inflation during snapshot catch-up, promoting once `RAFT APPLIED INDEX` matches keeps quorum intact, and shutting down/wiping the removed node prevents zombie `RequestVote` disruption."
+    explanation_vi: "Single-server change phải diễn ra tuần tự (chỉ đổi bước tiếp sau khi cấu hình trước đã commit). Thêm bằng `--learner` tránh nâng quorum khi đang kéo snapshot, promote khi `RAFT APPLIED INDEX` đã khớp giúp giữ an toàn quorum, và tắt hẳn + dọn data node đã gỡ ngăn zombie node gửi `RequestVote` phá rối."

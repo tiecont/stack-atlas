@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-01-elasticsearch-mental-model
+article_slug: articles/elasticsearch/elasticsearch-mental-model
+title: "Elasticsearch Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: core-mental-model
+    prompt: "Why should Elasticsearch be treated as a secondary search/analytics index rather than the primary system of record for transactional business data?"
+    prompt_vi: "Vì sao Elasticsearch nên được dùng như một search/analytics index thứ cấp thay vì hệ thống lưu trữ gốc (system of record) cho dữ liệu giao dịch?"
+    options:
+      - "It builds on Apache Lucene with eventual/near-real-time consistency and no multi-document ACID transactions, so you must be able to rebuild indexes from a durable source of truth like PostgreSQL or an event log"
+      - "Lucene segments are stored strictly in volatile RAM and disappear whenever a data node restarts"
+      - "Elasticsearch does not support document IDs or optimistic concurrency control during writes"
+      - "Elasticsearch cannot store nested JSON fields or numeric attributes alongside text fields"
+    options_vi:
+      - "Nó xây trên Apache Lucene với tính nhất quán near-real-time/eventual và không có ACID transaction đa document, nên cần luôn rebuild được index từ source of truth bền vững như PostgreSQL hoặc event log"
+      - "Các Lucene segment chỉ tồn tại trên RAM bay hơi và mất sạch mỗi khi data node khởi động lại"
+      - "Elasticsearch không hỗ trợ định danh document (_id) hay kiểm soát ghi đồng thời lạc quan"
+      - "Elasticsearch không thể lưu trường JSON lồng nhau hay thuộc tính số đi kèm với trường text"
+    correct_index: 0
+    explanation: "Elasticsearch optimizes for full-text search, relevance scoring, and faceted aggregations on top of distributed Lucene segments, trading off ACID guarantees; designing it as a rebuildable projection from PostgreSQL/CDC protects against split-brain or disk-full corruption."
+    explanation_vi: "Elasticsearch tối ưu cho full-text search, chấm điểm liên quan và faceted aggregation trên các phân đoạn Lucene phân tán, đánh đổi các đảm bảo ACID; thiết kế nó như projection có thể rebuild từ PostgreSQL/CDC giúp an toàn trước split-brain hay lỗi đầy đĩa."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An HTTP write handler inserts an order into PostgreSQL and then synchronously calls Elasticsearch with ?refresh=true on every request. Which two production failure modes does this pattern introduce?"
+    prompt_vi: "Một HTTP handler vừa ghi đơn hàng vào PostgreSQL vừa gọi đồng bộ Elasticsearch kèm ?refresh=true trên mọi request. Mô hình này gây ra hai lỗi production nào?"
+    options:
+      - "PostgreSQL automatically rolls back committed transactions whenever an external HTTP call returns 504"
+      - "Permanent drift between PostgreSQL and Elasticsearch when the ES call times out after DB commit, plus thousands of tiny Lucene segments causing severe IOPS and GC pressure"
+      - "Calling ?refresh=true bypasses the Lucene translog and drops acknowledged documents on power loss"
+      - "Elasticsearch converts every synchronous write into a nested join that locks all primary shards"
+    options_vi:
+      - "PostgreSQL tự động rollback transaction đã commit bất cứ khi nào một lời gọi HTTP bên ngoài trả 504"
+      - "Lệch dữ liệu vĩnh viễn giữa PostgreSQL và Elasticsearch khi gọi ES timeout sau khi DB đã commit, đồng thời tạo hàng nghìn segment Lucene nhỏ làm vọt IOPS và GC pause"
+      - "Gọi ?refresh=true bỏ qua Lucene translog khiến các document đã xác nhận bị mất ngay khi mất điện"
+      - "Elasticsearch chuyển mọi lệnh ghi đồng bộ thành nested join khóa toàn bộ primary shard"
+    correct_index: 1
+    explanation: "Dual-writing directly from an HTTP handler lacks atomicity across two datastores (requiring Transactional Outbox or CDC instead), and forcing ?refresh=true per write spawns excessive tiny segments that saturate disk I/O and heap GC."
+    explanation_vi: "Dual-write trực tiếp từ HTTP handler không có tính nguyên tử giữa hai hệ lưu trữ (cần thay bằng Transactional Outbox hoặc CDC), còn ép ?refresh=true trên từng lệnh ghi tạo vô số segment nhỏ gây nghẽn I/O đĩa và GC."
+  - id: q3
+    section_anchor: trade-offs
+    prompt: "When modeling product catalog entities with brands, categories, and seller metadata for fast Elasticsearch queries, which data modeling strategy avoids excessive JVM heap overhead?"
+    prompt_vi: "Khi mô hình hóa sản phẩm kèm thương hiệu, danh mục và thông tin người bán để truy vấn nhanh trên Elasticsearch, chiến lược dữ liệu nào tránh phình JVM heap quá mức?"
+    options:
+      - "Normalize every table into separate indices and join them via parent-child relations across shards"
+      - "Store only foreign key integers in Elasticsearch and issue N+1 lookups back to PostgreSQL during scoring"
+      - "Denormalize read-optimized fields into flat search documents shaped for the query path rather than using SQL-style has_parent/nested joins at query time"
+      - "Force refresh=wait_for on all catalog reads so join tables stay strongly consistent across nodes"
+    options_vi:
+      - "Chuẩn hóa từng bảng thành các index riêng biệt rồi join bằng quan hệ parent-child xuyên shard"
+      - "Chỉ lưu các khóa ngoại dạng số nguyên trong Elasticsearch rồi thực hiện N+1 truy vấn về PostgreSQL khi chấm điểm"
+      - "Denormalize các trường cần tìm kiếm vào document phẳng theo đúng query shape thay vì lạm dụng join kiểu SQL như has_parent hay nested lúc truy vấn"
+      - "Ép refresh=wait_for trên mọi thao tác đọc catalog để các bảng join nhất quán mạnh giữa các node"
+    correct_index: 2
+    explanation: "Elasticsearch lacks efficient relational joins; parent-child (join) and heavy nested mappings retain costly ordinal/bitset structures in heap. Denormalizing documents to match the search shape keeps reads fast and heap usage predictable."
+    explanation_vi: "Elasticsearch không tối ưu cho join quan hệ; lạm dụng parent-child hoặc nested làm tốn nhiều bộ nhớ heap cho cấu trúc ánh xạ. Denormalize document đúng hình dạng câu truy vấn giúp tốc độ tìm kiếm nhanh và heap ổn định."

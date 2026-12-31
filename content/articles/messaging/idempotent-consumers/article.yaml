@@ -6,16 +6,24 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-01-messaging-mental-model
+related:
+- season-08-messaging-07-ordering-partitioning
+- season-08-messaging-08-backpressure-consumer-lag
+exercises:
+- go-worker-pool
+checkpoint_id: articles/messaging/idempotent-consumers
 status: published
 url: /articles/messaging/idempotent-consumers/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/06-idempotent-consumers.html
+created_at: '2025-08-09'
+updated_at: '2026-10-28'
 schema_version: 1

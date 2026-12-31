@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-09-modular-monolith
+article_slug: articles/architecture/modular-monolith
+title: "Modular Monolith Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cuong-che-boundary-go"
+    prompt: "How does a Go Modular Monolith technically enforce strict internal boundaries across identity, jobs, applications, and billing inside a single binary?"
+    prompt_vi: "Một Modular Monolith viết bằng Go cưỡng chế kỹ thuật ranh giới nội bộ nghiêm ngặt giữa identity, jobs, applications và billing bên trong một binary duy nhất bằng cách nào?"
+    options:
+      - "By running four separate Docker containers inside one Kubernetes pod that communicate over localhost gRPC"
+      - "By placing all structs and repositories into a single shared/ package and relying on verbal code-review conventions"
+      - "By allowing cross-schema SQL JOINs while restricting HTTP routes through an external API Gateway"
+      - "By exposing only a narrow public contract in modules/<name>/api.go, hiding persistence/entities in internal/ (enforced by the Go compiler), isolating per-module PostgreSQL schemas, and running CI import checks (depguard / go list)"
+    options_vi:
+      - "Chạy bốn container Docker riêng biệt trong cùng một pod Kubernetes và giao tiếp với nhau qua gRPC trên localhost"
+      - "Đặt toàn bộ struct và repository vào chung một package shared/ rồi dựa vào quy ước nhắc miệng khi review code"
+      - "Cho phép chạy SQL JOIN chéo schema nhưng giới hạn các route HTTP thông qua một API Gateway bên ngoài"
+      - "Chỉ mở contract công khai hẹp tại modules/<name>/api.go, ẩn persistence/entity trong internal/ (được trình biên dịch Go cưỡng chế), tách riêng schema PostgreSQL cho từng module và chạy kiểm tra import tự động trong CI (depguard / go list)"
+    correct_index: 3
+    explanation: "Go's compiler natively blocks external packages from importing `internal/`, and pairing that with narrow public module APIs, isolated PostgreSQL schemas, DAG dependencies, and `depguard` CI checks keeps boundaries real without network overhead."
+    explanation_vi: "Trình biên dịch Go mặc định chặn các package ngoài import vào `internal/`; kết hợp cùng public API hẹp, tách schema PostgreSQL, chiều phụ thuộc DAG và kiểm tra `depguard` trong CI giữ ranh giới nghiêm ngặt mà không tốn chi phí mạng."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Despite clean Go internal/ folders, a heavy reporting query exhausts the shared DB pool and stalls billing payments, a rushed jobs query runs JOIN billing.invoices, and a circular dependency between two modules is 'fixed' by dumping domain logic into a giant shared/ package. What caused the monolith to decay?"
+    prompt_vi: "Dù cấu trúc thư mục internal/ trong Go rất gọn, một câu query báo cáo nặng chiếm sạch pool kết nối DB làm tê liệt module thanh toán, một truy vấn vội ở module jobs viết JOIN billing.invoices, và phụ thuộc vòng giữa hai module được 'vá' bằng cách đổ hết logic vào package shared/ khổng lồ. Điều gì khiến Modular Monolith thoái hóa?"
+    options:
+      - "Using nanosecond in-process calls instead of serializing every inter-module call over Protobuf"
+      - "Lack of per-module connection pool/timeout isolation, bypassing data boundaries via cross-schema SQL JOINs, missing CI architecture checks, and erasing boundaries with a catch-all shared/ package"
+      - "Storing each module's unit tests separately instead of running a single full-application end-to-end suite"
+      - "Deploying one binary via a single CI/CD pipeline rather than maintaining four independent Helm charts"
+    options_vi:
+      - "Dùng lời gọi nội bộ tốc độ nanosecond thay vì tuần tự hóa mọi giao tiếp liên module qua Protobuf"
+      - "Thiếu cô lập connection pool/ngân sách timeout cho module nặng I/O, ăn gian bằng SQL JOIN chéo schema, thiếu test kiểm soát kiến trúc trong CI và xóa nhòa biên giới bằng package shared/ ôm đồm"
+      - "Viết unit test độc lập cho từng module thay vì chỉ chạy một bộ kiểm thử end-to-end cho toàn bộ ứng dụng"
+      - "Triển khai một binary qua một pipeline CI/CD duy nhất thay vì duy trì bốn Helm chart tách biệt"
+    correct_index: 1
+    explanation: "A Modular Monolith decays back into a Big Ball of Mud when teams cheat across schemas with SQL JOINs, dump circular dependencies into `shared/`, skip CI import lints, or let heavy reporting modules starve the shared DB pool."
+    explanation_vi: "Modular Monolith sẽ thoái hóa về Big Ball of Mud khi team ăn gian bằng SQL JOIN chéo schema, đổ phụ thuộc vòng vào `shared/`, thiếu kiểm tra import trong CI hoặc để module báo cáo nặng chiếm cạn DB connection pool."
+  - id: q3
+    section_anchor: "so-sanh-trade-off"
+    prompt: "What is the main scaling limitation of a Modular Monolith compared to Microservices, and why does the article emphasize proving boundary discipline inside the monolith first?"
+    prompt_vi: "Giới hạn chính về khả năng scale của Modular Monolith so với Microservices là gì, và vì sao bài viết nhấn mạnh phải chứng minh kỷ luật ranh giới trong monolith trước?"
+    options:
+      - "A Modular Monolith cannot enforce ACID transactions locally, so teams must split services before implementing payments"
+      - "A Modular Monolith requires a service mesh and distributed tracing even though all modules run in one process"
+      - "A Modular Monolith must scale the entire process as one unit rather than scaling a single hot service independently; however, a team that cannot uphold boundaries inside a monolith will only build a costlier Distributed Monolith if it splits prematurely"
+      - "A Modular Monolith makes future extraction to gRPC impossible because Go internal/ packages cannot be moved to separate repositories"
+    options_vi:
+      - "Modular Monolith không thể đảm bảo ACID transaction cục bộ nên đội ngũ buộc phải tách service trước khi làm thanh toán"
+      - "Modular Monolith vẫn đòi hỏi dựng service mesh và distributed tracing dù toàn bộ module chạy trong cùng một tiến trình"
+      - "Modular Monolith chỉ scale được nguyên process thay vì scale riêng một service nóng; tuy nhiên nếu đội ngũ không giữ nổi kỷ luật ranh giới trong monolith thì tách sang microservices chỉ tạo ra Distributed Monolith đắt đỏ hơn"
+      - "Modular Monolith khiến việc tách sang gRPC về sau là bất khả thi vì các package internal/ của Go không di chuyển được sang repo riêng"
+    correct_index: 2
+    explanation: "Modular Monolith trades independent per-module scaling for low ops complexity and fast local calls, and serves as the proving ground for clean boundaries before taking on network distribution."
+    explanation_vi: "Modular Monolith đánh đổi khả năng scale riêng từng module để lấy độ phức tạp vận hành thấp và local call siêu nhanh, đồng thời là phép thử kỷ luật ranh giới trước khi gánh chi phí phân tán qua mạng."

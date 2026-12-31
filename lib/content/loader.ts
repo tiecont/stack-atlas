@@ -23,6 +23,8 @@ type ArticleMetadata = Pick<
     | 'prerequisites'
     | 'related'
     | 'labs'
+    | 'exercises'
+    | 'checkpoint_id'
     | 'authors'
     | 'legacy_urls'
     | 'review'
@@ -75,7 +77,8 @@ function isTopic(value: unknown): value is Topic {
     hasString(value, 'id') &&
     hasString(value, 'title') &&
     hasString(value, 'description') &&
-    (value['status'] === undefined || typeof value['status'] === 'string');
+    (value['status'] === undefined || typeof value['status'] === 'string') &&
+    (value['icon'] === undefined || typeof value['icon'] === 'string');
 }
 
 function isCategory(value: unknown): value is Category {
@@ -104,6 +107,12 @@ function isAuthoredPath(value: unknown): value is AuthoredPath {
     hasString(value, 'title') &&
     hasString(value, 'description') &&
     (value['status'] === undefined || typeof value['status'] === 'string') &&
+    (value['domain'] === undefined || typeof value['domain'] === 'string') &&
+    (value['difficulty'] === undefined ||
+      (isRecord(value['difficulty']) &&
+        hasString(value['difficulty'], 'start') &&
+        hasString(value['difficulty'], 'end'))) &&
+    (value['legacy_index_urls'] === undefined || isStringArray(value['legacy_index_urls'])) &&
     Array.isArray(value['modules']) && value['modules'].every(isAuthoredPathModule);
 }
 
@@ -122,10 +131,10 @@ function isArticleMetadata(value: unknown): value is ArticleMetadata {
     !hasString(value, 'url')
   ) return false;
 
-  for (const key of ['category', 'difficulty', 'created_at', 'updated_at']) {
+  for (const key of ['category', 'difficulty', 'created_at', 'updated_at', 'checkpoint_id']) {
     if (value[key] !== undefined && typeof value[key] !== 'string') return false;
   }
-  for (const key of ['tags', 'prerequisites', 'related', 'labs', 'authors', 'legacy_urls']) {
+  for (const key of ['tags', 'prerequisites', 'related', 'labs', 'exercises', 'authors', 'legacy_urls']) {
     if (value[key] !== undefined && !isStringArray(value[key])) return false;
   }
   if (value['learning_paths'] !== undefined) {
@@ -168,7 +177,8 @@ export function loadCatalog(): Catalog {
     .filter(name => name.endsWith('.yaml')).sort()
     .map(name => readYaml(`paths/${name}`, isAuthoredPath))
     .map(item => ({ ...item, modules: item.modules.map(pathModule => ({ ...pathModule, articles: [] })) }));
-  const articles = filesNamed(path.join(CONTENT, 'articles'), 'article.yaml').map(fullPath => {
+  const articles: Article[] = filesNamed(path.join(CONTENT, 'articles'), 'article.yaml').map(
+    (fullPath): Article => {
     const metadataFile = relative(fullPath);
     const directory = path.dirname(fullPath);
     const source = relative(path.join(directory, 'article.html'));
@@ -176,14 +186,17 @@ export function loadCatalog(): Catalog {
     const analysis = analyzeArticleHtml(bodyHtml);
     const metadataRelative = path.relative(CONTENT, fullPath).split(path.sep).join('/');
     const metadata = readYaml(metadataRelative, isArticleMetadata);
+    const tags = metadata.tags ?? [];
     return {
       ...metadata,
-      tags: metadata.tags ?? [],
+      tags,
       difficulty: metadata.difficulty ?? 'unspecified',
       learning_paths: metadata.learning_paths ?? [],
       prerequisites: metadata.prerequisites ?? [],
       related: metadata.related ?? [],
       labs: metadata.labs ?? [],
+      exercises: metadata.exercises ?? [],
+      ...(metadata.checkpoint_id !== undefined ? { checkpoint_id: metadata.checkpoint_id } : {}),
       legacy_urls: metadata.legacy_urls ?? [],
       metadata_file: metadataFile,
       source,
@@ -191,6 +204,11 @@ export function loadCatalog(): Catalog {
       bodyText: analysis.text,
       headings: analysis.headings,
       bodyIds: analysis.ids,
+      bodyLinks: analysis.links,
+      bodyHtmlDigest: bodyHtml,
+      normalizedTitle: metadata.title.toLocaleLowerCase(),
+      normalizedSearchText:
+        `${metadata.title} ${metadata.description} ${analysis.text} ${metadata.domain} ${tags.join(' ')}`.toLocaleLowerCase(),
     } satisfies Article;
   });
   const articleById = new Map(articles.map(article => [article.id, article]));

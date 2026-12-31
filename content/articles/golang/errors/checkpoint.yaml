@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-09-errors
+article_slug: articles/golang/errors
+title: "Error Handling trong Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "A repository wraps a database miss with 'fmt.Errorf(\"find user %q: %v\", id, err)' instead of '%w'. Later, the HTTP handler checks 'errors.Is(err, ErrNotFound)' to return 404, but every request returns 500. Why?"
+    prompt_vi: "Tầng repository bọc lỗi tìm kiếm bằng 'fmt.Errorf(\"find user %q: %v\", id, err)' thay vì '%w'. Ở tầng HTTP handler, kiểm tra 'errors.Is(err, ErrNotFound)' để trả 404 luôn sai và trả về 500. Vì sao?"
+    options:
+      - "%v formats err into plain text and breaks the error chain, whereas %w preserves Unwrap() for errors.Is and errors.As"
+      - "errors.Is only compares the outermost error value and never traverses wrapped chains regardless of whether %v or %w is used"
+      - "%v converts sentinel errors into nil interfaces whenever the format string also contains quoted verbs such as %q"
+      - "fmt.Errorf requires combining errors.Join alongside %v before errors.Is can inspect any underlying wrapped error"
+    options_vi:
+      - "%v chỉ format err thành chuỗi và cắt đứt chuỗi lỗi, còn %w giữ phương thức Unwrap() cho errors.Is và errors.As"
+      - "errors.Is chỉ so sánh lỗi ở tầng ngoài cùng chứ không duyệt chuỗi wrap bất kể dùng định dạng %v hay %w"
+      - "%v chuyển sentinel error thành nil interface mỗi khi chuỗi format có kèm định dạng trích dẫn như %q"
+      - "fmt.Errorf bắt buộc phải kết hợp errors.Join cùng %v thì errors.Is mới kiểm tra được lỗi bọc bên trong"
+    correct_index: 0
+    explanation: "Wrapping with %w preserves the original error value inside an unwrap chain so callers can classify failures structurally via errors.Is/errors.As instead of fragile substring matching on err.Error()."
+    explanation_vi: "Bọc lỗi bằng %w giữ nguyên giá trị lỗi gốc trong chuỗi unwrap để tầng trên phân loại chính xác bằng errors.Is/errors.As thay vì so sánh chuỗi dễ vỡ trên err.Error()."
+  - id: q2
+    section_anchor: s5
+    prompt: "During a PostgreSQL outage, a single failed request emits 4 identical error log entries across repo, service, middleware, and handler, AND the HTTP response leaks 'pq: relation \"users\" does not exist' to external clients. What is the clean production fix?"
+    prompt_vi: "Khi PostgreSQL gặp sự cố, một request lỗi sinh ra tới 4 dòng log trùng lặp ở repo, service, middleware và handler, đồng thời HTTP response trả thẳng chuỗi 'pq: relation \"users\" does not exist' cho client ngoài. Cách khắc phục chuẩn production là gì?"
+    options:
+      - "Remove all fmt.Errorf wraps and return bare sentinels upward so inner layers never attach request or query context"
+      - "Log the raw error inside the repository and return nil to the service layer so upper layers do not duplicate log lines"
+      - "Wrap with context upward without logging at every layer, log once at the boundary, and map internal errors to safe HTTP responses"
+      - "Match err.Error() prefixes inside HTTP middleware to strip 'pq:' before forwarding the remaining SQL error text to clients"
+    options_vi:
+      - "Bỏ toàn bộ fmt.Errorf wrap và chỉ trả sentinel trần lên trên để các tầng trong không đính kèm ngữ cảnh truy vấn"
+      - "Log lỗi thô ngay tại repository rồi trả nil lên tầng service để các tầng trên không tạo thêm dòng log trùng lặp"
+      - "Các tầng trong chỉ wrap thêm ngữ cảnh, log đúng một lần ở boundary, và ánh xạ lỗi nội bộ sang HTTP response an toàn"
+      - "So khớp tiền tố err.Error() ở HTTP middleware để cắt bỏ 'pq:' rồi gửi phần thông điệp SQL còn lại cho client"
+    correct_index: 2
+    explanation: "Handle-or-propagate is a core Go error rule: logging AND returning at every layer floods observability pipelines with duplicate alerts. Wrap upward to accumulate context, log once at the boundary, and map internal errors to sanitized transport responses."
+    explanation_vi: "Nguyên tắc cốt lõi là xử lý hoặc chuyển tiếp (handle or propagate): vừa log vừa return ở mọi tầng gây nhiễu log nghiêm trọng. Hãy wrap để tích lũy ngữ cảnh, log một lần duy nhất ở biên quan sát, và dịch lỗi nội bộ sang mã/thông điệp an toàn cho client."
+  - id: q3
+    section_anchor: s3
+    prompt: "Why should repository and domain service layers return domain-level errors (such as ErrNotFound) rather than embedding HTTP status codes (like 404) directly in repository return values?"
+    prompt_vi: "Vì sao tầng repository và domain service nên trả về lỗi ở mức domain (như ErrNotFound) thay vì gắn trực tiếp mã HTTP status (như 404) ngay trong giá trị trả về của repository?"
+    options:
+      - "Go's errors.As cannot unwrap custom error structs that store integer fields such as an HTTP StatusCode"
+      - "HTTP 404 is a transport concern; transport-agnostic domain errors let the same service power HTTP, gRPC, CLI, and workers cleanly"
+      - "Importing net/http inside a repository package automatically creates a compile-time circular import with database/sql"
+      - "Sentinel errors stay allocated on the stack, whereas custom structs with HTTP codes force global runtime mutex contention"
+    options_vi:
+      - "errors.As trong Go không thể unwrap các custom error struct có chứa trường số nguyên như mã HTTP StatusCode"
+      - "HTTP 404 là quyết định của tầng transport; lỗi domain độc lập giúp cùng một service dùng chung cho HTTP, gRPC, CLI và worker"
+      - "Import net/http bên trong package repository sẽ tự động tạo vòng lặp import (circular import) lúc biên dịch với database/sql"
+      - "Sentinel error được cấp phát trên stack, còn struct tùy chỉnh chứa mã HTTP gây tranh chấp mutex toàn cục trong runtime"
+    correct_index: 1
+    explanation: "Separating domain errors from transport mapping preserves clean layer boundaries: 'user not found' might map to HTTP 404 in a REST API, codes.NotFound in gRPC, or a dead-letter decision in a Kafka consumer."
+    explanation_vi: "Tách lỗi domain khỏi ánh xạ transport giữ ranh giới các tầng rõ ràng: 'user not found' có thể thành HTTP 404 ở REST API, codes.NotFound ở gRPC, hoặc quyết định đẩy sang dead-letter ở Kafka consumer."

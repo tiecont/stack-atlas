@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-13-grpc-capstone
+article_slug: articles/grpc/grpc-capstone
+title: "Capstone: Internal Service Mesh bằng gRPC Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "In the Capstone internal mesh (HTTP Gateway -> Order -> User / Payment + Event Stream), how does OrderService.CreateOrder enforce per-hop timeouts and safe retries inside the Gateway's 800ms budget?"
+    prompt_vi: "Trong kiến trúc Capstone (HTTP Gateway -> Order -> User / Payment + Event Stream), OrderService.CreateOrder phân bổ ngân sách thời gian từng hop và đảm bảo retry an toàn trong tổng budget 800ms như thế nào?"
+    options:
+      - "It resets the Gateway budget to a fresh 30-second context for PaymentService.Charge and relies on TCP retransmission"
+      - "It skips UserService.GetUser during high traffic and broadcasts WatchOrderEvents before saving the PENDING order"
+      - "It caps UserService.GetUser at 150ms and PaymentService.Charge at 400ms via sub-budgets while forwarding idempotency_key to prevent double charges"
+      - "It invokes UserService and PaymentService as direct in-process Go functions so no grpc-timeout headers cross the network"
+    options_vi:
+      - "Đặt lại deadline từ Gateway sang context mới 30 giây cho PaymentService.Charge và trông cậy vào cơ chế truyền lại TCP"
+      - "Bỏ qua bước gọi UserService.GetUser khi lưu lượng cao và phát WatchOrderEvents trước khi lưu bản ghi đơn PENDING"
+      - "Cấp sub-budget 150ms cho UserService.GetUser và 400ms cho PaymentService.Charge, đồng thời truyền idempotency_key tránh trừ tiền kép khi retry"
+      - "Gọi UserService và PaymentService dưới dạng hàm Go trực tiếp trong cùng tiến trình để không gửi header grpc-timeout qua mạng"
+    correct_index: 2
+    explanation: "Per-hop sub-budgets ensure a 2-second Payment stall fails cleanly at 400ms without hanging HTTP Gateway, and locking idempotency_key in Payment's DB guarantees retrying CreateOrder never creates duplicate orders or double charges."
+    explanation_vi: "Sub-budget theo từng hop giúp kịch bản Payment chậm 2 giây tự ngắt gọn ở mốc 400ms không làm treo HTTP Gateway, còn khóa idempotency_key trong DB Payment bảo đảm retry CreateOrder không bao giờ trừ tiền hai lần."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "During the Capstone failure drill where an Order Service pod receives SIGTERM while clients subscribe to WatchOrderEvents, what shutdown and recovery flow avoids lost or duplicate events?"
+    prompt_vi: "Trong kịch bản kiểm tra hỏng hóc Capstone khi pod Order Service nhận SIGTERM lúc client đang mở WatchOrderEvents, luồng shutdown và khôi phục nào ngăn mất hoặc trùng sự kiện?"
+    options:
+      - "Flip grpc.health.v1.Health to NOT_SERVING, run GracefulStop() with a timed Stop() fallback, and have clients reconnect with last_event_id"
+      - "Call os.Exit(0) immediately upon SIGTERM so clients catch a TCP reset and replay every order event from timestamp zero"
+      - "Keep Health reporting SERVING until GracefulStop() completes so existing WatchOrderEvents streams stay pinned to the draining pod"
+      - "Ignore SIGTERM until every connected WatchOrderEvents subscriber manually closes its HTTP/2 stream"
+    options_vi:
+      - "Đổi grpc.health.v1.Health sang NOT_SERVING, chạy GracefulStop() kèm đồng hồ fallback sang Stop(), và client tự nối lại bằng last_event_id"
+      - "Gọi ngay os.Exit(0) khi nhận SIGTERM để client gặp lỗi TCP reset và đọc lại toàn bộ lịch sử đơn hàng từ mốc đầu"
+      - "Giữ trạng thái Health là SERVING tới khi GracefulStop() xong để các stream WatchOrderEvents tiếp tục bám vào pod đang tắt"
+      - "Chặn tín hiệu SIGTERM vô thời hạn cho tới khi mọi subscriber WatchOrderEvents tự chủ động đóng HTTP/2 stream"
+    correct_index: 0
+    explanation: "Flipping health to NOT_SERVING stops new traffic, GracefulStop() drains cleanly with a 15s Stop() safety timer, and passing last_event_id on reconnect lets clients resume on another replica without gaps or duplicates."
+    explanation_vi: "Đổi health sang NOT_SERVING ngăn traffic mới, GracefulStop() kèm ngưỡng dự phòng 15s gọi Stop() giúp đóng stream sạch sẽ, và client nối lại qua last_event_id đảm bảo liên tục không sót hay trùng sự kiện."
+  - id: q3
+    section_anchor: "sec-code"
+    prompt: "Why does the production Order Service startup configure grpc.StatsHandler(otelgrpc.NewServerHandler()) together with BOTH grpc.ChainUnaryInterceptor and grpc.ChainStreamInterceptor?"
+    prompt_vi: "Vì sao hàm khởi chạy Order Service chuẩn production cấu hình grpc.StatsHandler(otelgrpc.NewServerHandler()) đi kèm CẢ HAI chuỗi grpc.ChainUnaryInterceptor và grpc.ChainStreamInterceptor?"
+    options:
+      - "Because otelgrpc cannot create spans for Unary RPCs unless ChainUnaryInterceptor duplicates its header extraction"
+      - "Because StatsHandler traces Unary and Stream transport uniformly, while Recovery, Metrics, and Auth must be chained on both paths so WatchOrderEvents is protected"
+      - "Because KeepaliveParams (MaxConnectionAge) is ignored by grpc.NewServer unless identical slices are passed to both chains"
+      - "Because grpc.health.v1.Health refuses to return SERVING until a StreamServerInterceptor is registered on the server"
+    options_vi:
+      - "Vì otelgrpc không thể tạo span cho Unary RPC nếu ChainUnaryInterceptor không tự trích xuất lại trace header"
+      - "Vì StatsHandler tự động trace xuyên suốt cả Unary lẫn Stream ở tầng transport, còn Recovery, Metrics và Auth phải gắn đủ trên cả hai chuỗi để bảo vệ WatchOrderEvents"
+      - "Vì KeepaliveParams (MaxConnectionAge) bị grpc.NewServer bỏ qua nếu không truyền đủ cả hai chuỗi interceptor"
+      - "Vì grpc.health.v1.Health từ chối trả trạng thái SERVING nếu server chưa đăng ký StreamServerInterceptor"
+    correct_index: 1
+    explanation: "StatsHandler captures end-to-end OpenTelemetry traces across both Unary and Streaming RPCs, whereas Unary and Stream interceptor chains are separate—omitting ChainStreamInterceptor would leave WatchOrderEvents open to unauthenticated calls and panics."
+    explanation_vi: "StatsHandler thu thập trace OpenTelemetry liền mạch cho cả Unary lẫn Streaming, còn chuỗi Unary và Stream độc lập nên bỏ sót ChainStreamInterceptor sẽ để WatchOrderEvents lọt token giả và dễ sập khi panic."

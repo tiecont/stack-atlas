@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go coi error là value bình thường. Điều này tạo code có vẻ nhiều `if err != nil`, nhưng đổi lại đường đi của lỗi rất tường minh: nơi nào có thể fail, nơi đó phải quyết định handle hay propagate.</p><p>Một error tốt nên mang đủ context để điều tra mà không phá khả năng phân loại ở tầng trên.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go coi <code>error</code> là một value bình thường thỏa interface <code>Error() string</code>. Thay vì ném exception nhảy qua nhiều stack frame, mọi hàm có thể thất bại trả <code>error</code> tường minh để call site quyết định xử lý, retry hay truyền lên tầng trên.</p><p>Thiết kế error tốt cần đồng thời thêm ngữ cảnh thao tác để debug nhanh và bảo toàn cấu trúc lỗi để tầng trên phân loại mà không phải parse chuỗi.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,13 +6,64 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Operation</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">error value</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Handle / propagate</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>user, err := repo.FindByID(ctx, id)
-if err != nil {
-    return User{}, fmt.Errorf(&quot;find user %q: %w&quot;, id, err)
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">var ErrNotFound = errors.New(&quot;order not found&quot;)
+
+type ValidationError struct {
+    Field, Msg string
+}
+
+func (e *ValidationError) Error() string {
+    return fmt.Sprintf(&quot;invalid %s: %s&quot;, e.Field, e.Msg)
+}
+
+func (s *OrderService) Get(ctx context.Context, id string) (Order, error) {
+    order, err := s.repo.FindByID(ctx, id)
+    if err != nil {
+        if errors.Is(err, sql.ErrNoRows) {
+            return Order{}, fmt.Errorf(&quot;get order %s: %w&quot;, id, ErrNotFound)
+        }
+        return Order{}, fmt.Errorf(&quot;get order %s: %w&quot;, id, err)
+    }
+    return order, nil
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>`%w` wrap error để giữ chain. `errors.Is` kiểm tra sentinel/error chain; `errors.As` tìm error theo type. Tránh so sánh string message để quyết định logic.</p><p>Phân biệt lỗi domain, lỗi dependency và lỗi transport. HTTP 404 là transport decision; “user not found” có thể là domain/repository signal.</p><pre><span class="code-label">Example</span><code>if errors.Is(err, ErrNotFound) {
-    // map to domain/transport behavior
-}</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Một error đi từ PostgreSQL → repository → service → HTTP handler cần thêm context nhưng không bị log lặp ở mọi tầng. Thường log một lần ở boundary quan sát phù hợp, còn các tầng trong wrap/translate khi cần.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Mất root cause vì dùng `%v` thay `%w` khi muốn wrap.</li><li>So sánh `err.Error()` bằng string.</li><li>Log rồi return cùng lỗi ở mọi tầng tạo duplicate noise.</li><li>Expose raw database/internal error cho client.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Error là data + control-flow signal.</li><li>Wrap để thêm context, inspect bằng `errors.Is/As`.</li><li>Thiết kế taxonomy lỗi giúp API và observability nhất quán.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Động từ <code>%w</code> trong <code>fmt.Errorf</code> bọc lỗi thành chuỗi (error chain). Tầng trên kiểm tra bằng <code>errors.Is(err, ErrNotFound)</code> cho sentinel và <code>errors.As(err, &amp;vErr)</code> để trích struct error mang metadata như field lỗi hay retry-after. Khi cần gom nhiều lỗi (validation nhiều trường hoặc lỗi <code>Close()</code> kèm lỗi chính), <code>errors.Join(err1, err2)</code> (Go 1.20+) gộp chúng mà vẫn giữ <code>Is/As</code> cho từng nhánh.</p><p>Tách rõ tầng hạ tầng và tầng domain: repository dịch <code>sql.ErrNoRows</code> thành <code>ErrNotFound</code>, còn HTTP handler ánh xạ <code>ErrNotFound</code> sang mã <code>404</code>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Kỹ thuật lỗi</th>
+      <th>Cách kiểm tra</th>
+      <th>Đánh đổi chính</th>
+      <th>Khi nên dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Sentinel (<code>errors.New</code>)</td>
+      <td><code>errors.Is</code></td>
+      <td>Nhẹ, rõ; không mang field động</td>
+      <td>Trạng thái cố định (<code>ErrNotFound</code>, <code>ErrConflict</code>)</td>
+    </tr>
+    <tr>
+      <td>Custom struct error</td>
+      <td><code>errors.As</code></td>
+      <td>Giàu metadata; tăng coupling type</td>
+      <td>Validation, rate limit, mã lỗi driver DB</td>
+    </tr>
+    <tr>
+      <td>Wrap <code>%w</code></td>
+      <td><code>Is</code> / <code>As</code> xuyên chuỗi</td>
+      <td>Giữ root cause; cẩn thận ranh giới public</td>
+      <td>Thêm context qua các tầng nội bộ</td>
+    </tr>
+    <tr>
+      <td>Opaque <code>%v</code></td>
+      <td>Không khớp lỗi gốc</td>
+      <td>Ẩn implementation, cắt chuỗi lỗi</td>
+      <td>Boundary public ngăn phụ thuộc driver</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trên đường đi PostgreSQL → repository → service → HTTP handler, mỗi tầng chỉ nên làm <em>một</em> việc: xử lý/log hoặc wrap và trả lên. Log một lần duy nhất tại boundary trên cùng (middleware HTTP/gRPC hoặc worker) kèm request ID giúp mỗi sự cố tạo đúng một structured log sạch, không gây nhiễu cảnh báo.</p><div class="callout"><strong>Production note:</strong> Không bao giờ trả thô <code>err.Error()</code> ra HTTP client vì chuỗi wrap nội bộ có thể lộ tên bảng SQL hoặc host nội bộ; luôn map sang mã lỗi công khai ở transport layer.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>So sánh <code>err == ErrNotFound</code> trực tiếp khiến code gãy ngay khi lỗi được wrap.</li><li>Parse <code>strings.Contains(err.Error(), ...)</code> để điều khiển logic.</li><li>Log rồi vẫn return ở cả 3 tầng tạo duplicate log storm.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Wrap bằng <code>%w</code>, phân loại bằng <code>errors.Is</code>/<code>errors.As</code>, gom nhiều lỗi bằng <code>errors.Join</code>.</li><li>Tách domain error khỏi mã trạng thái transport.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Dùng nhầm <code>%v</code> thay <code>%w</code> gây bão HTTP 500 giả:</strong> Refactor đổi <code>%w</code> thành <code>%v</code> cắt đứt error chain, làm <code>errors.Is(err, ErrNotFound)</code> luôn <code>false</code> và map sai 404 thành 500. <em>Chẩn đoán:</em> viết unit test kiểm tra <code>errors.Is/As</code> ở handler. <em>Khắc phục:</em> dùng <code>%w</code> ở nội bộ và test ánh xạ lỗi tại boundary.</li><li><strong>Nuốt lỗi <code>Close()</code> khi ghi file/stream:</strong> <code>defer f.Close()</code> bỏ qua lỗi flush khiến file bị cắt cụt khi disk đầy. <em>Chẩn đoán:</em> bật linter <code>errcheck</code> trên CI. <em>Khắc phục:</em> dùng named return và gộp <code>err = errors.Join(err, f.Close())</code>.</li><li><strong>Lộ schema nội bộ và log storm khi DB downtime:</strong> Log lặp ở mọi tầng vừa đốt quota log vừa gửi thẳng lỗi Postgres xuống client. <em>Khắc phục:</em> log tập trung ở boundary trên cùng và trả message công khai cố định.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

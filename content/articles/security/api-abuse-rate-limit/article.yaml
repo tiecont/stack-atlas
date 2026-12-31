@@ -6,16 +6,28 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-security-hardening
+- path_id: security-observability-engineer
+  module_id: security-hardening-ops
+prerequisites:
+- season-17-security-for-go-backend-10-secrets-key-management
+related:
+- season-11-reliability-engineering-06-rate-limiting
+- season-17-security-for-go-backend-12-supply-chain
+- season-17-security-for-go-backend-13-security-testing
+exercises:
+- go-rate-limiter
+- py-rate-window
+checkpoint_id: articles/security/api-abuse-rate-limit
 status: published
 url: /articles/security/api-abuse-rate-limit/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/11-api-abuse-rate-limit.html
+created_at: '2025-08-21'
+updated_at: '2026-12-09'
 schema_version: 1

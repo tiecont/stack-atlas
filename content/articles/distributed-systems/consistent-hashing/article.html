@@ -1,4 +1,145 @@
-<section id="ring"><h2>Ring</h2><div class="diagram"><pre>node A
-/           keys        node B
-\        /
-  node C</pre></div></section><section id="virtual-nodes"><h2>Virtual nodes</h2><p>Nhiều virtual nodes giúp phân bố load đều hơn giữa physical nodes.</p></section><section id="use"><h2>Use</h2><p>Concept này xuất hiện trong cache clusters và nhiều distributed stores.</p></section>
+<p class="lead"><strong>Consistent Hashing</strong> giải quyết bài toán cốt tử khi tập node lưu trữ thay đổi liên tục: làm sao thêm hoặc bớt máy chủ mà chỉ di chuyển khoảng <code>K/N</code> khóa thay vì đảo lộn gần như toàn bộ keyspace như phép chia lấy dư <code>hash(key) % N</code>. Khi kết hợp với <strong>Virtual Nodes</strong>, vòng băm phân bổ tải đồng đều ngay cả trên cụm không đồng nhất phần cứng.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Vòng Consistent Hashing hiển thị các virtual nodes theo chiều kim đồng hồ và vùng khóa nhỏ di chuyển khi thêm Node D">
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Consistent Hash Ring (0 .. 2^32 - 1) &amp; Virtual Nodes</text>
+<circle cx="176" cy="112" r="64" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+<path d="M176,48 A64,64 0 0,1 232,80" fill="none" stroke="#d97706" stroke-width="4"/>
+<circle cx="176" cy="48" r="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="176" y="51" text-anchor="middle" fill="#075985" font-size="8" font-weight="700">A1</text>
+<circle cx="232" cy="80" r="10" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="232" y="83" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">D1</text>
+<circle cx="232" cy="144" r="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="232" y="147" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">B1</text>
+<circle cx="176" cy="176" r="10" fill="#f3e8ff" stroke="#9333ea" stroke-width="2"/>
+<text x="176" y="179" text-anchor="middle" fill="#6b21a8" font-size="8" font-weight="700">C1</text>
+<circle cx="120" cy="144" r="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="120" y="147" text-anchor="middle" fill="#075985" font-size="8" font-weight="700">A2</text>
+<circle cx="120" cy="80" r="10" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="120" y="83" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">B2</text>
+<circle cx="206" cy="56" r="4" fill="#dc2626"/>
+<text x="228" y="45" text-anchor="middle" fill="#dc2626" font-size="9" font-weight="700">key k1</text>
+<text x="176" y="109" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Clockwise</text>
+<text x="176" y="123" text-anchor="middle" fill="#475569" font-size="9">lookup</text>
+<rect x="296" y="42" width="322" height="58" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="457" y="61" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Thêm Node D (D1): Chỉ cung A1 -&gt; D1 di chuyển</text>
+<text x="457" y="77" text-anchor="middle" fill="#0f172a" font-size="9">k1 chuyển từ B1 sang D1; phần còn lại giữ nguyên chủ</text>
+<text x="457" y="92" text-anchor="middle" fill="#475569" font-size="9">Tỷ lệ remap: ~K / N thay vì ~K * (N - 1) / N của Modulo</text>
+<rect x="296" y="112" width="322" height="72" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="457" y="131" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Virtual Nodes (V = 100..200 / physical node)</text>
+<text x="457" y="148" text-anchor="middle" fill="#0f172a" font-size="9">Độ lệch chuẩn tải giảm theo ~ 1 / sqrt(V) (&lt; 10%)</text>
+<text x="457" y="163" text-anchor="middle" fill="#0f172a" font-size="9">Node crash phân tán tải đều sang nhiều máy khác nhau</text>
+<text x="457" y="177" text-anchor="middle" fill="#475569" font-size="9">Hỗ trợ máy mạnh hơn gán nhiều vnode hơn (weighted)</text>
+</svg>
+<figcaption>Khi chèn Node D lên vòng băm, chỉ các khóa nằm trong khoảng tiền nhiệm của từng vnode D thay đổi ánh xạ; khi tìm nhiều replica, phải bỏ qua các vnode cùng máy vật lý.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="vong-bam-va-virtual-nodes">Cơ chế Hash Ring và toán học của Virtual Nodes</h2>
+<p>Với hàm băm truyền thống <code>hash(key) % N</code>, việc tăng từ 10 lên 11 node làm xấp xỉ <code>91%</code> khóa bị đổi đích, gây ra cache stampede đánh sập tầng database phía sau. <strong>Consistent Hashing</strong> đưa cả tên node và dữ liệu key lên cùng một không gian vòng tròn khép kín <code>[0, 2^32 - 1]</code> (hoặc <code>2^64 - 1</code>) bằng hàm băm phân phối đều như Murmur3 hoặc xxHash. Một khóa thuộc quyền sở hữu của node đầu tiên gặp được khi đi theo chiều kim đồng hồ từ vị trí <code>hash(key)</code>, tìm kiếm nhị phân tốn <code>O(log M)</code>.</p>
+<p>Nếu mỗi máy vật lý chỉ đặt đúng 1 điểm trên vòng tròn, phân bố ngẫu nhiên với cụm nhỏ (ví dụ 5–10 máy) tạo ra các cung chênh lệch lớn gấp 3–4 lần và khi 1 máy chết, toàn bộ tải của nó dồn thẳng lên duy nhất máy kế tiếp. <strong>Virtual Nodes (vnodes)</strong> khắc phục cả hai: mỗi máy vật lý tạo <code>V</code> điểm ảo rải đều khắp vòng tròn (thường <code>100–200</code> vnodes). Theo thống kê phân bố điểm ngẫu nhiên, độ lệch chuẩn dung lượng giảm theo <code>1 / sqrt(V)</code> (ở <code>V = 150</code> chỉ còn dưới 8%), đồng thời khi một máy sập, tải của nó được chia nhỏ đều ra toàn cụm thay vì đè bẹp một hàng xóm.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-thuat-toan-bam-phan-tan">So sánh các thuật toán băm phân tán</h2>
+<table>
+<thead>
+<tr><th>Thuật toán</th><th>Khóa di chuyển khi đổi N</th><th>Độ lệch chuẩn tải</th><th>Bộ nhớ bảng định tuyến</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Modulo Hash (<code>% N</code>)</strong></td><td>Rất cao (<code>~(N-1)/N</code>)</td><td>Rất thấp</td><td><code>O(1)</code></td></tr>
+<tr><td><strong>Ring cơ bản (<code>V = 1</code>)</strong></td><td>Tối ưu (<code>~1/N</code>)</td><td>Rất cao (25–50% với cụm nhỏ)</td><td><code>O(N)</code></td></tr>
+<tr><td><strong>Ring + Virtual Nodes (<code>V = 150</code>)</strong></td><td>Tối ưu (<code>~1/N</code>)</td><td>Thấp (&lt; 8%); hỗ trợ trọng số</td><td><code>O(N * V)</code></td></tr>
+<tr><td><strong>Jump Consistent Hash</strong></td><td>Tối ưu (<code>~1/N</code>)</td><td>Cực thấp; không cần bảng ring</td><td><code>O(1)</code> nhưng không xóa tùy ý node giữa</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-ring-go">Triển khai Consistent Hash Ring hỗ trợ RF Replica Distinct</h2>
+<p>Một lỗi phổ biến khi triển khai consistent hashing là lấy <code>RF</code> điểm liên tiếp trên ring mà không kiểm tra trùng physical host. Đoạn mã Go dưới đây đảm bảo trả về đúng <code>rf</code> máy vật lý khác nhau:</p>
+<pre><code class="language-go">package hashring
+
+import (
+	"fmt"
+	"hash/fnv"
+	"sort"
+	"sync"
+)
+
+type vnode struct {
+	hash   uint64
+	nodeID string
+}
+
+type Ring struct {
+	mu    sync.RWMutex
+	ring  []vnode
+	nodes map[string]struct{}
+}
+
+func hash64(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
+}
+
+func (r *Ring) AddNode(nodeID string, vnodes int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.nodes == nil {
+		r.nodes = make(map[string]struct{})
+	}
+	r.nodes[nodeID] = struct{}{}
+	for i := 0; i &lt; vnodes; i++ {
+		h := hash64(fmt.Sprintf("%s#%d", nodeID, i))
+		r.ring = append(r.ring, vnode{hash: h, nodeID: nodeID})
+	}
+	sort.Slice(r.ring, func(i, j int) bool { return r.ring[i].hash &lt; r.ring[j].hash })
+}
+
+func (r *Ring) GetReplicas(key string, rf int) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.ring) == 0 || rf &lt;= 0 {
+		return nil
+	}
+	target := hash64(key)
+	idx := sort.Search(len(r.ring), func(i int) bool { return r.ring[i].hash &gt;= target })
+	seen := make(map[string]struct{}, rf)
+	out := make([]string, 0, rf)
+	for step := 0; step &lt; len(r.ring) &amp;&amp; len(out) &lt; rf; step++ {
+		cand := r.ring[(idx+step)%len(r.ring)].nodeID
+		if _, dup := seen[cand]; dup {
+			continue // Tránh đặt 2 replica trên cùng physical node
+		}
+		seen[cand] = struct{}{}
+		out = append(out, cand)
+	}
+	return out
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes của Consistent Hashing</h2>
+<ul>
+<li><strong>Đặt nhiều bản sao lên cùng một máy vật lý:</strong> Đi dọc vòng vnode để chọn <code>RF = 3</code> replica nhưng quên lọc trùng <code>nodeID</code> hoặc Availability Zone khiến mất 1 máy là mất toàn bộ dữ liệu.</li>
+<li><strong>Bùng nổ metadata do chọn quá nhiều vnodes:</strong> Đặt <code>V = 2048</code> trên cụm hàng trăm node làm phình bảng gossip và nhân số phiên streaming repair lên hàng chục nghìn (bẫy kinh điển của Cassandra đời cũ, nay hạ về <code>16</code> với token allocation algorithm).</li>
+<li><strong>Cascading overload khi mất một node nóng:</strong> Nếu lưu lượng đang ở sát 80% sức chịu tải, tải từ node chết đổ sang các node kế tiếp có thể kéo sập dây chuyền nếu không áp dụng <em>Bounded-Load Consistent Hashing</em>.</li>
+<li><strong>Khác biệt hàm băm giữa các ngôn ngữ client:</strong> Service Go dùng FNV-1a còn service Java dùng Murmur3 dẫn tới hai client định tuyến cùng một khóa sang hai cache node khác nhau, gây stale cache.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Lưu ý triển khai:</strong> Consistent hashing giải quyết độ lệch kích thước keyspace giữa các node, nhưng hoàn toàn không giải quyết được single-key hotspot vì mọi truy vấn tới cùng một khóa vẫn rơi vào đúng một chủ sở hữu trên vòng tròn.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-consistent-hashing">Checklist triển khai Consistent Hashing</h2>
+<ul class="checklist">
+<li>Chọn số vnodes hợp lý (thường 100–200 cho cache ring, hoặc 16–64 kèm thuật toán tối ưu token cho database).</li>
+<li>Bắt buộc deduplicate theo physical host và Availability Zone khi duyệt vòng chọn <code>RF &gt; 1</code> bản sao.</li>
+<li>Chuẩn hóa duy nhất một hàm băm deterministic (ví dụ Murmur3/xxHash64 + seed cố định) trên mọi SDK client.</li>
+<li>Cân nhắc <em>Bounded-Load Consistent Hashing</em> để chặn sập dây chuyền khi lưu lượng đột biến vào một node.</li>
+<li>Giám sát phân phối số khóa và CPU giữa các node sau mỗi lần scale in/out để tinh chỉnh trọng số vnode.</li>
+</ul>
+</section>

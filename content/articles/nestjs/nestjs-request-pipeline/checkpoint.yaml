@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-request-pipeline
+article_slug: articles/nestjs/nestjs-request-pipeline
+title: "NestJS Request Lifecycle: Middleware, Guards, Interceptors và Filters Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: lifecycle-ordering
+    prompt: "In what exact order do NestJS pipeline layers execute for an incoming request before invoking the controller route handler?"
+    prompt_vi: "Các tầng trong pipeline của NestJS thực thi theo đúng thứ tự nào đối với một request đến trước khi gọi vào controller route handler?"
+    options:
+      - "Guards -> Middleware -> Pipes -> Interceptors (pre)"
+      - "Middleware -> Guards -> Interceptors (pre) -> Pipes"
+      - "Middleware -> Pipes -> Guards -> Interceptors (pre)"
+      - "Interceptors (pre) -> Middleware -> Guards -> Pipes"
+    options_vi:
+      - "Guards -> Middleware -> Pipes -> Interceptors (pre)"
+      - "Middleware -> Guards -> Interceptors (pre) -> Pipes"
+      - "Middleware -> Pipes -> Guards -> Interceptors (pre)"
+      - "Interceptors (pre) -> Middleware -> Guards -> Pipes"
+    correct_index: 1
+    explanation: "NestJS runs Middleware first, then Guards (with ExecutionContext), then pre-controller Interceptors, and finally Pipes before entering the route handler."
+    explanation_vi: "NestJS chạy Middleware trước tiên, tiếp theo là Guards (đã có ExecutionContext), rồi nhánh vào của Interceptors, và cuối cùng là Pipes ngay trước khi gọi route handler."
+  - id: q2
+    section_anchor: layer-responsibilities
+    prompt: "Why should RBAC permission checks using custom @RequirePermissions() decorators live in a Guard rather than an Express Middleware?"
+    prompt_vi: "Tại sao kiểm tra phân quyền RBAC dựa trên decorator @RequirePermissions() phải đặt ở Guard thay vì Express Middleware?"
+    options:
+      - "Because Express Middleware cannot inspect HTTP headers or cookies"
+      - "Because Guards automatically encrypt JSON response bodies"
+      - "Because Guards receive ExecutionContext and can read handler/class metadata via Reflector, whereas Middleware does not know which handler will execute"
+      - "Because Middleware runs after Pipes and cannot reject unauthorized payloads early"
+    options_vi:
+      - "Vì Express Middleware không thể đọc HTTP header hoặc cookie"
+      - "Vì Guards tự động mã hóa nội dung JSON phản hồi"
+      - "Vì Guards nhận được ExecutionContext để đọc metadata của handler/class qua Reflector, trong khi Middleware không biết handler nào sẽ chạy"
+      - "Vì Middleware chạy sau Pipes nên không thể từ chối sớm request trái phép"
+    correct_index: 2
+    explanation: "Middleware executes before NestJS resolves the target controller method and has no ExecutionContext; Guards run with full access to ExecutionContext and Reflector."
+    explanation_vi: "Middleware chạy trước khi NestJS xác định controller method đích nên không có ExecutionContext; Guards có toàn quyền truy cập ExecutionContext và Reflector để đọc metadata."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "What happens when a controller method injects @Res() without setting { passthrough: true }?"
+    prompt_vi: "Điều gì xảy ra khi một method controller inject @Res() mà không truyền tùy chọn { passthrough: true }?"
+    options:
+      - "NestJS automatically upgrades the controller to Scope.REQUEST"
+      - "NestJS skips all Global Guards registered via APP_GUARD"
+      - "NestJS converts all exceptions into HTTP 200 responses"
+      - "NestJS switches the handler to library-specific mode, bypassing post-controller Interceptors and automatic serialization, and hangs if res.send()/res.json() is not called manually"
+    options_vi:
+      - "NestJS tự động nâng controller đó lên Scope.REQUEST"
+      - "NestJS bỏ qua toàn bộ Global Guards đăng ký qua APP_GUARD"
+      - "NestJS biến mọi ngoại lệ thành phản hồi HTTP 200"
+      - "NestJS chuyển handler sang chế độ library-specific, bỏ qua post-controller Interceptors cùng cơ chế serialization tự động, và làm treo request nếu không tự gọi res.send()/res.json()"
+    correct_index: 3
+    explanation: "Using @Res() without passthrough: true opts out of NestJS standard response handling, disabling post-interceptors and ClassSerializerInterceptor and requiring manual response completion."
+    explanation_vi: "Dùng @Res() không kèm passthrough: true khiến NestJS tắt cơ chế xử lý phản hồi chuẩn, vô hiệu hóa post-interceptors cùng ClassSerializerInterceptor và buộc lập trình viên tự kết thúc response."

@@ -1,1 +1,85 @@
-<p class="lead">Vận hành Kafka là quan sát bottleneck theo partition, broker và consumer. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="consumer-lag">Consumer lag</h2><p>Lag = log end offset - consumer committed/processed position (tùy metric). Lag tăng có thể do producer burst, consumer chậm, downstream chậm hoặc rebalance.</p><h2 id="broker-signals">Broker signals</h2><p>Theo dõi request latency, bytes in/out, disk utilization, under-replicated/ISR health, controller health, produce/fetch errors và throttling.</p><h2 id="partition-economics">Partition economics</h2><p>Nhiều partition tăng parallelism nhưng cũng tăng metadata, file handles, replication work và rebalance complexity. Capacity planning phải benchmark message size và throughput thật.</p><h2 id="share-groups">Share Groups</h2><p>Kafka 4.2 đưa Share Groups/Kafka Queues tới production-ready: consumer có thể nhận record theo kiểu queue/shared delivery thay vì assignment partition truyền thống. Đây là semantics khác consumer group classic và cần đánh giá theo workload.</p><div class="callout note"><strong>Version note</strong>Season này viết theo bối cảnh Kafka 4.3.x năm 2026; luôn kiểm tra broker/client version khi dùng feature mới.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Lag là symptom, không phải root cause.</li><li>Partition count là cost model.</li><li>Share Groups mở thêm queue semantics trong Kafka 4.x.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Vận hành Kafka production đòi hỏi kết hợp time lag của consumer, sức khỏe broker (ISR, handler idle), kinh tế partition và lựa chọn đúng giữa Consumer Group với Share Group (KIP-932) trên Kafka 4.x.</p>
+
+<h2 id="consumer-lag">Consumer lag</h2>
+<p><strong>Offset lag</strong> (<code>log_end_offset - committed_offset</code>) chỉ đếm số bản ghi tồn, còn <strong>time lag</strong> mới phản ánh trực tiếp độ trễ SLA. Lag là triệu chứng chứ không phải nguyên nhân gốc: nó có thể do producer burst, consumer nghẽn DB/CPU, rebalance lặp hoặc broker throttle fetch quota.</p>
+
+<h2 id="broker-signals">Broker signals</h2>
+<p>Bộ Golden Signals ở tầng broker gồm: <code>UnderReplicatedPartitions</code> (&gt;0 kéo dài báo hiệu replica tụt hậu vì đĩa/mạng), <code>OfflinePartitionsCount</code> (luôn phải bằng 0), <code>RequestHandlerAvgIdlePercent</code> (&lt;0.3 báo I/O thread bão hòa), <code>NetworkProcessorAvgIdlePercent</code> và p99 <code>TotalTimeMs</code>. Consumer đọc lùi dữ liệu lạnh khỏi Linux page cache có thể kéo tụt <code>RequestHandlerAvgIdlePercent</code> và làm chậm luôn đường produce.</p>
+
+<h2 id="partition-economics">Partition economics</h2>
+<p>Công thức capacity cơ bản là <code>partitions &gt;= max(T / P, T / C)</code> theo throughput thực đo mỗi partition. Tuy nhiên, tạo quá nhiều partition làm phình metadata RAM, tăng file handle, giảm kích thước batch và kéo dài failover; giữ giới hạn an toàn khoảng &lt;= 4.000 replica/broker.</p>
+
+<h2 id="share-groups">Share Groups</h2>
+<p><strong>KIP-932 Share Groups (Queues for Kafka)</strong> — production-ready từ Kafka 4.2/4.3 — cho phép nhiều consumer cùng chia sẻ record từ một partition, phá bỏ giới hạn <code>#consumers &lt;= #partitions</code>. Broker cấp <strong>acquisition lock</strong> (mặc định 30s) cho từng record với 3 trạng thái xác nhận: <code>ACCEPT</code> (xong), <code>RELEASE</code> (trả lại worker khác thử lại) và <code>REJECT</code> (chuyển sang archived sau khi chạm <code>delivery.count.limit</code>).</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="So sánh Consumer Group phân chia theo partition và Kafka 4.x Share Group chia sẻ theo bản ghi"><defs><marker id="sg-arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer Group (Partition-Bound) vs Share Group (KIP-932 Queue)</text><rect x="16" y="36" width="336" height="172" rx="12" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.2"/><text x="184" y="54" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="800">Consumer Group: 1 partition = max 1 consumer</text><rect x="30" y="70" width="90" height="36" rx="8" fill="#e0f2fe" stroke="#0284c7"/><text x="75" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Partition 0</text><rect x="30" y="118" width="90" height="36" rx="8" fill="#e0f2fe" stroke="#0284c7"/><text x="75" y="140" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Partition 1</text><rect x="184" y="70" width="152" height="36" rx="8" fill="#dcfce7" stroke="#16a34a"/><text x="260" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Consumer 1 (Ordered)</text><rect x="184" y="118" width="152" height="36" rx="8" fill="#dcfce7" stroke="#16a34a"/><text x="260" y="140" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Consumer 2 (Ordered)</text><rect x="184" y="164" width="152" height="32" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-dasharray="4 3"/><text x="260" y="184" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="800">Consumer 3 (Idle!)</text><path d="M120 88 L178 88" stroke="#0284c7" stroke-width="2.2" marker-end="url(#sg-arr)"/><path d="M120 136 L178 136" stroke="#0284c7" stroke-width="2.2" marker-end="url(#sg-arr)"/><rect x="368" y="36" width="336" height="172" rx="12" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2"/><text x="536" y="54" text-anchor="middle" fill="#166534" font-size="11" font-weight="800">Share Group (4.2+): chia sẻ theo từng record</text><rect x="382" y="70" width="104" height="124" rx="8" fill="#fef3c7" stroke="#d97706"/><text x="434" y="88" text-anchor="middle" fill="#78350f" font-size="11" font-weight="800">Partition 0</text><rect x="394" y="96" width="80" height="24" rx="5" fill="#fde68a" stroke="#d97706"/><text x="434" y="112" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">rec #101</text><rect x="394" y="126" width="80" height="24" rx="5" fill="#fde68a" stroke="#d97706"/><text x="434" y="142" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">rec #102</text><rect x="394" y="156" width="80" height="24" rx="5" fill="#fde68a" stroke="#d97706"/><text x="434" y="172" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">rec #103</text><rect x="546" y="68" width="144" height="36" rx="8" fill="#dcfce7" stroke="#16a34a"/><text x="618" y="90" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Worker 1 (ACCEPT)</text><rect x="546" y="114" width="144" height="36" rx="8" fill="#e0f2fe" stroke="#0284c7"/><text x="618" y="136" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Worker 2 (RELEASE)</text><rect x="546" y="160" width="144" height="36" rx="8" fill="#fee2e2" stroke="#dc2626"/><text x="618" y="182" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="800">Worker 3 (REJECT)</text><path d="M486 108 L516 108 L516 86 L540 86" fill="none" stroke="#0284c7" stroke-width="2" marker-end="url(#sg-arr)"/><path d="M486 138 L540 132" fill="none" stroke="#0284c7" stroke-width="2" marker-end="url(#sg-arr)"/><path d="M486 168 L516 168 L516 178 L540 178" fill="none" stroke="#0284c7" stroke-width="2" marker-end="url(#sg-arr)"/></svg><figcaption>Share Group gỡ giới hạn số consumer theo partition nhưng hy sinh strict per-partition ordering.</figcaption></figure>
+
+<pre><span class="code-label">yaml</span><code class="language-yaml">groups:
+  - name: kafka-broker-health
+    rules:
+      - alert: KafkaUnderReplicatedPartitions
+        expr: sum(kafka_server_replicamanager_underreplicatedpartitions) &gt; 0
+        for: 5m
+      - alert: KafkaRequestHandlerSaturated
+        expr: kafka_server_kafkarequesthandlerpool_requesthandleravgidlepercent &lt; 0.3
+        for: 5m</code></pre>
+
+<table>
+<thead>
+<tr>
+<th>Tiêu chí</th>
+<th>Consumer Group</th>
+<th>Share Group (KIP-932, 4.2+)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Đơn vị chia tải</td>
+<td>Partition độc quyền</td>
+<td>Từng record với acquisition lock</td>
+</tr>
+<tr>
+<td>Số consumer tối đa</td>
+<td>Bằng số partition</td>
+<td>Vượt xa số partition</td>
+</tr>
+<tr>
+<td>Thứ tự xử lý</td>
+<td>Nghiêm ngặt trong partition</td>
+<td>Không đảm bảo strict order</td>
+</tr>
+<tr>
+<td>Xác nhận</td>
+<td>Commit offset liên tục</td>
+<td><code>ACCEPT</code> / <code>RELEASE</code> / <code>REJECT</code></td>
+</tr>
+<tr>
+<td>Bài toán phù hợp</td>
+<td>Event sourcing, CDC, state machine</td>
+<td>Work queue, AI/video job, webhook</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout note"><strong>Version note</strong>Season này viết theo bối cảnh Kafka 4.3.x năm 2026; luôn kiểm tra phiên bản broker và client driver trước khi bật Share Groups.</div>
+
+<div class="callout warn"><strong>Share Group không thay thế Consumer Group</strong>Không dùng Share Group cho pipeline đòi hỏi thứ tự theo key hoặc replay tự do theo offset; nó dành riêng cho mô hình competing-consumer queue.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Page cache thrashing đẩy <code>UnderReplicatedPartitions &gt; 0</code>:</strong> Nhóm analytics replay dữ liệu 3 ngày trước gây đọc đĩa ngẫu nhiên ồ ạt, kéo <code>RequestHandlerAvgIdlePercent &lt; 0.15</code>. <em>Khắc phục:</em> áp <code>consumer_byte_rate</code> quota cho replay và dùng Tiered Storage cho dữ liệu lạnh. <em>Tín hiệu:</em> <code>UnderReplicatedPartitions</code>, <code>RequestHandlerAvgIdlePercent</code> và <code>disk_read_iops</code>.</li>
+<li><strong>Partition explosion làm chậm restart và failover:</strong> Tạo mặc định 100 partition/topic đẩy cụm nhỏ lên &gt;30.000 replica, kéo dài broker restart tới 15 phút. <em>Khắc phục:</em> giới hạn &lt;= 4.000 replica/broker theo benchmark thực. <em>Tín hiệu:</em> <code>PartitionCount</code>, <code>RequestQueueTimeMs</code> và <code>LeaderElectionRateAndTimeMs</code>.</li>
+<li><strong>Acquisition lock expiry storm trong Share Group:</strong> Job xử lý mất 45s vượt <code>group.share.record.lock.duration.ms</code> (30s) khiến record bị thu hồi lặp lại tới trần <code>delivery.count.limit</code> rồi archived. <em>Khắc phục:</em> đặt lock duration lớn hơn p99 thời gian xử lý. <em>Tín hiệu:</em> <code>share_group_records_released</code> và <code>share_group_records_archived</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Giám sát time lag song song với Golden Signals của broker (<code>UnderReplicatedPartitions</code>, <code>OfflinePartitionsCount</code>, <code>RequestHandlerAvgIdlePercent</code>).</li>
+<li>Tính số partition từ benchmark thực tế và giữ hạn mức replica/broker hợp lý.</li>
+<li>Dùng Share Groups (Kafka 4.2+) cho work queue nặng không cần thứ tự thay vì tạo hàng trăm partition.</li>
+<li>Áp fetch quota cho tác vụ replay lịch sử để bảo vệ page cache đường ghi production.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-12-runtime-diagnostics
+article_slug: articles/golang/runtime-diagnostics
+title: "Runtime Diagnostics trong Production Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: bao-ve-debug-surface
+    prompt: "Why is adding a blank import `_ \"net/http/pprof\"` hazardous in production Go services, and how should pprof endpoints be exposed safely?"
+    prompt_vi: "Vì sao việc dùng blank import `_ \"net/http/pprof\"` lại tiềm ẩn rủi ro lớn trong các Go service production, và các endpoint pprof nên được thiết lập an toàn như thế nào?"
+    options:
+      - "Importing net/http/pprof keeps continuous 100% CPU profiling running automatically from startup, doubling container CPU bills"
+      - "pprof handlers only function on port 8080 behind a public Ingress because go tool pprof requires external TLS termination"
+      - "Adding pprof to an application binary requires compiling with CGO_ENABLED=1 and shipping the Go toolchain in the runtime image"
+      - "Its init() registers /debug/pprof/* on global DefaultServeMux; instead mount explicit handlers on an isolated admin ServeMux (127.0.0.1:6060)"
+    options_vi:
+      - "Import net/http/pprof tự động bật CPU profiling liên tục 100% ngay từ lúc khởi động, làm tăng gấp đôi chi phí CPU của container"
+      - "Các handler pprof chỉ hoạt động trên cổng 8080 sau Ingress công cộng vì go tool pprof bắt buộc phải đi qua TLS termination bên ngoài"
+      - "Tích hợp pprof vào binary ứng dụng bắt buộc phải biên dịch với CGO_ENABLED=1 và đóng gói kèm Go toolchain trong runtime image"
+      - "Hàm init() tự đăng ký /debug/pprof/* vào DefaultServeMux toàn cục; cần đăng ký tường minh trên ServeMux admin cô lập (127.0.0.1:6060)"
+    correct_index: 3
+    explanation: "Never rely on http.DefaultServeMux in production: a nil public handler exposes CPU-profile DoS and /cmdline info to the Internet. Register explicit pprof handlers on a dedicated internal ServeMux (accessible via kubectl port-forward or NetworkPolicy), omit /cmdline if flags hold secrets, and add a single-flight atomic.Bool limiter."
+    explanation_vi: "Tuyệt đối không dùng http.DefaultServeMux trên production vì handler nil ở cổng công cộng sẽ phơi bày tấn công DoS CPU profile và lộ tham số /cmdline. Cần đăng ký tường minh trên ServeMux quản trị cô lập (truy cập qua kubectl port-forward hoặc NetworkPolicy) kèm giới hạn single-flight atomic.Bool."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "On-call engineers run `go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=30` during a CPU incident, but the connection drops at second 10 with no data; meanwhile, another team enabled `runtime.SetMutexProfileFraction(1)` permanently in prod and saw CPU usage jump dramatically. What caused each issue?"
+    prompt_vi: "Đội on-call chạy `go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=30` khi CPU tăng cao nhưng kết nối luôn bị ngắt ở giây thứ 10 không thu được dữ liệu; trong khi đó một đội khác bật cố định `runtime.SetMutexProfileFraction(1)` trên production và thấy tải CPU vọt lên rõ rệt. Nguyên nhân của từng lỗi là gì?"
+    options:
+      - "go tool pprof caps CPU profiles at 10 seconds over kubectl port-forward, and SetMutexProfileFraction(1) deadlocks sync.RWMutex"
+      - "Admin WriteTimeout (10s) was shorter than the 30s profile (needs >= 60s), and fraction=1 sampled 100% of lock events instead of sparse sampling"
+      - "ReadHeaderTimeout: 5s interrupted the 30s profile response stream, and SetMutexProfileFraction(1) forced a Stop-The-World GC every second"
+      - "Compiling with -ldflags \"-s -w\" broke 30-second profiles, and SetMutexProfileFraction(1) only supports single-core GOMAXPROCS=1 pods"
+    options_vi:
+      - "go tool pprof giới hạn CPU profile tối đa 10 giây khi đi qua kubectl port-forward, còn SetMutexProfileFraction(1) làm deadlock sync.RWMutex"
+      - "WriteTimeout của admin server (10s) ngắn hơn profile 30s (cần >= 60s), còn fraction=1 lấy mẫu 100% mọi sự kiện lock thay vì lấy mẫu thưa"
+      - "ReadHeaderTimeout: 5s cắt ngang luồng trả dữ liệu profile 30s, còn SetMutexProfileFraction(1) ép chạy Stop-The-World GC mỗi giây"
+      - "Biên dịch với -ldflags \"-s -w\" làm hỏng profile 30 giây, còn SetMutexProfileFraction(1) chỉ hỗ trợ pod chạy GOMAXPROCS=1"
+    correct_index: 1
+    explanation: "CPU profile and trace handlers stream data only after sampling finishes (e.g., 30s), so the admin server needs a WriteTimeout exceeding max capture length (e.g., 65s). And setting block/mutex sampling rates to 1 records every event, adding severe overhead under high-throughput lock contention (use sparse rates like 5 only during investigation)."
+    explanation_vi: "Endpoint CPU profile và trace chỉ trả dữ liệu sau khi lấy mẫu xong (vd: 30s) nên WriteTimeout của admin server phải lớn hơn thời lượng lấy mẫu (vd: 65s). Đặt SetBlockProfileRate(1) hay SetMutexProfileFraction(1) ghi nhận mọi sự kiện lock gây chi phí CPU lớn (chỉ nên dùng tỷ lệ thưa như 5 khi đang điều tra)."
+  - id: q3
+    section_anchor: so-sanh-cong-cu-diagnostics
+    prompt: "How should an SRE choose among /pprof/heap, /pprof/trace, and continuous profiling (Pyroscope/Parca) when diagnosing transient 15-second OOM/CPU spikes in production?"
+    prompt_vi: "Kỹ sư SRE nên chọn lựa và kết hợp thế nào giữa /pprof/heap, /pprof/trace và continuous profiling (Pyroscope/Parca) khi chẩn đoán các đợt tăng đột biến CPU hoặc OOM diễn ra chỉ trong 15 giây trên production?"
+    options:
+      - "Wait until an OOMKill alert fires, deploy a fresh debug build with pprof enabled, and capture a 60-second /pprof/trace across all pods"
+      - "Always pass ?gc=1 to /pprof/heap during peak traffic because forcing STW GC shrinks container RSS and prevents OOMKill"
+      - "Use continuous profiling (or FlightRecorder) for fleeting spikes, keep /pprof/trace short (1-5s), and avoid /pprof/heap?gc=1 under overload"
+      - "Use /pprof/goroutine?debug=2 instead of /pprof/profile because goroutine dumps directly measure per-function CPU cycle hotspots"
+    options_vi:
+      - "Chờ cảnh báo OOMKill nổ ra, deploy bản build debug mới có gắn pprof rồi chạy lệnh lấy /pprof/trace dài 60 giây trên mọi pod"
+      - "Luôn truyền ?gc=1 khi gọi /pprof/heap trong giờ cao điểm vì ép chạy STW GC sẽ thu nhỏ RSS và ngăn chặn OOMKill"
+      - "Dùng continuous profiling (hoặc FlightRecorder) cho sự cố thoáng qua, chỉ lấy /pprof/trace ngắn (1-5s) và tránh /pprof/heap?gc=1 khi quá tải"
+      - "Dùng /pprof/goroutine?debug=2 thay cho /pprof/profile vì goroutine dump đo trực tiếp các điểm nóng tiêu thụ chu kỳ CPU theo từng hàm"
+    correct_index: 2
+    explanation: "Transient 15s spikes often OOMKill and restart the pod before a human can run port-forward, making continuous profiling (or Go 1.25+ trace.FlightRecorder) vital. For live captures, avoid ?gc=1 under overload (it forces a STW GC) and keep execution traces brief (1-5s) due to their larger output and overhead."
+    explanation_vi: "Sự cố bùng phát 15 giây thường làm pod OOMKill và restart trước khi con người kịp port-forward, nên continuous profiling (hoặc trace.FlightRecorder từ Go 1.25+) là giải pháp then chốt. Khi lấy thủ công, tránh ?gc=1 lúc quá tải (ép chạy STW GC) và chỉ lấy execution trace ngắn 1-5s."

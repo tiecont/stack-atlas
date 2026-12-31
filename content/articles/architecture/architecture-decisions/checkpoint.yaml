@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-11-architecture-decisions
+article_slug: articles/architecture/architecture-decisions
+title: "ADR và Architecture Decision Records Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cau-truc-va-gia-tri-adr"
+    prompt: "What four core sections must an Architecture Decision Record (ADR) in docs/adr/ capture so engineers 12 months later can verify whether a past decision still holds?"
+    prompt_vi: "Một bản Architecture Decision Record (ADR) lưu trong docs/adr/ cần trả lời đủ bốn mục cốt lõi nào để kỹ sư sau 12 tháng kiểm chứng xem quyết định cũ còn hợp lệ không?"
+    options:
+      - "Context (quantified load/team/replay constraints), Decision, Alternatives seriously considered and rejected, and honest Consequences (operational trade-offs)"
+      - "Sprint velocity, Kubernetes YAML manifests, developer roster, and raw Slack thread transcripts"
+      - "Executive sign-off, 50-page UML class diagrams, database ER dumps, and unit test coverage percentages"
+      - "Only the chosen technology stack and its positive benchmarks so the document remains concise"
+    options_vi:
+      - "Context (số liệu ràng buộc về tải, team, yêu cầu replay), Decision, Alternatives đã cân nhắc nghiêm túc và Consequences nêu trung thực các hệ quả vận hành"
+      - "Tốc độ sprint, toàn bộ manifest YAML Kubernetes, danh sách lập trình viên và lịch sử tin nhắn Slack thô"
+      - "Chữ ký phê duyệt lãnh đạo, sơ đồ UML dài 50 trang, bản dump ER database và tỷ lệ độ phủ unit test"
+      - "Chỉ cần ghi tên công nghệ đã chọn và các chỉ số benchmark tích cực để tài liệu thật ngắn gọn"
+    correct_index: 0
+    explanation: "Recording Context, Decision, Alternatives, and Consequences preserves the original assumptions (e.g., QPS, 7-day replay retention) and known trade-offs, letting future teams re-evaluate objectively when constraints change."
+    explanation_vi: "Ghi đủ Context, Decision, Alternatives và Consequences giúp lưu giữ giả định gốc (như QPS, retention 7 ngày) cùng cái giá phải trả, giúp đội ngũ tương lai đánh giá lại khách quan khi ràng buộc đổi thay."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A team overwrites the text of accepted ADR-014 in place when replacing Kafka, and also mandates writing ADRs for variable naming rules and linter version bumps. What two anti-patterns are undermining their ADR practice?"
+    prompt_vi: "Một nhóm chỉnh sửa đè trực tiếp nội dung ADR-014 đã Accepted khi thay đổi Kafka, đồng thời bắt buộc viết ADR cho quy tắc đặt tên biến và nâng cấp phiên bản linter. Hai anti-pattern nào đang phá hỏng quy trình ADR của họ?"
+    options:
+      - "Storing ADRs in Git instead of a shared cloud drive, and keeping ADRs under two Markdown pages"
+      - "Numbering ADRs sequentially in docs/adr/ and reviewing them inside Pull Requests alongside code changes"
+      - "Documenting rejected alternatives in ADR-014 and linking new ADRs back to older superseded records"
+      - "Mutating an accepted ADR instead of using the append-only Superseded model (erasing historical rationale), and causing 'ADR fatigue' by documenting trivial reversible choices"
+    options_vi:
+      - "Lưu ADR trong Git thay vì cất ở ổ đĩa chung, và giới hạn độ dài ADR dưới hai trang Markdown"
+      - "Đánh số thứ tự tăng dần cho ADR trong docs/adr/ và review qua Pull Request cùng với mã nguồn"
+      - "Ghi lại các phương án bị loại trong ADR-014 và trỏ ADR mới ngược về bản ghi cũ đã bị thay thế"
+      - "Chỉnh sửa đè ADR đã Accepted thay vì tuân theo mô hình append-only Superseded (làm mất bối cảnh lịch sử), và gây 'ADR fatigue' khi viết ADR cho các thay đổi vụn vặt dễ đảo ngược"
+    correct_index: 3
+    explanation: "ADRs are an append-only log reserved for hard-to-reverse boundary, data model, protocol, or infrastructure decisions; editing accepted ADRs erases history, whereas forcing ADRs on trivial tweaks causes teams to abandon them."
+    explanation_vi: "ADR là nhật ký chỉ ghi thêm (append-only) dành riêng cho các quyết định khó đảo ngược về boundary, data model, protocol hay hạ tầng; sửa đè ADR cũ làm mất lịch sử, còn lạm dụng cho việc nhỏ gây chán nản và bỏ cuộc."
+  - id: q3
+    section_anchor: "tu-dong-kiem-tra-adr"
+    prompt: "Why does the article's adrlint.Validate CI check enforce non-trivial text under ## Consequences and store ADRs inside Git (docs/adr/) rather than a 50-page Wiki spec?"
+    prompt_vi: "Vì sao bộ kiểm tra CI adrlint.Validate trong bài bắt buộc mục ## Consequences có nội dung cụ thể và khuyến nghị lưu ADR trong Git (docs/adr/) thay vì bản đặc tả 50 trang trên Wiki?"
+    options:
+      - "Because Git refuses to merge Markdown files unless every heading has at least 40 bytes of ASCII text"
+      - "To prevent post-hoc justification notes that omit negative trade-offs, and to keep architectural decisions versioned and reviewed in the exact same PR lifecycle as the code"
+      - "Because Wikis cannot store diagrams or tables, whereas CI linters automatically execute the architectural trade-offs at runtime"
+      - "To force every single Pull Request in the repository to modify an existing ADR before deployment"
+    options_vi:
+      - "Vì Git từ chối merge các tệp Markdown nếu mỗi tiêu đề không có ít nhất 40 byte ký tự ASCII"
+      - "Để chặn các ghi chú biện minh sơ sài bỏ qua hệ quả tiêu cực, đồng thời giữ quyết định kiến trúc gắn chặt với lịch sử commit và quy trình review PR cùng mã nguồn"
+      - "Vì Wiki không thể lưu sơ đồ hay bảng biểu, còn công cụ lint CI sẽ tự động thực thi các trade-off kiến trúc lúc chạy"
+      - "Để ép mọi Pull Request trong repository đều phải chỉnh sửa một ADR có sẵn trước khi triển khai"
+    correct_index: 1
+    explanation: "Requiring substantive `## Consequences` stops ADRs from turning into hollow justifications, and co-locating them in `docs/adr/` ensures reviewers cross-check design decisions directly against code diffs without Wiki staleness."
+    explanation_vi: "Bắt buộc phần `## Consequences` có nội dung thực chất ngăn ADR thành bài biện minh hình thức, còn đặt trong `docs/adr/` giúp reviewer đối chiếu trực tiếp thiết kế với mã nguồn trong PR mà không bị lỗi thời như Wiki."

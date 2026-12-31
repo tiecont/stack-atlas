@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-20-postgres-capstone
+article_slug: articles/postgresql/postgres-capstone
+title: "Capstone: Persistence Layer chịu được Production Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-performance-workflow
+    prompt: "An API endpoint backed by PostgreSQL shows degrading p99 latency under production traffic. Following the capstone performance workflow, what is the disciplined engineering sequence to fix it?"
+    prompt_vi: "Một API endpoint dùng PostgreSQL bị suy giảm p99 latency dưới tải production. Theo quy trình tối ưu hiệu năng ở bài capstone, trình tự kỹ thuật chuẩn xác là gì?"
+    options:
+      - "Double MaxOpenConns first -> add single-column indexes to every WHERE column -> ship directly without tracing queries."
+      - "Migrate from pgx to a reflection ORM -> raise statement_timeout to 60 seconds -> verify average latency on 10 staging rows."
+      - "Drop foreign keys and CHECK constraints to speed up writes -> pause autovacuum during peak traffic windows."
+      - "Trace slow API -> isolate query -> inspect EXPLAIN (ANALYZE, BUFFERS) -> fix SQL/index -> verify with a realistic-volume load test."
+    options_vi:
+      - "Tăng gấp đôi MaxOpenConns trước -> đánh index đơn cột cho mọi cột trong WHERE -> deploy thẳng không cần trace."
+      - "Chuyển từ pgx sang ORM dùng reflection -> nâng statement_timeout lên 60 giây -> đo độ trễ trung bình trên 10 dòng staging."
+      - "Xóa khóa ngoại và CHECK constraint để tăng tốc ghi -> tạm dừng autovacuum trong các khung giờ cao điểm."
+      - "Trace API chậm -> cô lập truy vấn -> đọc EXPLAIN (ANALYZE, BUFFERS) -> sửa SQL/index -> kiểm chứng bằng load test dữ liệu sát production."
+    correct_index: 3
+    explanation: "Never tune blindly: trace to pinpoint pool wait, lock wait, or SQL cost; inspect EXPLAIN (ANALYZE, BUFFERS); apply a targeted SQL/index fix; and measure p95/p99 under production-scale load testing."
+    explanation_vi: "Không bao giờ tối ưu mù: trace để xác định đúng nút nghẽn (pool, lock hay SQL), kiểm chứng qua EXPLAIN (ANALYZE, BUFFERS), sửa trúng đích SQL/index rồi đo lại bằng load test quy mô sát production."
+  - id: q2
+    section_anchor: 2-runtime-database-layer
+    prompt: "A persistence layer passes functional unit tests cleanly on a laptop, yet cascades into an outage under production concurrency. Which runtime database-layer omissions best explain this collapse?"
+    prompt_vi: "Một tầng persistence vượt qua toàn bộ unit test chức năng trên máy cá nhân nhưng sập dây chuyền dưới tải đồng thời ở production. Nhóm thiếu sót nào ở tầng runtime giải thích sát nhất sự cố này?"
+    options:
+      - "Replacing SELECT * with explicit column lists and translating pgx.ErrNoRows into explicit domain not-found errors."
+      - "Implementing keyset pagination with opaque cursors and passing filter parameters through $1 placeholders."
+      - "Unbounded pools, missing query deadlines, long lock-holding TXs, and raw driver errors instead of conflict/not-found/retry handling."
+      - "Exporting pool stats metrics and tracking per-operation query latency histograms in Prometheus."
+    options_vi:
+      - "Thay SELECT * bằng danh sách cột tường minh và dịch pgx.ErrNoRows sang lỗi domain not-found rõ ràng."
+      - "Áp dụng phân trang keyset với opaque cursor và truyền tham số lọc qua các placeholder $1."
+      - "Pool không chặn trần, thiếu query deadline, transaction giữ khóa lâu và không phân loại lỗi sang conflict/not-found/retryable."
+      - "Xuất các chỉ số pool stats và ghi nhận histogram độ trễ truy vấn theo từng thao tác trên Prometheus."
+    correct_index: 2
+    explanation: "A production persistence layer must fail controllably under concurrency: bounded pools, per-query context deadlines, short transactions, and explicit classification of not-found, conflict, and retryable errors."
+    explanation_vi: "Tầng persistence chuẩn production phải kiểm soát được lỗi dưới tải đồng thời: pool có giới hạn, mọi truy vấn có context deadline, transaction ngắn gọn và phân loại rõ lỗi not-found/conflict/retryable."
+  - id: q3
+    section_anchor: 4-operational-checklist
+    prompt: "What priority order and operational readiness artifacts define a production-hardened PostgreSQL persistence layer?"
+    prompt_vi: "Thứ tự ưu tiên và nhóm hạng mục sẵn sàng vận hành nào định nghĩa một tầng persistence PostgreSQL đủ cứng cáp cho production?"
+    options:
+      - "Performance -> ORM Convenience -> Correctness: optimize microbenchmarks first and add database constraints only after data corruption incidents."
+      - "Correctness -> Observability -> Performance: constraints, safe migrations, pool/query metrics, runbooks, load tests, and recovery clarity."
+      - "Leave migration safety, query observability, and backup/restore assumptions solely to infrastructure teams without application-layer design."
+      - "Maximize Redis cache hit ratios exclusively so PostgreSQL constraints, indexes, and connection pool metrics become unnecessary."
+    options_vi:
+      - "Performance -> tiện ích ORM -> Correctness: tối ưu microbenchmark trước và chỉ thêm database constraint sau khi có sự cố lệch dữ liệu."
+      - "Correctness -> Observability -> Performance: constraint chặt, migration an toàn, metrics pool/query, runbook, load test và giả định recovery."
+      - "Giao hoàn toàn an toàn migration, observability truy vấn và giả định backup/restore cho đội hạ tầng mà không cần thiết kế ở tầng app."
+      - "Chỉ tập trung đẩy cao hit ratio trên Redis để các ràng buộc, index và pool metrics trên PostgreSQL không còn cần thiết."
+    correct_index: 1
+    explanation: "Fast wrong writes corrupt state, and tuning without metrics is guesswork. Prioritizing correctness, then observability (pool stats + query latency histograms), then data-driven performance ensures resilient production operations."
+    explanation_vi: "Nhanh mà sai làm hỏng dữ liệu, còn tối ưu thiếu metrics chỉ là đoán mò. Đi theo thứ tự correctness -> observability (pool stats + query histograms) -> performance giúp hệ thống bền bỉ dưới tải thực."

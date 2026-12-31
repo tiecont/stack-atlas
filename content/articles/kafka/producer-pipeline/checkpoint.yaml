@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-03-producer-pipeline
+article_slug: articles/kafka/producer-pipeline
+title: "Producer internals: batch, linger và compression Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: batching-va-linger
+    prompt: "How does increasing linger.ms from 0 ms to 10 ms affect a Kafka producer's record accumulator and compression efficiency?"
+    prompt_vi: "Việc tăng linger.ms từ 0 ms lên 10 ms tác động như thế nào đến record accumulator và hiệu quả nén của Kafka producer?"
+    options:
+      - "It forces the producer to perform one blocking TCP syscall per record and then sleep 10 ms for broker ACKs"
+      - "It overrides batch.size caps so the accumulator buffers unlimited records across a full 10 ms window"
+      - "It coalesces more records per partition into denser batches, cutting syscalls/RTTs and boosting batch compression ratios"
+      - "It delays broker disk flushes by 10 ms while leaving wire-level batch sizes and syscall counts unchanged"
+    options_vi:
+      - "Buộc producer thực hiện một syscall TCP đồng bộ cho từng record rồi đợi 10 ms để nhận ACK từ broker"
+      - "Ghi đè giới hạn batch.size khiến accumulator gom không giới hạn bản ghi trong trọn cửa sổ 10 ms"
+      - "Gom thêm nhiều bản ghi cùng partition thành batch dày hơn, giảm số syscall/RTT và tăng tỷ lệ nén theo lô"
+      - "Chỉ làm trễ thao tác flush đĩa trên broker thêm 10 ms trong khi kích thước batch và số syscall không đổi"
+    correct_index: 2
+    explanation: "With linger.ms=0, the sender dispatches batches immediately whenever the socket is idle, often carrying only 1-2 records. A modest linger (5-20 ms) fills batches closer to batch.size, cutting syscalls and giving codecs like lz4/zstd more repeated patterns to compress."
+    explanation_vi: "Khi linger.ms=0, sender gửi batch ngay khi socket rỗi dù mới có 1-2 record. Đặt linger 5-20 ms giúp gom hàng trăm bản ghi vào một batch, giảm mạnh syscall/RTT và giúp codec như lz4/zstd có nhiều mẫu lặp để nén hiệu quả hơn."
+  - id: q2
+    section_anchor: compression
+    prompt: "After producers standardize on lz4 compression, broker CPU spikes and RequestHandlerAvgIdlePercent drops near zero even though BytesInPerSec fell. Topic config shows compression.type=gzip. Why?"
+    prompt_vi: "Sau khi producer chuyển sang nén lz4, CPU broker tăng vọt và RequestHandlerAvgIdlePercent tụt sát 0 dù BytesInPerSec giảm. Cấu hình topic đang đặt compression.type=gzip. Vì sao?"
+    options:
+      - "Compressed lz4 batches bypass OS page cache and force synchronous fsync calls on every broker request thread"
+      - "The codec mismatch forces brokers to decompress incoming lz4 batches and recompress them as gzip on every write"
+      - "Kafka brokers only store gzip on leader replicas and must transcode batches separately for every follower fetch"
+      - "Using lz4 multiplies producer socket count tenfold, saturating the broker's network acceptor thread pool"
+    options_vi:
+      - "Batch nén lz4 không đi qua OS page cache mà ép mọi request thread của broker gọi fsync đồng bộ"
+      - "Lệch codec buộc broker giải nén toàn bộ batch lz4 đến rồi nén lại thành gzip ngay trên đường ghi"
+      - "Broker Kafka chỉ lưu gzip trên leader và phải chuyển mã riêng biệt cho từng luồng fetch của follower"
+      - "Dùng lz4 làm số kết nối TCP từ producer tăng gấp 10 lần, làm bão hòa network acceptor pool trên broker"
+    correct_index: 1
+    explanation: "Keeping compression.type=producer on the topic allows brokers to persist client-compressed batches as-is without recompression. Overriding it to gzip while clients send lz4 forces expensive decompress-and-recompress cycles on broker request handler threads."
+    explanation_vi: "Giữ mặc định compression.type=producer trên topic giúp broker lưu thẳng byte nén từ client. Ép topic sang gzip trong khi producer gửi lz4 buộc broker giải nén và nén lại mọi batch, làm bão hòa request handler pool."
+  - id: q3
+    section_anchor: go-producer-bat-dong-bo
+    prompt: "In an async franz-go producer running inside an HTTP API pod, which operational safeguards prevent both OOM crashes during broker slowdowns and silent record loss on SIGTERM?"
+    prompt_vi: "Với producer bất đồng bộ bằng franz-go chạy trong HTTP API pod, cặp biện pháp nào vừa ngăn OOM lúc broker chậm vừa tránh mất bản ghi âm thầm khi nhận SIGTERM?"
+    options:
+      - "Bound MaxBufferedRecords with short ctx deadlines, observe delivery callbacks, and call client.Flush(flushCtx) before Close()"
+      - "Leave MaxBufferedRecords unlimited so HTTP handlers never block, and rely solely on client.Close() to exit fast on SIGTERM"
+      - "Set linger.ms=0 and skip async delivery callbacks so buffered records leave user-space memory immediately on shutdown"
+      - "Set ProducerBatchMaxBytes above broker message.max.bytes so Kafka automatically splits oversized batches during drain"
+    options_vi:
+      - "Giới hạn MaxBufferedRecords kèm ctx deadline ngắn, kiểm tra delivery callback và gọi client.Flush(flushCtx) trước Close()"
+      - "Để MaxBufferedRecords không giới hạn để HTTP handler không bị chặn, và chỉ gọi client.Close() để tắt pod thật nhanh"
+      - "Đặt linger.ms=0 và bỏ qua async delivery callback để bản ghi trong bộ đệm thoát khỏi RAM ngay lúc shutdown"
+      - "Đặt ProducerBatchMaxBytes lớn hơn message.max.bytes của broker để Kafka tự tách batch quá cỡ trong lúc xả"
+    correct_index: 0
+    explanation: "Async Produce() only enqueues into RAM. Bounding MaxBufferedRecords with short context deadlines applies backpressure instead of OOMing or hanging HTTP goroutines, while explicit Flush(flushCtx) on SIGTERM drains in-memory batches waiting for linger.ms before exit."
+    explanation_vi: "Gọi Produce() bất đồng bộ chỉ đưa bản ghi vào bộ đệm RAM. Giới hạn MaxBufferedRecords kèm context deadline ngắn giúp fail-fast thay vì phình RAM gây OOM, còn gọi Flush(flushCtx) lúc SIGTERM đảm bảo xả sạch batch đang đợi linger.ms trước khi tiến trình thoát."

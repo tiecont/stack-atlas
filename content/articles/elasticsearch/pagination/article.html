@@ -1,1 +1,112 @@
-<section id="from-size"><h2>from/size</h2><p>Phù hợp trang nông, nhưng mỗi shard phải giữ nhiều candidates khi offset rất sâu.</p></section><section id="search-after"><h2>search_after</h2><p>Dùng sort values của hit cuối làm cursor cho trang tiếp theo.</p></section><section id="stable-sort"><h2>Stable sort</h2><p>Cần sort deterministic, thường thêm tie-breaker field.</p></section>
+<p class="lead">Phân trang sâu (Deep Pagination) bằng <code>from + size</code> trên Elasticsearch có độ phức tạp bộ nhớ và mạng tăng tuyến tính theo số shard nhân độ sâu trang — đó là lý do production phải dùng <strong><code>search_after</code> + Point in Time (PIT)</strong> cho trang sâu và infinite scroll.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="So sánh chi phí phân trang sâu bằng from/size so với search_after có PIT">
+    <defs>
+      <marker id="es-arr-10" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Deep Pagination: Tại sao from=10000 làm nổ Heap trên 5 Shards?</text>
+    <rect x="20" y="44" width="290" height="136" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="165" y="66" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="700">from=10000, size=20 (Anti-pattern)</text>
+    <text x="165" y="88" text-anchor="middle" fill="#334155" font-size="10">Mỗi shard tạo Priority Queue 10,020 doc</text>
+    <text x="165" y="108" text-anchor="middle" fill="#334155" font-size="10">5 shards gửi 50,100 sort keys về Coord</text>
+    <text x="165" y="128" text-anchor="middle" fill="#334155" font-size="10">Coord sort 50,100 -&gt; vứt bỏ 50,080!</text>
+    <text x="165" y="156" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">O(shards x (from + size)) · Chặn &gt; 10k</text>
+    <rect x="330" y="44" width="290" height="136" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="475" y="66" text-anchor="middle" fill="#166534" font-size="12" font-weight="700">search_after + PIT (Production)</text>
+    <text x="475" y="88" text-anchor="middle" fill="#334155" font-size="10">Truyền sort cursor của doc cuối trang trước</text>
+    <text x="475" y="108" text-anchor="middle" fill="#334155" font-size="10">Mỗi shard chỉ đọc đúng 20 doc tiếp theo</text>
+    <text x="475" y="128" text-anchor="middle" fill="#334155" font-size="10">PIT khóa snapshot -&gt; không trùng/sót doc</text>
+    <text x="475" y="156" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">O(shards x size) · Ổn định ở mọi độ sâu</text>
+  </svg>
+  <figcaption>Mỗi trang sâu hơn với from/size buộc mọi shard sắp xếp lại toàn bộ tập trước đó; search_after cắt bỏ hoàn toàn chi phí lặp này.</figcaption>
+</figure>
+
+<section id="why-offset-fails">
+  <h2>1. Cơ chế Distributed Merge và Giới hạn 10,000 của <code>from/size</code></h2>
+  <p>Trong hệ thống phân tán nhiều shard, Coordinating Node không biết trước 20 kết quả của trang thứ 501 nằm ở shard nào. Do đó, khi bạn gửi <code>from: 10000, size: 20</code> lên index có 10 shard, <strong>mỗi shard đều phải lấy top 10,020 phần tử</strong>, gửi toàn bộ 100,200 ứng viên qua mạng về Coordinating Node để sắp xếp hợp nhất rồi chỉ lấy đúng 20 bản ghi cuối cùng. Vì chi phí CPU và Heap tăng phi mã, Elasticsearch đặt sẵn ngưỡng bảo vệ <code>index.max_result_window = 10000</code>.</p>
+  <p>Cách giải quyết chuẩn là <strong>Keyset Pagination bằng <code>search_after</code></strong>: sử dụng mảng <code>sort</code> của bản ghi cuối trang hiện tại làm con trỏ cho trang tiếp theo, kết hợp một tie-breaker duy nhất (như <code>_shard_doc</code> khi dùng <strong>Point in Time — PIT</strong> hoặc field <code>id</code> kiểu <code>keyword</code>). PIT giữ cố định danh sách Lucene segments trong một cửa sổ <code>keep_alive</code> ngắn (ví dụ 1m), đảm bảo thao tác refresh giữa hai lần chuyển trang không làm nhảy trang hoặc trùng lặp kết quả.</p>
+</section>
+
+<section id="pagination-comparison">
+  <h2>2. So sánh các chiến lược Pagination trong Elasticsearch</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế</th>
+        <th>Nhảy trang bất kỳ?</th>
+        <th>Nhất quán khi có ghi mới</th>
+        <th>Trường hợp sử dụng phù hợp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>from</code> + <code>size</code></td>
+        <td>Có (trang 1..50)</td>
+        <td>Không (có thể trượt doc)</td>
+        <td>Search UI thông thường, giới hạn <code>from + size &lt;= 1000</code></td>
+      </tr>
+      <tr>
+        <td><code>search_after</code> + PIT</td>
+        <td>Chỉ tiến tới (Next)</td>
+        <td>Có (snapshot nhất quán)</td>
+        <td>Infinite scroll, feed phân trang sâu, export batch lớn</td>
+      </tr>
+      <tr>
+        <td><code>scroll</code> API (Legacy)</td>
+        <td>Chỉ tiến tới</td>
+        <td>Có (nhưng tốn kém)</td>
+        <td>Đã lỗi thời cho UI; chỉ dùng export nội bộ cũ, ưu tiên PIT</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="pit-example">
+  <h2>3. Luồng sử dụng Point in Time (PIT) + <code>search_after</code></h2>
+  <p>Luôn đóng PIT ngay khi kết thúc phiên đọc để giải phóng segment file descriptors trên các data nodes.</p>
+  <pre><code class="language-http"># Bước 1: Mở Point in Time snapshot sống 2 phút
+POST /marketplace_products/_pit?keep_alive=2m
+
+# Bước 2: Truy vấn trang kế tiếp dùng sort cursor của bản ghi cuối trang trước
+POST /_search
+Content-Type: application/json
+
+{
+  "size": 20,
+  "pit": { "id": "46ToAwMDaWR5BXV1...", "keep_alive": "2m" },
+  "query": { "term": { "category": "electronics" } },
+  "sort": [
+    { "price": "asc" },
+    { "_shard_doc": "asc" }
+  ],
+  "search_after": [1250000, 48192]
+}
+
+# Bước 3: Giải phóng PIT sau khi hoàn tất
+DELETE /_pit
+Content-Type: application/json
+{ "id": "46ToAwMDaWR5BXV1..." }</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes khi triển khai Pagination</h2>
+  <ul>
+    <li><strong>Tăng <code>index.max_result_window</code> lên 1,000,000 để "chữa cháy":</strong> Một vài crawler hoặc bot gọi <code>?page=40000</code> sẽ lập tức đẩy Heap lên 95% và gây GC pause toàn cluster.</li>
+    <li><strong>Quên tie-breaker duy nhất trong <code>sort</code>:</strong> Nếu chỉ sort theo <code>created_at</code> mà có 50 bản ghi cùng timestamp, <code>search_after</code> sẽ âm thầm bỏ sót hàng loạt bản ghi giữa các trang.</li>
+    <li><strong>Rò rỉ PIT (PIT Leak):</strong> Tạo PIT mới cho mỗi request trang 1 với <code>keep_alive=30m</code> trên traffic cao sẽ giữ chặt hàng nghìn segment cũ không được xóa sau merge, gây cạn đĩa nhanh chóng.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Chống Bot &amp; Crawler</strong>Ở tầng Go API Gateway, luôn chặn tham số <code>page</code> hoặc <code>offset</code> vượt ngưỡng nghiệp vụ (ví dụ tối đa 50 trang = 1,000 kết quả) cho <code>from/size</code>, và mã hóa <code>search_after</code> thành opaque base64 cursor trả về client.</div>
+
+<section id="checklist">
+  <h2>5. Checklist triển khai Pagination an toàn</h2>
+  <ul class="checklist">
+    <li>Không bao giờ nâng <code>index.max_result_window</code> vượt mức mặc định 10,000 trên index phục vụ traffic người dùng.</li>
+    <li>Mọi truy vấn <code>search_after</code> đều có trường tie-breaker đơn điệu duy nhất (<code>_shard_doc</code> với PIT hoặc <code>id</code>).</li>
+    <li>Đặt <code>keep_alive</code> ngắn (30s–2m) cho PIT và gọi <code>DELETE /_pit</code> trong khối <code>defer</code> của batch worker.</li>
+    <li>Không dùng <code>scroll</code> API để phục vụ user-facing HTTP requests.</li>
+  </ul>
+</section>

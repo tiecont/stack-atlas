@@ -1,1 +1,73 @@
-<p class="lead">Retry network có thể tạo duplicate nếu broker đã ghi nhưng response bị mất. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="ambiguous-failure">Ambiguous failure</h2><p>Producer timeout không biết broker chưa ghi hay đã ghi rồi nhưng ACK thất lạc. Retry mù có thể append bản sao.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Ambiguous retry"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Ambiguous retry</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Producer</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker Write</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">ACK Lost</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry</text></svg><figcaption>Timeout không cho biết side effect đã xảy ra hay chưa.</figcaption></figure><h2 id="idempotence">Idempotence</h2><p>Kafka idempotent producer dùng producer identity và sequence number để broker phát hiện retry trùng trong producer session. Đây là cơ chế ở log-write layer, không thay thế business idempotency.</p><h2 id="application-resend-van-la-chuyen-khac">Application resend vẫn là chuyện khác</h2><p>Nếu application tự đọc event cũ rồi produce lại với business payload giống nhau, broker không thể tự suy ra đó là cùng business operation. Hãy có event ID/idempotency key khi semantics yêu cầu.</p><h2 id="go-client">Go client</h2><p><code>franz-go</code> bật các producer guarantees phù hợp theo cấu hình; tránh “tối ưu” bằng cách vô hiệu hóa safety mà không benchmark và hiểu hậu quả.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Idempotent producer xử lý duplicate do protocol retry.</li><li>Business duplicate vẫn cần idempotency key/deduplication.</li><li>Timeout là kết quả mơ hồ trong distributed systems.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Timeout mạng là trạng thái mơ hồ: producer không biết broker chưa ghi hay đã ghi nhưng mất ACK. Idempotent Producer chặn trùng lặp và đảo thứ tự ở tầng giao thức mà vẫn giữ nguyên pipelining.</p>
+
+<h2 id="ambiguous-failure">Ambiguous failure</h2>
+<p>Khi một <code>ProduceRequest</code> hết hạn timeout hoặc đứt kết nối TCP đúng lúc leader chuyển giao, retry mù quáng có thể append bản ghi lần thứ hai vào log. Tệ hơn, nếu có nhiều request đang bay song song (<code>max.in.flight.requests.per.connection &gt; 1</code>) mà không bật idempotence, batch #1 bị lỗi và retry sau khi batch #2 đã ghi thành công sẽ làm đảo ngược thứ tự bản ghi ngay bên trong cùng một partition.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Ambiguous retry"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Ambiguous retry</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Producer</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker Write</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">ACK Lost</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry</text></svg><figcaption>Timeout không cho biết side effect đã xảy ra hay chưa.</figcaption></figure>
+
+<h2 id="idempotence">Idempotence</h2>
+<p>Cơ chế Idempotent Producer (KIP-98) gắn bộ ba định danh lên mỗi record batch: <strong>Producer ID (PID)</strong> 64-bit do broker cấp qua <code>InitProducerId</code>, <strong>Producer Epoch</strong> 16-bit để cô lập phiên cũ, và <strong>Sequence Number</strong> 32-bit tăng đơn điệu theo từng cặp <code>(PID, Partition)</code>.</p>
+<p>Broker lưu cửa sổ <strong>5 batch gần nhất</strong> mỗi PID (trong RAM và tệp <code>.snapshot</code>). Khi batch tới: <code>seq == expected</code> thì append; <code>seq &lt; expected</code> và khớp bản cũ thì trả <code>DUPLICATE_SEQUENCE_NUMBER</code> mà không ghi đúp; <code>seq &gt; expected</code> thì từ chối <code>OUT_OF_ORDER_SEQUENCE_NUMBER</code>. Nhờ cửa sổ này, <code>max.in.flight.requests.per.connection &lt;= 5</code> vừa đạt pipelining cao vừa giữ chặt thứ tự trong partition.</p>
+
+<table>
+<thead>
+<tr><th>Chế độ Producer</th><th>Chống trùng khi retry</th><th>Giữ thứ tự trong Partition</th><th>Phạm vi bảo vệ</th><th>Chi phí hiệu năng</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Non-idempotent, <code>retries=0</code></strong></td><td>Không (mất gói luôn)</td><td>Có</td><td>Không có retry</td><td>Thấp nhất</td></tr>
+<tr><td><strong>Non-idempotent, <code>inflight &gt; 1</code></strong></td><td>Không (dễ trùng)</td><td>Mất thứ tự khi retry</td><td>At-least-once thô</td><td>Thấp</td></tr>
+<tr><td><strong>Idempotent (<code>inflight &lt;= 5</code>)</strong></td><td>Có (broker dedup)</td><td>Bảo toàn tuyệt đối</td><td>1 PID session × 1 partition</td><td>Không đáng kể (~1–2%)</td></tr>
+<tr><td><strong>Transactional (EOS)</strong></td><td>Có + atomic đa partition</td><td>Bảo toàn tuyệt đối</td><td>Nhiều partition / read-process-write</td><td>Tăng latency (2PC coordinator)</td></tr>
+</tbody>
+</table>
+
+<h2 id="application-resend-van-la-chuyen-khac">Application resend vẫn là chuyện khác</h2>
+<p>PID chỉ sống theo vòng đời một instance producer. Nếu pod restart (nhận PID mới) hoặc HTTP client gửi lại request do timeout, producer sẽ phát batch mới và broker vẫn ghi bản ghi thứ hai. Nghiệp vụ nhạy cảm luôn cần <code>idempotency_key</code> kèm deduplication ở consumer.</p>
+
+<h2 id="go-client">Go client</h2>
+<p><code>franz-go</code> bật sẵn idempotent write, <code>AllISRAcks()</code> và tự quản lý PID/Epoch. Không dùng <code>kgo.DisableIdempotentWrite()</code> để “tối ưu”, và luôn gắn <code>event_id</code> vào header cho consumer dedup xuyên restart.</p>
+
+<pre><code class="language-go">// franz-go mặc định bật idempotent producer (PID/Epoch/Seq) và acks=all
+client, err := kgo.NewClient(
+    kgo.SeedBrokers("kafka-1:9092", "kafka-2:9092"),
+    kgo.RequiredAcks(kgo.AllISRAcks()),
+    kgo.RecordDeliveryTimeout(30*time.Second),
+    // Tuyệt đối không bật kgo.DisableIdempotentWrite() cho luồng có trạng thái
+)
+if err != nil {
+    log.Fatal(err)
+}
+defer client.Close()
+
+rec := &amp;kgo.Record{
+    Topic: "payments.events",
+    Key:   []byte(payment.AccountID),
+    Value: payload,
+    Headers: []kgo.RecordHeader{
+        {Key: "idempotency-key", Value: []byte(payment.EventID)},
+    },
+}
+if err := client.ProduceSync(ctx, rec).FirstErr(); err != nil {
+    return fmt.Errorf("produce payment event: %w", err)
+}</code></pre>
+
+<div class="callout warn"><strong>Idempotent Producer KHÔNG phải Exactly-Once toàn hệ thống.</strong> Nó chỉ loại bỏ duplicate do retry mạng trong cùng một phiên PID; trùng lặp do pod restart hay retry từ API đầu vào vẫn phải xử lý bằng Transactional Outbox hoặc khóa duy nhất ở consumer.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production điển hình</h2>
+<ul>
+<li><strong><code>UNKNOWN_PRODUCER_ID</code> trên topic ít traffic:</strong> Trạng thái PID hết hạn sau <code>producer.id.expiration.ms</code> (7 ngày) hoặc segment bị retention xóa sạch khiến batch mới bị từ chối. <em>Khắc phục:</em> dùng client hỗ trợ tự bump epoch (<code>franz-go</code> trên Kafka 2.5+) và chỉnh <code>producer.id.expiration.ms</code> phù hợp. <em>Tín hiệu:</em> <code>FailedProduceRequestsPerSec</code>, <code>kgo_produce_errors_total</code>.</li>
+<li><strong>Đảo thứ tự do tắt idempotence khi <code>inflight &gt; 1</code>:</strong> Batch <code>ORDER_CREATED</code> retry sau <code>ORDER_CANCELLED</code> làm hỏng state machine. <em>Khắc phục:</em> bật <code>enable.idempotence=true</code> với <code>max.in.flight &lt;= 5</code>. <em>Tín hiệu:</em> <code>record-retry-rate</code>, <code>invalid_state_transition_total</code>.</li>
+<li><strong>Double-charge dù bật idempotent producer:</strong> Pod OOMKill sau khi Kafka ghi nhưng trước HTTP 200; upstream retry sang pod mới có PID khác tạo 2 sự kiện độc lập. <em>Khắc phục:</em> Transactional Outbox + <code>UNIQUE(idempotency_key)</code> ở consumer DB. <em>Tín hiệu:</em> <code>kgo_produce_retries_total</code>, <code>consumer_duplicate_event_skipped_total</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Luôn bật <code>enable.idempotence=true</code> (mặc định trong <code>franz-go</code> và Kafka client hiện đại) với <code>max.in.flight &lt;= 5</code>.</li>
+<li>Hiểu rõ cơ chế PID + Epoch + Sequence Number chỉ chống trùng trong cùng phiên producer trên từng partition.</li>
+<li>Gắn <code>idempotency-key</code> nghiệp vụ vào mọi sự kiện quan trọng để consumer deduplicate an toàn qua sự cố restart.</li>
+<li>Theo dõi lỗi <code>OUT_OF_ORDER_SEQUENCE_NUMBER</code> và <code>UNKNOWN_PRODUCER_ID</code> trong metric producer.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

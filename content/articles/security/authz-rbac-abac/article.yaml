@@ -6,16 +6,27 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-security-hardening
+- path_id: security-observability-engineer
+  module_id: security-foundations-auth
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-api-security
+prerequisites:
+- season-17-security-for-go-backend-01-security-mental-model
+related:
+- season-05-production-http-server-07-authentication-authorization
+- season-17-security-for-go-backend-07-input-validation-injection
+- season-17-security-for-go-backend-08-ssrf-file-path
+checkpoint_id: articles/security/authz-rbac-abac
 status: published
 url: /articles/security/authz-rbac-abac/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/06-authz-rbac-abac.html
+created_at: '2025-08-06'
+updated_at: '2026-11-04'
 schema_version: 1

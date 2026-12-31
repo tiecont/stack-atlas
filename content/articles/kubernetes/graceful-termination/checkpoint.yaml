@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-08-graceful-termination
+article_slug: articles/kubernetes/graceful-termination
+title: "SIGTERM và Graceful Termination Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "termination-race"
+    prompt: "Why do rolling updates still produce sporadic 502 Bad Gateway / ECONNREFUSED errors even when a Go HTTP server catches SIGTERM and immediately calls server.Shutdown(ctx)?"
+    prompt_vi: "Vì sao mỗi lần rolling update vẫn rải rác lỗi 502 Bad Gateway / ECONNREFUSED dù Go HTTP server đã bắt SIGTERM và gọi ngay server.Shutdown(ctx)?"
+    options:
+      - "Because Go's http.Server.Shutdown immediately sends TCP RST packets to every active in-flight connection"
+      - "Because Kubernetes waits for the container to exit completely before notifying EndpointSlice Controller to remove the Pod IP"
+      - "Because signal.NotifyContext in Go cannot catch SIGTERM unless terminationGracePeriodSeconds exceeds 60 seconds"
+      - "Because EndpointSlice removal and kube-proxy/Cilium/Ingress routing updates run asynchronously in parallel with SIGTERM, so closing the listener immediately rejects traffic arriving during the 1–5s propagation delay"
+    options_vi:
+      - "Vì hàm http.Server.Shutdown của Go lập tức bắn gói TCP RST ngắt toàn bộ các kết nối đang xử lý dở"
+      - "Vì Kubernetes luôn đợi container thoát hẳn rồi mới báo EndpointSlice Controller gỡ IP của Pod"
+      - "Vì signal.NotifyContext trong Go không thể bắt SIGTERM nếu terminationGracePeriodSeconds dưới 60 giây"
+      - "Vì cập nhật EndpointSlice tới kube-proxy/Cilium/Ingress chạy song song bất đồng bộ với SIGTERM, nên đóng listener ngay lập tức sẽ từ chối các request rơi vào trong 1–5 giây đồng bộ định tuyến"
+    correct_index: 3
+    explanation: "Pod termination runs Network/Discovery updates (serving=false, terminating=true) concurrently with Kubelet's preStop/SIGTERM flow; delaying listener close by 5–10s lets proxies stop routing new traffic before sockets close."
+    explanation_vi: "Khi xóa Pod, luồng gỡ EndpointSlice/dataplane và luồng Kubelet gửi SIGTERM chạy song song bất đồng bộ; tạo khoảng đệm 5–10 giây trước khi đóng listener giúp proxy kịp dừng đẩy request mới trước khi đóng port."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a rollout, Service A ignores SIGTERM and gets SIGKILLed after 30s; Service B has a 15s preStop sleep plus a 25s Go drain yet still gets SIGKILLed at second 30. What caused both failures?"
+    prompt_vi: "Khi rollout, Service A phớt lờ SIGTERM và bị SIGKILL sau đúng 30 giây; Service B có preStop ngủ 15 giây cộng Go drain 25 giây nhưng vẫn bị SIGKILL ở giây thứ 30. Nguyên nhân của cả hai sự cố là gì?"
+    options:
+      - "Running on distroless disabled Go's time.Sleep, and preStop starts counting only after terminationGracePeriodSeconds expires"
+      - "Service A used Dockerfile shell form (CMD /app/server) so /bin/sh at PID 1 swallowed SIGTERM instead of exec form, while Service B exceeded the default 30s terminationGracePeriodSeconds that covers preStop + shutdown combined"
+      - "Returning 503 on /readyz after SIGTERM instructs Kubelet to send SIGKILL immediately without waiting"
+      - "Calling grpc.GracefulStop() overrides terminationGracePeriodSeconds and hard-caps shutdown at 30 seconds"
+    options_vi:
+      - "Chạy trên image distroless làm vô hiệu hóa time.Sleep của Go, còn preStop chỉ bắt đầu tính sau khi hết terminationGracePeriodSeconds"
+      - "Service A dùng Dockerfile shell form (CMD /app/server) khiến /bin/sh ở PID 1 không chuyển tiếp SIGTERM thay vì exec form, còn Service B có tổng preStop + drain vượt mốc 30s mặc định của terminationGracePeriodSeconds vốn tính gộp cả hai"
+      - "Trả 503 trên /readyz sau khi nhận SIGTERM làm Kubelet lập tức gửi SIGKILL mà không chờ đợi"
+      - "Gọi grpc.GracefulStop() tự động ghi đè terminationGracePeriodSeconds và giới hạn cứng shutdown ở giây thứ 30"
+    correct_index: 1
+    explanation: "Use JSON exec-form ENTRYPOINT [\"/app/server\"] so the Go binary runs directly as PID 1 receiving SIGTERM, and set terminationGracePeriodSeconds strictly higher than preStop/propagation delay + drain + resource flush."
+    explanation_vi: "Luôn dùng JSON exec-form ENTRYPOINT [\"/app/server\"] để binary Go chạy thẳng ở PID 1 nhận SIGTERM, đồng thời đặt terminationGracePeriodSeconds lớn hơn tổng thời gian preStop/propagation delay + drain + flush tài nguyên."
+  - id: q3
+    section_anchor: "grace-budget"
+    prompt: "How should you budget shutdown phases inside a distroless/scratch Go service to achieve 0.00% dropped requests during live rollouts?"
+    prompt_vi: "Bạn nên phân bổ trình tự shutdown và ngân sách thời gian trong dịch vụ Go trên distroless/scratch như thế nào để đạt 0.00% lỗi rớt request khi rollout dưới tải?"
+    options:
+      - "Close PostgreSQL/Redis pools first on SIGTERM, set terminationGracePeriodSeconds: 10, and run preStop sleep via /bin/sh in scratch"
+      - "Close the HTTP listener on the first millisecond of SIGTERM so Ingress retries failed connections on another pod"
+      - "Flip an atomic flag so /readyz returns 503 while still serving traffic for a 5–10s Go delay (no /bin/sleep needed), then drain HTTP/gRPC (20–25s), flush OTel/Kafka/DB pools (5s), and set terminationGracePeriodSeconds (e.g. 45s) above the total"
+      - "Keep /readyz returning 200 OK throughout shutdown so kube-proxy keeps sending keep-alive requests until process exit"
+    options_vi:
+      - "Đóng pool PostgreSQL/Redis trước ngay khi nhận SIGTERM, đặt terminationGracePeriodSeconds: 10 và chạy preStop sleep bằng /bin/sh trong scratch"
+      - "Đóng ngay HTTP listener ngay mili-giây nhận SIGTERM để Ingress thử lại kết nối lỗi sang pod khác"
+      - "Bật cờ atomic để /readyz trả 503 nhưng vẫn phục vụ traffic rơi rớt thêm 5–10s trong Go (không cần /bin/sleep), sau đó drain HTTP/gRPC (20–25s), flush OTel/Kafka/DB (5s) và đặt terminationGracePeriodSeconds (vd 45s) lớn hơn tổng này"
+      - "Giữ /readyz trả 200 OK suốt quá trình tắt để kube-proxy tiếp tục định tuyến các kết nối keep-alive tới lúc thoát"
+    correct_index: 2
+    explanation: "Waiting inside Go keeps distroless/scratch images minimal without /bin/sleep, drains in-flight requests cleanly before closing background workers/Kafka offsets/DB pools, and leaves safety headroom before SIGKILL (verified via k6/vegeta rollout load tests)."
+    explanation_vi: "Trì hoãn propagation ngay trong mã Go giúp giữ nguyên image distroless/scratch không cần /bin/sleep, drain sạch in-flight request trước khi đóng worker nền/Kafka offset/DB pool và chừa khoảng dự phòng trước SIGKILL (kiểm chứng bằng load test k6/vegeta)."

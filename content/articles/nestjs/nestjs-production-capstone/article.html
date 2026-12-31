@@ -1,0 +1,259 @@
+<p class="lead">Đưa một nền tảng <strong>SaaS Multi-tenant xây bằng NestJS</strong> ra production không phải là lắp ghép rời rạc các thư viện, mà là thiết kế một hệ thống khép kín từ biên mạng (Ingress, Rate Limit, Idempotency) qua lõi nghiệp vụ (Modular Monolith, AuthN/RBAC, Unit of Work + PostgreSQL FORCE RLS) tới nền bất đồng bộ (Outbox Relay, Circuit Breaker, Graceful Shutdown) để không một khách hàng ồn ào (noisy neighbor) hay một dependency chậm nào có thể kéo sập toàn cụm.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Kiến trúc tổng thể SaaS Multi-tenant NestJS gồm Edge/RateLimit, API Pods stateless, Worker Pods xử lý Outbox, Redis, PgBouncer và PostgreSQL FORCE RLS">
+    <defs>
+      <marker id="arr-nestjs-production-capstone-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-nestjs-production-capstone-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-production-capstone-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/>
+      </marker>
+      <marker id="arr-nestjs-production-capstone-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Production Multi-Tenant NestJS SaaS Reference Architecture</text>
+
+    <rect x="16" y="42" width="114" height="72" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="73" y="63" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Ingress / WAF</text>
+    <text x="73" y="79" text-anchor="middle" fill="#334155" font-size="8.5">TLS · trust proxy</text>
+    <text x="73" y="94" text-anchor="middle" fill="#334155" font-size="8.5">Keep-Alive 65s</text>
+    <text x="73" y="108" text-anchor="middle" fill="#0369a1" font-size="8">X-Request-Id</text>
+
+    <rect x="152" y="38" width="212" height="80" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.8"/>
+    <text x="258" y="57" text-anchor="middle" fill="#0f766e" font-size="10.5" font-weight="700">NestJS API Pods (N Replicas)</text>
+    <text x="258" y="73" text-anchor="middle" fill="#334155" font-size="8.5">ALS + AuthN/RBAC + ValidationPipe</text>
+    <text x="258" y="88" text-anchor="middle" fill="#334155" font-size="8.5">Bounded Contexts · UnitOfWork</text>
+    <text x="258" y="103" text-anchor="middle" fill="#0f766e" font-size="8.5">SIGTERM Drain · /health/ready</text>
+
+    <rect x="394" y="38" width="136" height="80" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="462" y="57" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">PgBouncer</text>
+    <text x="462" y="74" text-anchor="middle" fill="#78350f" font-size="8.5">Tx Pool Mode</text>
+    <text x="462" y="90" text-anchor="middle" fill="#78350f" font-size="8.5">set_config local</text>
+    <text x="462" y="106" text-anchor="middle" fill="#92400e" font-size="8">Bound max conn</text>
+
+    <rect x="554" y="38" width="148" height="80" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+    <text x="628" y="57" text-anchor="middle" fill="#1e40af" font-size="10" font-weight="700">PostgreSQL HA</text>
+    <text x="628" y="74" text-anchor="middle" fill="#1e3a8a" font-size="8.5">FORCE RLS (org_id)</text>
+    <text x="628" y="90" text-anchor="middle" fill="#1e3a8a" font-size="8.5">NOBYPASSRLS role</text>
+    <text x="628" y="106" text-anchor="middle" fill="#1d4ed8" font-size="8">Outbox + Audit tables</text>
+
+    <rect x="152" y="144" width="212" height="58" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="258" y="164" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Redis (Rate Limit &amp; Cache)</text>
+    <text x="258" y="180" text-anchor="middle" fill="#7f1d1d" font-size="8.5">Per-tenant Token Bucket + Idempotency</text>
+    <text x="258" y="194" text-anchor="middle" fill="#991b1b" font-size="8">Graceful local fallback on Redis blip</text>
+
+    <rect x="394" y="144" width="308" height="58" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="548" y="164" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Dedicated NestJS Worker Pods (Standalone App)</text>
+    <text x="548" y="180" text-anchor="middle" fill="#334155" font-size="8.5">Outbox Relay (SKIP LOCKED) · Webhooks · Billing Sync</text>
+    <text x="548" y="194" text-anchor="middle" fill="#7e22ce" font-size="8">Circuit Breaker + Exponential Backoff + DLQ Metrics</text>
+
+    <line x1="130" y1="78" x2="150" y2="78" stroke="#0284c7" stroke-width="1.7" marker-end="url(#arr-nestjs-production-capstone-blue)"/>
+    <line x1="364" y1="78" x2="392" y2="78" stroke="#0d9488" stroke-width="1.7" marker-end="url(#arr-nestjs-production-capstone-teal)"/>
+    <line x1="530" y1="78" x2="552" y2="78" stroke="#d97706" stroke-width="1.7" marker-end="url(#arr-nestjs-production-capstone-amber)"/>
+    <line x1="258" y1="118" x2="258" y2="142" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-production-capstone-teal)"/>
+    <line x1="628" y1="118" x2="628" y2="142" stroke="#9333ea" stroke-width="1.6" marker-end="url(#arr-nestjs-production-capstone-purple)"/>
+  </svg>
+  <figcaption>Tách bạch API Pods phục vụ request độ trễ thấp với Worker Pods chạy từ cùng codebase Modular Monolith; mọi truy vấn đi qua PgBouncer transaction pool xuống PostgreSQL FORCE RLS.</figcaption>
+</figure>
+
+<section id="end-to-end-blueprint">
+  <h2>1. Kiến trúc tổng thể: Một Modular Monolith, hai vai trò triển khai (API vs Worker)</h2>
+  <p>Một sai lầm kiến trúc phổ biến khi mở rộng hệ thống NestJS là nhồi toàn bộ cron job, Outbox relay, gửi email hàng loạt, xuất báo cáo PDF và webhook consumer vào chung tiến trình phục vụ HTTP API. Chỉ cần một batch job đọc 50.000 dòng JSON tiêu tốn 400ms CPU đồng bộ là event loop đơn luồng của V8 bị đóng băng, kéo p99 latency của hàng nghìn người dùng đang tương tác nhảy vọt và làm Kubernetes liveness probe đánh lỗi hàng loạt.</p>
+  <p>Thiết kế chuẩn production giữ <strong>chung một codebase Modular Monolith</strong> (chia sẻ toàn bộ Domain Aggregates, UnitOfWork, Migrations và Schemas) nhưng đóng gói hai entrypoint riêng biệt từ chung Docker image: <code>main.ts</code> (khởi chạy <code>AppModule</code> phục vụ HTTP API với HPA scale theo CPU/RPS) và <code>worker.ts</code> (khởi chạy <code>WorkerAppModule</code> qua <code>NestFactory.createApplicationContext()</code> không mở cổng HTTP public, chuyên trách Outbox Relay, xử lý hàng đợi và đối soát thanh toán, scale độc lập theo chiều dài hàng đợi <code>outbox_backlog</code>).</p>
+  <p>Ở biên giới mạng, mỗi API pod phải được cấu hình đúng thứ tự <code>trust proxy</code> (chỉ tin số hop của load balancer thật, không bao giờ đặt <code>trust proxy = true</code> mù quáng vì kẻ tấn công có thể giả mạo <code>X-Forwarded-For</code> để qua mặt IP rate limiting), đồng bộ <code>server.keepAliveTimeout</code> lớn hơn idle timeout của AWS ALB/Nginx Ingress (ví dụ ALB 60s thì Node.js đặt <code>keepAliveTimeout = 65_000</code> và <code>headersTimeout = 66_000</code>) để triệt tiêu hoàn toàn lỗi <code>502 Bad Gateway</code> ngẫu nhiên khi load balancer tái sử dụng socket đúng lúc Node.js vừa đóng.</p>
+</section>
+
+<section id="runtime-resilience-tradeoffs">
+  <h2>2. Đánh đổi cấu hình Runtime, Adapter và Bảo vệ Noisy Neighbor</h2>
+  <p>Trong một nền tảng Multi-tenant B2B, chỉ cần một khách hàng chạy script đồng bộ lỗi bắn 2.000 RPS cũng đủ chiếm sạch event loop, connection pool và ngân sách rate limit của toàn bộ khách hàng khác nếu không thiết lập tường lửa cô lập tài nguyên (Bulkhead &amp; Fair Queuing). Bảng sau tổng hợp các quyết định kỹ thuật trọng yếu:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Hạng mục kiến trúc</th>
+        <th>Lựa chọn A</th>
+        <th>Lựa chọn B</th>
+        <th>Quyết định chuẩn Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>HTTP Adapter</strong></td>
+        <td>Express (hệ sinh thái middleware phong phú, dễ debug)</td>
+        <td>Fastify (JSON schema serializer nhanh hơn 2–3x ở tải lớn)</td>
+        <td>Dùng Express nếu API thiên về DB/I/O (&lt; 3k RPS/pod); chuyển Fastify khi JSON serialization trở thành nút cổ chai CPU đo được qua flamegraph</td>
+      </tr>
+      <tr>
+        <td><strong>Rate Limiting Multi-tenant</strong></td>
+        <td>In-memory <code>Map</code> cục bộ từng pod</td>
+        <td>Redis Sliding Window / Token Bucket phân vùng theo <code>orgId</code> + IP + route</td>
+        <td>Dùng Redis có phân tầng hạn mức theo gói cước (<code>free</code>/<code>pro</code>/<code>enterprise</code>) kèm fallback cục bộ bảo thủ nếu Redis mất kết nối</td>
+      </tr>
+      <tr>
+        <td><strong>Mutation Idempotency</strong></td>
+        <td>Để client tự chịu lỗi khi mạng retry <code>POST</code></td>
+        <td>Bắt buộc header <code>Idempotency-Key</code> lưu nguyên tử trong DB cùng kết quả</td>
+        <td>Áp dụng cho mọi endpoint tạo thanh toán, nộp bài, tạo hóa đơn; phát hiện xung đột payload khác nhau cùng key bằng <code>409 Conflict</code></td>
+      </tr>
+      <tr>
+        <td><strong>Outbound Dependency Calls</strong></td>
+        <td><code>fetch()</code> không timeout, retry vô hạn</td>
+        <td><code>AbortSignal.timeout()</code> + Circuit Breaker + SSRF host allowlist</td>
+        <td>Mọi HTTP call ra ngoài (webhook khách hàng, payment, AI) đều giới hạn timeout cứng, ngắt mạch khi lỗi liên tiếp và chặn dải IP nội bộ RFC 1918</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Đặc biệt chú ý bài toán <strong>SSRF (Server-Side Request Forgery)</strong> trên tính năng Webhook của SaaS: khi khách hàng cấu hình URL nhận webhook, Worker pod tuyệt đối không được gửi request thẳng tới URL đó mà không phân giải DNS và chặn các dải IP private/loopback/link-local (<code>127.0.0.0/8</code>, <code>10.0.0.0/8</code>, <code>169.254.169.254</code> cloud metadata) trước khi kết nối socket.</p>
+</section>
+
+<section id="capstone-production-code">
+  <h2>3. Triển khai Bootstrap Chịu tải, Graceful Shutdown và Outbox Relay SKIP LOCKED</h2>
+  <p>Hai mảnh ghép sống còn giúp hệ thống triển khai rolling update zero-downtime hàng chục lần mỗi ngày mà không rớt request và không làm trùng sự kiện: (1) cấu hình HTTP server timeout + graceful drain trong <code>main.ts</code>, và (2) Outbox Relay worker sử dụng <code>FOR UPDATE SKIP LOCKED</code> để nhiều Worker pod chạy song song không tranh chấp khóa.</p>
+  <pre><code class="language-typescript">// main.ts — Production HTTP Bootstrap with Keep-Alive &amp; Graceful Shutdown
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+import { configureHttp } from './app.config';
+import { StructuredLoggerService } from './common/observability/structured-logger.service';
+
+async function bootstrap(): Promise&lt;void&gt; {
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const logger = app.get(StructuredLoggerService);
+  app.useLogger(logger);
+
+  configureHttp(app);
+  app.enableShutdownHooks(); // Invokes OnApplicationShutdown (pg.Pool, Redis)
+
+  const port = Number(process.env.PORT ?? 3000);
+  const server = await app.listen(port, '0.0.0.0');
+
+  // Exceed ALB/Ingress 60s idle timeout to eliminate spurious 502 errors
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 30_000;
+
+  logger.log({ event: 'api_listening', port }, 'Bootstrap');
+}
+
+void bootstrap();</code></pre>
+  <pre><code class="language-typescript">// outbox-relay.worker.ts — Concurrency-safe Lease &amp; Publish without holding DB locks across I/O
+import { Injectable, Logger } from '@nestjs/common';
+import { DatabaseService } from '../database/database.service';
+
+interface ClaimedOutboxRow {
+  id: string;
+  event_type: string;
+  org_id: string | null;
+  correlation_id: string;
+  payload_json: Record&lt;string, unknown&gt;;
+  attempts: number;
+}
+
+@Injectable()
+export class OutboxRelayWorker {
+  private readonly logger = new Logger(OutboxRelayWorker.name);
+
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly dispatcher: {
+      dispatch(event: ClaimedOutboxRow, signal: AbortSignal): Promise&lt;void&gt;;
+    },
+  ) {}
+
+  async pollBatch(batchSize = 50): Promise&lt;number&gt; {
+    // Phase 1: Claim &amp; commit lease quickly so DB locks are NEVER held across network I/O
+    const claimed = await this.db.transaction(async (client) =&gt; {
+      await client.query(`SELECT set_config('app.rls_bypass', 'on', true)`);
+      const res = await client.query&lt;ClaimedOutboxRow&gt;(
+        `WITH next_batch AS (
+           SELECT id
+           FROM domain_events_outbox
+           WHERE published_at IS NULL
+             AND (leased_until IS NULL OR leased_until &lt; now())
+             AND attempts &lt; 10
+           ORDER BY occurred_at ASC
+           LIMIT $1
+           FOR UPDATE SKIP LOCKED
+         )
+         UPDATE domain_events_outbox o
+         SET leased_until = now() + interval '60 seconds',
+             attempts = o.attempts + 1
+         FROM next_batch
+         WHERE o.id = next_batch.id
+         RETURNING o.id, o.event_type, o.org_id, o.correlation_id, o.payload_json, o.attempts`,
+        [batchSize],
+      );
+      return res.rows;
+    });
+
+    // Phase 2: Perform bounded external I/O outside any PostgreSQL transaction
+    for (const row of claimed) {
+      try {
+        await this.dispatcher.dispatch(row, AbortSignal.timeout(5_000));
+        await this.db.transaction(async (client) =&gt; {
+          await client.query(`SELECT set_config('app.rls_bypass', 'on', true)`);
+          await client.query(
+            `UPDATE domain_events_outbox SET published_at = now(), leased_until = NULL WHERE id = $1`,
+            [row.id],
+          );
+        });
+      } catch (err) {
+        const delaySeconds = Math.min(300, 2 ** Math.min(row.attempts, 8));
+        this.logger.warn(
+          `Outbox event ${row.id} failed (attempt ${row.attempts}); retry in ${delaySeconds}s: ${String(err)}`,
+        );
+        await this.db.transaction(async (client) =&gt; {
+          await client.query(`SELECT set_config('app.rls_bypass', 'on', true)`);
+          await client.query(
+            `UPDATE domain_events_outbox
+             SET leased_until = now() + make_interval(secs =&gt; $2)
+             WHERE id = $1`,
+            [row.id, delaySeconds],
+          );
+        });
+      }
+    }
+    return claimed.length;
+  }
+}</code></pre>
+  <p>Lưu ý kỹ thuật hai pha (Claim Lease -&gt; Commit -&gt; Dispatch I/O -&gt; Mark Published): toàn bộ khóa hàng trên bảng <code>domain_events_outbox</code> chỉ bị giữ trong vài mili-giây của pha 1. Nhờ <code>FOR UPDATE SKIP LOCKED</code>, 5 Worker pod có thể đồng thời quét bảng mà không giẫm chân lên nhau; nếu một Worker pod đột ngột bị OOMKill giữa lúc gửi HTTP ở pha 2, lease 60 giây tự hết hạn và pod khác sẽ nhận lại sự kiện một cách an toàn.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes cấp hệ thống khi chạy NestJS Production ở quy mô lớn</h2>
+  <ul>
+    <li><strong>Bão lỗi 502 Bad Gateway trong mỗi đợt rolling deployment:</strong> Xảy ra do hai nguyên nhân kết hợp: (a) <code>keepAliveTimeout</code> mặc định của Node.js (5 giây) nhỏ hơn idle timeout của ALB/Ingress (60 giây), và (b) Kubernetes xóa pod khỏi Endpoints bất đồng bộ với tín hiệu <code>SIGTERM</code>. Cần đặt <code>preStop: sleep 5</code> (hoặc chuyển <code>/health/ready</code> sang 503 ngay khi nhận <code>SIGTERM</code> rồi mới đóng listener) và tăng <code>keepAliveTimeout = 65_000</code>.</li>
+    <li><strong>Event Loop Starvation kéo sập cả pod vì tác vụ CPU nặng:</strong> Ký/verify mật khẩu Argon2 cấu hình quá nặng trên cùng tiến trình, nén ZIP/PDF báo cáo lớn hoặc <code>JSON.parse</code> payload nhiều megabyte chặn đứng main thread của V8. Phải giám sát metric <code>nodejs_eventloop_lag_p99_seconds</code>, giới hạn kích thước request body và đẩy các tác vụ CPU-bound sang Worker Pool / dịch vụ riêng.</li>
+    <li><strong>Pool Exhaustion dây chuyền khi có Outbox hoặc Downstream chậm:</strong> Giữ kết nối PostgreSQL trong lúc chờ webhook/Stripe phản hồi hoặc chạy song song không giới hạn (<code>Promise.all(1000 items)</code>) khiến <code>pg.Pool</code> cạn sạch trong vài giây. Luôn áp concurrency pool hữu hạn (bounded async pool), tách DB transaction khỏi network I/O và bật PgBouncer trước PostgreSQL.</li>
+    <li><strong>Poison Pill trong Outbox làm tắc vĩnh viễn hàng đợi của mọi tenant:</strong> Một sự kiện sai định dạng hoặc webhook của Tenant X luôn trả <code>500</code> khiến worker retry liên tục ở đầu hàng đợi và bỏ đói sự kiện của Tenant Y. Giới hạn số lần thử tối đa (<code>attempts &lt; 10</code>), áp exponential backoff kèm jitter và chuyển sự kiện vượt ngưỡng sang trạng thái DLQ có cảnh báo metric <code>outbox_dead_letter_total</code>.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Định lý quy mô cho Node.js + NestJS</strong>Đừng cố chạy hàng trăm kết nối PostgreSQL trực tiếp từ mỗi pod NestJS: nếu bạn scale lên 20 pod với <code>poolMax = 25</code>, tổng kết nối đã chạm 500 và làm giảm mạnh thông lượng PostgreSQL do tranh chấp context-switch. Giữ <code>poolMax</code> nhỏ trên mỗi pod (10–15), định tuyến qua PgBouncer ở chế độ <code>transaction</code> và dùng <code>set_config(..., true)</code> cho RLS.</div>
+
+<section id="checklist">
+  <h2>5. Production Readiness Checklist cho Hệ thống NestJS Multi-tenant</h2>
+  <ul class="checklist">
+    <li>Tách triển khai <strong>API Pods</strong> và <strong>Worker Pods</strong> từ cùng codebase Modular Monolith; bật <code>app.enableShutdownHooks()</code>, <code>keepAliveTimeout &gt; LB idle timeout</code> và <code>preStop</code> drain.</li>
+    <li>Xác thực mặc định từ chối (Global AuthN Guard + fail-closed RBAC PermissionGuard) kết hợp PostgreSQL <code>FORCE RLS</code> trên runtime role <code>NOBYPASSRLS</code> qua PgBouncer transaction pool.</li>
+    <li>Áp dụng global <code>ValidationPipe</code> (<code>whitelist</code> + <code>forbidNonWhitelisted</code>), giới hạn kích thước JSON body, Output DTO allowlist và cổng kiểm tra <code>openapi.json</code> diff trong CI.</li>
+    <li>Bảo vệ chống Noisy Neighbor bằng Redis rate limiting phân tầng theo tenant, <code>Idempotency-Key</code> cho mutation quan trọng, Circuit Breaker + timeout cứng + chống SSRF cho outbound HTTP.</li>
+    <li>Giám sát đầy đủ 4 Golden Signals (Latency p95/p99, Traffic, Errors 5xx, Saturation gồm event loop lag, PG pool wait, outbox backlog age) nối liền qua <code>requestId</code> và W3C <code>traceparent</code>.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/standalone-applications">NestJS Documentation — Standalone Applications (Workers)</a></li>
+    <li><a href="https://docs.nestjs.com/techniques/performance">NestJS Documentation — Performance (Fastify Adapter)</a></li>
+    <li><a href="https://nodejs.org/api/http.html#serverkeepalivetimeout">Node.js Documentation — HTTP Server Keep-Alive and Headers Timeouts</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE">PostgreSQL Documentation — SELECT FOR UPDATE SKIP LOCKED</a></li>
+    <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination">Kubernetes Documentation — Termination of Pods and PreStop Hooks</a></li>
+    <li><a href="https://sre.google/sre-book/monitoring-distributed-systems/">Google SRE Book — Monitoring Distributed Systems (Four Golden Signals)</a></li>
+  </ul>
+</section>

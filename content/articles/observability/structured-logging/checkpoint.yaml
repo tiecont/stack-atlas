@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-02-structured-logging
+article_slug: articles/observability/structured-logging
+title: "Structured Logging Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why does the Canonical Log Line (Wide Event) pattern emit one rich structured JSON record per completed request instead of 12 scattered INFO lines ('received request', 'auth ok', 'db queried', 'returning 200')?"
+    prompt_vi: "Vì sao mẫu Canonical Log Line (Wide Event) chỉ xuất một bản ghi JSON giàu ngữ cảnh duy nhất khi request kết thúc thay vì 12 dòng log INFO rải rác ('nhận request', 'xác thực xong', 'gọi DB', 'trả về 200')?"
+    options:
+      - "Because Go's log/slog only permits one logger call per goroutine"
+      - "Because stdout buffers in Kubernetes containers drop more than 5 log lines per second"
+      - "Because plain-text logs cannot be compressed by FluentBit or Vector agents"
+      - "Because consolidating route, status, tenant, DB counts, duration, trace_id, and error into a single JSON event cuts log volume 5–10x while enabling fast multi-dimensional filtering without joining scattered lines"
+    options_vi:
+      - "Vì log/slog trong Go chỉ cho phép gọi ghi log một lần duy nhất trên mỗi goroutine"
+      - "Vì bộ đệm stdout trong container Kubernetes tự đánh rơi nếu ghi quá 5 dòng mỗi giây"
+      - "Vì log văn bản thuần không thể nén bởi các agent như FluentBit hay Vector"
+      - "Vì gom route, status, tenant, số truy vấn DB, độ trễ, trace_id và lỗi vào một sự kiện JSON duy nhất giảm 5–10 lần dung lượng log trong khi cho phép lọc đa chiều ngay lập tức mà không phải join nhiều dòng rời rạc"
+    correct_index: 3
+    explanation: "A Canonical Wide Event eliminates noisy per-step INFO chatter (cutting ingest/storage costs 5–10x) and places all correlated dimensions on one queryable JSON object so queries like `status >= 500 AND error_class = \"db_deadlock\"` work directly."
+    explanation_vi: "Canonical Wide Event loại bỏ các dòng log bước đệm ồn ào (giảm 5–10 lần chi phí lưu trữ) và đặt mọi thuộc tính trên cùng một đối tượng JSON giúp lọc đa chiều trực tiếp như `status >= 500 AND error_class = \"db_deadlock\"` mà không cần join."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An engineering org discovers three logging defects in production: (1) OpenSearch rejects documents with a mapping conflict because Service A logs `\"user_id\": 1234` while Service B logs `\"user_id\": \"u_1234\"`, (2) every single failed order generates 3 identical ERROR logs across repository, service, and handler layers, and (3) `logger.Error(fmt.Sprintf(\"order %s failed\", id))` breaks message grouping. Which set of fixes resolves all three?"
+    prompt_vi: "Một tổ chức phát hiện ba lỗi logging trên production: (1) OpenSearch từ chối index tài liệu do mapping conflict vì Service A ghi `\"user_id\": 1234` còn Service B ghi `\"user_id\": \"u_1234\"`, (2) mỗi đơn hàng lỗi sinh ra 3 dòng ERROR trùng nhau ở cả repository, service và handler, và (3) `logger.Error(fmt.Sprintf(\"order %s failed\", id))` phá vỡ khả năng gom nhóm. Bộ cách sửa nào giải quyết trọn vẹn cả ba?"
+    options:
+      - "Switch from JSON to unstructured plain text, enable DEBUG globally, and rotate log files manually inside Go"
+      - "Log every error at WARN in repository and ERROR in both service and handler, and store dynamic IDs inside msg"
+      - "Enforce consistent JSON field types across services (schema standardization), wrap errors in lower layers and log only once at the top boundary, and keep `msg` constant while passing `order_id` as a separate structured attribute"
+      - "Drop the user_id field completely and replace log/slog with fmt.Println"
+    options_vi:
+      - "Chuyển từ JSON sang văn bản thuần không cấu trúc, bật DEBUG toàn hệ thống và tự xoay file log trong Go"
+      - "Ghi log ở mức WARN trong repository, mức ERROR ở cả service lẫn handler và nhồi ID động vào trong msg"
+      - "Chuẩn hóa nhất quán kiểu dữ liệu cho từng khóa JSON giữa các service, wrap lỗi ở tầng dưới và chỉ log một lần tại ranh giới trên cùng, đồng thời giữ chuỗi `msg` cố định và truyền `order_id` thành thuộc tính cấu trúc riêng"
+      - "Xóa hẳn trường user_id và thay log/slog bằng fmt.Println"
+    correct_index: 2
+    explanation: "Consistent field types prevent OpenSearch/Elasticsearch mapping conflicts, 'wrap low, log once at the boundary' prevents 3x error-count inflation, and static `msg` values with structured attributes keep log aggregation and alerting clean."
+    explanation_vi: "Thống nhất kiểu dữ liệu từng khóa JSON ngăn lỗi mapping conflict trên OpenSearch/Elasticsearch; quy tắc 'wrap lỗi tầng dưới, chỉ log một lần tại boundary' tránh thổi phồng số lỗi gấp 3; giữ `msg` tĩnh kèm thuộc tính riêng giúp gom nhóm chính xác."
+  - id: q3
+    section_anchor: "logging-styles"
+    prompt: "Why should a cloud-native Go backend write redacted `log/slog` JSON directly to `stdout` instead of managing local rotating log files inside the Go process?"
+    prompt_vi: "Vì sao một Go backend cloud-native nên ghi JSON đã lọc nhạy cảm từ `log/slog` thẳng ra `stdout` thay vì tự ghi ra file đĩa cục bộ và tự xoay file bên trong tiến trình Go?"
+    options:
+      - "Writing JSON to stdout avoids container disk exhaustion from broken rotation, decouples log shipping/filtering to platform agents (FluentBit, Vector, OTel Collector), and lets ReplaceAttr strip passwords/tokens/PII before logs ever leave the process"
+      - "Because Go's log/slog.NewJSONHandler cannot open os.File handles on Linux containers"
+      - "Because stdout automatically encrypts credit card numbers without needing ReplaceAttr redaction"
+      - "Because Kubernetes deletes any container that writes fewer than 100MB of local disk logs per hour"
+    options_vi:
+      - "Ghi JSON thẳng ra stdout tránh đầy đĩa container do lỗi rotate, tách nhiệm vụ thu thập/đẩy log cho agent nền tảng (FluentBit, Vector, OTel Collector), và kết hợp ReplaceAttr giúp ẩn mật khẩu/token/PII ngay trước khi log rời tiến trình"
+      - "Vì log/slog.NewJSONHandler của Go không mở được os.File trên container Linux"
+      - "Vì stdout tự động mã hóa số thẻ tín dụng mà không cần lọc bằng ReplaceAttr"
+      - "Vì Kubernetes tự động xóa mọi container ghi ít hơn 100MB log lên đĩa cục bộ mỗi giờ"
+    correct_index: 0
+    explanation: "Following cloud-native twelve-factor logging, applications emit PII-redacted structured JSON to stdout (fast, zero local disk-rotation bugs) while infrastructure agents handle buffering, enrichment, and shipping."
+    explanation_vi: "Theo chuẩn cloud-native, ứng dụng ghi JSON đã ẩn PII (qua ReplaceAttr) thẳng ra stdout để nhanh và tránh đầy đĩa do quên rotate, còn agent hạ tầng đảm nhận thu thập, gom đệm và chuyển tiếp về kho log."

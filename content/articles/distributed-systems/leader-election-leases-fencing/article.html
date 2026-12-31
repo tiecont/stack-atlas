@@ -1,1 +1,64 @@
-<p class="lead">Có leader chưa đủ; phải ngăn leader cũ tiếp tục ghi. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="lease-intuition">Lease intuition</h2><p>Lease cấp quyền trong một khoảng thời gian. Nhưng clock/network pause có thể làm process tin lease còn hiệu lực trong khi coordinator đã cấp leader mới.</p><h2 id="split-brain-writer">Split-brain writer</h2><p>Nếu old leader tỉnh lại và tiếp tục write, bạn có two writers. Chỉ lock/lease ở client side chưa chắc bảo vệ storage.</p><h2 id="fencing-token">Fencing token</h2><p>Mỗi quyền sở hữu nhận token tăng dần. Storage/downstream reject token thấp hơn token đã thấy, nhờ đó stale leader bị chặn.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Fencing stale owner"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Fencing stale owner</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Owner v7</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Token 7</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Storage sees 8</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Reject</text></svg><figcaption>Correctness được enforce ở resource, không chỉ coordinator.</figcaption></figure><h2 id="use-cases">Use cases</h2><p>Scheduler singleton, shard ownership, distributed job coordinator và external resource access đều có thể cần fencing nếu duplicate owner nguy hiểm.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Lease có expiration uncertainty.</li><li>Fencing token phải được downstream enforce.</li><li>Leadership correctness cần generation.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Có leader chưa đủ; phải ngăn leader cũ tiếp tục ghi. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="lease-intuition">Lease intuition</h2>
+<p>Một <strong>lease</strong> là quyền sở hữu có thời hạn (TTL) được cấp bởi dịch vụ điều phối đồng thuận như etcd hoặc ZooKeeper. Leader giữ lease bằng cách gửi tín hiệu gia hạn định kỳ (keep-alive). Trên lý thuyết, lease đơn giản hơn việc giữ kết nối dài hạn: nếu leader sập hẳn, lease tự hết hạn sau TTL để node khác lên thay thế. Tuy nhiên, trong thực tế, thời gian hết hạn của lease không bao giờ tạo ra ranh giới đồng bộ tuyệt đối giữa hai máy: một process đang giữ lease có thể bị treo do <strong>GC stop-the-world</strong>, CPU starvation, swap bộ nhớ hoặc nghẽn mạng đúng vào giây cuối cùng — khi nó tỉnh dậy, bộ nhớ cục bộ vẫn đinh ninh lease còn hiệu lực dù coordinator đã hết hạn lease đó từ 10 giây trước và đã bầu ra leader mới.</p>
+
+<h2 id="split-brain-writer">Split-brain writer</h2>
+<p>Nếu leader cũ tỉnh dậy sau pause và gửi lệnh ghi đã chuẩn bị từ trước xuống database hoặc object storage trong khi leader mới cũng đang ghi, hệ thống lập tức rơi vào trạng thái <strong>split-brain writer</strong> (hai tác nhân đồng thời ghi đè dữ liệu của nhau). Kiểm tra lại trạng thái lease ở phía client ngay trước khi ghi cũng <em>không hề giải quyết được bài toán</em>, bởi khoảng dừng (pause) hoàn toàn có thể xảy ra ngay giữa dòng lệnh kiểm tra lease và gói tin mạng rời card mạng tới storage.</p>
+
+<h2 id="fencing-token">Fencing token</h2>
+<p>Giải pháp đúng duy nhất để đảm bảo safety là <strong>Fencing Token</strong>: mỗi lần dịch vụ đồng thuận (như etcd <code>Campaign</code> với khóa <code>ModRevision</code> hoặc ZooKeeper zxid) cấp quyền lãnh đạo mới, nó sinh ra một số nguyên <strong>tăng nghiêm ngặt đơn điệu</strong> (ví dụ <code>token = 7</code>, rồi <code>token = 8</code>). Leader bắt buộc phải đính kèm token này trong mọi lệnh ghi gửi tới lớp lưu trữ. Lớp lưu trữ ghi nhớ <code>last_seen_epoch</code> cao nhất đã chấp nhận và <strong>từ chối tuyệt đối mọi lệnh ghi mang token nhỏ hơn</strong>. Nhờ đó, dù leader cũ (token 7) bị treo 5 phút rồi mới gửi gói tin tới, storage đã thấy token 8 sẽ chặn đứng lệnh ghi lạc hậu ngay tại biên dữ liệu.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Fencing stale owner"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Fencing stale owner</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Owner v7</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Token 7</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Storage sees 8</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Reject</text></svg><figcaption>Correctness được enforce ở resource, không chỉ coordinator.</figcaption></figure>
+
+<h2 id="use-cases">Use cases</h2>
+<p>Singleton cron scheduler, shard controller, Kafka partition producer epoch và distributed job dispatcher đều cần cặp đôi <em>etcd lease + database fencing</em>. Dưới đây là mẫu triển khai chuẩn dùng revision của etcd làm <code>fencing_epoch</code> được kiểm tra nguyên tử ở tầng PostgreSQL:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// Leader nhan fencingEpoch = election.Rev() (tang don dieu do Raft trong etcd cap)
+func CommitShardCheckpoint(ctx context.Context, db *sql.DB, shardID string, epoch int64, offset int64) error {
+	res, err := db.ExecContext(ctx, `
+		UPDATE shard_ownership
+		SET last_offset = $1, fencing_epoch = $2, updated_at = now()
+		WHERE shard_id = $3 AND fencing_epoch &lt;= $2`,
+		offset, epoch, shardID,
+	)
+	if err != nil {
+		return err
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		// Mot leader moi hon (epoch &gt; $2) da chiem quyen =&gt; tu bo vai tro ngay lap tuc
+		return ErrFencedOut
+	}
+	return nil
+}</code></pre>
+
+<table>
+<thead>
+<tr><th>Cơ chế bảo vệ</th><th>Chặn Zombie Leader khi GC Pause?</th><th>Yêu cầu từ lớp Storage</th><th>Độ phức tạp triển khai</th><th>Phù hợp nhất cho</th></tr>
+</thead>
+<tbody>
+<tr><td>Client TTL Lease đơn thuần</td><td>Không</td><td>Không</td><td>Thấp</td><td>Tối ưu hiệu năng (tránh chạy lặp không gây hại)</td></tr>
+<tr><td>Lease + KeepAlive kiểm tra trước ghi</td><td>Không (vẫn hở TOCTOU)</td><td>Không</td><td>Trung bình</td><td>Giảm xác suất trùng, không đảm bảo safety</td></tr>
+<tr><td>Consensus Election + Fencing Token</td><td>Có (chặn tuyệt đối)</td><td>Cột <code>fencing_epoch</code> + <code>WHERE &lt;=</code></td><td>Trung bình</td><td>Shard owner, ledger writer, state machine</td></tr>
+<tr><td>Storage-native CAS / Advisory Lock</td><td>Có (theo phiên hoặc version)</td><td>Hỗ trợ nguyên tử sẵn ở DB</td><td>Thấp–Trung bình</td><td>Cập nhật bản ghi nằm gọn trong 1 DB</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Fencing "giả" vì downstream không kiểm tra token:</strong> Đội ngũ cấu hình bầu cử etcd rất bài bản, nhưng khi leader gọi API ngân hàng bên thứ ba hoặc ghi file lên S3 không kèm điều kiện phiên bản, leader cũ tỉnh dậy sau GC pause vẫn bắn được lệnh chuyển tiền thứ hai. <em>Chẩn đoán:</em> rà soát mọi side effect của leader xem có bước xác thực token/idempotency ở đích đến hay không. <em>Khắc phục:</em> nếu đối tác bên ngoài không hỗ trợ fencing token, hãy ghi trạng thái + outbox có <code>fencing_epoch</code> vào DB nội bộ trước, rồi dùng idempotency key cố định theo từng job để gọi đối tác.</li>
+<li><strong>TTL quá ngắn gây leader flapping dưới tải cao:</strong> Đặt lease TTL 2 giây trong khi mạng hoặc etcd disk latency chạm 1.5 giây khiến quyền lãnh đạo đảo liên tục, công việc dở dang bị hủy liên miên. <em>Khắc phục:</em> giữ <code>TTL &gt;= 3 × heartbeat_interval</code> (ví dụ 10–15s) và chỉ rút ngắn khi đã đo kỹ p999 của etcd.</li>
+<li><strong>Không tự thoái vị khi nhận <code>ErrFencedOut</code>:</strong> Worker thấy 0 dòng bị cập nhật nhưng chỉ log warning rồi chạy tiếp vòng lặp làm spam lỗi lên DB. <em>Khắc phục:</em> coi <code>ErrFencedOut</code> là tín hiệu hủy context lãnh đạo ngay lập tức và quay lại vòng ứng cử.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Lease dựa vào thời gian luôn có khoảng bất định khi process pause hoặc gói tin trễ.</li>
+<li>Fencing token chỉ có giá trị khi lớp storage hoặc downstream trực tiếp kiểm tra và từ chối token cũ.</li>
+<li>Khi gặp lỗi bị fence out, leader cũ phải hủy toàn bộ công việc đang chạy và rút lui ngay lập tức.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

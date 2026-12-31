@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-06-latency-percentiles
+article_slug: articles/observability/latency-percentiles
+title: "p50, p95, p99 và Tail Latency Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "A checkout page fans out in parallel to 10 independent downstream microservices (or shards), and each call independently has a 1% chance of hitting its p99 slow tail (900ms). Roughly what fraction of end-user checkout requests will experience at least one slow downstream call due to Tail Amplification?"
+    prompt_vi: "Một trang checkout gọi song song 10 microservice (hoặc shard) downstream độc lập, và mỗi nhánh có xác suất 1% rơi vào đuôi chậm p99 (900ms). Xấp xỉ bao nhiêu phần trăm request checkout của người dùng sẽ dính ít nhất một nhánh chậm do hiệu ứng Tail Amplification?"
+    options:
+      - "Exactly 1.0%, because parallel fan-out keeps tail latency identical to a single service's p99"
+      - "Roughly 0.1%, because the 9 fast calls cancel out the 1 slow call in the overall mean"
+      - "Roughly 50%, because latency always follows a symmetric Gaussian bell curve across shards"
+      - "Roughly 9.6% (1 - 0.99^10), because the user must wait for the slowest of all 10 parallel branches"
+    options_vi:
+      - "Đúng 1.0%, vì gọi song song giữ nguyên xác suất tail latency bằng p99 của một dịch vụ đơn lẻ"
+      - "Xấp xỉ 0.1%, vì 9 nhánh nhanh bù trừ cho 1 nhánh chậm trong giá trị trung bình tổng"
+      - "Xấp xỉ 50%, vì độ trễ luôn tuân theo phân phối chuẩn hình chuông đối xứng giữa các shard"
+      - "Xấp xỉ 9.6% (1 - 0.99^10), vì request của người dùng phải chờ nhánh chậm nhất trong cả 10 nhánh song song"
+    correct_index: 3
+    explanation: "Because the response waits for the slowest fan-out branch, the probability of all 10 finishing fast is 0.99^10 ≈ 90.4%, leaving 1 - 0.99^10 ≈ 9.6% of users stuck in the 900ms tail."
+    explanation_vi: "Do phải chờ nhánh fan-out chậm nhất hoàn thành, xác suất cả 10 nhánh đều nhanh là 0.99^10 ≈ 90.4%, dẫn tới 1 - 0.99^10 ≈ 9.6% người dùng bị kéo vào đuôi chậm 900ms."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a PostgreSQL outage, an Order API starts failing fast with HTTP 500 in 2ms, and the team's single service-wide p99 graph (which mixes GET /healthz at 500 req/s with POST /checkout at 5 req/s) suddenly looks cleaner and faster than ever. Which two measurement pitfalls caused this illusion?"
+    prompt_vi: "Khi PostgreSQL mất kết nối, Order API trả lỗi HTTP 500 fail-fast chỉ trong 2ms, và biểu đồ p99 chung toàn service (gộp cả GET /healthz 500 req/s với POST /checkout 5 req/s) bỗng trông nhanh và đẹp bất thường. Hai cái bẫy đo lường nào gây ra ảo giác này?"
+    options:
+      - "Mixing high-volume trivial endpoints like /healthz with critical routes like /checkout, and combining fast-failing 5xx responses into the same latency curve as successful 2xx responses"
+      - "Using Histogram buckets aligned with SLO thresholds instead of averaging pod Summaries"
+      - "Enabling Prometheus Exemplars on 2xx traces and setting tight downstream timeouts"
+      - "Applying Coordinated Omission correction inside PromQL histogram_quantile()"
+    options_vi:
+      - "Gộp chung endpoint lưu lượng cao nhưng tầm thường như /healthz với route trọng yếu như /checkout, đồng thời trộn lẫn các request 5xx lỗi nhanh vào chung đường độ trễ của request 2xx thành công"
+      - "Chọn ranh giới bucket Histogram trùng với ngưỡng SLO thay vì lấy trung bình Summary giữa các pod"
+      - "Bật Prometheus Exemplars trên trace 2xx và đặt timeout downstream chặt"
+      - "Áp dụng hiệu chỉnh Coordinated Omission bên trong hàm histogram_quantile() của PromQL"
+    correct_index: 0
+    explanation: "High-QPS /healthz traffic drowns out low-QPS /checkout latency, and fast-failing 500 errors pull aggregate latency down—always split latency percentiles per route and track 2xx latency alongside error rate."
+    explanation_vi: "Lưu lượng lớn của /healthz áp đảo độ trễ của /checkout, còn các phản hồi 500 fail-fast kéo đường độ trễ chung tụt xuống; luôn tách percentile theo từng route và theo dõi riêng độ trễ 2xx song song tỷ lệ lỗi."
+  - id: q3
+    section_anchor: "percentile-guide"
+    prompt: "Why is taking avg(pod_p99) across 12 Kubernetes pods mathematically invalid, and how must you compute a fleet-wide p99 in PromQL?"
+    prompt_vi: "Vì sao lấy trung bình avg(pod_p99) qua 12 pod Kubernetes là sai về mặt toán học, và cách tính đúng p99 cho toàn cụm trong PromQL là gì?"
+    options:
+      - "Because avg() drops pods with zero traffic; you should use max(pod_p99) over pre-computed Summary quantiles"
+      - "Because percentiles cannot be averaged across populations of differing sizes or distributions; you must sum cumulative Histogram _bucket rates across pods first (sum by (le) (rate(..._bucket[5m]))) and then call histogram_quantile(0.99, ...)"
+      - "Because PromQL forbids avg() on floating-point durations; you must divide _sum by _count instead"
+      - "Because 12 pods always have identical p99 distributions, so p50 of the busiest pod equals fleet p99"
+    options_vi:
+      - "Vì hàm avg() loại bỏ các pod không có traffic; nên dùng max(pod_p99) trên các quantile Summary tính sẵn"
+      - "Vì phân vị không thể lấy trung bình cộng giữa các tập mẫu có kích thước và phân bố khác nhau; phải cộng gộp rate của các _bucket Histogram toàn cụm trước (sum by (le) (rate(..._bucket[5m]))) rồi mới gọi histogram_quantile(0.99, ...)"
+      - "Vì PromQL cấm dùng avg() trên số thực thời gian; phải chia _sum cho _count thay thế"
+      - "Vì 12 pod luôn có phân bố p99 giống hệt nhau nên p50 của pod bận nhất chính là p99 toàn cụm"
+    correct_index: 1
+    explanation: "Percentiles are non-additive statistics—averaging per-pod p99 values produces a meaningless number. Aggregating Histogram _bucket counters across pods with sum by (le) preserves the true combined distribution before quantile estimation."
+    explanation_vi: "Phân vị không có tính cộng tuyến tính — lấy trung bình p99 từng pod cho ra con số vô nghĩa. Cộng gộp các bộ đếm _bucket của Histogram bằng sum by (le) giữ đúng phân bố tổng hợp trước khi tính phân vị."

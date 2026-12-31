@@ -1,1 +1,129 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>client pod -&gt; service DNS -&gt; Service -&gt; backend Pods</pre></div></section><section id="why"><h2>Why</h2><p>Pod IP thay đổi; Service cho stable name và load balancing abstraction.</p></section><section id="gotcha"><h2>Gotcha</h2><p>Service availability phụ thuộc readiness của endpoints phía sau.</p></section>
+<p class="lead">Pod IP trong Kubernetes liên tục thay đổi mỗi khi rollout, crash hay scale. <strong>Service</strong> cung cấp một định danh mạng ổn định (Virtual IP + CoreDNS record) và tách biệt client khỏi danh sách <strong>EndpointSlice</strong> thay đổi liên tục phía sau.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Luồng phân giải DNS qua CoreDNS, kube-proxy/eBPF và EndpointSlice tới các Ready Pods">
+    <defs>
+      <marker id="k8s-arr-2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Service Discovery: CoreDNS -&gt; ClusterIP (iptables/eBPF) -&gt; Ready Pods</text>
+    <rect x="18" y="68" width="128" height="62" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="82" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client Pod</text>
+    <text x="82" y="110" text-anchor="middle" fill="#334155" font-size="9">orders.prod.svc</text>
+    <rect x="182" y="38" width="136" height="48" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="250" y="59" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">CoreDNS</text>
+    <text x="250" y="75" text-anchor="middle" fill="#92400e" font-size="9">A -&gt; 10.96.42.10</text>
+    <rect x="182" y="112" width="156" height="62" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="260" y="135" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">kube-proxy / Cilium</text>
+    <text x="260" y="152" text-anchor="middle" fill="#334155" font-size="9">DNAT theo EndpointSlice</text>
+    <text x="260" y="165" text-anchor="middle" fill="#7e22ce" font-size="9">(L4 Connection Balancing)</text>
+    <rect x="386" y="42" width="234" height="42" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="503" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod 1 · 10.244.1.8 (Ready=True)</text>
+    <text x="503" y="75" text-anchor="middle" fill="#166534" font-size="9">Nằm trong EndpointSlice</text>
+    <rect x="386" y="94" width="234" height="42" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="503" y="113" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pod 2 · 10.244.2.5 (Ready=True)</text>
+    <text x="503" y="127" text-anchor="middle" fill="#166534" font-size="9">Nằm trong EndpointSlice</text>
+    <rect x="386" y="146" width="234" height="40" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="503" y="165" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Pod 3 · 10.244.3.9 (Ready=False)</text>
+    <text x="503" y="178" text-anchor="middle" fill="#334155" font-size="9">Bị loại khỏi EndpointSlice</text>
+    <line x1="146" y1="84" x2="180" y2="62" stroke="#d97706" stroke-width="1.8" marker-end="url(#k8s-arr-2)"/>
+    <line x1="146" y1="114" x2="180" y2="140" stroke="#475569" stroke-width="2" marker-end="url(#k8s-arr-2)"/>
+    <line x1="338" y1="130" x2="384" y2="66" stroke="#16a34a" stroke-width="1.8" marker-end="url(#k8s-arr-2)"/>
+    <line x1="338" y1="142" x2="384" y2="116" stroke="#16a34a" stroke-width="1.8" marker-end="url(#k8s-arr-2)"/>
+  </svg>
+  <figcaption>Service hoạt động ở tầng L4 (TCP/UDP): CoreDNS phân giải tên thành ClusterIP, còn dataplane trên node thực hiện DNAT tới các Pod đạt Ready.</figcaption>
+</figure>
+
+<section id="service-mechanics">
+  <h2>1. Cơ chế hoạt động: CoreDNS, EndpointSlice và Dataplane</h2>
+  <p>Khi bạn tạo một <code>Service</code> có <code>selector: {app: orders}</code>, Kubernetes EndpointSlice Controller liên tục theo dõi các Pod khớp label và chỉ đưa địa chỉ IP của những Pod có <strong><code>Ready=True</code></strong> vào danh sách <code>EndpointSlice</code>. Đồng thời, <strong>CoreDNS</strong> tự động tạo bản ghi DNS theo chuẩn <code>&lt;service&gt;.&lt;namespace&gt;.svc.cluster.local</code> trỏ tới Virtual IP (<code>ClusterIP</code>) của Service.</p>
+  <p>Trên mỗi node, <code>kube-proxy</code> (dùng iptables/IPVS) hoặc CNI chạy eBPF (như Cilium) theo dõi EndpointSlice và lập trình quy tắc NAT ở tầng kernel. Quan trọng: <strong>ClusterIP là L4 Load Balancing theo từng TCP connection</strong>, không phải theo từng HTTP/2 hoặc gRPC request. Nếu một Go gRPC client mở duy nhất 1 TCP connection lâu dài tới ClusterIP, 100% traffic sẽ dồn vào đúng 1 Pod duy nhất bất kể bạn scale lên 10 Pod!</p>
+</section>
+
+<section id="service-types">
+  <h2>2. So sánh các loại Service phổ biến</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Loại Service</th>
+        <th>Cơ chế phân giải DNS</th>
+        <th>Use Case phù hợp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>ClusterIP (mặc định)</strong></td>
+        <td>1 A record trỏ tới Virtual IP nội bộ</td>
+        <td>Giao tiếp HTTP/1.1 nội bộ giữa các microservice trong cluster</td>
+      </tr>
+      <tr>
+        <td><strong>Headless (<code>clusterIP: None</code>)</strong></td>
+        <td>Trả về trực tiếp danh sách toàn bộ Pod IP</td>
+        <td>StatefulSet (PostgreSQL, Kafka) và client-side L7 balancing cho gRPC</td>
+      </tr>
+      <tr>
+        <td><strong>LoadBalancer</strong></td>
+        <td>Cấp phát Cloud NLB/ALB ở ngoài cluster</td>
+        <td>Chỉ dùng cho Ingress/Gateway Controller, tránh tạo 1 LB cho từng service</td>
+      </tr>
+      <tr>
+        <td><strong>NodePort</strong></td>
+        <td>Mở port cố định 30000–32767 trên mọi Node</td>
+        <td>Debug/môi trường local (kind), hạn chế dùng trực tiếp trên production</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="service-manifest">
+  <h2>3. Định nghĩa Service kèm Topology Aware Routing &amp; Headless cho gRPC</h2>
+  <p>Đối với dịch vụ gRPC chạy trên Kubernetes, dùng Headless Service kết hợp DNS resolver trong Go hoặc Envoy/Service Mesh để cân bằng tải ở tầng L7 thay vì kẹt vào 1 connection L4.</p>
+  <pre><code class="language-yaml">apiVersion: v1
+kind: Service
+metadata:
+  name: payment-grpc-headless
+  namespace: payments
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: payment-service
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-http
+  namespace: orders
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: order-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các sự cố Service &amp; DNS kinh điển trên Production</h2>
+  <ul>
+    <li><strong>Bão DNS vì <code>ndots:5</code>:</strong> Mặc định <code>/etc/resolv.conf</code> trong Pod đặt <code>ndots:5</code>. Khi Go app gọi domain ngoài như <code>api.stripe.com</code> (chỉ có 2 dấu chấm), Linux thử lần lượt 4 search domain nội bộ trước khi hỏi domain thật — tăng gấp 5 lần lượng DNS query lên CoreDNS! Khắc phục bằng dấu chấm cuối (<code>api.stripe.com.</code>) hoặc hạ <code>dnsConfig.options</code> xuống <code>ndots:2</code>.</li>
+    <li><strong>Lệch tải gRPC / HTTP/2 qua ClusterIP:</strong> Một Pod mới scale-out nhận 0% traffic vì các kết nối HTTP/2 cũ vẫn ghim chặt vào các Pod ban đầu. Giải pháp: dùng Headless Service + client-side round_robin hoặc L7 Gateway/Service Mesh.</li>
+    <li><strong><code>Endpoints: &lt;none&gt;</code> âm thầm trả về Connection Refused:</strong> Thường do sai label trong <code>selector</code> hoặc toàn bộ Pod đang fail Readiness Probe.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Lệnh kiểm tra Service trong 5 giây</strong>Khi gặp lỗi kết nối nội bộ, luôn chạy <code>kubectl get endpointslices -l kubernetes.io/service-name=&lt;svc&gt;</code> để xác nhận có ít nhất một Pod IP ở trạng thái <code>READY=true</code> trước khi nghi ngờ lỗi mạng.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Service &amp; DNS</h2>
+  <ul class="checklist">
+    <li>Luôn dùng FQDN hoặc <code>&lt;svc&gt;.&lt;ns&gt;.svc.cluster.local.</code> (hoặc <code>ndots:2</code>) để giảm áp lực lên CoreDNS.</li>
+    <li>Sử dụng Headless Service + L7 load balancing (hoặc Service Mesh) cho gRPC và HTTP/2 nội bộ.</li>
+    <li>Đặt tên tường minh cho mọi port (<code>name: http</code>, <code>name: grpc</code>) để tương thích với Gateway API và NetworkPolicy.</li>
+    <li>Bật NodeLocal DNSCache trên cluster quy mô lớn để tránh conntrack UDP race condition và giảm độ trễ DNS.</li>
+  </ul>
+</section>

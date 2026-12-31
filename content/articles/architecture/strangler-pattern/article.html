@@ -1,6 +1,129 @@
-<section id="migration"><h2>Migration</h2><div class="diagram"><pre>Client
-  |
-Router
- |  |  \-&gt; New Service
- |
- \----&gt; Legacy Monolith</pre></div></section><section id="steps"><h2>Steps</h2><ul><li>chọn capability</li><li>đặt facade/router</li><li>mirror/redirect traffic</li><li>migrate data ownership</li><li>remove legacy path</li></ul></section><section id="goal"><h2>Goal</h2><p>Giảm migration risk và cho phép rollback nhỏ theo từng capability.</p></section>
+<p class="lead"><strong>Strangler Fig Pattern</strong> cho phép thay thế từng capability của legacy monolith một cách tăng dần sau lớp router/facade thay vì đánh cược toàn bộ doanh nghiệp vào một cuộc <strong>big-bang rewrite</strong>. Lợi thế quyết định là giới hạn rủi ro và rollback tức thì ở từng đường dẫn.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Strangler Pattern chuyển dần traffic và quyền sở hữu dữ liệu từ Legacy Monolith sang New Service">
+<defs>
+<marker id="arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Strangler Pattern: Incremental Routing + Data Cutover</text>
+<rect x="14" y="76" width="76" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="52" y="104" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Clients</text>
+<line x1="90" y1="100" x2="128" y2="100" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+<rect x="134" y="54" width="128" height="92" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="198" y="76" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">Strangler Router</text>
+<text x="198" y="96" text-anchor="middle" fill="#334155" font-size="8">Shadow / Mirror</text>
+<text x="198" y="112" text-anchor="middle" fill="#334155" font-size="8">Canary 5% -&gt; 100%</text>
+<text x="198" y="128" text-anchor="middle" fill="#b45309" font-size="8" font-weight="700">Instant Kill-Switch</text>
+<line x1="262" y1="78" x2="334" y2="62" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+<text x="298" y="58" text-anchor="middle" fill="#0f766e" font-size="8" font-weight="700">/orders (new)</text>
+<line x1="262" y1="122" x2="334" y2="138" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+<text x="298" y="148" text-anchor="middle" fill="#b45309" font-size="8" font-weight="700">legacy routes</text>
+<rect x="340" y="38" width="132" height="48" rx="8" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="406" y="59" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">New Order Svc</text>
+<text x="406" y="74" text-anchor="middle" fill="#0f766e" font-size="8">Canary / Target</text>
+<rect x="340" y="114" width="132" height="48" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="406" y="135" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Legacy Monolith</text>
+<text x="406" y="150" text-anchor="middle" fill="#475569" font-size="8">Shrinking scope</text>
+<line x1="472" y1="62" x2="516" y2="62" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<line x1="472" y1="138" x2="516" y2="138" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+<rect x="522" y="40" width="102" height="44" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+<text x="573" y="66" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">New DB</text>
+<rect x="522" y="116" width="102" height="44" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="573" y="142" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Legacy DB</text>
+<line x1="573" y1="116" x2="573" y2="90" stroke="#9333ea" stroke-width="1.5" stroke-dasharray="3,2" marker-end="url(#arr-purple)"/>
+<text x="602" y="103" text-anchor="middle" fill="#7e22ce" font-size="8" font-weight="700">CDC</text>
+<text x="320" y="185" text-anchor="middle" fill="#475569" font-size="9" font-weight="600">5 bước: Chọn capability -&gt; Đặt Router -&gt; Mirror/Canary -&gt; Chuyển Data Ownership -&gt; Xóa Legacy</text>
+</svg>
+<figcaption>Router ở biên chặn mọi thay đổi lên client; lưu lượng và dữ liệu được chuyển từng phần có thể đảo ngược ngay khi phát hiện sai lệch.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="nam-buoc-strangler-migration">Năm bước thực thi Strangler Pattern an toàn</h2>
+<p>Big-bang rewrite thường thất bại vì trong lúc team dành 12 tháng viết lại từ đầu, sản phẩm cũ vẫn phải thêm tính năng mới nên bản viết lại không bao giờ đuổi kịp. <strong>Strangler Pattern</strong> chia nhỏ cuộc di cư thành năm bước lặp lại cho từng capability: <strong>(1)</strong> chọn một miền rõ biên và rủi ro vừa phải (thường ở vùng rìa thay vì lõi thanh toán ngay lập tức); <strong>(2)</strong> đặt lớp facade/router chắn trước toàn bộ traffic; <strong>(3)</strong> chạy traffic shadowing cho API đọc và canary theo tỷ lệ phần trăm cho API ghi; <strong>(4)</strong> chuyển quyền sở hữu dữ liệu bằng CDC/dual-write có đối soát; <strong>(5)</strong> gỡ bỏ hẳn đường code cũ.</p>
+<p>Nhờ mỗi bước đều mang lại giá trị production thực và giữ sẵn công tắc lùi (kill-switch), rủi ro sự cố bị cô lập ở đúng một lát cắt nhỏ thay vì toàn bộ hệ thống.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-big-bang-va-strangler">So sánh Big-Bang Rewrite và Strangler Pattern</h2>
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Big-Bang Rewrite</th><th>Strangler Pattern</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Thời điểm nhận giá trị</strong></td><td>Sau 6–18 tháng khi bật chuyển đổi toàn bộ</td><td>Ngay từ capability đầu tiên trong vài tuần</td></tr>
+<tr><td><strong>Khả năng Rollback</strong></td><td>Cực khó; dữ liệu đã cắt chuyển đồng loạt</td><td>Đảo ngược trong vài giây tại Strangler Router</td></tr>
+<tr><td><strong>Độ phức tạp tạm thời</strong></td><td>Thấp lúc đầu, nổ rủi ro vào ngày cutover</td><td>Trung bình; cần vận hành song song CDC &amp; router</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-strangler-router-go">Strangler Canary Router có Kill-Switch trong Go</h2>
+<p>Một reverse proxy mỏng điều phối lưu lượng theo tỷ lệ <code>canaryPct</code> (0–100) với phân băm nhất quán theo <code>X-User-ID</code> để người dùng không bị nhảy qua lại giữa hai hệ thống:</p>
+<pre><code class="language-go">package strangler
+
+import (
+	"hash/fnv"
+	"net/http"
+	"net/http/httputil"
+	"sync/atomic"
+)
+
+type Router struct {
+	legacy    *httputil.ReverseProxy
+	modern    *httputil.ReverseProxy
+	canaryPct atomic.Uint32 // 0 = toàn bộ về legacy (kill-switch), 100 = hoàn tất cutover.
+}
+
+func (rt *Router) SetCanaryPercent(pct uint32) {
+	if pct &gt; 100 {
+		pct = 100
+	}
+	rt.canaryPct.Store(pct)
+}
+
+func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	pct := rt.canaryPct.Load()
+	if pct == 0 {
+		rt.legacy.ServeHTTP(w, r)
+		return
+	}
+	if pct == 100 || bucket(r.Header.Get("X-User-ID")) &lt; pct {
+		rt.modern.ServeHTTP(w, r)
+		return
+	}
+	rt.legacy.ServeHTTP(w, r)
+}
+
+func bucket(key string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return h.Sum32() % 100
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes và Anti-patterns khi áp dụng Strangler</h2>
+<ul>
+<li><strong>Không bao giờ thực hiện Bước 5 (Xóa Legacy Path):</strong> Bỏ dở ở mức 80% khiến tổ chức phải gánh mãi hai codebase, hai DB và cầu nối CDC chằng chịt.</li>
+<li><strong>Chia sẻ chung DB trong giai đoạn chuyển tiếp quá lâu:</strong> Để service mới ghi trực tiếp vào bảng legacy rồi quên cắt data ownership biến cuộc di cư thành distributed monolith.</li>
+<li><strong>Shadow traffic có side-effect:</strong> Nhân bản request <code>POST</code> sang hệ thống mới mà quên chặn việc gửi email hay trừ thẻ thật gây sự cố kép cho khách hàng.</li>
+<li><strong>Thiếu công cụ đối soát parity:</strong> Chuyển 100% traffic mà không so sánh tỷ lệ lỗi, độ trễ p99 và kết quả dữ liệu giữa hai bản chạy song song.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Mục tiêu cốt lõi:</strong> Thành công của Strangler không đo bằng số service mới đã dựng, mà bằng số đường dẫn và bảng dữ liệu legacy bạn đã <strong>xóa bỏ an toàn</strong> khỏi production.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist thực thi Strangler Pattern</h2>
+<ul class="checklist">
+<li>Bắt đầu bằng capability ít phụ thuộc ngược vào lõi monolith để kiểm chứng quy trình router và CDC.</li>
+<li>Chạy dark launch / shadow read và so sánh tự động response parity trước khi chuyển traffic thật.</li>
+<li>Gắn kill-switch động cho phép đưa <code>canaryPct</code> về 0 trong vài giây không cần redeploy.</li>
+<li>Lên lịch bắt buộc cho bước dọn dẹp: xóa code cũ, tắt CDC đồng bộ ngược và bàn giao hoàn toàn quyền ghi DB.</li>
+</ul>
+</section>

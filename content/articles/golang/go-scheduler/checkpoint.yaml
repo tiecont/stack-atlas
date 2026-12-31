@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-21-go-scheduler
+article_slug: articles/golang/go-scheduler
+title: "Go Scheduler Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s4
+    prompt: "When a goroutine executes a network socket read with no bytes ready yet, why doesn't that wait stall the underlying OS thread from serving other goroutines?"
+    prompt_vi: "Khi một goroutine đọc socket mạng nhưng chưa có byte nào tới, vì sao thao tác chờ đó không làm kẹt OS thread bên dưới và chặn các goroutine khác?"
+    options:
+      - "The Go compiler rewrites socket reads into busy-wait loops that yield every 100 nanoseconds"
+      - "Each accepted network socket automatically spawns a dedicated OS kernel thread managed by glibc"
+      - "Runtime parks the goroutine in waiting state via the network poller and schedules another runnable G"
+      - "Go buffers every socket read through a hidden global 10,000-slot channel before returning control"
+    options_vi:
+      - "Trình biên dịch Go viết lại lệnh đọc socket thành vòng lặp busy-wait tự nhường CPU mỗi 100ns"
+      - "Mỗi socket mạng được chấp nhận tự động tạo một OS kernel thread riêng do glibc quản lý"
+      - "Runtime chuyển goroutine sang waiting qua network poller và lập lịch ngay một G runnable khác lên thread"
+      - "Go đệm mọi lệnh đọc socket qua một global channel ẩn 10.000 chỗ trước khi trả quyền điều khiển"
+    correct_index: 2
+    explanation: "Go uses non-blocking sockets integrated with its runtime network poller (epoll/kqueue/IOCP): waiting goroutines leave the OS thread immediately and become runnable again when I/O readiness arrives."
+    explanation_vi: "Go kết hợp non-blocking socket với network poller (epoll/kqueue/IOCP): goroutine chờ mạng được đưa khỏi OS thread ngay và quay lại trạng thái runnable khi socket sẵn sàng."
+  - id: q2
+    section_anchor: s3
+    prompt: "A service spawns Goroutine A before Goroutine B without synchronization, assuming A will always finish initializing a shared cache before B reads it. In production, B intermittently sees an empty cache. Why?"
+    prompt_vi: "Một dịch vụ tạo Goroutine A trước Goroutine B mà không đồng bộ, tin rằng A luôn khởi tạo xong cache trước khi B đọc. Trên production, B thỉnh thoảng thấy cache rỗng. Vì sao?"
+    options:
+      - "Goroutines spawned later in a function always receive higher priority than earlier ones in Go"
+      - "The runtime runs goroutines in strict reverse LIFO order whenever GOMAXPROCS exceeds 2"
+      - "Only the first goroutine launched inside main() has permission to mutate shared heap maps"
+      - "Preemption and non-deterministic scheduling mean launch order never guarantees execution order"
+    options_vi:
+      - "Goroutine tạo sau trong cùng hàm luôn nhận độ ưu tiên lập lịch cao hơn goroutine tạo trước"
+      - "Go runtime chạy các goroutine theo thứ tự ngược LIFO tuyệt đối mỗi khi GOMAXPROCS lớn hơn 2"
+      - "Chỉ goroutine đầu tiên tạo trong main() mới có quyền ghi dữ liệu vào map chia sẻ trên heap"
+      - "Cơ chế preemption và lập lịch không tất định khiến thứ tự gọi go không bao giờ đảm bảo thứ tự chạy"
+    correct_index: 3
+    explanation: "The Go runtime can preempt long-running goroutines and schedule runnable goroutines in any order across OS threads; correctness must rely on explicit synchronization primitives, never launch timing."
+    explanation_vi: "Go runtime có thể preempt goroutine chạy lâu và lập lịch các goroutine runnable theo bất kỳ thứ tự nào trên các thread; code đúng phải dùng đồng bộ tường minh chứ không dựa vào thứ tự gọi go."
+  - id: q3
+    section_anchor: s5
+    prompt: "Even though Go manages OS threads automatically behind go, why do production backend engineers still need to understand goroutine states, preemption, and blocking syscalls?"
+    prompt_vi: "Dù Go tự động quản lý OS thread đằng sau từ khóa go, vì sao kỹ sư backend production vẫn cần hiểu trạng thái goroutine, preemption và blocking syscall?"
+    options:
+      - "Because Go requires handlers to invoke runtime.Schedule() manually to avoid thread starvation"
+      - "Because blocking syscalls, scheduler queuing, and GC pauses still shape throughput and tail latency"
+      - "Because knowing scheduler states lets engineers skip sync.Mutex by aligning goroutines on one thread"
+      - "Because Go disables preemption inside Linux containers unless applications configure scheduler epochs"
+    options_vi:
+      - "Vì Go bắt buộc handler phải tự gọi runtime.Schedule() thủ công để tránh hiện tượng starvation"
+      - "Vì blocking syscall, hàng đợi scheduler và GC pause vẫn ảnh hưởng trực tiếp throughput và tail latency"
+      - "Vì hiểu trạng thái scheduler cho phép bỏ qua sync.Mutex bằng cách căn hai goroutine vào một thread"
+      - "Vì Go tắt cơ chế preemption trong container Linux trừ khi ứng dụng tự cấu hình scheduler epoch"
+    correct_index: 1
+    explanation: "Goroutines are cheap, not free: heavy blocking syscalls, cgo calls, runnable queue delays, and GC interactions all surface as latency spikes that require scheduler/trace literacy to diagnose."
+    explanation_vi: "Goroutine rẻ chứ không miễn phí: blocking syscall, cgo, độ trễ chờ lập lịch và tương tác GC đều có thể kéo p99 lên cao và cần hiểu scheduler để đọc đúng trace/profile."

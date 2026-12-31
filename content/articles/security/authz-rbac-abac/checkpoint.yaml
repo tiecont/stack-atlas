@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-06-authz-rbac-abac
+article_slug: articles/security/authz-rbac-abac
+title: "Authorization: RBAC, ABAC và Ownership Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "What core object-level authorization invariant prevents BOLA/IDOR (OWASP API1) in a multi-tenant Go API?"
+    prompt_vi: "Bất biến phân quyền ở mức đối tượng (object-level authorization) nào ngăn chặn triệt để BOLA/IDOR (OWASP API1) trong Go API multi-tenant?"
+    options:
+      - "Verifying that the caller holds a valid editor role in route middleware and reading tenant_id from the JSON request body"
+      - "Deriving tenant_id and user_id strictly from the authenticated principal and enforcing tenant scoping directly in SQL queries alongside ownership checks"
+      - "Replacing sequential invoice primary keys with UUIDv4 values so coarse RBAC middleware alone guarantees tenant separation"
+      - "Hiding unauthorized buttons in the frontend UI and checking inv.OwnerID inside client-side state before sending the HTTP request"
+    options_vi:
+      - "Kiểm tra người gọi có vai trò editor hợp lệ ở route middleware và đọc tenant_id trực tiếp từ JSON request body"
+      - "Lấy tenant_id và user_id duy nhất từ authenticated principal và ép điều kiện tenant trực tiếp vào câu SQL kết hợp kiểm tra quyền sở hữu"
+      - "Thay khóa chính số nguyên tự tăng của hóa đơn bằng UUIDv4 để chỉ cần lớp RBAC thô ở route là đủ cô lập giữa các tenant"
+      - "Ẩn nút thao tác trái phép trên giao diện frontend và đối chiếu inv.OwnerID trong state trình duyệt trước khi gửi HTTP request"
+    correct_index: 1
+    explanation: "Coarse RBAC cannot verify whether a caller owns a specific record. Never trust tenant_id or user_id from client input; always bind queries and ownership checks to the verified principal."
+    explanation_vi: "RBAC thô không biết người gọi có sở hữu bản ghi cụ thể hay không. Tuyệt đối không tin tenant_id hay user_id do client gửi lên; phải ép ràng buộc từ principal đã xác thực vào chính câu truy vấn dữ liệu và kiểm tra ownership."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "GET /invoices/:id enforces ownership properly, yet a user in Tenant A downloads Tenant B's invoices via POST /invoices/bulk-export, and a demoted admin retains admin privileges for hours. Why?"
+    prompt_vi: "Endpoint GET /invoices/:id kiểm tra ownership đầy đủ nhưng user ở Tenant A vẫn tải được hóa đơn Tenant B qua POST /invoices/bulk-export, còn nhân viên bị hạ quyền vẫn dùng được quyền admin nhiều giờ. Nguyên nhân là gì?"
+    options:
+      - "The single-invoice route returned 404 instead of 403, and PostgreSQL cannot combine tenant filters with ANY($1) array parameters"
+      - "ABAC policies cannot check invoice status in Go services, and browser CORS preflight cached the employee's old admin role"
+      - "Frontend role guards were skipped on bulk buttons, and the OIDC verifier omitted nonce validation during the initial login flow"
+      - "Bulk export executed WHERE id = ANY($1) without AND tenant_id = $2 from the principal, and long-lived 12-hour JWTs carried stale admin roles"
+    options_vi:
+      - "Route xem chi tiết trả về 404 thay vì 403, và PostgreSQL không hỗ trợ ghép điều kiện tenant_id cùng mệnh đề mảng ANY($1)"
+      - "Chính sách ABAC không đánh giá được trạng thái hóa đơn trong Go, còn CORS preflight của trình duyệt đã cache vai trò admin cũ"
+      - "Frontend bỏ quên kiểm tra role trên nút xuất hàng loạt, còn bộ xác minh OIDC bỏ qua trường nonce lúc đăng nhập ban đầu"
+      - "Truy vấn bulk-export chạy WHERE id = ANY($1) mà thiếu AND tenant_id = $2 từ principal, còn Access JWT dài hạn 12 giờ vẫn giữ role cũ (stale role)"
+    correct_index: 3
+    explanation: "Bulk/export/GraphQL endpoints often forget AND tenant_id = $2 when filtering arrays via ANY($1), creating cross-tenant BOLA. Long-lived JWT access tokens also remain valid with stale role claims even after database privileges are revoked."
+    explanation_vi: "Các endpoint bulk/export/GraphQL rất dễ sót AND tenant_id = $2 khi chạy WHERE id = ANY($1), gây lộ dữ liệu chéo tenant. Đồng thời JWT dài hạn vẫn mang role cũ (stale role) cho tới khi hết hạn dù DB đã hạ quyền."
+  - id: q3
+    section_anchor: "go-authz-example"
+    prompt: "In InvoiceService.CancelInvoice, why return 404 Not Found on a tenant mismatch (sql.ErrNoRows) and centralize authorization in domain policy plus repository/RLS?"
+    prompt_vi: "Trong InvoiceService.CancelInvoice, vì sao cần trả 404 Not Found khi bản ghi không khớp tenant (sql.ErrNoRows) và gom phân quyền vào domain policy kèm repository/RLS?"
+    options:
+      - "404 prevents cross-tenant resource ID enumeration, while centralized domain policy and repository/RLS scoping prevent gaps across gRPC or background workers"
+      - "404 triggers automatic exponential backoff in browsers, while scattering if user.Role == \"admin\" checks in HTTP handlers avoids database coupling"
+      - "403 reveals less information about foreign tenants than 404, while HTTP handler middleware automatically protects Kafka consumers"
+      - "404 bypasses security audit logging overhead on hot paths, while keeping role checks in HTTP handlers simplifies listing all ABAC permissions"
+    options_vi:
+      - "Trả 404 chống dò tìm ID thuộc tenant khác (resource ID enumeration), còn gom vào domain policy và repository/RLS tránh sót quyền khi thêm gRPC hay worker nền"
+      - "Trả 404 kích hoạt tự động exponential backoff trên trình duyệt, còn rải if user.Role == \"admin\" ở từng HTTP handler giúp giảm phụ thuộc vào DB"
+      - "Trả 403 ít làm lộ sự tồn tại tài nguyên của tenant khác hơn 404, còn middleware HTTP handler tự động bảo vệ luôn cả Kafka consumer"
+      - "Trả 404 giảm tải ghi audit log trên đường nóng, còn đặt kiểm tra quyền trong HTTP handler giúp dễ liệt kê ngược toàn bộ policy ABAC"
+    correct_index: 0
+    explanation: "Returning 404 when GetByIDAndTenant returns sql.ErrNoRows hides whether an ID exists in another tenant. Centralizing rules in domain policy and enforcing tenant_id in repositories or PostgreSQL RLS prevents missed checks when adding gRPC or async workers."
+    explanation_vi: "Trả 404 khi không tìm thấy bản ghi khớp tenant giúp không tiết lộ sự tồn tại của ID thuộc tenant khác. Gom quy tắc vào lớp domain và ép tenant_id trong repository hoặc PostgreSQL RLS đảm bảo không sót khi bổ sung gRPC hay background worker."

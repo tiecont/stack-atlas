@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-08-cdc
+article_slug: articles/distributed-systems/cdc
+title: "CDC — Change Data Capture Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cdc-mechanics"
+    prompt: "Why does combining a PostgreSQL `outbox_events` table with Debezium (`wal_level = logical`, `pgoutput`, and `EventRouter` SMT) outperform both application polling and Raw Table CDC for microservice integration?"
+    prompt_vi: "Vì sao kết hợp bảng `outbox_events` trên PostgreSQL với Debezium (`wal_level = logical`, `pgoutput` và `EventRouter` SMT) vượt trội hơn cả polling từ ứng dụng lẫn Raw Table CDC trong giao tiếp giữa microservices?"
+    options:
+      - "`pgoutput` locks the `orders` table exclusively at commit so consumers get exactly-once delivery without Inbox deduplication"
+      - "Debezium automatically translates internal column renames into versioned GraphQL schemas for every downstream consumer"
+      - "`EventRouter` bypasses PostgreSQL WAL completely and polls `outbox_events` in memory every 10 milliseconds"
+      - "Sequential WAL streaming eliminates table-polling load while `public.outbox_events` hides internal schemas behind versioned contracts"
+    options_vi:
+      - "`pgoutput` khóa độc quyền bảng `orders` khi commit giúp consumer đạt exactly-once mà không cần Inbox deduplication"
+      - "Debezium tự động dịch mọi thao tác đổi tên cột nội bộ thành GraphQL schema có phiên bản cho tất cả consumer"
+      - "`EventRouter` bỏ qua hoàn toàn WAL của PostgreSQL và chạy polling bảng `outbox_events` trên RAM mỗi 10 mili-giây"
+      - "Đọc tuần tự WAL tránh tải polling/khóa bảng, đồng thời `public.outbox_events` che kín schema nội bộ sau hợp đồng sự kiện có phiên bản"
+    correct_index: 3
+    explanation: "Sequential WAL streaming via a logical replication slot delivers 10–50ms latency at tens of thousands of events/sec without table polling overhead, while restricting Debezium via `table.include.list: public.outbox_events` prevents internal column renames or table refactors from breaking downstream microservices."
+    explanation_vi: "Đọc tuần tự WAL qua logical replication slot đạt độ trễ 10–50ms ở mức hàng chục nghìn sự kiện/giây mà không gây áp lực polling lên bảng, còn việc giới hạn Debezium vào `table.include.list: public.outbox_events` ngăn các migration đổi cột hay tách bảng nội bộ làm vỡ consumer."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Debezium connector reading only `public.outbox_events` is paused for 6 hours due to a misconfiguration. Overnight, the PostgreSQL Primary runs out of disk space and crashes—even though `outbox_events` received almost no new rows. Why did this happen and what safeguards prevent it?"
+    prompt_vi: "Một Debezium connector chỉ đọc bảng `public.outbox_events` bị pause suốt 6 tiếng do lỗi cấu hình. Qua đêm, PostgreSQL Primary bị đầy 100% ổ đĩa và sập—dù bảng `outbox_events` hầu như không có ghi mới. Vì sao sự cố này xảy ra và cần cấu hình bảo vệ nào?"
+    options:
+      - "Debezium looped `snapshot.mode: initial` continuously and filled `/tmp` on the Primary host with full table copies"
+      - "An inactive logical slot retains ALL cluster WAL until disk fills; guard with `max_slot_wal_keep_size`, slot-lag alerts, and heartbeats"
+      - "PostgreSQL dropped the logical slot at checkpoint and filled the volume with autovacuum error logs"
+      - "Setting `publication.autocreate.mode: filtered` duplicated every unrelated table into the `outbox_events` tablespace"
+    options_vi:
+      - "Debezium chạy vòng lặp `snapshot.mode: initial` liên tục và chép đầy bảng vào `/tmp` trên máy chủ Primary"
+      - "Logical slot bị inactive ghim TOÀN BỘ WAL cả cluster cho tới khi đầy đĩa; phải đặt `max_slot_wal_keep_size`, cảnh báo lag và bật heartbeat"
+      - "PostgreSQL tự xóa logical slot lúc checkpoint rồi ghi đầy ổ đĩa bằng log lỗi của autovacuum"
+      - "Đặt `publication.autocreate.mode: filtered` đã nhân bản mọi bảng khác sang tablespace của `outbox_events`"
+    correct_index: 1
+    explanation: "PostgreSQL WAL is cluster-wide: an unadvanced or inactive replication slot pins all subsequent WAL files from every table on disk until Primary crashes. Protecting Primary requires `max_slot_wal_keep_size` (e.g., 20GB), Prometheus alerts on `pg_replication_slots` lag/inactivity (>5m pages SRE), and `heartbeat.interval.ms` so LSN keeps advancing on quiet outbox tables."
+    explanation_vi: "WAL trong PostgreSQL là tài nguyên toàn cluster: một replication slot không tịnh tiến hoặc inactive sẽ ghim toàn bộ file WAL của mọi bảng trên đĩa cho tới khi đánh sập Primary. Bắt buộc đặt `max_slot_wal_keep_size` (vd 20GB), cảnh báo Prometheus trên `pg_replication_slots` lag/inactive (>5 phút page SRE) và bật `heartbeat.interval.ms` để LSN luôn tiến."
+  - id: q3
+    section_anchor: "cdc-tradeoffs"
+    prompt: "Compare Polling Outbox (Go Relay), Outbox + CDC (Debezium), and Raw Table CDC across two concrete workloads: (A) an order microservice producing 1,500 events/sec where 500ms latency is fine and ops capacity is small, vs (B) syncing raw operational tables into a Data Warehouse at 20,000 changes/sec. Which pairing fits best?"
+    prompt_vi: "So sánh Polling Outbox (Go Relay), Outbox + CDC (Debezium) và Raw Table CDC cho hai bài toán thực tế: (A) microservice đơn hàng phát 1,500 event/giây, chấp nhận trễ 500ms và đội vận hành mỏng, so với (B) đồng bộ bảng nghiệp vụ thô sang Data Warehouse ở mức 20,000 thay đổi/giây. Lựa chọn nào phù hợp nhất?"
+    options:
+      - "Use Raw Table CDC for (A) to avoid an outbox table, and Polling Outbox for (B) to avoid running Kafka Connect"
+      - "Use Outbox + CDC for both (A) and (B) with `snapshot.mode: initial` on restart so consumers need no Inbox deduplication"
+      - "Use Polling Outbox (Go Relay) for (A) under ~5k msg/s for low ops overhead + clean contracts, and Raw Table CDC for (B) DW ETL"
+      - "Use Polling Outbox for both (A) and (B) because PostgreSQL logical replication slots do not support Data Warehouse pipelines"
+    options_vi:
+      - "Dùng Raw Table CDC cho (A) để khỏi tạo bảng outbox, và dùng Polling Outbox cho (B) để tránh vận hành Kafka Connect"
+      - "Dùng Outbox + CDC cho cả (A) và (B) kèm `snapshot.mode: initial` khi restart để consumer không cần Inbox deduplication"
+      - "Dùng Polling Outbox (Go Relay) cho (A) dưới ~5k msg/s để gọn hạ tầng và kín contract, còn Raw Table CDC chỉ dùng cho (B) ETL sang DW"
+      - "Dùng Polling Outbox cho cả (A) và (B) vì logical replication slot của PostgreSQL không hỗ trợ pipeline sang Data Warehouse"
+    correct_index: 2
+    explanation: "Polling Outbox excels below ~5k msg/s with minimal infrastructure (one Go deployment, 100ms–1s latency) and clean contracts; Outbox + CDC scales microservice contracts to tens of thousands msg/s at 10–50ms (requiring Kafka Connect + PG slot failover runbooks); Raw Table CDC fits Analytics/Data Warehouse ETL only."
+    explanation_vi: "Polling Outbox tối ưu dưới ~5k msg/s với hạ tầng tối giản (1 Go Deployment, trễ 100ms–1s) và giữ kín contract; Outbox + CDC mở rộng hợp đồng microservice lên hàng chục nghìn msg/s ở 10–50ms (đổi lại cần vận hành Kafka Connect và runbook slot failover); còn Raw Table CDC chỉ phù hợp cho ETL sang Data Warehouse/Analytics."

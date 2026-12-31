@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-10-commit-semantics
+article_slug: articles/kafka/commit-semantics
+title: "Commit semantics và idempotent consumer Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: inbox-pattern
+    prompt: "In the PostgreSQL Inbox Pattern for an at-least-once Kafka billing consumer, why must INSERT INTO processed_events(...) ON CONFLICT (event_id) DO NOTHING and UPDATE wallets execute in the same SQL transaction before CommitRecords?"
+    prompt_vi: "Trong mẫu Inbox Pattern với PostgreSQL cho billing consumer chạy at-least-once, vì sao lệnh INSERT INTO processed_events(...) ON CONFLICT (event_id) DO NOTHING và UPDATE wallets phải chạy trong cùng một SQL transaction trước CommitRecords?"
+    options:
+      - "PostgreSQL automatically synchronizes its WAL with Kafka's __consumer_offsets topic during multi-statement transactions"
+      - "PostgreSQL rejects ON CONFLICT DO NOTHING clauses unless Kafka auto-commit is enabled on the same consumer"
+      - "Combining both SQL statements lets the consumer skip committing offsets to Kafka across pod restarts entirely"
+      - "Dedup and debit commit atomically: a crash before Kafka commit causes redelivery to hit ON CONFLICT and skip the debit"
+    options_vi:
+      - "PostgreSQL tự động đồng bộ WAL của nó với topic __consumer_offsets của Kafka khi chạy transaction nhiều câu lệnh"
+      - "PostgreSQL từ chối mệnh đề ON CONFLICT DO NOTHING trừ khi bật auto-commit trên cùng Kafka consumer"
+      - "Gộp hai câu lệnh SQL cho phép consumer bỏ qua hoàn toàn bước commit offset lên Kafka qua các lần restart"
+      - "Chống trùng và trừ tiền commit nguyên tử: crash trước Kafka commit sẽ khiến lần replay đụng ON CONFLICT và bỏ qua trừ tiền"
+    correct_index: 3
+    explanation: "Because Kafka offset storage and PostgreSQL are separate systems, crashes between DB commit and Kafka commit are normal. Binding processed_events and the domain mutation in one DB transaction ensures at-most-one business effect even when Kafka replays the event."
+    explanation_vi: "Vì commit offset Kafka tách rời khỏi PostgreSQL, crash giữa lúc commit DB và commit Kafka là chuyện bình thường. Gộp bảng processed_events và mutation nghiệp vụ vào cùng một DB transaction đảm bảo side effect chỉ xảy ra đúng một lần dù Kafka có replay."
+  - id: q2
+    section_anchor: commit-batch
+    prompt: "A consumer dispatches fetched records to async goroutines and calls CommitUncommittedOffsets() whenever any goroutine finishes. Record N fails while record N+5 finishes and commits. On pod restart, what bug happens?"
+    prompt_vi: "Một consumer đẩy bản ghi sang các goroutine bất đồng bộ và gọi CommitUncommittedOffsets() ngay khi có goroutine xong. Bản ghi N lỗi trong khi bản ghi N+5 xong trước và được commit. Khi pod restart, lỗi gì xảy ra?"
+    options:
+      - "Kafka skips offset N+5 automatically and redelivers only the failed offset N from a broker retry index"
+      - "Offset leapfrogging: committing offset N+5 silently marks the failed earlier record N as processed, losing it"
+      - "The consumer group enters a permanent ProducerFenced state until an operator resets __consumer_offsets"
+      - "PostgreSQL rolls back record N+5 automatically after detecting out-of-order Kafka offset commits"
+    options_vi:
+      - "Kafka tự động bỏ qua offset N+5 và chỉ giao lại đúng bản ghi N đang lỗi từ chỉ mục retry trên broker"
+      - "Offset leapfrogging: commit offset N+5 âm thầm đánh dấu luôn bản ghi N bị lỗi ở trước là đã xử lý, gây mất dữ liệu"
+      - "Consumer group rơi vào trạng thái ProducerFenced vĩnh viễn cho tới khi vận hành reset __consumer_offsets"
+      - "PostgreSQL tự động rollback bản ghi N+5 sau khi phát hiện các lần commit offset Kafka bị lệch thứ tự"
+    correct_index: 1
+    explanation: "Kafka commits a single high-water offset per partition, not individual record IDs. Committing N+5 advances the checkpoint past N even if N failed. Only commit contiguous completed offsets (e.g., via MarkCommitRecords after ordered completion or batch barrier)."
+    explanation_vi: "Kafka chỉ lưu một con trỏ offset duy nhất cho mỗi partition chứ không lưu danh sách từng bản ghi. Commit offset N+5 đồng nghĩa xác nhận toàn bộ các bản ghi nhỏ hơn kể cả bản ghi N đang lỗi, gây mất dữ liệu ngầm."
+  - id: q3
+    section_anchor: process-roi-commit
+    prompt: "In a franz-go consumer using DisableAutoCommit() and periodic marked-offset commits, why combine BlockRebalanceOnPoll() + OnPartitionsRevoked flushing with time-partitioned processed_events cleanup?"
+    prompt_vi: "Trong consumer franz-go dùng DisableAutoCommit() và flush offset đánh dấu định kỳ, vì sao cần kết hợp BlockRebalanceOnPoll() + flush trong OnPartitionsRevoked với dọn dẹp bảng processed_events theo partition thời gian?"
+    options:
+      - "OnPartitionsRevoked forces eager rebalancing to commit faster while processed_events retains every event_id forever"
+      - "BlockRebalanceOnPoll() disables cooperative rebalancing completely, removing the need for database deduplication"
+      - "Revoke flushes avoid duplicate storms on deploy, while dropping old inbox partitions keeps DB commits below max.poll.interval.ms"
+      - "CommitUncommittedOffsets() writes offsets into PostgreSQL directly so __consumer_offsets receives zero write load"
+    options_vi:
+      - "OnPartitionsRevoked ép chạy eager rebalance để commit nhanh hơn trong khi processed_events giữ vĩnh viễn mọi event_id"
+      - "BlockRebalanceOnPoll() tắt hoàn toàn cooperative rebalance nên loại bỏ luôn nhu cầu chống trùng trong database"
+      - "Flush lúc revoke chặn bão duplicate khi deploy, còn drop partition inbox cũ giữ DB commit không vượt max.poll.interval.ms"
+      - "CommitUncommittedOffsets() ghi offset thẳng xuống PostgreSQL để topic __consumer_offsets không chịu tải ghi"
+    correct_index: 2
+    explanation: "Without flushing processed offsets on revoke, the newly assigned pod replays the entire uncommitted window (a duplicate storm). Meanwhile, unbounded processed_events tables outgrow RAM and slow DB commits until poll intervals expire and cause rebalance loops; partition by day and drop partitions past the topic retention horizon."
+    explanation_vi: "Nếu không xả offset đã xử lý trong OnPartitionsRevoked, pod mới nhận partition phải chạy lại cả cửa sổ chưa commit (duplicate storm). Đồng thời, nếu giữ vô hạn processed_events, B-tree vượt RAM làm chậm commit DB quá max.poll.interval.ms; hãy chia partition theo ngày và xóa phân vùng cũ hơn retention horizon của topic."

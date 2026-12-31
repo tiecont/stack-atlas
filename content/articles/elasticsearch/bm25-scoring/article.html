@@ -1,1 +1,133 @@
-<section id="signals"><h2>Signals</h2><ul><li>term frequency</li><li>inverse document frequency</li><li>document length normalization</li></ul></section><section id="interpretation"><h2>Interpretation</h2><p>BM25 không hiểu &#x27;ý nghĩa&#x27; như con người; nó là ranking formula trên term statistics.</p></section><section id="tuning"><h2>Tuning</h2><p>Relevance tuning nên dựa query set và judgment thực tế, không chỉ chỉnh boost ngẫu nhiên.</p></section>
+<p class="lead"><strong>BM25 (Okapi BM25)</strong> là thuật toán xếp hạng mặc định của Elasticsearch. Hiểu rõ ba thành phần TF, IDF và Field Length Normalization giúp bạn chẩn đoán chính xác vì sao một kết quả đứng đầu thay vì chỉnh hệ số <code>boost</code> theo cảm tính.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ ba thành phần của công thức xếp hạng BM25: TF bão hòa, IDF độ hiếm và chuẩn hóa độ dài tài liệu">
+    <defs>
+      <marker id="es-arr-8" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Okapi BM25 = Sum( IDF(term) x Saturated TF(term, doc) / Length Norm )</text>
+    <rect x="20" y="48" width="174" height="122" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="107" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">1. Term Frequency</text>
+    <text x="107" y="88" text-anchor="middle" fill="#334155" font-size="10">Bão hòa theo k1 (1.2)</text>
+    <path d="M 42 152 Q 70 106, 174 102" fill="none" stroke="#0284c7" stroke-width="2.5"/>
+    <line x1="42" y1="152" x2="178" y2="152" stroke="#64748b" stroke-width="1"/>
+    <text x="107" y="165" text-anchor="middle" fill="#475569" font-size="9">Spam từ khóa tăng điểm rất chậm</text>
+    <rect x="214" y="48" width="186" height="122" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="307" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">2. Inverse Doc Freq</text>
+    <text x="307" y="92" text-anchor="middle" fill="#334155" font-size="10">Từ hiếm -&gt; Điểm cao</text>
+    <rect x="234" y="106" width="146" height="22" rx="4" fill="#bbf7d0" stroke="#16a34a" stroke-width="1"/>
+    <text x="307" y="121" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">"nvme" (IDF cao)</text>
+    <rect x="234" y="136" width="146" height="22" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+    <text x="307" y="151" text-anchor="middle" fill="#475569" font-size="10">"giá" (IDF thấp)</text>
+    <rect x="420" y="48" width="200" height="122" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="520" y="70" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">3. Field Length Norm</text>
+    <text x="520" y="92" text-anchor="middle" fill="#334155" font-size="10">Điều chỉnh bởi b (0.75)</text>
+    <text x="520" y="116" text-anchor="middle" fill="#0f172a" font-size="10">Title ngắn (5 từ): Ưu tiên</text>
+    <text x="520" y="136" text-anchor="middle" fill="#334155" font-size="10">Mô tả dài (500 từ): Phạt nhẹ</text>
+    <text x="520" y="156" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Dùng ?explain=true để soi</text>
+  </svg>
+  <figcaption>Khác với TF-IDF cổ điển, BM25 có điểm bão hòa tần suất từ (k1) giúp chống nhồi nhét từ khóa hiệu quả hơn nhiều.</figcaption>
+</figure>
+
+<section id="bm25-mechanics">
+  <h2>1. Ba tín hiệu toán học tạo nên điểm BM25</h2>
+  <p>BM25 không hiểu ngữ nghĩa như mô hình ngôn ngữ; nó là hàm thống kê trên phân bố term với ba yếu tố chính:</p>
+  <ul>
+    <li><strong>Term Frequency (TF) có độ bão hòa (<code>k1 = 1.2</code>):</strong> Một từ xuất hiện 3 lần trong document sẽ có điểm cao hơn xuất hiện 1 lần, nhưng xuất hiện 50 lần gần như không cao hơn 10 lần. Điều này ngăn spam từ khóa cướp top đầu.</li>
+    <li><strong>Inverse Document Frequency (IDF):</strong> Từ càng hiếm xuất hiện trong toàn shard thì trọng số càng lớn. Nếu người dùng gõ <code>"cáp thunderbolt 4"</code>, từ <code>thunderbolt</code> hiếm hơn <code>cáp</code> nên đóng góp điểm vượt trội.</li>
+    <li><strong>Field Length Normalization (<code>b = 0.75</code>):</strong> Khớp từ khóa trong một tiêu đề 4 từ được đánh giá liên quan hơn khớp một lần trong bài mô tả dài 800 từ. Đặt <code>b = 0</code> sẽ tắt chuẩn hóa độ dài (hữu ích cho mã sản phẩm hoặc trường tags).</li>
+  </ul>
+</section>
+
+<section id="ranking-tradeoffs">
+  <h2>2. Các công cụ kết hợp Relevance ngoài BM25 thuần</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kỹ thuật</th>
+        <th>Mục đích sử dụng</th>
+        <th>Rủi ro nếu lạm dụng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Multi-field Boost (<code>title^3</code>)</strong></td>
+        <td>Ưu tiên khớp trên tiêu đề hơn phần mô tả</td>
+        <td>Boost quá chênh lệch làm mờ các tín hiệu khác</td>
+      </tr>
+      <tr>
+        <td><strong><code>function_score</code></strong></td>
+        <td>Trộn tín hiệu kinh doanh (lượt bán, rating, độ mới)</td>
+        <td>Tăng mạnh CPU; cần dùng <code>log1p</code> để tránh điểm bán hàng đè bẹp text relevance</td>
+      </tr>
+      <tr>
+        <td><strong>Rescore Window (<code>rescore</code>)</strong></td>
+        <td>Chạy <code>match_phrase</code> hoặc reranker chỉ trên top 100 kết quả</td>
+        <td>Giữ latency thấp trong khi tăng mạnh độ chính xác top đầu</td>
+      </tr>
+      <tr>
+        <td><strong>Hybrid (BM25 + kNN / RRF)</strong></td>
+        <td>Kết hợp khớp từ khóa chính xác với vector semantic search</td>
+        <td>Tốn RAM cho HNSW graph và chi phí sinh embedding</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="function-score-example">
+  <h2>3. Kết hợp BM25, Phrase Rescore và Tín hiệu Kinh doanh</h2>
+  <p>Thay vì chạy <code>match_phrase</code> nặng nề trên hàng triệu document, hãy dùng pha <code>rescore</code> trên <code>window_size: 100</code> kết quả tốt nhất từ BM25.</p>
+  <pre><code class="language-json">{
+  "query": {
+    "function_score": {
+      "query": {
+        "multi_match": {
+          "query": "tai nghe chống ồn sony",
+          "type": "best_fields",
+          "fields": ["title^3", "brand^2", "description"]
+        }
+      },
+      "field_value_factor": {
+        "field": "sales_30d",
+        "modifier": "log1p",
+        "factor": 0.4,
+        "missing": 0
+      },
+      "boost_mode": "sum",
+      "max_boost": 5
+    }
+  },
+  "rescore": {
+    "window_size": 100,
+    "query": {
+      "rescore_query": {
+        "match_phrase": { "title": { "query": "tai nghe chống ồn", "slop": 2 } }
+      },
+      "query_weight": 0.7,
+      "rescore_query_weight": 1.3
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các cạm bẫy khi tinh chỉnh Relevance</h2>
+  <ul>
+    <li><strong>Lệch điểm IDF cục bộ giữa các Shard:</strong> Mỗi shard tính IDF riêng trên tập dữ liệu nó giữ. Ở môi trường staging ít dữ liệu nhưng vẫn chia 5 shard, thứ tự kết quả có thể rất lạ so với production.</li>
+    <li><strong>Nhân trực tiếp <code>sales_count</code> không qua <code>log1p</code>:</strong> Sản phẩm bán chạy 50,000 chiếc nhưng không hề khớp ý định người dùng vẫn leo lên top 1 chỉ vì khớp một từ chung chung.</li>
+    <li><strong>Tinh chỉnh dựa trên 2–3 ví dụ của sếp (Whack-a-mole Tuning):</strong> Sửa boost để làm đẹp một truy vấn nhưng vô tình làm tụt NDCG của 500 truy vấn khác. Hãy đo bằng bộ <strong>Golden Query Set</strong> và API <code>_rank_eval</code>.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Chẩn đoán bằng bằng chứng</strong>Luôn dùng <code>GET /products/_explain/{doc_id}</code> để xem công thức phân tách từng chữ số (TF, IDF, fieldNorm, boost) trước khi thay đổi cấu hình ranking.</div>
+
+<section id="checklist">
+  <h2>5. Checklist tinh chỉnh BM25 &amp; Relevance</h2>
+  <ul class="checklist">
+    <li>Xây dựng bộ Golden Query Set (100–500 truy vấn thực tế kèm nhãn đánh giá) và chấm điểm NDCG@10 trước/sau mỗi thay đổi.</li>
+    <li>Dùng <code>log1p</code> và <code>max_boost</code> khi trộn business signals (lượt bán, rating, recency) với BM25.</li>
+    <li>Đưa các truy vấn đắt tiền (<code>match_phrase</code>, ML rerank) vào pha <code>rescore</code> với cửa sổ top 50–200.</li>
+    <li>Dùng <code>_explain</code> kiểm tra sự cân bằng điểm số giữa các field <code>title</code>, <code>brand</code> và <code>description</code>.</li>
+  </ul>
+</section>

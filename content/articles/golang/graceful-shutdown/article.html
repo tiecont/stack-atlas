@@ -1,6 +1,103 @@
-<p class="lead">Deploy Kubernetes hay systemd đều có lúc process nhận SIGTERM. Nếu shutdown chỉ là os.Exit, request in-flight có thể bị cắt và data đang flush có thể mất.</p><h2 id="1-nh-n-signal">1. Nhận signal</h2><pre><span class="code-label">go</span><code>ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-defer stop()
+<p class="lead">Mỗi lần rolling deploy, scale-in hay nâng cấp node trên Kubernetes và systemd, tiến trình Go đều nhận tín hiệu <code>SIGTERM</code>. Nếu thoát đột ngột bằng <code>os.Exit</code>, kết nối đang chạy sẽ nhận lỗi <code>502 Bad Gateway</code>, giao dịch dở dang bị cắt ngang và log/trace cuối cùng biến mất.</p>
 
-&lt;-ctx.Done()</code></pre><h2 id="2-d-ng-server-v-i-deadline">2. Dừng server với deadline</h2><pre><span class="code-label">go</span><code>shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-defer cancel()
-_ = srv.Shutdown(shutdownCtx)</code></pre><h2 id="3-th-t-shutdown">3. Thứ tự shutdown</h2><p>Ngừng nhận traffic mới → chờ request in-flight → stop producers/workers → flush telemetry → đóng DB/client resources.</p><h2 id="4-shutdown-ph-i-bounded">4. Shutdown phải bounded</h2><p>Graceful không có nghĩa chờ vô hạn. Deployment platform cũng có termination deadline.</p><div class="callout good"><strong>Test nó</strong>Shutdown path là code production thật. Hãy integration-test SIGTERM thay vì chỉ tin nó hoạt động.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>SIGTERM là normal lifecycle event.</li><li>Shutdown cần deadline.</li><li>Đóng dependency theo ownership/order.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết integration test start server, gửi request chậm, trigger cancel và xác nhận request có cơ hội hoàn thành trước deadline.</div>
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Trình tự Graceful Shutdown theo thời gian từ lúc nhận SIGTERM đến khi đóng sạch DB pool trước hạn SIGKILL">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Graceful Shutdown Timeline (Inside terminationGracePeriodSeconds = 30s)</text>
+<rect x="16" y="48" width="110" height="70" rx="10" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/>
+<text x="71" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">T=0s SIGTERM</text>
+<text x="71" y="90" text-anchor="middle" fill="#334155" font-size="9">NotifyContext</text>
+<text x="71" y="106" text-anchor="middle" fill="#475569" font-size="9">ready = false</text>
+<line x1="126" y1="83" x2="148" y2="83" stroke="#334155" stroke-width="1.8"/>
+<path d="M146,78 L156,83 L146,88 Z" fill="#334155"/>
+<rect x="158" y="48" width="134" height="70" rx="10" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/>
+<text x="225" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. LB Drain Wait</text>
+<text x="225" y="90" text-anchor="middle" fill="#334155" font-size="9">3s - 5s grace</text>
+<text x="225" y="106" text-anchor="middle" fill="#475569" font-size="9">Ingress removes IP</text>
+<line x1="292" y1="83" x2="314" y2="83" stroke="#334155" stroke-width="1.8"/>
+<path d="M312,78 L322,83 L312,88 Z" fill="#334155"/>
+<rect x="324" y="48" width="144" height="70" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="396" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. srv.Shutdown</text>
+<text x="396" y="90" text-anchor="middle" fill="#334155" font-size="9">Stop Accept (15s)</text>
+<text x="396" y="106" text-anchor="middle" fill="#475569" font-size="9">Finish In-Flight HTTP</text>
+<line x1="468" y1="83" x2="490" y2="83" stroke="#334155" stroke-width="1.8"/>
+<path d="M488,78 L498,83 L488,88 Z" fill="#334155"/>
+<rect x="500" y="48" width="204" height="70" rx="10" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/>
+<text x="602" y="72" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">3. Workers &amp; Pools Close</text>
+<text x="602" y="90" text-anchor="middle" fill="#334155" font-size="9">wg.Wait() -&gt; Flush OTel</text>
+<text x="602" y="106" text-anchor="middle" fill="#475569" font-size="9">db.Close() -&gt; Exit 0</text>
+<rect x="16" y="142" width="688" height="58" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.4"/>
+<text x="360" y="164" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Budget Allocation Rule: DrainWait (5s) + HTTPShutdown (15s) + Cleanup (5s) = 25s &lt; K8s 30s</text>
+<text x="360" y="184" text-anchor="middle" fill="#475569" font-size="9">Leaving a 5s safety margin ensures clean Exit 0 before kubelet sends uncatchable SIGKILL</text>
+</svg>
+<figcaption>Shutdown an toàn phải chừa thời gian cho load balancer gỡ endpoint trước khi đóng listener và chỉ đóng DB sau khi mọi request kết thúc.</figcaption>
+</figure>
+
+<h2 id="1-nh-n-signal">1. Nhận signal bằng signal.NotifyContext</h2>
+<p>Dùng <code>signal.NotifyContext</code> để nối tín hiệu hệ điều hành (<code>os.Interrupt</code>, <code>syscall.SIGTERM</code>) vào root context. Khi tín hiệu đến, hãy gọi <code>stop()</code> ngay để khôi phục hành vi mặc định nếu người vận hành nhấn Ctrl+C lần hai, đồng thời lật cờ readiness sang <code>false</code> ngay lập tức.</p>
+
+<h2 id="2-d-ng-server-v-i-deadline">2. Dừng server có deadline và thứ tự chuẩn</h2>
+<p>Khi gọi <code>srv.Shutdown(shutdownCtx)</code>, Go đóng listener không nhận kết nối mới, đóng các keep-alive đang rỗi và chờ toàn bộ handler đang chạy hoàn tất trong giới hạn <code>shutdownCtx</code>. Chú ý kiểm tra <code>!errors.Is(err, http.ErrServerClosed)</code> khi nhận lỗi từ <code>ListenAndServe</code> vì đây là giá trị trả về bình thường khi shutdown được kích hoạt:</p>
+<pre><span class="code-label">go</span><code class="language-go">func serveWithGracefulShutdown(ctx context.Context, srv *http.Server, ready *atomic.Bool, cleanup func(context.Context) error) error {
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			errCh &lt;- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := &lt;-errCh:
+		return err
+	case &lt;-ctx.Done():
+	}
+
+	ready.Store(false) // 1. Báo /readyz trả 503
+	time.Sleep(4 * time.Second) // 2. Đợi kube-proxy/ingress cập nhật bảng định tuyến
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		_ = srv.Close() // ép đóng nếu quá deadline
+	}
+
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelCleanup()
+	return cleanup(cleanupCtx) // 3. Dừng workers, flush OTel, đóng DB pool
+}</code></pre>
+
+<h2 id="3-th-t-shutdown">3. Thứ tự shutdown theo chuỗi phụ thuộc</h2>
+<p>Thứ tự đúng luôn đi ngược lại quá trình khởi động: đánh dấu chưa sẵn sàng (<code>/readyz</code> trả 503) → chờ vài giây để load balancer dừng gửi request mới → gọi <code>srv.Shutdown</code> xả hết HTTP in-flight → dừng các background worker/consumer → xả buffer log và OpenTelemetry tracer → cuối cùng mới đóng PostgreSQL/Redis pool.</p>
+
+<h2 id="4-shutdown-ph-i-bounded">4. Shutdown phải bounded dưới ngưỡng nền tảng</h2>
+<p>Graceful không có nghĩa chờ mãi mãi. Tổng thời gian mọi bước phải nhỏ hơn <code>terminationGracePeriodSeconds</code> của Kubernetes (mặc định 30 giây) ít nhất 5 giây dự phòng; nếu vượt ngưỡng, kubelet sẽ gửi <code>SIGKILL</code> không thể chặn, cắt ngang quá trình đóng kết nối.</p>
+
+<table>
+<thead>
+<tr><th>Giai đoạn Shutdown</th><th>Ngân sách gợi ý</th><th>Hành động chính</th><th>Lỗi nếu bỏ qua</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Readiness Flip &amp; Wait</strong></td><td>3–5 giây</td><td><code>/readyz</code> → 503, vẫn phục vụ traffic rơi rớt</td><td>502 Bad Gateway trong lúc rolling deploy</td></tr>
+<tr><td><strong>HTTP Drain</strong></td><td>10–15 giây</td><td><code>srv.Shutdown</code> chờ request đang xử lý xong</td><td>Cắt ngang POST/payment giữa chừng</td></tr>
+<tr><td><strong>Worker &amp; Telemetry</strong></td><td>3–5 giây</td><td><code>wg.Wait()</code>, <code>tracer.Shutdown()</code></td><td>Mất job đang chạy và mất span/log sự cố</td></tr>
+<tr><td><strong>Resource Pool Close</strong></td><td>2–3 giây</td><td>Đóng DB pool, Redis, Kafka producer</td><td>Treo connection idle phía PostgreSQL</td></tr>
+</tbody>
+</table>
+
+<div class="callout good"><strong>Test nó</strong>Shutdown path là code production thực sự. Hãy viết integration test gửi request đang xử lý, kích hoạt cancel context và xác minh request nhận đủ HTTP 200 trước khi server thoát.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes thường gặp khi Graceful Shutdown</h2>
+<ul>
+<li><strong>Race giữa <code>SIGTERM</code> và cập nhật Kubernetes Endpoints:</strong> Kubelet gửi <code>SIGTERM</code> song song với việc xóa Pod IP khỏi kube-proxy/ingress; nếu đóng socket ngay lập tức ở <code>T=0</code>, các request mới vừa đi qua ingress sẽ gặp <code>connection refused</code>.</li>
+<li><strong>Đóng DB pool quá sớm bằng <code>defer db.Close()</code> sai chỗ:</strong> Nếu DB đóng trước khi <code>srv.Shutdown</code> xong, mọi request đang drain sẽ đột ngột lỗi <code>pool is closed</code> và trả 500.</li>
+<li><strong>Kết nối dài hạn (SSE/WebSocket) ghìm <code>srv.Shutdown</code> tới hết hạn:</strong> <code>srv.Shutdown</code> không đóng kết nối bị hijack và chờ các handler streaming chưa trả về; cần nối <code>BaseContext</code> hoặc đóng kênh dừng riêng cho các stream này.</li>
+<li><strong>Dùng lại <code>ctx</code> đã bị hủy làm <code>shutdownCtx</code>:</strong> Truyền chính context từ <code>signal.NotifyContext</code> vào <code>srv.Shutdown(ctx)</code> khiến hàm hủy ngay lập tức sau 0ms thay vì đợi drain.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Xem <code>SIGTERM</code> là sự kiện vòng đời bình thường trong mọi lần deploy.</li><li>Lật <code>/readyz</code> sang 503 và chờ vài giây trước khi gọi <code>srv.Shutdown</code>.</li><li>Luôn tạo <code>shutdownCtx</code> mới từ <code>context.Background()</code> có deadline nhỏ hơn ngưỡng của nền tảng.</li><li>Đóng tài nguyên đúng thứ tự ngược: HTTP server → workers → telemetry → DB/Redis pool.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Viết integration test khởi chạy <code>http.Server</code>, gửi một request mất 500ms, hủy signal context sau 100ms và xác nhận client vẫn nhận trọn HTTP 200 trước khi server trả về sạch.</div>

@@ -1,1 +1,119 @@
-<section id="types"><h2>Types</h2><ul><li>keyword</li><li>text</li><li>numeric</li><li>date</li><li>boolean</li><li>object/nested</li></ul></section><section id="text-vs-keyword"><h2>text vs keyword</h2><p>text dành cho full-text analysis; keyword dành cho exact match, sorting và aggregation.</p></section><section id="dynamic-mapping"><h2>Dynamic mapping</h2><div class="callout ">Dynamic mapping tiện cho prototyping nhưng production schema nên được kiểm soát để tránh field explosion.</div></section>
+<p class="lead">Mapping trong Elasticsearch đóng vai trò như schema vật lý quyết định cấu trúc lưu trữ Lucene cho từng field. Khác với bảng quan hệ, <strong>bạn không thể đổi kiểu dữ liệu của field đã tồn tại tại chỗ</strong> — mapping sai ngay từ ngày đầu thường dẫn đến mapping explosion hoặc chi phí reindex đắt đỏ.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ Multi-fields và Dynamic Mapping Policies trong Elasticsearch">
+    <defs>
+      <marker id="es-arr-4" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Explicit Mapping &amp; Multi-Fields: Một JSON Field, Nhiều Cấu Trúc Lucene</text>
+    <rect x="20" y="72" width="165" height="58" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="102" y="96" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">"brand": "Sony Audio"</text>
+    <text x="102" y="114" text-anchor="middle" fill="#334155" font-size="10">dynamic: strict</text>
+    <rect x="235" y="42" width="175" height="48" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="322" y="63" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">brand (type: text)</text>
+    <text x="322" y="79" text-anchor="middle" fill="#334155" font-size="10">Inverted Index -&gt; Full-text</text>
+    <rect x="235" y="110" width="175" height="48" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="322" y="131" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">brand.raw (keyword)</text>
+    <text x="322" y="147" text-anchor="middle" fill="#334155" font-size="10">Doc Values -&gt; Filter/Agg/Sort</text>
+    <rect x="448" y="42" width="172" height="116" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="534" y="66" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Bẫy Mapping Explosion</text>
+    <text x="534" y="88" text-anchor="middle" fill="#334155" font-size="10">Key JSON tùy biến</text>
+    <text x="534" y="106" text-anchor="middle" fill="#334155" font-size="10">(&gt;1,000 fields/index)</text>
+    <text x="534" y="124" text-anchor="middle" fill="#334155" font-size="10">-&gt; Phình Cluster State</text>
+    <text x="534" y="142" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Fix: flattened / strict</text>
+    <line x1="185" y1="90" x2="233" y2="68" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-4)"/>
+    <line x1="185" y1="112" x2="233" y2="134" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-4)"/>
+  </svg>
+  <figcaption>Dùng multi-fields để phục vụ đồng thời full-text search và exact aggregation, đồng thời khóa dynamic mapping để bảo vệ Cluster State.</figcaption>
+</figure>
+
+<section id="type-selection">
+  <h2>1. Chọn đúng Field Type và Multi-fields</h2>
+  <p>Hai nhầm lẫn tốn kém nhất của kỹ sư mới là để <strong>Dynamic Mapping mặc định</strong> (tự động tạo cả <code>text</code> lẫn <code>.keyword</code> cho mọi chuỗi JSON) và nhầm lẫn giữa <code>object</code> với <code>nested</code>. Với mỗi document, Elasticsearch lưu mảng các object JSON bằng cách làm phẳng (flatten) thành các mảng song song; vì thế truy vấn <code>items.sku = "A" AND items.qty &gt; 5</code> có thể khớp nhầm chéo giữa phần tử 0 và phần tử 1 trừ khi field đó khai báo là <code>nested</code>.</p>
+  <p>Ngược lại, mỗi phần tử trong mảng <code>nested</code> thực chất được Lucene lưu thành một <strong>hidden child document</strong> riêng biệt. Nếu một sản phẩm có 200 biến thể nested, 1 triệu sản phẩm sẽ trở thành 200 triệu Lucene documents, kéo theo chi phí bộ nhớ và merge tăng đột biến.</p>
+</section>
+
+<section id="dynamic-policies">
+  <h2>2. So sánh các chế độ Dynamic Mapping &amp; Kiểu dữ liệu đặc biệt</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cấu hình / Kiểu</th>
+        <th>Hành vi khi gặp field mới</th>
+        <th>Khi nào dùng trên Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>"dynamic": "strict"</code></td>
+        <td>Từ chối document với lỗi 400</td>
+        <td>Core domain index (products, orders) có schema kiểm soát chặt</td>
+      </tr>
+      <tr>
+        <td><code>"dynamic": false</code></td>
+        <td>Bỏ qua lập chỉ mục, vẫn lưu trong <code>_source</code></td>
+        <td>Payload tiến hóa nhanh nhưng chỉ search trên tập field cố định</td>
+      </tr>
+      <tr>
+        <td><code>"type": "flattened"</code></td>
+        <td>Gom toàn bộ sub-keys vào 1 field duy nhất</td>
+        <td>Custom attributes/tags do user định nghĩa (tránh mapping explosion)</td>
+      </tr>
+      <tr>
+        <td><code>"type": "scaled_float"</code></td>
+        <td>Lưu số thực dưới dạng <code>long</code> theo <code>scaling_factor</code></td>
+        <td>Giá tiền, tỷ giá (tiết kiệm RAM/đĩa hơn <code>double</code> và chính xác)</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="production-mapping-example">
+  <h2>3. Explicit Mapping chuẩn cho Index Production</h2>
+  <p>Đặt <code>ignore_above</code> hợp lý trên <code>keyword</code> để tránh các chuỗi log rác dài hàng chục KB làm vỡ giới hạn UTF-8 byte của Lucene (32KB) và lãng phí bộ nhớ.</p>
+  <pre><code class="language-json">{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "id": { "type": "keyword" },
+      "title": {
+        "type": "text",
+        "analyzer": "vn_search",
+        "fields": {
+          "autocomplete": {
+            "type": "text",
+            "analyzer": "vn_autocomplete_index",
+            "search_analyzer": "vn_search"
+          }
+        }
+      },
+      "category": { "type": "keyword", "ignore_above": 128 },
+      "price": { "type": "scaled_float", "scaling_factor": 100 },
+      "custom_attrs": { "type": "flattened" },
+      "created_at": { "type": "date" }
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các sự cố Mapping phổ biến trên Production</h2>
+  <ul>
+    <li><strong>Mapping Explosion:</strong> Ghi map động kiểu <code>{"user_12345": true}</code> vào index với <code>dynamic: true</code> tạo ra hàng chục nghìn field, làm <strong>Cluster State</strong> phình to hàng chục MB và gây chậm/timeout khi đồng bộ giữa Master và Data nodes.</li>
+    <li><strong>Date Detection ngoài ý muốn:</strong> Chuỗi <code>"2026-01-01"</code> trong field ghi chú tự do bị suy đoán thành kiểu <code>date</code>, khiến toàn bộ document sau đó chứa text thông thường bị lỗi <code>mapper_parsing_exception</code>.</li>
+    <li><strong>ID kiểu số nhưng lưu <code>long</code> thay vì <code>keyword</code>:</strong> Các mã như <code>user_id</code>, <code>order_id</code> chỉ dùng cho <code>term</code> lookup chứ không dùng range query; lưu bằng <code>keyword</code> nhanh hơn BKD tree cho exact match.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Luật bất biến của Cluster State</strong>Mọi field mapping đều được nhân bản trong Cluster State trên toàn bộ node. Hãy giữ tổng số field mỗi index dưới ngưỡng 1,000 và luôn kiểm tra <code>dynamic_templates</code> hoặc đặt <code>dynamic: strict</code> cho các index quan trọng.</div>
+
+<section id="checklist">
+  <h2>5. Checklist kiểm duyệt Mapping trước khi Deploy</h2>
+  <ul class="checklist">
+    <li>Tắt <code>dynamic: true</code> ở root mapping (chọn <code>strict</code> hoặc <code>false</code>) và quản lý mapping dưới dạng code trong Git (Index Template).</li>
+    <li>Các định danh không tính toán (<code>order_id</code>, <code>tenant_id</code>) dùng <code>keyword</code> thay vì <code>long</code> hoặc <code>text</code>.</li>
+    <li>Metadata key-value động dùng kiểu <code>flattened</code> thay vì mở rộng object không giới hạn.</li>
+    <li>Trường chỉ dùng filter/sort đã tắt phân tích <code>text</code> thừa và cấu hình <code>ignore_above</code> rõ ràng.</li>
+  </ul>
+</section>

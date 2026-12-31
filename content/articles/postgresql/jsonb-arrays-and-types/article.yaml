@@ -7,16 +7,25 @@ category: databases
 tags:
 - postgresql
 - databases
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: postgresql-with-go
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: pg-tuning-production
+prerequisites:
+- season-06-postgresql-with-go-14-upsert-conflict-handling
+related:
+- season-06-postgresql-with-go-16-prepared-statements-security
+- season-06-postgresql-with-go-17-retry-deadlock-serialization
+exercises:
+- sql-cohort-retention
+- sql-top-k-per-group
+checkpoint_id: articles/postgresql/jsonb-arrays-and-types
 status: published
 url: /articles/postgresql/jsonb-arrays-and-types/
 authors:
 - tiecont
 legacy_urls:
 - /season-06-postgresql-with-go/15-jsonb-arrays-and-types.html
+created_at: '2025-06-01'
+updated_at: '2026-09-15'
 schema_version: 1

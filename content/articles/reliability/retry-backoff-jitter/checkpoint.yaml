@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-03-retry-backoff-jitter
+article_slug: articles/reliability/retry-backoff-jitter
+title: "Retry, Exponential Backoff và Jitter Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: retry-semantics
+    prompt: "Which set of conditions MUST hold before enabling automatic retries on an outbound network call?"
+    prompt_vi: "Tập hợp điều kiện nào BẮT BUỘC phải thỏa mãn trước khi bật cơ chế tự động retry cho một lời gọi mạng outbound?"
+    options:
+      - "Any HTTP status >= 400 should be retried up to 10 times with a fixed 100ms time.Sleep delay"
+      - "POST /charge calls can be retried freely without keys because HTTP timeouts mean the server never committed"
+      - "Every hop in a microservice call chain should independently configure 3 retries to maximize resilience"
+      - "The failure is explicitly classified as transient (e.g., 502/503/504/429/network reset, never 400/401/404), the operation is safe/idempotent (e.g., GET or write with Idempotency-Key), remaining ctx.Deadline() allows another attempt, and maxAttempts is strictly bounded"
+    options_vi:
+      - "Mọi mã HTTP >= 400 đều nên retry tối đa 10 lần với khoảng chờ cố định time.Sleep(100ms)"
+      - "Các lời gọi POST /charge có thể retry thoải mái không cần khóa vì HTTP timeout có nghĩa là server chưa xử lý xong"
+      - "Mỗi tầng trung gian trong chuỗi microservice đều nên tự cấu hình 3 lần retry độc lập để tối đa độ tin cậy"
+      - "Lỗi được phân loại rõ là tạm thời (như 502/503/504/429/reset mạng, tuyệt đối không retry 400/401/404), thao tác an toàn/idempotent (GET hoặc write có Idempotency-Key), ngân sách ctx.Deadline() còn đủ và số lần thử giới hạn thấp"
+    correct_index: 3
+    explanation: "Retrying permanent 4xx errors wastes load; retrying non-idempotent writes risks duplicate side effects (e.g., double charging when the response timed out after commit); and retrying past ctx.Deadline() burns resources for an already-abandoned request."
+    explanation_vi: "Retry lỗi 4xx vĩnh viễn chỉ tốn tài nguyên vô ích; retry thao tác ghi không idempotent dễ gây trừ tiền hai lần khi response bị timeout sau khi server đã xử lý; và gửi thêm attempt khi ctx.Deadline() sắp cạn là hoàn toàn lãng phí."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "In a 4-service call chain `A -> B -> C -> D`, each caller configures 3 retries. When service D suffers a brief slowdown, D gets slammed with 27x normal traffic and collapses completely. What failure mode is this and what is the rule to prevent it?"
+    prompt_vi: "Trong chuỗi 4 service `A -> B -> C -> D`, mỗi tầng gọi đều đặt 3 lần retry. Khi service D chậm thoáng qua, lưu lượng đổ vào D vọt lên gấp 27 lần và đánh sập hoàn toàn D. Đây là lỗi gì và quy tắc phòng tránh là gì?"
+    options:
+      - "Multi-layer Retry Amplification (3 x 3 x 3 = 27x); enforce single-layer retrying (only retry at the hop closest to the fault, or signal upstream callers not to retry again)"
+      - "Bufferbloat; fix it by increasing TCP socket receive buffers on service D"
+      - "Deadlock amplification; fix it by removing exponential backoff so retries finish faster"
+      - "Cache avalanche; fix it by increasing maxAttempts on service A from 3 to 6"
+    options_vi:
+      - "Khuếch đại retry nhiều tầng (Retry Amplification: 3 x 3 x 3 = 27 lần); áp dụng quy tắc vàng chỉ retry tại MỘT tầng gần lỗi nhất hoặc gắn tín hiệu/header ngăn tầng trên retry chồng lên"
+      - "Bufferbloat; khắc phục bằng cách tăng kích thước bộ đệm nhận TCP trên service D"
+      - "Khuếch đại deadlock; khắc phục bằng cách bỏ exponential backoff để các lần retry kết thúc nhanh hơn"
+      - "Cache avalanche; khắc phục bằng cách tăng maxAttempts trên service A từ 3 lên 6"
+    correct_index: 0
+    explanation: "Stacked retries across N hops multiply load exponentially (r^N). Restricting retries to a single well-defined layer (plus a global retry budget) stops transient glitches from snowballing into retry storms."
+    explanation_vi: "Chồng retry qua N tầng sẽ nhân tải theo cấp số mũ (r^N). Chỉ cho phép retry ở một tầng xác định rõ (kết hợp retry budget) ngăn sự cố nhỏ bùng thành bão retry đánh gục downstream."
+  - id: q3
+    section_anchor: retry-tradeoffs
+    prompt: "Why does pure Exponential Backoff without Jitter still cause synchronized Thundering Herd spikes after a brief outage, and why must Go retry loops wait on time.NewTimer + ctx.Done() instead of time.Sleep?"
+    prompt_vi: "Vì sao Exponential Backoff thuần túy không có Jitter vẫn tạo ra các đợt sóng Thundering Herd đồng bộ sau một cú gián đoạn ngắn, và vì sao vòng lặp retry trong Go phải chờ bằng time.NewTimer + ctx.Done() thay vì time.Sleep?"
+    options:
+      - "Jitter reduces total retry count to 1 automatically, while time.Sleep blocks the entire OS thread across all goroutines"
+      - "Without randomness (Full/Equal Jitter), thousands of clients that failed together wake up at identical backoff intervals (100ms, 200ms, 400ms) and hammer the server in lockstep; time.Sleep ignores context cancellation and holds goroutines even after the caller disconnects"
+      - "Exponential Backoff without Jitter sends requests faster than linear retry, and time.NewTimer automatically adds 50% jitter"
+      - "Full Jitter guarantees zero network collisions, while time.Sleep panics inside HTTP handler goroutines"
+    options_vi:
+      - "Jitter tự động giảm tổng số lần retry xuống 1, còn time.Sleep khóa cứng toàn bộ OS thread của mọi goroutine"
+      - "Thiếu yếu tố ngẫu nhiên (Full/Equal Jitter), hàng nghìn client lỗi cùng lúc sẽ thức dậy đúng các mốc 100ms, 200ms, 400ms và đồng loạt đập vào server theo từng đợt sóng; còn time.Sleep không hủy được khi ctx.Done() đóng, giữ chặt goroutine dù caller đã ngắt"
+      - "Exponential Backoff không có Jitter gửi request nhanh hơn linear retry, còn time.NewTimer tự động cộng sẵn 50% jitter"
+      - "Full Jitter đảm bảo 0% xung đột mạng, còn time.Sleep sẽ panic khi chạy bên trong HTTP handler goroutine"
+    correct_index: 1
+    explanation: "Full Jitter spreads retry attempts uniformly across [0, cap] to desynchronize clients and smooth recovery load. Using select on timer.C and ctx.Done() ensures aborted requests immediately stop waiting and release resources."
+    explanation_vi: "Full Jitter trải đều thời điểm retry ngẫu nhiên trong khoảng chờ để phá vỡ sự đồng bộ giữa hàng nghìn client. Dùng select với timer.C và ctx.Done() giúp dừng chờ và giải phóng goroutine ngay lập tức khi request bị hủy."

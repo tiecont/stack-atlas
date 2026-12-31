@@ -1,1 +1,60 @@
-<p class="lead">Consistency là contract quan sát, không phải checkbox “strong/eventual”. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="strong-linearizable-intuition">Strong/linearizable intuition</h2><p>Sau khi write thành công, mọi read theo contract sẽ quan sát state mới như thể có một điểm thực thi duy nhất. Đây là contract mạnh và thường đắt hơn về coordination.</p><h2 id="eventual-consistency">Eventual consistency</h2><p>Nếu ngừng write, replicas cuối cùng hội tụ. Trong cửa sổ hội tụ, client có thể đọc state cũ.</p><h2 id="session-guarantees">Session guarantees</h2><p>Read-your-writes, monotonic reads và consistent prefix là các guarantee trung gian hữu ích cho UX mà không nhất thiết cần global linearizability.</p><h2 id="business-invariant-truoc">Business invariant trước</h2><p>Bank balance/inventory reservation có invariant khác view count/feed. Chọn consistency theo hậu quả sai lệch, không theo sở thích kiến trúc.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Consistency là observable contract.</li><li>Eventual không đồng nghĩa “random”.</li><li>Business invariant quyết định guarantee cần thiết.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Consistency là contract quan sát, không phải checkbox “strong/eventual”. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="strong-linearizable-intuition">Strong/linearizable intuition</h2>
+<p><strong>Linearizability</strong> (strong consistency cho từng đối tượng đơn lẻ) tạo cảm giác như toàn bộ hệ thống chỉ có một bản sao dữ liệu duy nhất: ngay tại thời điểm một lệnh write trả ACK thành công, mọi lệnh read bắt đầu sau đó trên bất kỳ node nào đều bắt buộc thấy giá trị mới (hoặc giá trị mới hơn nữa), không bao giờ nhảy ngược về giá trị cũ. Cần phân biệt Linearizability với <strong>Serializability</strong>: Serializability là tính chất isolation cho giao dịch chạm nhiều bảng/dòng, còn Linearizability là đảm bảo tính tươi mới theo thời gian thực (recency). Kết hợp cả hai gọi là <em>Strict Serializability</em> — mức mạnh nhất nhưng đòi hỏi coordination tốn kém nhất về latency.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Phổ Consistency Models từ Linearizability đến Eventual Consistency"><text x="360" y="24" text-anchor="middle" fill="#334155" font-size="16" font-weight="800">Phổ Consistency Models: Invariant vs Coordination Cost</text><rect x="20" y="46" width="152" height="86" rx="12" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/><text x="96" y="72" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Linearizable</text><text x="96" y="94" text-anchor="middle" fill="#334155" font-size="11">1 điểm thực thi</text><text x="96" y="112" text-anchor="middle" fill="#475569" font-size="10">Raft / Quorum sync</text><rect x="196" y="46" width="152" height="86" rx="12" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/><text x="272" y="72" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Causal Order</text><text x="272" y="94" text-anchor="middle" fill="#334155" font-size="11">Bảo toàn nhân quả</text><text x="272" y="112" text-anchor="middle" fill="#475569" font-size="10">A → B luôn giữ thứ tự</text><rect x="372" y="46" width="152" height="86" rx="12" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/><text x="448" y="72" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Session Level</text><text x="448" y="94" text-anchor="middle" fill="#334155" font-size="11">Read-your-writes</text><text x="448" y="112" text-anchor="middle" fill="#475569" font-size="10">Monotonic reads</text><rect x="548" y="46" width="152" height="86" rx="12" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/><text x="624" y="72" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Eventual</text><text x="624" y="94" text-anchor="middle" fill="#334155" font-size="11">Hội tụ khi ngừng ghi</text><text x="624" y="112" text-anchor="middle" fill="#475569" font-size="10">Latency tối thiểu</text><line x1="172" y1="89" x2="190" y2="89" stroke="#64748b" stroke-width="2"/><path d="M188,84 L196,89 L188,94 Z" fill="#64748b"/><line x1="348" y1="89" x2="366" y2="89" stroke="#64748b" stroke-width="2"/><path d="M364,84 L372,89 L364,94 Z" fill="#64748b"/><line x1="524" y1="89" x2="542" y2="89" stroke="#64748b" stroke-width="2"/><path d="M540,84 L548,89 L540,94 Z" fill="#64748b"/><line x1="340" y1="164" x2="30" y2="164" stroke="#ef4444" stroke-width="2.5"/><path d="M34,158 L22,164 L34,170 Z" fill="#ef4444"/><text x="186" y="186" text-anchor="middle" fill="#334155" font-size="11" font-weight="700">Mạnh hơn về invariant, cao hơn latency &amp; phối hợp</text><line x1="380" y1="164" x2="690" y2="164" stroke="#16a34a" stroke-width="2.5"/><path d="M686,158 L698,164 L686,170 Z" fill="#16a34a"/><text x="536" y="186" text-anchor="middle" fill="#334155" font-size="11" font-weight="700">Thấp hơn latency, sẵn sàng cao hơn khi partition</text></svg><figcaption>Consistency là một phổ lựa chọn liên tục theo yêu cầu nghiệp vụ và chi phí phối hợp.</figcaption></figure>
+
+<h2 id="eventual-consistency">Eventual consistency</h2>
+<p>Eventual consistency chỉ cam kết một điều duy nhất: nếu dừng ghi dữ liệu đủ lâu, mọi replica cuối cùng sẽ hội tụ về cùng một trạng thái. Nó <strong>không</strong> quy định thời gian hội tụ là bao lâu và cũng không cấm việc hai lần đọc liên tiếp trả về giá trị nhảy tới nhảy lui. Dù vậy, eventual không đồng nghĩa "ngẫu nhiên": nó cực kỳ phù hợp cho dữ liệu chấp nhận độ trễ hiển thị như số lượt xem, chỉ mục tìm kiếm hoặc gợi ý sản phẩm.</p>
+
+<h2 id="session-guarantees">Session guarantees</h2>
+<p>Giữa hai thái cực đó tồn tại nhóm đảm bảo theo phiên (session) cực kỳ thực dụng cho UX mà không phải trả giá global linearizability: <strong>Read-Your-Writes</strong> (user vừa cập nhật profile xong phải thấy ngay bản mới), <strong>Monotonic Reads</strong> (đã thấy bình luận mới thì refresh trang không bị tụt về quá khứ), và <strong>Consistent Prefix</strong> (không bao giờ thấy câu trả lời xuất hiện trước câu hỏi). Cách phổ biến nhất để triển khai Read-Your-Writes trên PostgreSQL primary–replica là gắn WAL LSN của lần ghi gần nhất vào session token:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// Sau khi ghi tren primary, luu pg_current_wal_lsn() vao session/cookie cua user.
+func ReadUserProfile(ctx context.Context, primary, replica *sql.DB, userID, minLSN string) (Profile, error) {
+	if minLSN != "" {
+		var caughtUp bool
+		err := replica.QueryRowContext(ctx,
+			`SELECT pg_last_wal_replay_lsn() &gt;= $1::pg_lsn`, minLSN,
+		).Scan(&amp;caughtUp)
+		if err != nil || !caughtUp {
+			// Replica chua bat kip LSN cua chinh user nay =&gt; fallback sang primary
+			return queryProfile(ctx, primary, userID)
+		}
+	}
+	return queryProfile(ctx, replica, userID)
+}</code></pre>
+
+<h2 id="business-invariant-truoc">Business invariant trước</h2>
+<p>Số dư tài khoản ngân hàng, giữ chỗ tồn kho cuối cùng hay gán quyền leader bắt buộc phải dựa trên linearizability hoặc serializable transaction. Ngược lại, tin tức feed hoặc bảng xếp hạng lại ưu tiên tốc độ đọc cục bộ. Hãy chọn consistency dựa trên <em>chi phí hậu quả khi đọc dữ liệu cũ</em> thay vì chọn mạnh nhất cho mọi bảng.</p>
+
+<table>
+<thead>
+<tr><th>Mô hình</th><th>Cam kết quan sát</th><th>Độ trễ &amp; Scale</th><th>Ví dụ nghiệp vụ phù hợp</th></tr>
+</thead>
+<tbody>
+<tr><td>Linearizable</td><td>Đọc luôn thấy write mới nhất đã ACK</td><td>Cao (quorum/leader round-trip)</td><td>Distributed lock, leader election, unique username</td></tr>
+<tr><td>Causal Consistency</td><td>Giữ đúng quan hệ nguyên nhân → kết quả</td><td>Trung bình, không cần khóa toàn cục</td><td>Chuỗi comment, chat thread, collaborative feed</td></tr>
+<tr><td>Read-Your-Writes</td><td>User thấy ngay thay đổi do chính mình tạo</td><td>Thấp (LSN routing / sticky primary)</td><td>Cập nhật hồ sơ, tạo đơn hàng, đổi cài đặt</td></tr>
+<tr><td>Eventual Consistency</td><td>Các replica hội tụ sau khoảng lag</td><td>Rất thấp, scale đọc rộng</td><td>View counter, DNS, analytics dashboard</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Mất bài đăng ngay sau khi bấm Lưu (vi phạm Read-Your-Writes):</strong> Client gửi <code>POST /profile</code> tới primary rồi redirect <code>GET /profile</code> sang read replica đang trễ 400ms; user tưởng thao tác lỗi và submit lại nhiều lần. <em>Chẩn đoán:</em> so sánh metric <code>pg_replication_lag_ms</code> với thời gian redirect trên frontend. <em>Khắc phục:</em> truyền session LSN hoặc định tuyến đọc về primary trong cửa sổ ngắn sau khi user vừa ghi.</li>
+<li><strong>Đọc "du hành ngược thời gian" (vi phạm Monotonic Reads):</strong> Load balancer xoay vòng request đọc giữa replica 1 (lag 5ms) và replica 2 (lag 800ms), khiến đơn hàng từ <code>SHIPPED</code> nhảy ngược thành <code>PROCESSING</code>. <em>Khắc phục:</em> gắn sticky replica theo <code>user_id</code> hoặc từ chối replica có LSN thấp hơn watermark gần nhất của phiên.</li>
+<li><strong>Bán âm tồn kho trên store Eventual:</strong> Hai node độc lập cùng đọc <code>stock = 1</code> từ bản sao cục bộ rồi cùng duyệt đơn. <em>Khắc phục:</em> gom mọi invariant cần giới hạn chặt (tồn kho, số dư) về một single-writer shard có atomic conditional update.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Consistency là hợp đồng quan sát giữa hệ thống và client, không phải nhãn tiếp thị.</li>
+<li>Session guarantees (Read-Your-Writes, Monotonic Reads) giải quyết phần lớn bài toán UX với chi phí thấp.</li>
+<li>Luôn xuất phát từ business invariant để chọn đúng mức consistency cho từng luồng đọc/ghi.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

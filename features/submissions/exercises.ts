@@ -1,10 +1,19 @@
-import { DEFAULT_SUBMISSION_LIMITS, type CreateSubmissionInput } from '@/lib/api/client';
+import {
+  DEFAULT_SUBMISSION_LIMITS,
+  RUNTIME_TO_GRADER_MODE,
+  type CatalogExercise,
+  type CreateSubmissionInput,
+  type PlaygroundRunInput,
+  type SubmissionFile,
+  type SubmissionRuntime,
+} from '@/lib/api/client';
 
 export const EXERCISE_TRACKS = [
   'Fundamentals',
   'Interfaces & Errors',
   'Concurrency',
   'Systems & Backend',
+  'Polyglot & Data',
 ] as const;
 
 export type ExerciseTrack = (typeof EXERCISE_TRACKS)[number];
@@ -20,8 +29,11 @@ export type PracticeExercise = {
   summary: string;
   instructions: string;
   hints: readonly string[];
-  runtime: 'go';
+  runtime: SubmissionRuntime;
   entryPackage: string;
+  primaryFilename?: string;
+  secondaryFilename?: string;
+  testFilename?: string;
   goModContent: string;
   starterSolutionContent: string;
   testFileContent: string;
@@ -51,11 +63,9 @@ export const GO_PRACTICE_EXERCISES: readonly PracticeExercise[] = [
 
 // Sum returns the sum of all integers in values.
 func Sum(values []int) int {
-\ttotal := 0
-\tfor _, v := range values {
-\t\ttotal += v
-\t}
-\treturn total
+\t// TODO: iterate over values and return their arithmetic sum (0 for nil/empty).
+\t_ = values
+\treturn 0
 }
 `,
     testFileContent: `package practice
@@ -106,11 +116,9 @@ import "strings"
 
 // CountWords counts whitespace-separated tokens in input.
 func CountWords(input string) map[string]int {
-\tcounts := make(map[string]int)
-\tfor _, word := range strings.Fields(input) {
-\t\tcounts[word]++
-\t}
-\treturn counts
+\t_ = strings.Fields
+\t// TODO: allocate a map and count occurrences of each whitespace-separated token.
+\treturn make(map[string]int)
 }
 `,
     testFileContent: `package practice
@@ -1328,22 +1336,445 @@ func TestRedactAudit(t *testing.T) {
 \tif event["token"] != RedactedValue || event["ok"] != true {
 \t\tt.Fatalf("unexpected slice event: %v", event)
 \t}
-\tif input["Authorization"] != "Bearer topsecret" {
+      \tif input["Authorization"] != "Bearer topsecret" {
 \t\tt.Fatalf("original input map was mutated")
+\t}
+}
+`,
+  },
+  {
+    exerciseId: 'go-two-sum',
+    exerciseVersion: '1.0.0',
+    title: 'Two Sum',
+    track: 'Fundamentals',
+    difficulty: 'Beginner',
+    estimatedMinutes: 8,
+    summary: 'Return indices of the two numbers that add up to target in O(n) time.',
+    instructions:
+      'Implement TwoSum(nums []int, target int) []int returning the two 0-based indices whose values sum to target, or nil if none exist.',
+    hints: [
+      'Store previously visited `value -> index` pairs in a map so each lookup is O(1).',
+      'Check `target - num` before inserting `num` so an element is never paired with itself.',
+    ],
+    runtime: 'go',
+    entryPackage: '.',
+    goModContent: 'module stackatlas.local/exercise\n\ngo 1.22\n',
+    starterSolutionContent: `package exercise
+
+func TwoSum(nums []int, target int) []int {
+\t// TODO: find two indices adding up to target in O(n) time.
+\treturn nil
+}
+`,
+    testFileContent: `package exercise
+
+import (
+\t"reflect"
+\t"testing"
+)
+
+func TestTwoSum(t *testing.T) {
+\tgot := TwoSum([]int{2, 7, 11, 15}, 9)
+\twant := []int{0, 1}
+\tif !reflect.DeepEqual(got, want) {
+\t\tt.Fatalf("got %v, want %v", got, want)
 \t}
 }
 `,
   },
 ];
 
-export function findPracticeExercise(exerciseId: string): PracticeExercise {
+export const MULTI_RUNTIME_EXERCISES: readonly PracticeExercise[] = [
+  {
+    exerciseId: 'py-rate-window',
+    exerciseVersion: 'v1',
+    title: 'Sliding Window Rate Limiter',
+    track: 'Polyglot & Data',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 12,
+    summary: 'Implement a per-key sliding-window rate limiter using collections.deque.',
+    instructions:
+      'Implement SlidingWindowLimiter(max_requests: int, window_seconds: float) with allow(key: str, now: float) -> bool. Evict timestamps <= now - window_seconds before checking capacity.',
+    hints: [
+      'Store a `collections.deque()` per key and pop timestamps from the left while `dq[0] <= now - self.window_seconds`.',
+      'Append `now` and return `True` only when `len(dq) < self.max_requests`.',
+    ],
+    runtime: 'python',
+    entryPackage: '.',
+    primaryFilename: 'solution.py',
+    testFilename: 'test_solution.py',
+    goModContent: '',
+    starterSolutionContent: `from collections import deque
+
+
+class SlidingWindowLimiter:
+    def __init__(self, max_requests: int, window_seconds: float) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._buckets: dict[str, deque[float]] = {}
+
+    def allow(self, key: str, now: float) -> bool:
+        # TODO: evict expired entries and enforce max_requests within window_seconds.
+        return False
+`,
+    testFileContent: `import unittest
+from solution import SlidingWindowLimiter
+
+
+class TestSlidingWindowLimiter(unittest.TestCase):
+    def test_enforces_quota_and_recovers(self) -> None:
+        limiter = SlidingWindowLimiter(2, 10.0)
+        self.assertTrue(limiter.allow("ip:1", 100.0))
+        self.assertTrue(limiter.allow("ip:1", 104.0))
+        self.assertFalse(limiter.allow("ip:1", 105.0))
+        self.assertTrue(limiter.allow("ip:1", 110.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
+`,
+  },
+  {
+    exerciseId: 'py-log-aggregator',
+    exerciseVersion: 'v1',
+    title: 'Structured Log Error Aggregator',
+    track: 'Polyglot & Data',
+    difficulty: 'Beginner',
+    estimatedMinutes: 10,
+    summary: 'Parse JSONL access logs and summarize 5xx error counts per service.',
+    instructions:
+      'Implement summarize_errors(lines: list[str]) -> dict[str, int] counting records with status >= 500 per "service" field while skipping malformed JSON lines safely.',
+    hints: [
+      'Wrap `json.loads(line)` in `try/except ValueError` so corrupted lines are ignored.',
+      'Check `isinstance(row, dict)` and `isinstance(row.get("status"), int) and row["status"] >= 500`.',
+    ],
+    runtime: 'python',
+    entryPackage: '.',
+    primaryFilename: 'solution.py',
+    testFilename: 'test_solution.py',
+    goModContent: '',
+    starterSolutionContent: `import json
+
+
+def summarize_errors(lines: list[str]) -> dict[str, int]:
+    # TODO: count 5xx responses per service while skipping malformed JSON lines.
+    _ = json.loads
+    return {}
+`,
+    testFileContent: `import unittest
+from solution import summarize_errors
+
+
+class TestLogAggregator(unittest.TestCase):
+    def test_counts_5xx_and_ignores_corrupt_lines(self) -> None:
+        logs = [
+            '{"service":"api","status":503}',
+            'not-json',
+            '{"service":"api","status":200}',
+            '{"service":"billing","status":500}',
+            '{"service":"api","status":502}',
+        ]
+        self.assertEqual(summarize_errors(logs), {"api": 2, "billing": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()
+`,
+  },
+  {
+    exerciseId: 'js-async-pool',
+    exerciseVersion: 'v1',
+    title: 'Bounded Async Concurrency Pool',
+    track: 'Polyglot & Data',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 15,
+    summary: 'Execute async worker tasks with bounded parallelism while preserving result order.',
+    instructions:
+      'Export async function runPool(items, concurrency, worker) in solution.mjs running at most `concurrency` promises simultaneously and resolving results in original index order.',
+    hints: [
+      'Share an integer `nextIndex = 0` cursor across `Math.min(concurrency, items.length)` async worker loops.',
+      'Store each resolved value into `results[index]` to preserve input order.',
+    ],
+    runtime: 'javascript',
+    entryPackage: '.',
+    primaryFilename: 'solution.mjs',
+    testFilename: 'solution.test.mjs',
+    goModContent: '',
+    starterSolutionContent: `export async function runPool(items, concurrency, worker) {
+  // TODO: run worker over items with at most \`concurrency\` active promises, preserving order.
+  void concurrency;
+  void worker;
+  return new Array(items.length);
+}
+`,
+    testFileContent: `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runPool } from './solution.mjs';
+
+test('runPool preserves order and bounds concurrency', async () => {
+  let active = 0;
+  let peak = 0;
+  const out = await runPool([1, 2, 3, 4, 5], 2, async (n) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 5));
+    active -= 1;
+    return n * 10;
+  });
+  assert.deepEqual(out, [10, 20, 30, 40, 50]);
+  assert.ok(peak <= 2);
+});
+`,
+  },
+  {
+    exerciseId: 'js-circuit-breaker',
+    exerciseVersion: 'v1',
+    title: 'State-Machine Circuit Breaker',
+    track: 'Polyglot & Data',
+    difficulty: 'Advanced',
+    estimatedMinutes: 18,
+    summary: 'Protect downstream dependencies with CLOSED -> OPEN -> HALF_OPEN state transitions.',
+    instructions:
+      'Export class CircuitBreaker({ failureThreshold, cooldownMs, now }) with async execute(fn) and get state(). Open after failureThreshold consecutive failures, fast-fail while cooldown has not elapsed, and transition to HALF_OPEN after cooldown.',
+    hints: [
+      'Track `failures`, `openedAt`, and `state` (`CLOSED`, `OPEN`, `HALF_OPEN`).',
+      'Reset `failures = 0` and return to `CLOSED` once a `HALF_OPEN` probe succeeds.',
+    ],
+    runtime: 'javascript',
+    entryPackage: '.',
+    primaryFilename: 'solution.mjs',
+    testFilename: 'solution.test.mjs',
+    goModContent: '',
+    starterSolutionContent: `export class CircuitBreaker {
+  constructor({ failureThreshold = 3, cooldownMs = 1000, now = () => Date.now() } = {}) {
+    this.failureThreshold = failureThreshold;
+    this.cooldownMs = cooldownMs;
+    this.now = now;
+    this._state = 'CLOSED';
+  }
+
+  get state() {
+    return this._state;
+  }
+
+  async execute(fn) {
+    // TODO: enforce CLOSED / OPEN / HALF_OPEN transitions.
+    return fn();
+  }
+}
+`,
+    testFileContent: `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CircuitBreaker } from './solution.mjs';
+
+test('CircuitBreaker opens on threshold and recovers after cooldown', async () => {
+  let clock = 1000;
+  const cb = new CircuitBreaker({ failureThreshold: 2, cooldownMs: 500, now: () => clock });
+  await assert.rejects(() => cb.execute(async () => { throw new Error('boom'); }));
+  await assert.rejects(() => cb.execute(async () => { throw new Error('boom'); }));
+  assert.equal(cb.state, 'OPEN');
+  await assert.rejects(() => cb.execute(async () => 'blocked'), /open/i);
+  clock += 600;
+  const res = await cb.execute(async () => 'ok');
+  assert.equal(res, 'ok');
+  assert.equal(cb.state, 'CLOSED');
+});
+`,
+  },
+  {
+    exerciseId: 'sql-cohort-retention',
+    exerciseVersion: 'v1',
+    title: 'Active User Cohort Retention',
+    track: 'Polyglot & Data',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 15,
+    summary: 'Compute returning users per signup month using SQL CTEs and joins.',
+    instructions:
+      'Write a SQL query in solution.sql returning columns (cohort_month, active_users) ordered by cohort_month ASC counting distinct users who have at least one event strictly after their signup month.',
+    hints: [
+      "Use `strftime('%Y-%m', signup_date)` to bucket signup cohorts in SQLite.",
+      "Join `users` to `events` where `strftime('%Y-%m', event_date) > strftime('%Y-%m', signup_date)`.",
+    ],
+    runtime: 'sql',
+    entryPackage: '.',
+    primaryFilename: 'solution.sql',
+    secondaryFilename: 'schema.sql',
+    testFilename: 'assertions.json',
+    goModContent: `CREATE TABLE users (id INTEGER PRIMARY KEY, signup_date TEXT NOT NULL);
+CREATE TABLE events (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, event_date TEXT NOT NULL);
+INSERT INTO users VALUES (1, '2026-01-05'), (2, '2026-01-10'), (3, '2026-02-02');
+INSERT INTO events VALUES
+  (10, 1, '2026-01-06'),
+  (11, 1, '2026-02-14'),
+  (12, 2, '2026-01-20'),
+  (13, 3, '2026-03-01');
+`,
+    starterSolutionContent: `-- Return (cohort_month, active_users) ordered by cohort_month ASC.
+-- Tables: users(id, signup_date), events(id, user_id, event_date)
+SELECT '' AS cohort_month, 0 AS active_users WHERE 1 = 0;
+`,
+    testFileContent: JSON.stringify(
+      {
+        assertions: [
+          {
+            name: 'cohort_retention_counts',
+            expected_columns: ['cohort_month', 'active_users'],
+            expected_rows: [
+              { cohort_month: '2026-01', active_users: 1 },
+              { cohort_month: '2026-02', active_users: 1 },
+            ],
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  },
+  {
+    exerciseId: 'sql-top-k-per-group',
+    exerciseVersion: 'v1',
+    title: 'Top-2 Revenue Per Region',
+    track: 'Polyglot & Data',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 12,
+    summary: 'Rank top accounts per region with SQL window functions (DENSE_RANK / ROW_NUMBER).',
+    instructions:
+      'Write a SQL query in solution.sql returning (region, account_name, revenue) for the top 2 accounts by revenue DESC within each region, ordered by region ASC, revenue DESC.',
+    hints: [
+      'Wrap a `ROW_NUMBER() OVER (PARTITION BY region ORDER BY revenue DESC, account_name ASC) AS rn` inside a CTE.',
+      'Filter `WHERE rn <= 2` in the outer query and order by `region ASC, revenue DESC`.',
+    ],
+    runtime: 'sql',
+    entryPackage: '.',
+    primaryFilename: 'solution.sql',
+    secondaryFilename: 'schema.sql',
+    testFilename: 'assertions.json',
+    goModContent: `CREATE TABLE accounts (id INTEGER PRIMARY KEY, region TEXT NOT NULL, account_name TEXT NOT NULL, revenue INTEGER NOT NULL);
+INSERT INTO accounts VALUES
+  (1, 'APAC', 'Atlas', 900),
+  (2, 'APAC', 'Boreal', 1200),
+  (3, 'APAC', 'Cinder', 700),
+  (4, 'EMEA', 'Delta', 1500),
+  (5, 'EMEA', 'Echo', 1100),
+  (6, 'EMEA', 'Fjord', 400);
+`,
+    starterSolutionContent: `-- Return top 2 accounts per region: (region, account_name, revenue)
+-- Table: accounts(id, region, account_name, revenue)
+SELECT '' AS region, '' AS account_name, 0 AS revenue WHERE 1 = 0;
+`,
+    testFileContent: JSON.stringify(
+      {
+        assertions: [
+          {
+            name: 'top_2_revenue_per_region',
+            expected_columns: ['region', 'account_name', 'revenue'],
+            expected_rows: [
+              { region: 'APAC', account_name: 'Boreal', revenue: 1200 },
+              { region: 'APAC', account_name: 'Atlas', revenue: 900 },
+              { region: 'EMEA', account_name: 'Delta', revenue: 1500 },
+              { region: 'EMEA', account_name: 'Echo', revenue: 1100 },
+            ],
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  },
+];
+
+export const ALL_PRACTICE_EXERCISES: readonly PracticeExercise[] = [
+  ...GO_PRACTICE_EXERCISES,
+  ...MULTI_RUNTIME_EXERCISES,
+];
+
+export function primarySourceFilename(
+  exercise: Pick<PracticeExercise, 'runtime' | 'primaryFilename'>,
+): string {
+  if (exercise.primaryFilename) return exercise.primaryFilename;
+  switch (exercise.runtime) {
+    case 'python':
+      return 'solution.py';
+    case 'javascript':
+      return 'solution.mjs';
+    case 'sql':
+      return 'solution.sql';
+    case 'go':
+    default:
+      return 'solution.go';
+  }
+}
+
+export function testReferenceFilename(
+  exercise: Pick<PracticeExercise, 'runtime' | 'testFilename'>,
+): string {
+  if (exercise.testFilename) return exercise.testFilename;
+  switch (exercise.runtime) {
+    case 'python':
+      return 'test_solution.py';
+    case 'javascript':
+      return 'solution.test.mjs';
+    case 'sql':
+      return 'tests.sql';
+    case 'go':
+    default:
+      return 'solution_test.go';
+  }
+}
+
+export function fromCatalogExercise(item: CatalogExercise): PracticeExercise {
+  const existing = ALL_PRACTICE_EXERCISES.find((ex) => ex.exerciseId === item.exerciseId);
+  const primaryFile =
+    item.starterFiles.find((f) => f.path !== 'go.mod' && f.path !== 'schema.sql') ??
+    item.starterFiles[0];
+  const secondaryFile =
+    item.starterFiles.find((f) => f.path === 'go.mod' || f.path === 'schema.sql') ??
+    item.visibleTestFiles.find((f) => f.path === 'schema.sql');
+  const visibleTest =
+    item.visibleTestFiles.find((f) => f.path !== 'schema.sql') ?? item.visibleTestFiles[0];
+  const track = (EXERCISE_TRACKS as readonly string[]).includes(item.track)
+    ? (item.track as ExerciseTrack)
+    : item.runtime === 'go'
+      ? 'Systems & Backend'
+      : 'Polyglot & Data';
+
+  return {
+    exerciseId: item.exerciseId,
+    exerciseVersion: item.exerciseVersion,
+    title: item.title,
+    track,
+    difficulty: item.difficulty,
+    estimatedMinutes: item.estimatedMinutes,
+    summary: item.summary,
+    instructions: item.instructions,
+    hints: item.hints.length > 0 ? item.hints : (existing?.hints ?? []),
+    runtime: item.runtime,
+    entryPackage: item.entryPackage || '.',
+    primaryFilename: primaryFile?.path ?? existing?.primaryFilename,
+    secondaryFilename: secondaryFile?.path ?? existing?.secondaryFilename,
+    testFilename: visibleTest?.path ?? existing?.testFilename,
+    goModContent: secondaryFile?.content ?? existing?.goModContent ?? '',
+    starterSolutionContent: primaryFile?.content ?? existing?.starterSolutionContent ?? '',
+    testFileContent: visibleTest?.content ?? existing?.testFileContent ?? '',
+  };
+}
+
+export function findPracticeExercise(
+  exerciseId: string,
+  catalog: readonly PracticeExercise[] = ALL_PRACTICE_EXERCISES,
+): PracticeExercise {
   return (
-    GO_PRACTICE_EXERCISES.find((exercise) => exercise.exerciseId === exerciseId) ??
+    catalog.find((exercise) => exercise.exerciseId === exerciseId) ??
+    ALL_PRACTICE_EXERCISES.find((exercise) => exercise.exerciseId === exerciseId) ??
+    catalog[0] ??
     GO_PRACTICE_EXERCISES[0]!
   );
 }
 
 const ARTICLE_EXERCISE_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/ring-?buffer|circular-?queue/i, 'go-ring-buffer'],
+  [/semver|semantic-?version|version-?sort/i, 'go-semver-sort'],
+  [/fizzbuzz|control-?flow|loop|branch/i, 'go-basics-fizzbuzz'],
   [/error|panic|defer|recover/i, 'go-errors-wrapping'],
   [/goroutine|channel|mutex|atomic|deadlock|race|scheduler|gmp/i, 'go-worker-pool'],
   [/context|cancellation|shutdown|timeout/i, 'go-context-timeout'],
@@ -1356,37 +1787,237 @@ const ARTICLE_EXERCISE_HINTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/slice|array|allocation|escape/i, 'go-basics-dedupe'],
   [/map|hash/i, 'go-basics-word-count'],
   [/string|io-standard/i, 'go-basics-reverse-words'],
-  [/cache|lru|buffer|ring/i, 'go-cache-lru'],
+  [/cache|lru|buffer/i, 'go-cache-lru'],
   [/fan-out|pipeline|worker/i, 'go-worker-pool'],
   [/retry|backoff/i, 'go-retry-backoff'],
+  [
+    /cohort|retention|window|cte|sql|index|mvcc|transaction|isolation|query|join|postgres/i,
+    'sql-cohort-retention',
+  ],
+  [/rank|top-?k|partition|revenue|aggregate|group-by/i, 'sql-top-k-per-group'],
+  [/circuit-?breaker|resilience|fault|bulkhead|outage|slo/i, 'js-circuit-breaker'],
+  [/async|promise|concurrency-limit|pool|nestjs|typescript|event-loop/i, 'js-async-pool'],
+  [/log|telemetry|observability|metric|trace|alert/i, 'py-log-aggregator'],
+  [/sliding-?window|throttle|python/i, 'py-rate-window'],
 ];
 
-export function recommendPracticeExercise(articleSlugOrId: string): PracticeExercise {
+const DOMAIN_DEFAULT_EXERCISES: Readonly<Record<string, readonly string[]>> = {
+  golang: ['go-basics-sum', 'go-worker-pool'],
+  postgresql: ['sql-cohort-retention', 'sql-top-k-per-group'],
+  databases: ['sql-cohort-retention', 'sql-top-k-per-group'],
+  redis: ['go-cache-lru', 'py-rate-window'],
+  elasticsearch: ['py-log-aggregator', 'sql-top-k-per-group'],
+  kafka: ['go-worker-pool', 'js-async-pool'],
+  messaging: ['go-retry-backoff', 'go-worker-pool'],
+  'distributed-systems': ['js-circuit-breaker', 'go-retry-backoff'],
+  reliability: ['js-circuit-breaker', 'go-rate-limiter'],
+  observability: ['py-log-aggregator', 'go-ring-buffer'],
+  security: ['go-audit-redactor', 'go-json-schema-validator'],
+  nestjs: ['js-async-pool', 'js-circuit-breaker'],
+  architecture: ['go-http-middleware', 'js-circuit-breaker'],
+  'system-design': ['go-rate-limiter', 'go-cache-lru'],
+  networking: ['go-context-timeout', 'go-http-health-router'],
+  grpc: ['go-context-timeout', 'go-retry-backoff'],
+  kubernetes: ['go-http-health-router', 'py-log-aggregator'],
+  linux: ['go-ring-buffer', 'py-log-aggregator'],
+  devops: ['go-config-env-parser', 'go-http-health-router'],
+  performance: ['go-cache-lru', 'go-ring-buffer'],
+};
+
+export function recommendPracticeExercise(
+  articleSlugOrId: string,
+  domain?: string,
+): PracticeExercise {
   for (const [pattern, exerciseId] of ARTICLE_EXERCISE_HINTS) {
     if (pattern.test(articleSlugOrId)) {
       return findPracticeExercise(exerciseId);
     }
   }
+  const domainDefaults = domain ? DOMAIN_DEFAULT_EXERCISES[domain.toLowerCase()] : undefined;
+  if (domainDefaults && domainDefaults.length > 0) {
+    return findPracticeExercise(domainDefaults[0]!);
+  }
   return GO_PRACTICE_EXERCISES[0]!;
+}
+
+export function recommendPracticeExercises(
+  articleSlugOrId: string,
+  domain?: string,
+  explicitIds?: readonly string[],
+): PracticeExercise[] {
+  const resolved: PracticeExercise[] = [];
+  const seen = new Set<string>();
+  const add = (id: string) => {
+    const found = ALL_PRACTICE_EXERCISES.find((ex) => ex.exerciseId === id);
+    if (found && !seen.has(found.exerciseId)) {
+      seen.add(found.exerciseId);
+      resolved.push(found);
+    }
+  };
+
+  for (const id of explicitIds ?? []) {
+    add(id);
+  }
+  if (resolved.length === 0) {
+    const primary = recommendPracticeExercise(articleSlugOrId, domain);
+    add(primary.exerciseId);
+    const domainDefaults = domain ? DOMAIN_DEFAULT_EXERCISES[domain.toLowerCase()] : undefined;
+    for (const fallbackId of domainDefaults ?? []) {
+      if (resolved.length >= 2) break;
+      add(fallbackId);
+    }
+  }
+  return resolved;
+}
+
+const EXERCISE_TO_CONCEPT_GUIDE: Readonly<Record<string, { title: string; href: string }>> = {
+  'go-basics-sum': {
+    title: 'Types, Variables & Zero Values',
+    href: '/articles/golang/types-zero-values/',
+  },
+  'go-basics-word-count': { title: 'Maps & Hash Internals', href: '/topics/golang/' },
+  'go-basics-reverse-words': { title: 'Strings & Standard IO', href: '/topics/golang/' },
+  'go-basics-dedupe': { title: 'Slices & Memory Internals', href: '/topics/golang/' },
+  'go-basics-fizzbuzz': { title: 'Go Fundamentals', href: '/topics/golang/' },
+  'go-errors-wrapping': { title: 'Error Handling & Wrapping', href: '/topics/golang/' },
+  'go-cache-lru': { title: 'Caching & Eviction Strategies', href: '/topics/redis/' },
+  'go-retry-backoff': { title: 'Retries, Backoff & Resilience', href: '/topics/reliability/' },
+  'go-semver-sort': { title: 'Go Interfaces & Sorting', href: '/topics/golang/' },
+  'go-context-timeout': { title: 'Context Cancellation & Deadlines', href: '/topics/golang/' },
+  'go-worker-pool': { title: 'Go Concurrency & Worker Pools', href: '/topics/golang/' },
+  'go-rate-limiter': { title: 'Rate Limiting & Backpressure', href: '/topics/reliability/' },
+  'go-ring-buffer': { title: 'Bounded Buffers & Telemetry', href: '/topics/performance/' },
+  'go-http-middleware': { title: 'Production HTTP Services', href: '/topics/golang/' },
+  'go-http-health-router': { title: 'Health, Readiness & Liveness', href: '/topics/kubernetes/' },
+  'go-config-env-parser': { title: 'Configuration & 12-Factor Wiring', href: '/topics/devops/' },
+  'go-json-schema-validator': { title: 'Request Parsing & Validation', href: '/topics/security/' },
+  'go-audit-redactor': { title: 'Security & Audit Redaction', href: '/topics/security/' },
+  'py-rate-window': { title: 'Rate Limiting & Quotas', href: '/topics/reliability/' },
+  'py-log-aggregator': {
+    title: 'Structured Logging & Observability',
+    href: '/topics/observability/',
+  },
+  'js-async-pool': { title: 'Async Concurrency & Backpressure', href: '/topics/architecture/' },
+  'js-circuit-breaker': {
+    title: 'Circuit Breakers & Fault Tolerance',
+    href: '/topics/reliability/',
+  },
+  'sql-cohort-retention': { title: 'PostgreSQL Analytics & Queries', href: '/topics/postgresql/' },
+  'sql-top-k-per-group': { title: 'PostgreSQL Window Functions', href: '/topics/postgresql/' },
+  'go-consistent-hash': {
+    title: 'Consistent Hashing & Sharding',
+    href: '/topics/distributed-systems/',
+  },
+  'go-jwt-hmac-verifier': { title: 'HMAC, JWT & Auth Security', href: '/topics/security/' },
+  'go-tcp-framing': { title: 'TCP Framing & Protocols', href: '/topics/networking/' },
+  'go-k8s-probe-state': { title: 'Kubernetes Probes & Lifecycle', href: '/topics/kubernetes/' },
+  'go-singleflight-cache': { title: 'Singleflight & Cache Stampedes', href: '/topics/redis/' },
+  'py-sli-burn-rate': { title: 'SLIs, SLOs & Burn-Rate Alerts', href: '/topics/observability/' },
+  'py-cgroups-mem-parser': { title: 'Linux cgroups v2 & Memory', href: '/topics/linux/' },
+  'py-k8s-pod-binpack': {
+    title: 'Kubernetes Scheduling & Binpacking',
+    href: '/topics/kubernetes/',
+  },
+  'py-token-bucket': { title: 'Rate Limiting Algorithms', href: '/topics/system-design/' },
+  'py-circuit-breaker': { title: 'Circuit Breakers & Resilience', href: '/topics/reliability/' },
+  'py-consistent-ring': {
+    title: 'Partitioning & Consistent Rings',
+    href: '/topics/distributed-systems/',
+  },
+  'js-lru-ttl-cache': { title: 'Caching & Eviction Policies', href: '/topics/redis/' },
+  'js-token-bucket-limiter': { title: 'API Rate Limiting', href: '/topics/system-design/' },
+  'js-event-emitter-typed': { title: 'NestJS & Event-Driven Node', href: '/topics/nestjs/' },
+  'js-rbac-policy-eval': { title: 'RBAC & Tenant Authorization', href: '/topics/security/' },
+  'js-stream-chunk-batcher': { title: 'Streaming & Backpressure', href: '/topics/messaging/' },
+  'js-deep-merge-safe': { title: 'Prototype Pollution Defense', href: '/topics/security/' },
+  'js-idempotency-store': {
+    title: 'Idempotency Keys & Retries',
+    href: '/topics/distributed-systems/',
+  },
+  'js-retry-jitter-backoff': { title: 'Retries, Jitter & Backoff', href: '/topics/reliability/' },
+  'sql-running-total-window': {
+    title: 'Window Functions & Partitioning',
+    href: '/topics/postgresql/',
+  },
+  'sql-deduplicate-latest-event': {
+    title: 'Deduplication & DISTINCT ON',
+    href: '/topics/postgresql/',
+  },
+  'sql-sessionization-gaps': { title: 'Gaps & Islands Analytics', href: '/topics/postgresql/' },
+  'sql-funnel-conversion': { title: 'Event Funnel Queries', href: '/topics/postgresql/' },
+  'sql-hierarchy-recursive-cte': {
+    title: 'Recursive CTEs in PostgreSQL',
+    href: '/topics/postgresql/',
+  },
+  'sql-jsonb-event-extract': { title: 'PostgreSQL JSONB Indexing', href: '/topics/postgresql/' },
+  'sql-anti-join-churn': { title: 'Anti-Joins & Query Plans', href: '/topics/postgresql/' },
+  'sql-moving-average-7d': { title: 'Rolling Frames in SQL', href: '/topics/postgresql/' },
+};
+
+export function relatedConceptGuideForExercise(
+  exercise: Pick<PracticeExercise, 'exerciseId' | 'runtime'>,
+): { title: string; href: string } {
+  const mapped = EXERCISE_TO_CONCEPT_GUIDE[exercise.exerciseId];
+  if (mapped) return mapped;
+  if (exercise.runtime === 'sql')
+    return { title: 'PostgreSQL Internals', href: '/topics/postgresql/' };
+  if (exercise.runtime === 'javascript')
+    return { title: 'Architecture & TypeScript', href: '/topics/architecture/' };
+  if (exercise.runtime === 'python')
+    return { title: 'Observability & Reliability', href: '/topics/observability/' };
+  return { title: 'Go Engineering Guide', href: '/topics/golang/' };
+}
+
+export function buildPlaygroundInput(
+  exercise: PracticeExercise,
+  solutionContent: string,
+  stdin?: string,
+): PlaygroundRunInput {
+  const sourceFiles: SubmissionFile[] = [];
+  if (exercise.runtime === 'go' && exercise.goModContent) {
+    sourceFiles.push({ path: 'go.mod', content: exercise.goModContent });
+  }
+  sourceFiles.push({
+    path: primarySourceFilename(exercise),
+    content: solutionContent,
+  });
+  return {
+    runtime: exercise.runtime,
+    sourceFiles,
+    exerciseId: exercise.exerciseId,
+    ...(stdin ? { stdin } : {}),
+  };
 }
 
 export function buildSubmissionInput(
   exercise: PracticeExercise,
   solutionContent: string,
+  options: { includeClientGrader?: boolean } = {},
 ): CreateSubmissionInput {
-  return {
+  const sourceFiles: SubmissionFile[] = [];
+  if (exercise.runtime === 'go' && exercise.goModContent) {
+    sourceFiles.push({ path: 'go.mod', content: exercise.goModContent });
+  }
+  sourceFiles.push({
+    path: primarySourceFilename(exercise),
+    content: solutionContent,
+  });
+
+  const payload: CreateSubmissionInput = {
     exerciseId: exercise.exerciseId,
     exerciseVersion: exercise.exerciseVersion,
     runtime: exercise.runtime,
-    sourceFiles: [
-      { path: 'go.mod', content: exercise.goModContent },
-      { path: 'solution.go', content: solutionContent },
-    ],
-    graderSpec: {
-      mode: 'go_test',
-      entryPackage: exercise.entryPackage,
-      testFiles: [{ path: 'solution_test.go', content: exercise.testFileContent }],
-    },
-    limits: { ...DEFAULT_SUBMISSION_LIMITS },
+    sourceFiles,
   };
+
+  if (options.includeClientGrader) {
+    payload.graderSpec = {
+      mode: RUNTIME_TO_GRADER_MODE[exercise.runtime],
+      entryPackage: exercise.entryPackage,
+      testFiles: [{ path: testReferenceFilename(exercise), content: exercise.testFileContent }],
+    };
+    payload.limits = { ...DEFAULT_SUBMISSION_LIMITS };
+  }
+
+  return payload;
 }

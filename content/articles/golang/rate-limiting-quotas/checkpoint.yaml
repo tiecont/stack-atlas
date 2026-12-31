@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-10-rate-limiting-quotas
+article_slug: articles/golang/rate-limiting-quotas
+title: "Rate Limiting, Quota và Load Shedding Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-rate-limit-kh-c-concurrency-limit
+    prompt: "Why does a 1,000 RPS token-bucket rate limit alone fail to protect a downstream database that can only handle 200 concurrent queries?"
+    prompt_vi: "Vì sao chỉ đặt rate limit kiểu token bucket ở mức 1.000 RPS là không đủ để bảo vệ một database phía sau chỉ chịu được tối đa 200 truy vấn đồng thời?"
+    options:
+      - "Rate limits cap arrival frequency, not in-flight count; if DB queries slow to 1s, even 500 RPS holds 500 concurrent queries"
+      - "Token buckets only reject GET requests and allow POST/PUT write queries to bypass the bucket without consuming refill tokens"
+      - "Go's net/http server caps incoming TCP connections at the token bucket burst size, dropping healthy idle connections under load"
+      - "A token bucket measures host CPU cores rather than requests per second, so it cannot react to sudden changes in HTTP traffic"
+    options_vi:
+      - "Rate limit chỉ chặn tần suất request đến chứ không chặn số in-flight; khi DB chậm 1 giây, 500 RPS đã giữ 500 truy vấn đồng thời"
+      - "Token bucket chỉ từ chối các request GET và cho phép các truy vấn ghi POST/PUT đi qua mà không tiêu thụ token nào"
+      - "net/http server của Go giới hạn kết nối TCP theo kích thước burst của token bucket nên cắt các kết nối idle khỏe mạnh khi tải tăng"
+      - "Token bucket đo số nhân CPU máy chủ thay vì số request mỗi giây nên không phản ứng được với biến động đột ngột của lưu lượng HTTP"
+    correct_index: 0
+    explanation: "By Little's Law (Concurrency = Rate x Latency), a slow downstream causes in-flight concurrency to explode even while arrival RPS remains below the rate limit. Rate limits, concurrency limits, and queue bounds are three distinct controls."
+    explanation_vi: "Theo định luật Little (Concurrency = Rate x Latency), khi downstream chậm lại thì số tác vụ in-flight tăng vọt dù RPS vẫn dưới ngưỡng rate limit. Do đó rate limit, concurrency limit và giới hạn hàng đợi là ba cơ chế bảo vệ khác nhau."
+  - id: q2
+    section_anchor: 4-load-shedding
+    prompt: "During a downstream database slowdown, an API places excess incoming requests into an unbounded in-memory queue instead of rejecting them early with 429 or 503. What failure mode inevitably follows?"
+    prompt_vi: "Khi database phía sau chậm lại, một API đẩy toàn bộ request dư thừa vào một hàng đợi trong bộ nhớ không giới hạn thay vì từ chối sớm bằng 429 hoặc 503. Hậu quả tất yếu nào sẽ xảy ra?"
+    options:
+      - "Unbounded Go channels automatically drop the oldest queued request once wait latency exceeds 500ms, preserving p99 latency"
+      - "Clients interpret queued responses as HTTP 429 and immediately apply exponential backoff, resolving the database bottleneck"
+      - "The Go scheduler pauses the garbage collector while the queue drains so container RAM consumption remains strictly flat"
+      - "Unbounded queues convert overload into memory pressure and massive tail latency so nearly 100% of requests time out together"
+    options_vi:
+      - "Channel không giới hạn trong Go tự động hủy request cũ nhất khi độ trễ chờ vượt 500ms nên vẫn giữ ổn định độ trễ p99"
+      - "Client hiểu request đang xếp hàng là mã 429 và tự động áp dụng exponential backoff, giúp giải quyết nghẽn cổ chai ở database"
+      - "Go scheduler tạm dừng garbage collector trong lúc hàng đợi rút tải nên mức tiêu thụ RAM container giữ nguyên hoàn toàn phẳng"
+      - "Hàng đợi vô hạn biến quá tải thành áp lực RAM và độ trễ đuôi khổng lồ khiến gần 100% request nằm chờ đến hết timeout rồi cùng lỗi"
+    correct_index: 3
+    explanation: "Fast rejection (429/503 load shedding) is a core reliability feature: shedding excess load early preserves acceptable latency for admitted requests, whereas unbounded queuing wastes RAM and CPU processing requests whose callers have already timed out."
+    explanation_vi: "Từ chối sớm (429/503 load shedding) là tính năng bảo vệ độ tin cậy: xả bớt phần tải vượt ngưỡng giúp giữ độ trễ ổn định cho phần lưu lượng được phục vụ, còn xếp hàng vô hạn vừa tốn RAM vừa xử lý những request mà client đã bỏ cuộc vì timeout."
+  - id: q3
+    section_anchor: 3-per-user-per-ip-hay-global
+    prompt: "You need to protect a multi-tenant API budgeted for 1,000 global RPS, max 20 RPS per authenticated user, and a 200-query DB concurrency cap. Why combine per-user, global, and concurrency controls rather than a single global or per-IP limit?"
+    prompt_vi: "Bạn cần bảo vệ một API đa người dùng với trần tổng 1.000 RPS, tối đa 20 RPS mỗi user và tối đa 200 truy vấn DB đồng thời. Vì sao phải kết hợp giới hạn theo user, tổng và concurrency thay vì chỉ dùng một global limit hoặc chỉ giới hạn theo IP?"
+    options:
+      - "Per-user rate limits automatically enforce database row locks so the 200-query concurrency limit becomes completely redundant"
+      - "Global-only lets one noisy tenant starve others, per-IP-only unfairly blocks shared NAT users, and concurrency caps guard the DB"
+      - "Global rate limiters cannot use token buckets because token refill algorithms strictly require a unique user ID per bucket"
+      - "Per-IP limiting is strictly fairer than per-user limiting because authenticated API clients never share source IP addresses"
+    options_vi:
+      - "Rate limit theo từng user tự động áp đặt row lock ở database nên giới hạn 200 truy vấn đồng thời trở nên hoàn toàn dư thừa"
+      - "Chỉ global để một tenant ồn ào chiếm hết tải, chỉ per-IP chặn oan user chung NAT, còn concurrency cap mới bảo vệ trực tiếp DB"
+      - "Global rate limiter không thể dùng mô hình token bucket vì thuật toán nạp token bắt buộc phải có user ID riêng cho từng bucket"
+      - "Giới hạn theo IP luôn công bằng hơn giới hạn theo user vì các client đã xác thực không bao giờ dùng chung địa chỉ IP nguồn"
+    correct_index: 1
+    explanation: "Keying strategy must match both threat model and fairness: per-user quotas isolate noisy neighbors without penalizing shared NAT IPs, a global ceiling caps aggregate load, and a downstream concurrency limit protects the 200-query DB ceiling."
+    explanation_vi: "Chiến lược đặt khóa limiter phải khớp với mô hình rủi ro và sự công bằng: quota theo user cô lập noisy neighbor mà không chặn nhầm IP NAT dùng chung, trần tổng chặn lưu lượng toàn hệ thống, và concurrency limit bảo vệ ngưỡng 200 truy vấn của DB."

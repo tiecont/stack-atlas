@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-04-session-jwt
+article_slug: articles/security/session-jwt
+title: "Session và JWT Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "What core invariant distinguishes stateful opaque sessions from stateless signed JWTs (JWS) regarding revocation and payload secrecy?"
+    prompt_vi: "Bất biến cốt lõi nào phân biệt stateful opaque session với stateless JWT (JWS) về khả năng thu hồi tức thì và tính bí mật của payload?"
+    options:
+      - "JWS payloads are AES-encrypted by default so embedding sensitive PII in JWT claims is safer than keeping state in Redis"
+      - "Signed JWTs immediately stop working across all services the moment a user clicks logout or changes their password in PostgreSQL"
+      - "Stateful sessions revoke instantly by deleting the Redis/DB record and hide state off-client, whereas JWS payloads are readable Base64URL and cannot self-revoke before exp without state"
+      - "Opaque session IDs pack user roles inside the cookie string so microservices authorize requests locally without touching Redis or PostgreSQL"
+    options_vi:
+      - "Payload của JWS mặc định được mã hóa AES nên đặt PII nhạy cảm trong JWT claims an toàn hơn lưu trạng thái trên Redis"
+      - "JWT đã ký lập tức mất hiệu lực trên toàn bộ microservice ngay khi người dùng đăng xuất hoặc đổi mật khẩu trên PostgreSQL"
+      - "Stateful session thu hồi tức thì bằng cách xóa bản ghi Redis/DB và không lộ dữ liệu ra client, còn payload JWS chỉ mã hóa Base64URL (ai cũng đọc được) và không thể tự hết hiệu lực trước exp nếu không giữ trạng thái"
+      - "Opaque session ID đóng gói sẵn vai trò người dùng trong cookie để microservice tự phân quyền cục bộ không cần gọi Redis hay DB"
+    correct_index: 2
+    explanation: "Stateful sessions keep state server-side and terminate immediately on delete (~0.5–2ms lookup). A signed JWT (JWS) is only Base64URL-encoded (readable by anyone holding it) and remains valid until exp unless paired with short TTLs + stateful refresh/denylist controls."
+    explanation_vi: "Stateful session không lộ dữ liệu ra client và xóa key ở Redis/DB là chấm dứt quyền ngay lập tức (~0.5–2ms). JWT (JWS) chỉ mã hóa Base64URL nên ai cầm cũng đọc được payload, và không thể tự mất hiệu lực trước exp nếu không có TTL ngắn kèm trạng thái refresh/denylist."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An attacker forges an admin JWT by changing alg to HS256 signed with the RSA public key, while a leaked Redis snapshot lets intruders hijack live sessions. What caused both breaches?"
+    prompt_vi: "Kẻ tấn công giả mạo được admin JWT bằng cách đổi alg sang HS256 rồi ký bằng RSA public key của server, trong khi bản snapshot Redis bị rò rỉ giúp kẻ xấu chiếm thẳng phiên đang mở. Nguyên nhân của cả hai lỗ hổng là gì?"
+    options:
+      - "Setting jwt.WithLeeway(30*time.Second) disabled signature checks during clock skew, and session IDs used 128-bit instead of 512-bit entropy"
+      - "Using EdDSA with kid/JWKS key rotation instead of symmetric HS256 caused verifier mismatch, and session IDs were rotated on login"
+      - "Storing cookies with HttpOnly instead of localStorage exposed raw tokens in Redis backups, and Access JWT TTL was only 10 minutes"
+      - "The JWT parser trusted the token's alg header without pinning jwt.WithValidMethods(...), and Redis stored raw session IDs instead of SHA-256(sessionID)"
+    options_vi:
+      - "Đặt jwt.WithLeeway(30*time.Second) đã tắt kiểm tra chữ ký khi lệch đồng hồ, và session ID dùng 128-bit thay vì 512-bit entropy"
+      - "Dùng EdDSA kèm xoay khóa kid/JWKS thay cho HS256 gây sai lệch chữ ký, và hệ thống tạo lại session ID sau khi đăng nhập"
+      - "Gắn cờ HttpOnly thay vì lưu localStorage làm lộ token thô trong bản sao lưu Redis, và Access JWT chỉ có thời hạn 10 phút"
+      - "Bộ xác minh JWT tin header alg do token khai báo mà không khóa cứng bằng jwt.WithValidMethods(...), và Redis lưu raw session ID thay vì SHA-256(sessionID)"
+    correct_index: 3
+    explanation: "Pinning allowed signing algorithms with jwt.WithValidMethods(...) and checking t.Method.Alg() defeats alg=none and RS256→HS256 algorithm confusion. Storing SHA-256(sessionID) (and hashed refresh tokens) renders leaked DB/Redis backups unusable for hijacking."
+    explanation_vi: "Khóa cứng thuật toán cho phép bằng jwt.WithValidMethods(...) và kiểm tra t.Method.Alg() chặn triệt để alg=none và RS256→HS256. Băm session ID và refresh token bằng SHA-256 trước khi lưu vào Redis/DB giúp giảm thiệt hại nếu lộ backup."
+  - id: q3
+    section_anchor: "session-vs-jwt"
+    prompt: "Which session/JWT selection and lifecycle rule matches Go backend production best practices?"
+    prompt_vi: "Quy tắc lựa chọn mô hình và quản lý vòng đời Session/JWT nào đúng chuẩn production cho Go backend?"
+    options:
+      - "Default to stateful sessions for BFF web apps (regenerating session ID on login/escalation); use short-lived (5–15m) asymmetric JWTs only for distributed verification with Refresh Token Rotation and family revocation on reuse"
+      - "Default to 24-hour stateless JWTs in browser localStorage for all web apps and admin portals so backend services maintain zero refresh state"
+      - "Allow previously rotated refresh tokens to remain valid for 1 hour alongside new tokens so flaky mobile networks never trigger reuse revocation"
+      - "Keep the pre-login anonymous session ID unchanged after login to preserve cart data, and embed full granular permission arrays in JWT claims"
+    options_vi:
+      - "Chọn stateful session mặc định cho web app có BFF (xoay session ID mới sau login/nâng quyền); chỉ dùng Access JWT ngắn hạn (5–15 phút) ký bất đối xứng khi cần xác minh phân tán, kèm Refresh Token Rotation và thu hồi cả token family khi phát hiện dùng lại"
+      - "Chọn mặc định stateless JWT sống 24 giờ lưu trong localStorage cho mọi web app và admin portal để backend không cần giữ bất kỳ trạng thái nào"
+      - "Cho phép refresh token cũ đã xoay vòng tiếp tục hợp lệ thêm 1 giờ song song token mới để mạng di động chập chờn không bị thu hồi phiên"
+      - "Giữ nguyên session ID trước lúc đăng nhập để bảo toàn giỏ hàng, và nhồi toàn bộ danh sách hàng trăm permission vào JWT claims"
+    correct_index: 0
+    explanation: "Stateful sessions are simpler and instantly revocable for BFF web apps (with session regeneration stopping Session Fixation). When distributed JWT verification is truly required, keep access tokens short (5–15m, EdDSA/ES256) and revoke the entire token family if a rotated refresh token is reused."
+    explanation_vi: "Web app có BFF nên chọn stateful session (xoay session ID mới sau login chống Session Fixation). Khi cần xác minh phân tán bằng JWT, giữ Access Token 5–15 phút (EdDSA/ES256) và bắt buộc Refresh Token Rotation kèm thu hồi cả family ngay khi phát hiện reuse."

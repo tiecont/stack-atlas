@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-12-grpc-observability-testing
+article_slug: articles/grpc/grpc-observability-testing
+title: "Testing và Observability cho gRPC Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "Why does testing a Go gRPC service via google.golang.org/grpc/test/bufconn catch bugs that calling handler struct methods directly misses?"
+    prompt_vi: "Vì sao kiểm thử dịch vụ gRPC bằng google.golang.org/grpc/test/bufconn phát hiện được nhiều lỗi mà việc gọi trực tiếp hàm struct handler bỏ sót?"
+    options:
+      - "Because bufconn boots real Envoy proxies and PostgreSQL containers on random loopback TCP ports per test"
+      - "Because bufconn provides an in-memory net.Listener that runs fast in parallel without port collisions while testing Protobuf wire, HTTP/2, Metadata, deadlines, streaming, and Interceptors"
+      - "Because bufconn runs buf breaking automatically against the production schema registry on every test execution"
+      - "Because Go's go test -race detector cannot instrument direct Go struct method calls"
+    options_vi:
+      - "Vì bufconn tự động khởi chạy Envoy proxy và container PostgreSQL thật trên các cổng TCP loopback ngẫu nhiên cho từng test"
+      - "Vì bufconn tạo net.Listener hoàn toàn trong RAM, chạy nhanh và song song không đụng cổng nhưng vẫn đi trọn Protobuf wire, HTTP/2, Metadata, deadline, streaming và chuỗi Interceptor"
+      - "Vì bufconn tự động chạy buf breaking đối chiếu với schema registry production trong mỗi lượt kiểm thử"
+      - "Vì bộ phát hiện data race go test -race của Go không hoạt động khi gọi trực tiếp phương thức của struct"
+    correct_index: 1
+    explanation: "Direct method tests skip Protobuf marshaling, Metadata propagation, Auth/Recovery interceptors, status details, and deadline/EOF semantics; bufconn exercises the complete gRPC stack in memory in milliseconds."
+    explanation_vi: "Gọi trực tiếp hàm struct bỏ qua hoàn toàn tuần tự hóa Protobuf, Metadata, chuỗi Interceptor, status details và hành vi deadline/EOF; bufconn kiểm thử toàn bộ ngăn xếp gRPC trong RAM chỉ mất vài ms và chạy được t.Parallel()."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "After deploying a gRPC service, Prometheus OOMs from exploding time series and your Unary P99 latency dashboard spikes to 10 minutes even though Unary RPCs finish in 15ms. What two observability mistakes occurred?"
+    prompt_vi: "Sau khi triển khai dịch vụ gRPC, Prometheus bị OOM vì bùng nổ time series và biểu đồ p99 latency của Unary vọt lên 10 phút dù các Unary RPC chỉ mất 15ms. Hai sai lầm observability nào đã xảy ra?"
+    options:
+      - "Adding high-cardinality labels like user_id/order_id to metrics and combining long-lived Streaming RPC durations into the same histogram as Unary RPCs"
+      - "Using otelgrpc.NewServerHandler() via grpc.StatsHandler instead of a Unary Interceptor multiplied Prometheus time series by 100x"
+      - "Running grpcurl with GRPC_GO_LOG_SEVERITY_LEVEL=info on staging corrupted production Prometheus histograms"
+      - "Including trace_id inside structured application logs caused Prometheus to scrape each trace ID as a metric label"
+    options_vi:
+      - "Gắn nhãn high-cardinality như user_id/order_id vào metric và gộp thời lượng của Streaming RPC sống dài vào chung histogram với Unary RPC"
+      - "Dùng otelgrpc.NewServerHandler() qua grpc.StatsHandler thay cho Unary Interceptor làm nhân 100 lần số series Prometheus"
+      - "Chạy grpcurl với biến GRPC_GO_LOG_SEVERITY_LEVEL=info trên staging đã làm lệch histogram Prometheus ở production"
+      - "Đính kèm trace_id vào log có cấu trúc khiến Prometheus tự động biến mỗi trace ID thành một nhãn metric mới"
+    correct_index: 0
+    explanation: "Restrict Prometheus labels to bounded sets (grpc_service, grpc_method, grpc_type, grpc_code) to prevent cardinality OOMs, and partition latency histograms by grpc_type so 10-minute streams do not distort Unary P99."
+    explanation_vi: "Chỉ dùng các nhãn có miền giá trị hữu hạn (grpc_service, grpc_method, grpc_type, grpc_code) để tránh OOM do high-cardinality, và tách riêng histogram theo grpc_type để stream sống 10 phút không kéo sai p99 của Unary."
+  - id: q3
+    section_anchor: "sec-pitfalls"
+    prompt: "Your team registers reflection.Register(srv) to inspect RPCs quickly using grpcurl. What operational security rule governs gRPC Server Reflection?"
+    prompt_vi: "Đội ngũ của bạn đăng ký reflection.Register(srv) để kiểm thử nhanh bằng grpcurl. Quy tắc bảo mật vận hành nào bắt buộc áp dụng cho gRPC Server Reflection?"
+    options:
+      - "Always enable Server Reflection on public Internet ports so external developers can browse schemas without OpenAPI"
+      - "Disable Server Reflection in staging and internal networks too, because it disables binary Protobuf wire framing"
+      - "Restrict Server Reflection to internal or staging networks because exposing it on an unprotected public port leaks your full schema and method catalog"
+      - "Register Server Reflection only on Unary-only services because grpcurl fails whenever Streaming RPCs are present"
+    options_vi:
+      - "Luôn bật Server Reflection trên các cổng mở ra Internet để lập trình viên bên ngoài tự xem schema không cần OpenAPI"
+      - "Tắt hoàn toàn Server Reflection ngay cả trên staging nội bộ vì nó vô hiệu hóa mã hóa nhị phân Protobuf"
+      - "Chỉ giới hạn Server Reflection trong mạng nội bộ hoặc staging có bảo vệ vì mở công khai ra Internet sẽ phơi bày toàn bộ schema và tên method cho kẻ tấn công"
+      - "Chỉ đăng ký Server Reflection cho dịch vụ thuần Unary vì grpcurl báo lỗi khi dịch vụ có chứa Streaming RPC"
+    correct_index: 2
+    explanation: "Server Reflection pairs cleanly with grpcurl for internal/staging diagnostics, but leaving reflection.Register(srv) open on public ports exposes internal service definitions, field names, and administrative methods."
+    explanation_vi: "Server Reflection rất tiện khi kết hợp grpcurl ở mạng nội bộ/staging, nhưng nếu để mở công khai trên cổng Internet sẽ làm lộ toàn bộ cấu trúc bản tin, tên trường và các RPC quản trị cho kẻ tấn công."

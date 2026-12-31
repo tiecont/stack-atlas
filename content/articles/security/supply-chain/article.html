@@ -1,1 +1,130 @@
-<section id="go-modules"><h2>Go modules</h2><ul><li>pin version</li><li>review updates</li><li>scan vulnerabilities</li><li>avoid abandoned critical dependency</li><li>verify provenance khi cần</li></ul></section><section id="ci-cd"><h2>CI/CD</h2><p>Build credential nên có quyền tối thiểu; artifact phải trace được về source/revision.</p></section><section id="principle"><h2>Principle</h2><div class="callout ">Supply-chain security là quản lý trust của thứ bạn đưa vào build, không chỉ scan ở cuối pipeline.</div></section>
+<p class="lead">Một dòng mã Go sạch hoàn hảo vẫn có thể trở thành backdoor trên production nếu một package phụ thuộc bị chiếm quyền, GitHub Action bị gắn tag độc hại, hay build pipeline bị đánh cắp quyền đẩy container image. <strong>Supply-chain security</strong> kiểm soát chuỗi tin cậy từ mã nguồn, thư viện bên thứ ba, trình biên dịch cho đến artifact chạy trong cluster.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Chuỗi bảo vệ Supply-chain cho Go backend từ go.sum, govulncheck, CI pinned SHA đến ký image Cosign và kiểm tra admission">
+    <defs>
+      <marker id="arr-sup" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="34" width="132" height="60" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="82" y="56" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">1. Source &amp; Deps</text>
+    <text x="82" y="72" text-anchor="middle" fill="#0369a1" font-size="10">go.sum + GOSUMDB</text>
+    <text x="82" y="86" text-anchor="middle" fill="#0369a1" font-size="9">govulncheck</text>
+    <rect x="176" y="34" width="136" height="60" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="244" y="56" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">2. Hardened CI</text>
+    <text x="244" y="72" text-anchor="middle" fill="#115e59" font-size="10">SHA-Pinned Actions</text>
+    <text x="244" y="86" text-anchor="middle" fill="#115e59" font-size="9">OIDC + Min Perms</text>
+    <rect x="340" y="34" width="134" height="60" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="407" y="56" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">3. Sign &amp; SBOM</text>
+    <text x="407" y="72" text-anchor="middle" fill="#5b21b6" font-size="10">Distroless + Cosign</text>
+    <text x="407" y="86" text-anchor="middle" fill="#5b21b6" font-size="9">SLSA Provenance</text>
+    <rect x="502" y="34" width="122" height="60" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="563" y="56" text-anchor="middle" fill="#166534" font-size="11" font-weight="700">4. Cluster Gate</text>
+    <text x="563" y="72" text-anchor="middle" fill="#15803d" font-size="10">Verify Sig + @sha256</text>
+    <text x="563" y="86" text-anchor="middle" fill="#15803d" font-size="9">Non-root Runtime</text>
+    <line x1="148" y1="64" x2="174" y2="64" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-sup)"/>
+    <line x1="312" y1="64" x2="338" y2="64" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-sup)"/>
+    <line x1="474" y1="64" x2="500" y2="64" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-sup)"/>
+    <rect x="16" y="122" width="608" height="58" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>
+    <text x="320" y="143" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Bất biến chuỗi tin cậy (End-to-End Traceability)</text>
+    <text x="320" y="162" text-anchor="middle" fill="#78350f" font-size="9.5">Mọi binary chạy trên production đều truy ngược được chính xác về commit Git, go.sum và build đã ký.</text>
+  </svg>
+  <figcaption>Bảo mật chuỗi cung ứng không chỉ là quét CVE cuối pipeline: mọi mắt xích từ module checksum, runner CI cho đến chữ ký container digest đều phải được kiểm chứng.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Cơ chế tin cậy của Go Modules và Build Provenance</h2>
+  <p>Hệ sinh thái Go có lợi thế lớn về bảo mật phụ thuộc: <strong>Minimal Version Selection (MVS)</strong> giúp build mang tính tất định cao, kết hợp <code>go.sum</code> và Go Checksum Database (<code>sum.golang.org</code>) đảm bảo một tag phiên bản module không thể bị tác giả âm thầm tráo mã nguồn sau khi phát hành. Hơn nữa, công cụ chính thức <code>govulncheck</code> thực hiện phân tích call-graph để báo chính xác những lỗ hổng mà mã nguồn của bạn <em>thực sự gọi tới</em>, giảm mạnh nhiễu false-positive so với scanner chỉ đọc tên phiên bản.</p>
+  <p>Tuy nhiên, phụ thuộc Go chỉ là một phần của chuỗi cung ứng. Kẻ tấn công ngày nay thường nhắm trực tiếp vào <strong>CI/CD pipeline</strong> (lợi dụng GitHub Actions gắn tag động như <code>@v3</code> bị tráo commit, hoặc đánh cắp token CI có quyền ghi quá rộng) và <strong>base container image</strong>. Để chặn kịch bản này, mọi artifact xuất xưởng phải được sinh trong môi trường build tối giản, gắn kèm <strong>SBOM</strong> (Software Bill of Materials), ký bằng chữ ký mật mã (Cosign/Sigstore + SLSA provenance) và deploy theo immutable digest <code>@sha256:...</code> thay vì tag động như <code>:latest</code>.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="supply-chain-layers">So sánh các lớp kiểm soát Supply-Chain Security</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Lớp kiểm soát</th>
+        <th>Mối đe dọa ngăn chặn</th>
+        <th>Thời điểm thực thi</th>
+        <th>Giá trị cốt lõi</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>go.sum</code> + <code>GOSUMDB</code></strong></td>
+        <td>Tráo đổi mã nguồn sau khi phát hành tag module</td>
+        <td>Mỗi lần tải / biên dịch Go</td>
+        <td>Xác minh băm mật mã chống giả mạo gói phụ thuộc</td>
+      </tr>
+      <tr>
+        <td><strong><code>govulncheck</code></strong></td>
+        <td>CVE trong stdlib hoặc thư viện bên thứ ba có thể bị khai thác</td>
+        <td>PR CI &amp; quét định kỳ hàng ngày</td>
+        <td>Phân tích reachability theo call-graph, giảm báo động giả</td>
+      </tr>
+      <tr>
+        <td><strong>SHA-Pinned CI + OIDC</strong></td>
+        <td>Chiếm quyền action bên thứ ba, lộ static registry token</td>
+        <td>Thời điểm chạy CI workflow</td>
+        <td>Cô lập quyền build ở mức tối thiểu và token ngắn hạn</td>
+      </tr>
+      <tr>
+        <td><strong>Distroless + Cosign + SBOM</strong></td>
+        <td>Lỗ hổng OS package thừa, triển khai image giả mạo</td>
+        <td>Build &amp; Kubernetes Admission</td>
+        <td>Giảm bề mặt tấn công runtime và đảm bảo xuất xứ image</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-ci-yaml">
+  <h2 id="hardened-ci-pipeline">Mẫu CI Workflow tối giản quyền và xác minh lỗ hổng Go</h2>
+  <p>Khóa cứng quyền mặc định của workflow ở mức chỉ đọc (<code>contents: read</code>), pin action bên thứ ba theo đủ 40 ký tự commit SHA, chạy <code>govulncheck</code> và biên dịch static binary tái lập được (<code>-trimpath</code>):</p>
+  <pre><code class="language-yaml">permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write      # Cấp OIDC token ngắn hạn để ký Cosign/đăng nhập registry
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: go.mod
+      - name: Check reachable vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+      - name: Build reproducible static binary
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -buildvcs=true -ldflags="-s -w" -o bin/api ./cmd/api</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Lỗ hổng chuỗi cung ứng thường bị bỏ qua</h2>
+  <ul>
+    <li><strong>Dùng <code>@v4</code> hoặc <code>:latest</code> cho CI action và base image:</strong> tag có thể bị chủ repo bị chiếm quyền trỏ sang mã độc mà không hề tạo diff trong pull request của bạn.</li>
+    <li><strong>Tắt <code>GOSUMDB=off</code> toàn cục cho repo nội bộ:</strong> thay vì chỉ đặt <code>GOPRIVATE=corp.example.com/*</code>, tắt toàn bộ checksum DB làm mất cơ chế phát hiện giả mạo cho mọi thư viện công khai.</li>
+    <li><strong>Chạy container từ <code>ubuntu</code>/<code>alpine</code> kèm <code>curl</code> và shell dưới quyền <code>root</code>:</strong> một lỗ hổng RCE nhỏ lập tức có đầy đủ công cụ tải payload và leo thang đặc quyền; hãy dùng <code>gcr.io/distroless/static-debian12:nonroot</code>.</li>
+    <li><strong>Thêm thư viện khổng lồ cho tác vụ 10 dòng code:</strong> mỗi dependency mới kéo theo hàng chục transitive dependencies làm phình to bề mặt tấn công và gánh nặng nâng cấp CVE.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng chạy <code>pull_request_target</code> với code từ fork chưa kiểm duyệt</strong>Trong GitHub Actions, trigger <code>pull_request_target</code> chạy với quyền và secret của repo gốc; nếu workflow checkout mã nguồn từ PR bên ngoài rồi chạy <code>go test</code> hay script build, kẻ tấn công có thể lấy toàn bộ secret CI chỉ bằng một PR.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist Supply-Chain Security cho Go Backend</h2>
+  <ul class="checklist">
+    <li>Giữ <code>go.sum</code> đầy đủ trong Git, chỉ dùng <code>GOPRIVATE</code> cho module nội bộ, không tắt <code>GOSUMDB</code> toàn cục.</li>
+    <li>Chạy <code>govulncheck ./...</code> trên mọi PR và lịch định kỳ hàng ngày để phát hiện sớm CVE mới công bố.</li>
+    <li>Pin mọi GitHub Action và base Docker image theo SHA/digest cố định và đặt <code>permissions: read-all</code> hoặc <code>contents: read</code> ở cấp workflow.</li>
+    <li>Biên dịch binary Go tĩnh (<code>CGO_ENABLED=0</code>, <code>-trimpath</code>), đóng gói vào image <code>distroless:nonroot</code>, tạo SBOM và ký bằng Cosign.</li>
+    <li>Triển khai vào Kubernetes theo image digest <code>@sha256:...</code> và xác minh chữ ký bằng admission controller (Kyverno/Policy Controller).</li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-06-service-discovery-load-balancing
+article_slug: articles/architecture/service-discovery-load-balancing
+title: "Service Discovery và Load Balancing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "client-side-vs-proxy-side"
+    prompt: "After autoscaling a gRPC service from 2 pods to 12 pods behind a default Kubernetes ClusterIP Service, 100% of gRPC traffic remains pinned to the original 2 pods. Why does this happen and how do you fix it?"
+    prompt_vi: "Sau khi autoscale một service gRPC từ 2 pod lên 12 pod phía sau Kubernetes ClusterIP Service mặc định, 100% lưu lượng gRPC vẫn dồn chặt vào 2 pod đầu tiên. Vì sao hiện tượng này xảy ra và cách khắc phục là gì?"
+    options:
+      - "Kubernetes ClusterIP (kube-proxy) load-balances at L4 per TCP connection, whereas HTTP/2 multiplexes thousands of gRPC requests onto one long-lived TCP connection; fix it with L7 proxy balancing (Envoy/mesh), client-side gRPC LB (headless service/xDS), or server-side MaxConnectionAge"
+      - "CoreDNS refuses to add more than two pod IP addresses to a single EndpointSlice object unless HTTP/1.1 is enabled"
+      - "The new 10 pods failed their /livez checks because kube-proxy only routes gRPC traffic to pods sharing the same host node"
+      - "Power-of-Two-Choices (P2C) in kube-proxy intentionally pins persistent connections to the oldest pods to save TLS memory"
+    options_vi:
+      - "Kubernetes ClusterIP (kube-proxy) cân bằng tải ở tầng L4 theo kết nối TCP, trong khi HTTP/2 ghép hàng nghìn request gRPC vào một kết nối TCP dài hạn; cần khắc phục bằng L7 proxy (Envoy/mesh), client-side gRPC LB (headless service/xDS) hoặc cấu hình MaxConnectionAge ở server"
+      - "CoreDNS từ chối thêm quá hai địa chỉ IP pod vào một đối tượng EndpointSlice trừ khi bật lại giao thức HTTP/1.1"
+      - "Mười pod mới bị rớt kiểm tra /livez vì kube-proxy chỉ định tuyến lưu lượng gRPC tới các pod nằm chung một host node"
+      - "Thuật toán Power-of-Two-Choices (P2C) trong kube-proxy cố tình ghim kết nối dài hạn vào các pod cũ nhất để tiết kiệm bộ nhớ TLS"
+    correct_index: 0
+    explanation: "L4 balancing only chooses a backend when a new TCP socket opens, causing HTTP/2 connection pinning; request-aware L7 proxies, client-side gRPC balancing, or periodic `MaxConnectionAge` recycling distribute load across newly scaled pods."
+    explanation_vi: "Cân bằng tải L4 chỉ chọn đích khi mở socket TCP mới nên gây hiện tượng dính kết nối (connection pinning) trên HTTP/2; cần L7 proxy cân bằng theo request, client-side gRPC LB hoặc đặt `MaxConnectionAge` để phân tải sang pod mới."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A brief 3-second database blip causes Kubernetes to restart every application pod simultaneously, and every rolling deployment produces a spike of HTTP 502 errors immediately after SIGTERM. What are the two root causes?"
+    prompt_vi: "Một sự cố chập chờn database kéo dài 3 giây khiến Kubernetes khởi động lại đồng loạt toàn bộ pod ứng dụng, và mỗi lần rolling deploy đều phát sinh spike lỗi HTTP 502 ngay khi nhận SIGTERM. Hai nguyên nhân gốc là gì?"
+    options:
+      - "Setting /readyz to return HTTP 503 during shutdown caused Kubernetes to kill pods immediately, and short DNS TTLs flooded CoreDNS"
+      - "Checking db.Ping() inside /livez (Liveness Probe) instead of /readyz triggered a cascading restart storm, and closing the HTTP server immediately on SIGTERM without a preStop delay (5–10s) and draining flag left kube-proxy routing requests to terminating pods before EndpointSlice propagated"
+      - "Running L7 Envoy sidecars caused db.Ping() timeouts to cascade into SIGKILL signals before graceful drain finished"
+      - "Separating /livez from /readyz prevented Kubernetes from removing unhealthy pods from the Service endpoints"
+    options_vi:
+      - "Cho /readyz trả về mã HTTP 503 lúc tắt làm Kubernetes gửi SIGKILL ngay lập tức, và TTL DNS quá ngắn làm nghẽn CoreDNS"
+      - "Đặt db.Ping() vào /livez (Liveness Probe) thay vì /readyz gây bão restart dây chuyền, và đóng server ngay khi nhận SIGTERM mà thiếu độ trễ preStop (5–10 giây) cùng cờ draining khiến kube-proxy vẫn đẩy request mới vào pod đang tắt trước khi EndpointSlice đồng bộ xong"
+      - "Chạy sidecar Envoy ở tầng L7 làm lỗi timeout của db.Ping() lan thành tín hiệu SIGKILL trước khi hoàn tất graceful drain"
+      - "Tách riêng /livez khỏi /readyz khiến Kubernetes không thể rút các pod lỗi ra khỏi danh sách endpoint của Service"
+    correct_index: 1
+    explanation: "Liveness probes must only check whether the local process is deadlocked—never external DBs—while zero-downtime shutdowns must flip `draining` (`/readyz` -> 503) and wait through a `preStop` sleep (5–10s) so kube-proxy removes the pod before `server.Shutdown` closes sockets."
+    explanation_vi: "Liveness probe (`/livez`) chỉ kiểm tra bản thân tiến trình chưa deadlock chứ không bao giờ gọi DB ngoài; còn tắt zero-downtime cần bật cờ `draining` (`/readyz` trả 503) kèm `preStop` sleep 5–10 giây để kube-proxy rút pod xong mới gọi `server.Shutdown`."
+  - id: q3
+    section_anchor: "so-sanh-mo-hinh-lb"
+    prompt: "What is the key architectural trade-off between Proxy-side L7 Load Balancing (Envoy/Service Mesh) and Client-side gRPC Load Balancing?"
+    prompt_vi: "Đánh đổi kiến trúc chính giữa Proxy-side L7 Load Balancing (Envoy/Service Mesh) và Client-side gRPC Load Balancing là gì?"
+    options:
+      - "Proxy-side L7 LB only works with HTTP/1.1, while Client-side gRPC LB adds a sidecar proxy hop to every pod"
+      - "Client-side LB eliminates DNS resolution entirely, while Proxy-side L7 LB cannot perform canary routing or mTLS"
+      - "Proxy-side L7 LB gives request-level balancing, mTLS, and canary routing centrally at the cost of extra sidecar CPU/memory and 1–2ms latency, whereas Client-side gRPC LB delivers the lowest latency without proxy hops but requires consistent resolver configuration across every client language"
+      - "Both models rely exclusively on L4 TCP connection balancing, differing only in how they configure /livez probes"
+    options_vi:
+      - "Proxy-side L7 LB chỉ hoạt động với HTTP/1.1, còn Client-side gRPC LB bắt buộc chèn thêm một sidecar proxy vào mỗi pod"
+      - "Client-side LB loại bỏ hoàn toàn bước phân giải DNS, còn Proxy-side L7 LB không hỗ trợ canary routing hay mTLS"
+      - "Proxy-side L7 LB cân bằng theo từng request, hỗ trợ mTLS và canary tập trung nhưng tốn thêm CPU/RAM cho sidecar và 1–2ms độ trễ, còn Client-side gRPC LB đạt độ trễ thấp nhất không qua hop proxy nhưng phải cấu hình resolver đồng bộ ở từng ngôn ngữ client"
+      - "Cả hai mô hình đều chỉ cân bằng tải theo kết nối TCP ở tầng L4 và chỉ khác nhau ở cách cấu hình probe /livez"
+    correct_index: 2
+    explanation: "L7 mesh proxies centralize balancing, mTLS, and traffic splitting across polyglot stacks at the price of sidecar resource and latency overhead; client-side gRPC LB avoids the extra hop but shifts resolver governance onto each client library."
+    explanation_vi: "L7 proxy/mesh tập trung hóa cân bằng tải, mTLS và chia lưu lượng cho hệ đa ngôn ngữ nhưng tốn tài nguyên sidecar và 1–2ms độ trễ; client-side gRPC LB tránh thêm hop mạng nhưng đòi hỏi quản trị resolver nhất quán ở mọi thư viện client."

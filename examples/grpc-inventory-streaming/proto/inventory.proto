@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package atlas.inventory.v1;
+
+option go_package = "github.com/tiecont/stack-atlas/examples/grpc-inventory-streaming/gen/inventoryv1;inventoryv1";
+
+// InventoryService manages strongly consistent stock reservations and real-time level streams.
+service InventoryService {
+  // Unary idempotent reservation protected by optimistic concurrency (`expected_version`).
+  // Recommended client deadline: 500ms - 2s (server clamps maximum unary deadline to 10s).
+  rpc ReserveStock(ReserveStockRequest) returns (ReserveStockResponse);
+
+  // Server-streaming live stock delta feed for one or more SKUs.
+  // Clients should supply `after_version` on reconnect to resynchronize missed updates.
+  rpc WatchStockLevels(WatchStockLevelsRequest) returns (stream StockLevelEvent);
+
+  // Bidirectional streaming batch adjustment channel for warehouse scanners.
+  rpc SyncWarehouseAdjustments(stream WarehouseAdjustment) returns (stream AdjustmentAck);
+}
+
+message ReserveStockRequest {
+  string sku = 1;
+  int32 quantity = 2;
+  string idempotency_key = 3;
+  int64 expected_version = 4;
+}
+
+message ReserveStockResponse {
+  string reservation_id = 1;
+  string sku = 2;
+  int32 remaining_stock = 3;
+  int64 version = 4;
+  bool replayed = 5;
+}
+
+message WatchStockLevelsRequest {
+  repeated string skus = 1;
+  int64 after_version = 2;
+}
+
+message StockLevelEvent {
+  string sku = 1;
+  int32 available_stock = 2;
+  int64 version = 3;
+  int64 unix_time_ms = 4;
+}
+
+message WarehouseAdjustment {
+  string adjustment_id = 1;
+  string sku = 2;
+  int32 delta = 3;
+  string warehouse_id = 4;
+}
+
+message AdjustmentAck {
+  string adjustment_id = 1;
+  bool accepted = 2;
+  int64 new_version = 3;
+  string rejection_reason = 4;
+}

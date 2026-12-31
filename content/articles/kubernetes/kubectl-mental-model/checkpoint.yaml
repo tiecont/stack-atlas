@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: k8s-kubectl-mental-model
+article_slug: articles/kubernetes/kubectl-mental-model
+title: "kubectl Mental Model: context, API request và evidence Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "request-path"
+    prompt: "How does a kubectl command reach a cluster, and what determines its target cluster and actual permissions?"
+    prompt_vi: "Một lệnh kubectl thực sự đi tới cluster theo đường nào, và yếu tố nào quyết định target cluster cùng quyền thực sự?"
+    options:
+      - "kubectl opens SSH tunnels straight to worker nodes and checks RBAC locally inside ~/.kube/config"
+      - "kubectl writes YAML manifests straight to etcd using current-context as the enforcement security boundary"
+      - "kubectl sends HTTPS REST requests to kube-apiserver based on kubeconfig context (cluster + user + namespace), with -n/--context overriding per command while real permissions are enforced server-side via AuthN and RBAC"
+      - "Passing --context permanently edits ~/.kube/config so every other open shell switches to that cluster"
+    options_vi:
+      - "kubectl mở kết nối SSH thẳng tới các worker node và tự kiểm tra RBAC cục bộ trong file ~/.kube/config"
+      - "kubectl ghi trực tiếp manifest YAML xuống etcd và lấy current-context làm ranh giới bảo mật chính"
+      - "kubectl gửi các HTTPS REST request tới kube-apiserver dựa trên context trong kubeconfig (cluster + user + namespace), cờ -n/--context chỉ ghi đè cho riêng lệnh đó còn quyền thật sự do API server quyết định qua AuthN và RBAC"
+      - "Truyền cờ --context sẽ ghi đè vĩnh viễn ~/.kube/config khiến mọi cửa sổ terminal khác đổi sang cluster đó"
+    correct_index: 2
+    explanation: "kubectl is an HTTP/REST API client, not a workload agent: --context scopes a single command without mutating shared global kubeconfig state, and server-side RBAC, OIDC, GitOps review, and admission policies provide true security boundaries."
+    explanation_vi: "kubectl là HTTP/REST client gọi kube-apiserver chứ không phải agent: cờ --context chọn đích cho riêng lệnh đó mà không đổi trạng thái toàn cục, còn ranh giới bảo vệ thật luôn là RBAC, OIDC ngắn hạn, GitOps và admission phía server."
+  - id: q2
+    section_anchor: "declarative"
+    prompt: "Running kubectl config use-context prod in Terminal A accidentally redirects a lab cleanup script in Terminal B to production; meanwhile, client-side kubectl apply on a large CRD fails with metadata.annotations: Too long (256 KB). What fixes both?"
+    prompt_vi: "Chạy kubectl config use-context prod ở Terminal A làm script dọn lab ở Terminal B bắn nhầm sang production; ở tác vụ khác, client-side kubectl apply cho CRD lớn báo metadata.annotations: Too long (256 KB). Cách khắc phục cả hai là gì?"
+    options:
+      - "Pass -v=8 in CI scripts to bypass RBAC checks and use imperative kubectl edit for large CRDs"
+      - "Separate kubeconfig files per environment, pass explicit --context/-n flags in scripts (backed by least-privilege RBAC), and adopt Server-Side Apply (--server-side) so kube-apiserver tracks field ownership in managedFields instead of last-applied-configuration"
+      - "Run kubectl apply --dry-run=client to verify admission webhooks and compress annotation size automatically"
+      - "Delete metadata.managedFields manually before running client-side apply so the annotation stays below 256 KB"
+    options_vi:
+      - "Thêm cờ -v=8 vào script CI để vượt kiểm tra RBAC và chuyển sang dùng lệnh imperative kubectl edit cho CRD lớn"
+      - "Tách file kubeconfig riêng cho từng môi trường, luôn truyền --context/-n tường minh trong script (kèm RBAC tối thiểu quyền), và chuyển sang Server-Side Apply (--server-side) để server quản lý managedFields thay vì nhồi bản sao vào last-applied-configuration"
+      - "Chạy kubectl apply --dry-run=client để kiểm tra admission webhook và tự nén kích thước annotation"
+      - "Xóa thủ công metadata.managedFields trước khi chạy client-side apply để annotation nhỏ hơn 256 KB"
+    correct_index: 1
+    explanation: "Global ~/.kube/config context state leaks across open shells, and client-side apply hits the 256 KB annotation ceiling on large CRDs while risking clobbering controller-owned fields—Server-Side Apply tracks field ownership cleanly on the server."
+    explanation_vi: "Dùng chung ~/.kube/config dễ gây nhầm môi trường giữa các terminal, còn client-side apply chạm trần 256 KB ở annotation last-applied-configuration và dễ ghi đè field của controller khác—Server-Side Apply giải quyết gọn qua managedFields."
+  - id: q3
+    section_anchor: "command-map"
+    prompt: "What does exit code 0 from kubectl apply actually prove, and which flags give hard HTTP/RBAC evidence when diagnosing Forbidden or TLS failures?"
+    prompt_vi: "Mã thoát 0 từ kubectl apply thực sự xác nhận điều gì, và những cờ/lệnh nào cung cấp bằng chứng HTTP/RBAC trực tiếp khi điều tra lỗi Forbidden hoặc TLS?"
+    options:
+      - "Exit code 0 proves all new Pods passed Readiness Probes and serve traffic; start triage with kubectl exec"
+      - "Exit code 0 confirms server-side dry-run verified container startup and internal Pod networking"
+      - "Exit code 0 guarantees zero controller conflicts; clear Forbidden responses by restarting kubelet"
+      - "Exit code 0 only proves kube-apiserver accepted and saved the object (verify convergence with rollout status, describe, events, endpoints); use -v=6/-v=8 (careful not to leak tokens in CI) and kubectl auth can-i for exact HTTP and RBAC evidence"
+    options_vi:
+      - "Mã thoát 0 chứng minh mọi Pod mới đã pass Readiness Probe và đang nhận traffic; bắt đầu điều tra bằng kubectl exec"
+      - "Mã thoát 0 xác nhận server-side dry-run đã kiểm chứng container khởi động khỏe và mạng trong Pod thông suốt"
+      - "Mã thoát 0 bảo đảm không có xung đột controller; xóa lỗi Forbidden bằng cách khởi động lại kubelet"
+      - "Mã thoát 0 chỉ xác nhận kube-apiserver đã nhận và lưu object (vẫn cần rollout status, describe, events, endpoints); dùng -v=6/-v=8 (tránh log token ra CI) và kubectl auth can-i để lấy bằng chứng HTTP và RBAC chính xác"
+    correct_index: 3
+    explanation: "kubectl apply only persists desired intent; confirm real health via rollout status/events/endpoints, inspect exact HTTP requests with -v=6/-v=8 (also check local clock skew on TLS/OIDC errors), and verify permissions with kubectl auth can-i."
+    explanation_vi: "kubectl apply chỉ xác nhận lưu intent trên API; cần kiểm chứng hội tụ thực qua rollout status/events/endpoints, xem thẳng HTTP request bằng -v=6/-v=8 (chú ý lệch giờ local làm hỏng TLS/OIDC) và đối chiếu quyền qua kubectl auth can-i."

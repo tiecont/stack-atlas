@@ -1,19 +1,83 @@
-<h2 id="s1">1. Fan-out</h2><p class="lead">Một nguồn công việc được chia cho nhiều worker để xử lý song song.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Fan-out">
+<h2 id="s1">1. Fan-out: chia tải song song cho nhiều worker</h2>
+<p class="lead">Fan-out là mẫu chia một dòng công việc hoặc danh sách nguồn dữ liệu cho nhiều worker goroutine xử lý đồng thời nhằm tận dụng đa nhân CPU hoặc che giấu độ trễ I/O.</p>
+<p>Trong backend thực tế, fan-out xuất hiện khi API gọi song song nhiều microservice hoặc chia luồng log cho 16 worker xử lý. Số worker luôn phải được chặn trên (bounded) để bảo vệ downstream.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Fan-out">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Fan-out</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Input stream</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Workers x N</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Partial results</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Nhiều worker cùng consume một nguồn job.</text></svg><figcaption>Nhiều worker cùng consume một nguồn job.</figcaption></figure><h2 id="s2">2. Fan-in</h2><p>Sau khi xử lý, nhiều result stream được merge về một channel chung.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Fan-in">
-    <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Nhiều worker cùng consume một nguồn job.</text></svg><figcaption>Nhiều worker cùng consume một nguồn job.</figcaption></figure>
+
+<h2 id="s2">2. Fan-in: hợp nhất nhiều luồng kết quả thành một kênh</h2>
+<p>Sau khi các worker hoàn thành phần việc của mình, fan-in gom nhiều kênh đầu ra riêng lẻ thành một kênh chung duy nhất cho tầng tiếp theo tiêu thụ. Thách thức lớn nhất của fan-in nằm ở vòng đời đóng kênh: kênh tổng hợp <code>out</code> chỉ được phép gọi <code>close(out)</code> đúng một lần sau khi <strong>toàn bộ</strong> goroutine chuyển tiếp đã kết thúc.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Fan-in">
+    <defs><linearGradient id="g2" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Fan-in</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Results A/B/C</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Merge</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Output</text>
-    <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Nhiều nguồn kết quả được gom thành một stream.</text></svg><figcaption>Nhiều nguồn kết quả được gom thành một stream.</figcaption></figure><h2 id="s3">3. Một skeleton đơn giản</h2><pre><span class="code-label">Go</span><code>jobs := make(chan Job)
-results := make(chan Result)
+    <path d="M280 148 L345 148" stroke="url(#g2)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g2)" stroke-width="5"/>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Nhiều nguồn kết quả được gom thành một stream.</text></svg><figcaption>Nhiều nguồn kết quả được gom thành một stream.</figcaption></figure>
 
-for i := 0; i &lt; n; i++ {
-    go worker(jobs, results)
-}
-// collect từ results</code></pre><h2 id="s4">4. Ordering không tự động được giữ</h2><p>Khi nhiều worker chạy song song, kết quả có thể về khác thứ tự input. Nếu business yêu cầu ordering, bạn cần sequence number hoặc reorder stage.</p><h2 id="s5">5. Cancellation phải đi xuyên toàn pipeline</h2><p>Nếu consumer đã bỏ cuộc mà producer vẫn cố gửi result vào channel, goroutine có thể leak. Context giúp fan-out/fan-in dừng đồng bộ.</p>
+<h2 id="s3">3. Hiện thực Fan-in an toàn với <code>WaitGroup</code> và <code>Context</code></h2>
+<p>Đoạn mã dưới đây là mẫu fan-in chuẩn trong production: mỗi kênh đầu vào có một goroutine forward riêng, cả thao tác đọc lẫn gửi đều bọc trong <code>select</code> với <code>ctx.Done()</code>, và một goroutine điều phối riêng chờ <code>wg.Wait()</code> xong mới đóng <code>out</code>.</p>
+<pre><span class="code-label">go</span><code class="language-go">func merge[T any](ctx context.Context, channels ...&lt;-chan T) &lt;-chan T {
+    out := make(chan T)
+    var wg sync.WaitGroup
+
+    forward := func(ch &lt;-chan T) {
+        defer wg.Done()
+        for {
+            select {
+            case &lt;-ctx.Done():
+                return
+            case v, ok := &lt;-ch:
+                if !ok {
+                    return
+                }
+                select {
+                case out &lt;- v:
+                case &lt;-ctx.Done():
+                    return
+                }
+            }
+        }
+    }
+
+    wg.Add(len(channels))
+    for _, ch := range channels {
+        go forward(ch)
+    }
+
+    go func() {
+        wg.Wait()
+        close(out)
+    }()
+    return out
+}</code></pre>
+
+<h2 id="s4">4. Thứ tự kết quả và đánh đổi thiết kế</h2>
+<p>Vì các worker hoàn thành với thời gian khác nhau, fan-in mặc định <strong>không bảo toàn thứ tự</strong>. Nếu nghiệp vụ yêu cầu giữ nguyên trình tự (như ghi log theo offset hoặc xuất báo cáo), bạn có hai hướng: gắn số thứ tự <code>seq</code> vào từng item rồi sắp xếp lại ở bộ đệm đầu ra có kích thước giới hạn, hoặc ghi thẳng vào slice cấp phát sẵn theo chỉ số nếu biết trước kích thước batch.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Kiểu triển khai</th><th>Giữ thứ tự input</th><th>Ảnh hưởng của straggler chậm</th><th>Phù hợp nhất cho</th></tr></thead>
+<tbody>
+<tr><td>Competing consumers chung 1 <code>results</code></td><td>Không</td><td>Chỉ ảnh hưởng item của worker đó</td><td>Stream dài hạn không cần thứ tự</td></tr>
+<tr><td>Per-worker chan + <code>merge(ctx, ...)</code></td><td>Không (trừ khi thêm reorder)</td><td>Cân bằng mượt giữa các nhánh</td><td>Ghép nhiều nguồn độc lập (shard/stream)</td></tr>
+<tr><td>Indexed slice + <code>errgroup.SetLimit</code></td><td>Có, giữ nguyên 100%</td><td>Caller phải chờ phần tử chậm nhất</td><td>Batch cố định trong một HTTP/RPC request</td></tr>
+<tr><td>Reorder buffer có cửa sổ giới hạn</td><td>Có, theo <code>seq</code></td><td>Tạm chặn cửa sổ nếu 1 <code>seq</code> quá chậm</td><td>Streaming ETL cần giữ thứ tự từng partition</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Cancellation phải xuyên suốt từ consumer ngược về producer</h2>
+<p>Trong kiến trúc fan-out/fan-in, chỉ cần một worker gặp lỗi nghiêm trọng hoặc consumer ngừng đọc sớm vì đã đủ N kết quả, tín hiệu <code>cancel()</code> phải lan ngược tới toàn bộ producer, worker và goroutine <code>forward</code> để mọi điểm chặn đều thoát ngay lập tức.</p>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Goroutine leak khi consumer dừng sớm:</strong> Consumer thoát <code>for range out</code> mà không gọi <code>cancel()</code> hoặc worker gửi thẳng <code>out &lt;- res</code> không có <code>ctx.Done()</code> sẽ làm treo toàn bộ worker và forwarder. Kiểm thử bằng <code>go.uber.org/goleak</code>.</li>
+<li><strong>Đóng kênh sai thời điểm:</strong> Nhiều worker cùng gọi <code>close(out)</code> gây panic; quên đóng khiến downstream treo mãi. Giao quyền đóng cho đúng 1 goroutine đợi <code>wg.Wait()</code>.</li>
+<li><strong>Reorder buffer phình RAM do straggler:</strong> Một shard chậm làm bộ đệm sắp xếp giữ hàng nghìn phần tử sau nó tới OOM. Đặt giới hạn cửa sổ reorder và timeout theo từng nhánh.</li>
+</ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-11-api-abuse-rate-limit
+article_slug: articles/security/api-abuse-rate-limit
+title: "API Abuse, Rate Limit và Audit Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why is a single per-IP rate limit insufficient to protect both mobile/office login users and expensive report-export endpoints?"
+    prompt_vi: "Vì sao một lớp rate limit duy nhất theo IP không đủ để bảo vệ luồng đăng nhập của người dùng văn phòng/di động lẫn endpoint xuất báo cáo nặng?"
+    options:
+      - "Thousands of legitimate users share one CGNAT/office IP while botnets rotate IPs against one account, so you also need per-account and cost-based tenant quotas"
+      - "TLS 1.3 encrypts client IP headers inside the application payload, preventing edge proxies from counting requests per source address"
+      - "Redis Token Bucket scripts can only store one numeric counter globally and cannot expire per-IP keys automatically with PEXPIRE"
+      - "HTTP 429 responses are cached indefinitely by browsers behind corporate NATs unless every user signs requests with a hardware token"
+    options_vi:
+      - "Hàng nghìn người dùng thật đi chung một IP CGNAT/văn phòng trong khi botnet xoay IP đánh vào một tài khoản, nên cần thêm giới hạn per-account và cost-based theo tenant"
+      - "TLS 1.3 mã hóa địa chỉ IP nguồn ngay trong payload ứng dụng khiến edge proxy không thể đếm số request theo địa chỉ IP"
+      - "Lua script Token Bucket trên Redis chỉ lưu được duy nhất một bộ đếm toàn cục và không hỗ trợ tự xóa khóa theo IP bằng PEXPIRE"
+      - "Trình duyệt sau NAT văn phòng luôn cache vĩnh viễn mã HTTP 429 trừ khi từng người dùng ký request bằng khóa phần cứng"
+    correct_index: 0
+    explanation: "Shared CGNAT/office IPs cause false positives if per-IP limits are too strict, while rotating botnets bypass per-IP limits targeting a single account. Production APIs combine per-IP edge limits, per-account login/OTP limits, and per-tenant cost-based quotas."
+    explanation_vi: "IP dùng chung sau CGNAT/văn phòng dễ bị chặn nhầm nếu siết chặt per-IP, còn botnet xoay IP dễ vượt giới hạn IP khi dò mật khẩu một tài khoản. Vì vậy cần tách per-IP ở edge, per-account cho login/OTP và cost-based quota cho truy vấn nặng."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go API runs 20 pods behind a load balancer with a 10 req/min login limit stored in each pod's local RAM, plus permanent account lockout after 5 wrong passwords. What two security failures occur?"
+    prompt_vi: "Một API Go chạy 20 pod sau load balancer lưu hạn mức login 10 req/phút trong RAM từng pod và khóa cứng tài khoản sau 5 lần sai mật khẩu. Hai lỗ hổng nào sẽ phát sinh?"
+    options:
+      - "The edge proxy strips valid Retry-After headers from 429 responses, and Go's garbage collector resets local counters every 100 milliseconds"
+      - "Audit logs cannot record the six required compliance fields on 429 errors, and TLS handshakes fail across pods without sticky sessions"
+      - "The effective limit multiplies to 200 req/min without shared Redis state, and hard lockout lets attackers self-DoS VIP accounts with 5 bad attempts"
+      - "Local RAM limiters always fail closed with HTTP 503 under burst traffic, and cost-based quotas charge 20x tokens per login request"
+    options_vi:
+      - "Edge proxy tự động xóa header Retry-After khỏi phản hồi 429, còn garbage collector của Go xóa sạch bộ đếm RAM sau mỗi 100ms"
+      - "Audit log không ghi được đủ 6 trường chuẩn tuân thủ khi trả 429, và bắt tay TLS giữa các pod bị lỗi nếu thiếu sticky session"
+      - "Hạn mức thực tế bị nhân lên 200 req/phút do thiếu bộ đếm Redis dùng chung, còn khóa cứng cho phép kẻ xấu cố tình tự DoS tài khoản VIP chỉ bằng 5 lần sai"
+      - "Bộ đếm RAM luôn fail-closed trả 503 khi có burst nhẹ, và cost-based quota trừ gấp 20 lần số token trên mỗi lượt đăng nhập"
+    correct_index: 2
+    explanation: "Per-pod RAM counters do not share state across 20 replicas (20 × 10 = 200 req/min), so sensitive flows need shared Redis counters. Hard account lockout creates a self-DoS vector against VIP emails; use progressive backoff or MFA/CAPTCHA step-up instead."
+    explanation_vi: "Bộ đếm trong RAM từng pod không đồng bộ qua 20 replica nên hạn mức bị nhân lên 200 req/phút; luồng nhạy cảm cần bộ đếm chung như Redis. Khóa cứng tài khoản tạo lỗ hổng tự DoS vào danh sách email VIP, cần thay bằng progressive backoff hoặc step-up challenge."
+  - id: q3
+    section_anchor: "go-ratelimit-audit"
+    prompt: "When Redis becomes unreachable in EnforceLimit, how should sensitive auth endpoints respond, and where must Security Audit Logs be stored?"
+    prompt_vi: "Khi Redis gặp lỗi trong middleware EnforceLimit, luồng xác thực nhạy cảm nên xử lý ra sao và Security Audit Log phải được lưu ở đâu?"
+    options:
+      - "Fail open across login and OTP endpoints to maximize uptime, and store audit rows in the main app DB table so handlers can amend mistakes"
+      - "Fall back to trusting raw client X-Forwarded-For headers directly for local counters, and log raw Authorization tokens for forensic replay"
+      - "Return HTTP 429 with a 24-hour Retry-After on all public read endpoints, and disable audit emission whenever Redis timeouts occur"
+      - "Fail closed (503 or strict local limiter) on login/OTP/key-issuance flows, and ship structured 6-field audit events to a separate append-only sink without app UPDATE/DELETE rights"
+    options_vi:
+      - "Cho fail-open toàn bộ luồng login và OTP để giữ uptime tối đa, đồng thời lưu bảng audit chung DB ứng dụng để handler dễ sửa khi ghi nhầm"
+      - "Chuyển sang tin cậy thẳng header X-Forwarded-For từ client cho bộ đếm cục bộ, và ghi nguyên header Authorization vào log để phục vụ điều tra"
+      - "Trả HTTP 429 kèm Retry-After 24 giờ cho mọi endpoint đọc công khai, và tạm tắt ghi audit event mỗi khi Redis bị timeout"
+      - "Áp fail-closed (503 hoặc local limiter nghiêm ngặt) cho login/OTP/tạo API key, và đẩy audit log có cấu trúc 6 trường sang sink append-only riêng tách quyền UPDATE/DELETE của app"
+    correct_index: 3
+    explanation: "Low-risk public reads can fail open with a local fallback during Redis outages, but login, password reset, OTP, and API key flows must fail closed or use a strict local limiter. Separate append-only/WORM audit sinks prevent compromised app roles from erasing tracks."
+    explanation_vi: "Endpoint đọc công khai ít nhạy cảm có thể tạm fail-open kèm local limiter, nhưng login, reset mật khẩu, OTP và phát hành API key bắt buộc fail-closed hoặc fallback nghiêm ngặt. Kho audit append-only tách quyền xóa ngăn kẻ tấn công chiếm app xóa dấu vết."

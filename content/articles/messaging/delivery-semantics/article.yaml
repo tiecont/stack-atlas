@@ -7,16 +7,24 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-03-producer-consumer-contract
+related:
+- season-08-messaging-05-ack-retry-dlq
+- season-08-messaging-06-idempotent-consumers
+exercises:
+- go-worker-pool
+checkpoint_id: articles/messaging/delivery-semantics
 status: published
 url: /articles/messaging/delivery-semantics/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/04-delivery-semantics.html
+created_at: '2025-08-03'
+updated_at: '2026-10-14'
 schema_version: 1

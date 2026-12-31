@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-06-transactions
+article_slug: articles/postgresql/transactions
+title: "Transactions trong Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-ch-query-qua-tx
+    prompt: "Inside a Go function that opened tx := pool.BeginTx(...), a helper accidentally executes a query on the original *pgxpool.Pool instead of tx. What are the consequences?"
+    prompt_vi: "Trong hàm Go đã mở tx := pool.BeginTx(...), một hàm helper lại gọi nhầm truy vấn qua *pgxpool.Pool gốc thay vì tx. Hệ quả nào sẽ xảy ra?"
+    options:
+      - "pgxpool inspects the calling goroutine state and automatically routes the pool query through the active tx handle."
+      - "It runs on a separate connection outside tx: missing uncommitted writes, surviving tx.Rollback(), and risking self-deadlock or pool exhaustion."
+      - "PostgreSQL aborts tx immediately with SQLSTATE 25P02 as soon as the same Go process acquires a second pooled connection."
+      - "The helper implicitly attaches to tx as a PostgreSQL SAVEPOINT that only becomes durable once the outer tx commits."
+    options_vi:
+      - "pgxpool tự kiểm tra trạng thái goroutine đang gọi và tự động định tuyến lệnh gọi pool đi qua handle tx đang mở."
+      - "Chạy trên kết nối khác ngoài tx: không thấy dữ liệu chưa commit, không quay lui khi tx.Rollback(), và dễ tự deadlock hoặc làm cạn pool."
+      - "PostgreSQL lập tức hủy tx bằng SQLSTATE 25P02 ngay khi cùng một process Go mượn thêm kết nối thứ hai từ pool."
+      - "Helper tự động gắn vào tx như một SAVEPOINT của PostgreSQL và chỉ bền vững sau khi tx bên ngoài gọi Commit."
+    correct_index: 1
+    explanation: "Go does not bind transactions to thread/goroutine-local storage. Querying pool checks out a second connection isolated from tx, breaking atomicity and risking self-deadlock on rows locked by tx; pass a shared DBTX interface instead."
+    explanation_vi: "Go không gắn transaction ngầm theo goroutine. Gọi nhầm pool sẽ mượn kết nối thứ hai tách biệt khỏi tx, phá vỡ tính nguyên tử và dễ self-deadlock trên dòng mà tx đang khóa; cần truyền interface chung DBTX."
+  - id: q2
+    section_anchor: 1-pattern-c-b-n
+    prompt: "A batch import loops over 500 items inside one PostgreSQL transaction and wraps each item in a SAVEPOINT (via nested tx.Begin(ctx) in pgx) to skip duplicates. Read replicas suddenly suffer severe latency spikes and pg_stat_activity fills with wait_event = SubtransSLRU. What is the cause and fix?"
+    prompt_vi: "Một job import lặp qua 500 item trong cùng một transaction và bọc mỗi item bằng SAVEPOINT (qua tx.Begin(ctx) trong pgx) để bỏ qua trùng lặp. Read replica đột ngột tăng mạnh độ trễ và pg_stat_activity đầy wait_event = SubtransSLRU. Nguyên nhân và cách sửa là gì?"
+    options:
+      - "defer tx.Rollback(ctx) fires at the end of every loop iteration and rolls back previously completed savepoints on replicas."
+      - "SubtransSLRU indicates statement_timeout is disabled on read replicas; setting it to 5s immediately drains the subtransaction queue."
+      - "Overflowing PostgreSQL's 64-subtransaction cache causes SubtransSLRU contention; replace loop SAVEPOINTs with ON CONFLICT DO NOTHING or separate small TXs."
+      - "Read Committed limits each transaction to 64 SQL statements total; switching the batch to Repeatable Read removes that cap."
+    options_vi:
+      - "defer tx.Rollback(ctx) kích hoạt sau mỗi bước lặp làm quay lui các savepoint đã hoàn thành trước đó trên replica."
+      - "SubtransSLRU báo hiệu statement_timeout đang tắt trên read replica; đặt ngưỡng 5s sẽ xóa sạch ngay hàng đợi subtransaction."
+      - "Vượt cache 64 subtransaction gây nghẽn SubtransSLRU; bỏ SAVEPOINT trong vòng lặp và đổi sang ON CONFLICT DO NOTHING hoặc tách các TX nhỏ."
+      - "Read Committed giới hạn tối đa 64 câu SQL trong một transaction; đổi batch sang mức Repeatable Read sẽ gỡ bỏ trần này."
+    correct_index: 2
+    explanation: "Each PostgreSQL backend caches only 64 active subtransaction XIDs in ProcArray; exceeding 64 overflows into SubtransSLRU lookups and severely stalls snapshot visibility checks on primary and replicas. Never create SAVEPOINTs inside loops."
+    explanation_vi: "Mỗi backend PostgreSQL chỉ cache tối đa 64 subtransaction XID trong ProcArray; vượt ngưỡng này làm tràn sang SubtransSLRU và gây chậm nặng quá trình kiểm tra snapshot trên primary lẫn replica. Không mở SAVEPOINT trong vòng lặp."
+  - id: q3
+    section_anchor: 3-kh-ng-g-i-network-l-u-trong-transaction
+    prompt: "A checkout flow must debit a user's balance in PostgreSQL and publish a transfer.done event to Kafka reliably. Why should you use Transactional Outbox instead of publishing to Kafka synchronously before tx.Commit()?"
+    prompt_vi: "Luồng checkout cần trừ số dư trong PostgreSQL và gửi sự kiện transfer.done sang Kafka tin cậy. Vì sao nên dùng Transactional Outbox thay vì gọi publish Kafka đồng bộ trước tx.Commit()?"
+    options:
+      - "Kafka supports native two-phase commit (2PC) with PostgreSQL only when events are staged through a SQL table first."
+      - "Transactional Outbox guarantees strict exactly-once broker delivery so downstream consumers never need idempotency logic."
+      - "PostgreSQL automatically rejects outbound TCP connections from Go processes while a row-locking transaction remains open."
+      - "Sync broker calls inside TX hold DB locks/connections across slow network I/O and cannot roll back; inserting an outbox row keeps the TX short and atomic."
+    options_vi:
+      - "Kafka chỉ hỗ trợ giao dịch hai pha (2PC) với PostgreSQL khi sự kiện được đẩy qua một bảng SQL trung gian trước."
+      - "Transactional Outbox đảm bảo giao nhận exactly-once tuyệt đối nên các consumer phía sau không bao giờ cần thiết kế idempotent."
+      - "PostgreSQL tự động chặn các kết nối TCP gọi ra ngoài của tiến trình Go trong thời gian một transaction giữ khóa dòng đang mở."
+      - "Gọi broker đồng bộ trong TX giữ khóa/kết nối DB suốt lúc mạng chậm và không rollback được; ghi outbox trong cùng TX giữ TX ngắn và nguyên tử."
+    correct_index: 3
+    explanation: "External network calls cannot participate in PostgreSQL rollback and stretch transaction duration (draining pools and holding locks). Writing to outbox_events in the same SQL TX keeps transactions brief and atomic, with an async relay delivering at-least-once to idempotent consumers."
+    explanation_vi: "Lệnh gọi mạng ngoài không thể rollback theo DB và kéo dài thời gian giữ kết nối/row lock. Ghi bảng outbox_events trong cùng TX ngắn đảm bảo tính nguyên tử, sau đó relay worker đẩy ra Kafka theo at-least-once cho consumer idempotent."

@@ -34,6 +34,7 @@ export default defineConfig({
         PORT: port,
         WEB_HOST: '127.0.0.1',
         STACK_ATLAS_WEB_PLATFORM: 'learner',
+        PUBLIC_CONTENT_REVALIDATE_SECONDS: '0',
         API_BASE_URL: `${apiBaseURL}/api/v1/`,
         NEXT_PUBLIC_API_BASE_URL: `${apiBaseURL}/api/v1/`,
       },

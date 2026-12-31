@@ -1,6 +1,137 @@
-<section id="test-layers"><h2>Test layers</h2><ul><li>unit tests cho authz</li><li>integration tests cho tenant isolation</li><li>fuzzing parsers</li><li>dependency vulnerability scan</li><li>DAST trên staging phù hợp</li></ul></section><section id="fuzz"><h2>Fuzz</h2><pre><code>func FuzzParseToken(f *testing.F) {
-    f.Add(&quot;seed&quot;)
-    f.Fuzz(func(t *testing.T, s string) {
-        _, _ = ParseToken(s)
+<p class="lead">Một lỗ hổng phân quyền hay lỗi parse token từng được vá rất dễ quay trở lại chỉ sau vài tuần refactor nếu không có kiểm thử tự động bảo vệ. <strong>Security testing</strong> không phải buổi pentest một năm một lần trước khi audit, mà là tập kiểm thử abuse-case, static analysis và fuzzing chạy liên tục trong CI giống hệt functional regression test.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kim tự tháp kiểm thử bảo mật tự động trong CI/CD gồm Static Analysis, Unit AuthZ, Integration Tenant Isolation, Fuzzing và Staging DAST">
+    <defs>
+      <marker id="arr-st" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="20" y="138" width="420" height="44" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="230" y="157" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">L1: PR Gate — gosec + govulncheck + AuthZ Unit Tests</text>
+    <text x="230" y="172" text-anchor="middle" fill="#115e59" font-size="10">Fast (&lt; 60s), blocks every insecure pull request</text>
+    <rect x="60" y="82" width="340" height="46" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="230" y="102" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">L2: Merge Gate — Tenant Isolation + Go Fuzzing</text>
+    <text x="230" y="117" text-anchor="middle" fill="#0369a1" font-size="10">Real PostgreSQL, BOLA matrix, parser/token fuzzers</text>
+    <rect x="110" y="24" width="240" height="46" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="230" y="44" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">L3: Staging — DAST &amp; Abuse Drills</text>
+    <text x="230" y="59" text-anchor="middle" fill="#5b21b6" font-size="10">CORS/TLS headers, SSRF &amp; rate-limit checks</text>
+    <rect x="468" y="34" width="154" height="148" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="545" y="58" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Abuse-Case Rules</text>
+    <text x="545" y="82" text-anchor="middle" fill="#78350f" font-size="10">• Unauthenticated → 401</text>
+    <text x="545" y="102" text-anchor="middle" fill="#78350f" font-size="10">• Wrong role → 403</text>
+    <text x="545" y="122" text-anchor="middle" fill="#78350f" font-size="10">• Cross-tenant → 404</text>
+    <text x="545" y="142" text-anchor="middle" fill="#78350f" font-size="10">• Malformed input → 400</text>
+    <text x="545" y="162" text-anchor="middle" fill="#78350f" font-size="10">• Zero panic in Fuzz</text>
+    <line x1="440" y1="160" x2="466" y2="160" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-st)"/>
+    <line x1="400" y1="105" x2="466" y2="105" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-st)"/>
+    <line x1="350" y1="47" x2="466" y2="47" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-st)"/>
+  </svg>
+  <figcaption>Mỗi lớp kiểm thử bắt một nhóm lỗ hổng khác nhau: SAST/SCA bắt lỗi mẫu mã nguồn, integration test bắt lỗi phân quyền nghiệp vụ, còn Go fuzzing tìm panic và edge case trong parser.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Chiến lược kiểm thử bảo mật nhiều lớp cho Go Backend</h2>
+  <p>Các công cụ quét tự động (SAST như <code>gosec</code>, Semgrep hay SCA như <code>govulncheck</code>) rất giỏi phát hiện lỗi cú pháp và cấu hình nguy hiểm như <code>InsecureSkipVerify: true</code>, hàm băm yếu hay nối chuỗi SQL. Tuy nhiên, scanner tự động gần như <strong>mù hoàn toàn trước lỗ hổng logic nghiệp vụ và phân quyền</strong> (BOLA/IDOR, leo thang đặc quyền giữa hai tenant, vượt qua trạng thái đơn hàng). Để bắt được nhóm lỗ hổng nguy hiểm nhất này, đội phát triển phải viết <strong>abuse-case tests</strong> ngay trong bộ test Go.</p>
+  <p>Bên cạnh đó, Go tích hợp sẵn coverage-guided fuzzing (<code>testing.F</code>) từ Go 1.18. Mọi hàm xử lý dữ liệu từ ranh giới không tin cậy — parser token, URL sanitizer chống SSRF, webhook signature verifier, bộ giải mã binary/CSV/header — đều là ứng viên vàng cho fuzz test. Fuzzing tự động sinh hàng triệu đầu vào biến dị để phát hiện panic (gây crash/DoS), vòng lặp vô hạn, cấp phát bộ nhớ quá mức hoặc trạng thái bypass không lường trước.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="testing-layers-matrix">So sánh các lớp Security Testing trong CI/CD</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kỹ thuật</th>
+        <th>Phát hiện tốt nhất</th>
+        <th>Không phát hiện được</th>
+        <th>Tần suất chạy</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>SAST (<code>gosec</code> / Semgrep)</strong></td>
+        <td>SQL concat, weak crypto, TLS config lỗi, hardcoded secret</td>
+        <td>IDOR/BOLA, sai logic tenant, lỗi cấu hình runtime</td>
+        <td>Mọi Pull Request</td>
+      </tr>
+      <tr>
+        <td><strong>SCA (<code>govulncheck</code>)</strong></td>
+        <td>CVE có thể gọi tới trong stdlib &amp; Go modules</td>
+        <td>Zero-day hoặc lỗi trong chính mã nguồn ứng dụng</td>
+        <td>Mọi PR + lịch hàng ngày</td>
+      </tr>
+      <tr>
+        <td><strong>Abuse &amp; AuthZ Tests</strong></td>
+        <td>IDOR/BOLA, cross-tenant leak, thiếu middleware phân quyền</td>
+        <td>Lỗi hạ tầng proxy/TLS nằm ngoài Go process</td>
+        <td>Mọi PR &amp; Merge Gate</td>
+      </tr>
+      <tr>
+        <td><strong>Go Native Fuzzing</strong></td>
+        <td>Panic, OOM, parser differential, edge-case bypass</td>
+        <td>Lỗi nghiệp vụ đòi hỏi ngữ cảnh nhiều bảng DB</td>
+        <td>Seed corpus trên PR; fuzz dài hàng đêm</td>
+      </tr>
+      <tr>
+        <td><strong>DAST (Staging)</strong></td>
+        <td>Header CORS/HSTS thiếu, cookie flags, lỗi cấu hình Ingress</td>
+        <td>Luồng sâu cần trạng thái nghiệp vụ phức tạp</td>
+        <td>Trước release / định kỳ trên staging</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-tests">
+  <h2 id="go-security-test-code">Mẫu Go Fuzz Test và Regression Test chống Cross-Tenant IDOR</h2>
+  <p>Kết hợp <code>FuzzParseAuthHeader</code> để đảm bảo parser không bao giờ panic hay cấp principal rỗng trước đầu vào rác, cùng một integration test xác nhận Tenant B không bao giờ đọc được hóa đơn của Tenant A:</p>
+  <pre><code class="language-go">func FuzzParseAuthHeader(f *testing.F) {
+    f.Add("Bearer eyJhbGciOiJFZERTQSJ9.e30.sig")
+    f.Add("Bearer ")
+    f.Add("\x00\r\nBearer invalid")
+    f.Fuzz(func(t *testing.T, hdr string) {
+        p, err := ParseAndVerifyHeader(hdr, testKeySet)
+        if err == nil &amp;&amp; (p.UserID == "" || p.TenantID == "") {
+            t.Fatalf("accepted principal with empty identity: %+v", p)
+        }
     })
-}</code></pre></section><section id="goal"><h2>Goal</h2><p>Security regression nên được tự động hóa giống functional regression.</p></section>
+}
+
+func TestInvoiceCrossTenantIsolation(t *testing.T) {
+    srv := newTestServer(t)
+    invID := srv.SeedInvoice(t, "tenant-a", "user-a1")
+
+    // User hợp lệ thuộc tenant-b cố đọc hóa đơn thuộc tenant-a
+    req := srv.NewAuthRequest(t, http.MethodGet, "/v1/invoices/"+invID, "tenant-b", "user-b1", "admin")
+    rec := httptest.NewRecorder()
+    srv.Handler.ServeHTTP(rec, req)
+
+    if rec.Code != http.StatusNotFound {
+        t.Fatalf("expected 404 for cross-tenant read, got %d", rec.Code)
+    }
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Sai lầm phổ biến làm Security Testing mất tác dụng</h2>
+  <ul>
+    <li><strong>Chỉ viết happy-path test:</strong> test kiểm tra user đăng nhập hợp lệ đọc được đơn hàng (200 OK), nhưng không có dòng test nào kiểm tra thiếu token (401), sai role (403) hay sai tenant (404).</li>
+    <li><strong>Mock bỏ qua lớp AuthN/AuthZ middleware:</strong> gọi thẳng hàm handler với struct principal tự tạo trong unit test, khiến lỗi quên gắn middleware trên router mới không bao giờ bị phát hiện.</li>
+    <li><strong>Bỏ qua cờ <code>-race</code> khi chạy test bảo mật:</strong> race condition trong bộ cache session, rate limiter hay kiểm tra số dư ví (TOCTOU double-spend) chỉ lộ ra khi chạy <code>go test -race</code> với truy cập đồng thời.</li>
+    <li><strong>Không lưu crash corpus của Fuzz test vào Git:</strong> khi fuzzer tìm ra input làm crash trong thư mục <code>testdata/fuzz</code>, phải commit tệp đó để biến nó thành regression test vĩnh viễn trên mọi PR sau này.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Biến mọi lỗ hổng từng gặp thành một regression test</strong>Mỗi lần pentest, bug bounty hay code review phát hiện một lỗi bảo mật, nguyên tắc vàng là viết test tái hiện lỗi đó trước khi vá. Nhờ vậy, cùng một lỗ hổng sẽ không bao giờ có cơ hội tái xuất hiện ở các phiên bản sau.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai Security Testing</h2>
+  <ul class="checklist">
+    <li>Chạy <code>go test -race ./...</code>, <code>gosec</code> (hoặc Semgrep) và <code>govulncheck</code> tự động trong mọi Pull Request.</li>
+    <li>Xây bảng test phân quyền end-to-end đi qua đủ router + middleware cho mọi endpoint mới (unauthenticated, sai role, khác owner, khác tenant).</li>
+    <li>Viết tối thiểu một <code>Fuzz*</code> test cho từng parser xử lý input ngoài (auth token, URL fetcher, file/CSV/webhook payload) và chạy fuzz định kỳ hàng đêm.</li>
+    <li>Thêm test chuyên biệt kiểm tra bảo vệ SSRF (chặn <code>127.0.0.1</code>, <code>169.254.169.254</code>, redirect), kích thước body tối đa và giới hạn rate limit.</li>
+    <li>Chạy DAST tự động có kiểm soát trên môi trường staging (không bao giờ bắn DAST tùy tiện vào production) để rà soát TLS, CORS và cookie flags.</li>
+  </ul>
+</section>

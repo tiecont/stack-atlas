@@ -7,16 +7,27 @@ domain: networking
 category: networking
 tags:
 - networking
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: networking-with-go
-prerequisites: []
-related: []
+- path_id: linux-devops-platform
+  module_id: platform-network-protocols
+- path_id: security-observability-engineer
+  module_id: network-edge-defense
+prerequisites:
+- season-04-networking-with-go-13-streaming-sse-websocket
+- season-04-networking-with-go-14-reverse-proxy-gateway
+related:
+- season-14-grpc-with-go-12-grpc-observability-testing
+- season-04-networking-with-go-13-streaming-sse-websocket
+checkpoint_id: articles/networking/grpc-debugging-lab
 status: published
 url: /articles/networking/grpc-debugging-lab/
 authors:
 - tiecont
 legacy_urls:
 - /season-04-networking-with-go/15-grpc-debugging-lab.html
+created_at: '2026-02-26'
+updated_at: '2026-10-11'
 schema_version: 1

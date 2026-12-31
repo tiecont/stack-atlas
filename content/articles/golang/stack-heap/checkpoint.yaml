@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-02-stack-heap
+article_slug: articles/golang/stack-heap
+title: "Stack vs Heap Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "Why is the C/C++ rule of thumb 'local variables live on the stack, new(T) lives on the heap' wrong in Go?"
+    prompt_vi: "Vì sao kinh nghiệm kiểu C/C++ 'biến local nằm trên stack, gọi new(T) nằm trên heap' lại không đúng trong Go?"
+    options:
+      - "Go allocates every struct on the heap by default and reserves the stack strictly for primitive integers and booleans"
+      - "Placement depends on lifetime via escape analysis (returning &u escapes, non-escaping new(T) stays on stack) and stacks resize"
+      - "Goroutine stacks use a fixed 8 MiB address mapping so raw addresses of stack variables stay constant throughout execution"
+      - "The new(T) built-in bypasses the garbage collector entirely and allocates directly from manual OS mmap regions"
+    options_vi:
+      - "Go mặc định cấp phát mọi struct trên heap và chỉ dành riêng vùng stack cho số nguyên nguyên thủy cùng kiểu boolean"
+      - "Vị trí phụ thuộc lifetime qua escape analysis (trả &u lên heap, new(T) không escape vẫn trên stack) và stack co giãn động"
+      - "Stack của goroutine ánh xạ vùng địa chỉ cố định 8 MiB nên địa chỉ thô của biến stack luôn bất biến suốt thời gian chạy"
+      - "Hàm built-in new(T) bỏ qua hoàn toàn garbage collector và cấp phát trực tiếp từ các vùng mmap thủ công của hệ điều hành"
+    correct_index: 1
+    explanation: "In Go, syntax does not dictate memory placement; lifetime does. Because goroutine stacks are dynamically resized (moving stack addresses), you must neither assume pointers always imply heap nor rely on stable stack addresses."
+    explanation_vi: "Trong Go, cú pháp không quyết định vị trí bộ nhớ mà vòng đời (lifetime) mới quyết định. Vì stack của goroutine có thể thay đổi kích thước và di chuyển địa chỉ, đừng bao giờ mặc định mọi con trỏ đều là heap hay giả định địa chỉ stack bất biến."
+  - id: q2
+    section_anchor: s5
+    prompt: "Without profiling, a developer refactors a service to pass huge 4 KiB structs by value everywhere instead of pointers in order to 'avoid GC completely'. Latency actually worsens and bugs appear. Why?"
+    prompt_vi: "Không hề đo profile, một lập trình viên refactor toàn bộ service để truyền các struct nặng 4 KiB theo giá trị thay vì con trỏ nhằm 'tránh GC hoàn toàn'. Kết quả độ trễ lại tăng thêm và phát sinh lỗi logic. Vì sao?"
+    options:
+      - "Passing structs larger than 1 KiB by value triggers a fatal stack overflow on goroutines initialized with 2 KiB stacks"
+      - "Copying large structs by value forces the Go GC to scan every byte of the caller's stack frame twice per GC cycle"
+      - "Value parameters are prohibited from containing string headers or slice descriptors starting in Go 1.27"
+      - "Replacing pointers blindly breaks mutation semantics, adds heavy struct-copy cost, and ignores that non-escaping pointers stay on stack"
+    options_vi:
+      - "Truyền struct lớn hơn 1 KiB theo giá trị gây lỗi tràn stack nghiêm trọng trên goroutine có kích thước stack khởi đầu 2 KiB"
+      - "Sao chép struct lớn theo giá trị buộc Go GC phải quét từng byte của stack frame bên gọi hai lần trong mỗi chu kỳ GC"
+      - "Tham số truyền theo giá trị bị cấm chứa string header hoặc slice descriptor kể từ phiên bản Go 1.27"
+      - "Đổi con trỏ sang value tràn lan làm hỏng ngữ nghĩa mutate, tốn chi phí sao chép lớn và quên rằng con trỏ không escape vẫn ở stack"
+    correct_index: 3
+    explanation: "A pointer does not automatically mean a heap allocation ('&u' passed downward to a non-retaining helper often stays on the stack). Replacing pointers everywhere degrades semantics and memory bandwidth—often while DB I/O is the true bottleneck; inspect with '-gcflags=-m=2' and profile first."
+    explanation_vi: "Con trỏ không tự động đồng nghĩa với cấp phát heap (truyền '&u' xuống hàm phụ không giữ lại tham chiếu thường vẫn nằm trên stack). Đổi sang value tràn lan vừa phá vỡ ngữ nghĩa vừa tốn băng thông bộ nhớ trong khi nút thắt thật có thể ở DB; hãy kiểm tra bằng '-gcflags=-m=2' và đo profile trước."
+  - id: q3
+    section_anchor: s4
+    prompt: "In an I/O-bound backend API, what is the right engineering relationship between stack/heap placement and application architecture?"
+    prompt_vi: "Trong một backend API bị giới hạn bởi I/O (I/O-bound), mối quan hệ kỹ thuật đúng đắn giữa vị trí stack/heap và kiến trúc ứng dụng là gì?"
+    options:
+      - "Keep stack/heap tuning out of business API design until profiling proves allocations matter more than DB or network latency"
+      - "Eliminate all heap allocations from every HTTP handler before writing integration tests, since any heap allocation stalls the netpoller"
+      - "Force every domain entity onto the heap via pointer constructors so goroutine stacks never incur dynamic stack-copy overhead"
+      - "Use unsafe.Pointer casts to pin request structs onto the goroutine stack even when shared across background channels"
+    options_vi:
+      - "Không để tối ưu stack/heap xâm lấn thiết kế API nghiệp vụ cho tới khi profiling chứng minh allocation lớn hơn độ trễ DB/mạng"
+      - "Loại bỏ 100% heap allocation khỏi mọi HTTP handler trước khi viết integration test vì chỉ một cấp phát heap cũng chặn netpoller"
+      - "Ép mọi domain entity sống trên heap qua pointer constructor để goroutine không bao giờ chịu chi phí copy mở rộng stack"
+      - "Dùng ép kiểu unsafe.Pointer để ghim request struct nằm trên goroutine stack ngay cả khi gửi sang channel chạy nền"
+    correct_index: 0
+    explanation: "Stack allocations are cheap and GC-free, while heap objects add GC work—but saving 64 bytes of heap allocation per request is negligible next to a 15 ms database round trip. Design for clarity first, then optimize profiled hot paths."
+    explanation_vi: "Cấp phát stack rẻ và không cần GC dọn, còn object trên heap tăng công việc GC—nhưng tiết kiệm 64 byte heap mỗi request gần như vô nghĩa trước một truy vấn DB tốn 15 ms. Hãy thiết kế rõ ràng trước rồi mới tối ưu đúng hot path có số liệu profile."

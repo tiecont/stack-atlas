@@ -1,1 +1,95 @@
-<p class="lead">Không phải lỗi nào cũng nên retry vô hạn. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="transient-vs-permanent">Transient vs permanent</h2><p>Timeout downstream có thể transient. Schema invalid hoặc missing required field thường permanent. Cả hai cần policy khác nhau.</p><h2 id="retry-topic">Retry topic</h2><p>Retry ngay trong consumer loop có thể block partition. Retry topic/delayed queue giúp tách backoff khỏi main consumption, nhưng làm ordering khó hơn.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Failure lanes"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Failure lanes</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Main Topic</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry Topic</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DLQ</text></svg><figcaption>Failure path nên explicit và observable.</figcaption></figure><h2 id="dlq-khong-phai-thung-rac">DLQ không phải thùng rác</h2><p>DLQ cần owner, retention, dashboard và replay procedure. Nếu chỉ đẩy lỗi vào DLQ mà không ai xử lý, bạn đang đổi silent failure sang delayed failure.</p><h2 id="poison-event">Poison event</h2><p>Một event luôn panic/deserialization fail có thể làm consumer loop lặp vô hạn. Cần giới hạn attempts và capture đủ metadata để điều tra.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Phân loại transient/permanent.</li><li>Retry policy phải có backoff và giới hạn.</li><li>DLQ cần operational workflow.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Retry mù trong consumer loop gây head-of-line blocking, còn xả bừa mọi lỗi vào Dead Letter Queue biến downtime thành mất dữ liệu ngầm; pipeline production cần phân tầng retry rõ ràng và có circuit breaker.</p>
+
+<h2 id="transient-vs-permanent">Transient vs permanent</h2>
+<p>Consumer phải phân loại lỗi ngay tại điểm bắt lỗi. <strong>Transient error</strong> (HTTP 503, network timeout, PostgreSQL deadlock <code>40P01</code>, rate-limit 429) có khả năng tự hồi phục nên được thử lại theo backoff. <strong>Permanent error</strong> (JSON hỏng, sai schema, vi phạm business rule 422) dù thử lại vẫn hỏng nên cần chuyển thẳng sang Dead Letter Topic (DLT) ngay lần đầu.</p>
+
+<h2 id="retry-topic">Retry topic</h2>
+<p>Gọi <code>time.Sleep</code> trực tiếp trong consumer loop vừa chặn cả partition vừa dễ vượt <code>max.poll.interval.ms</code> gây bão rebalance. Cách làm chuẩn là <strong>non-blocking tiered retry topics</strong> (<code>orders.retry.30s</code>, <code>orders.retry.5m</code>, <code>orders.retry.30m</code>, <code>orders.dlt</code>): gắn header <code>x-orig-topic</code>, <code>x-orig-offset</code>, <code>x-retry-attempt</code>, <code>x-retry-after</code>, <code>x-error-class</code>, publish sang tầng retry rồi commit luồng chính. Consumer của retry topic đọc <code>x-retry-after</code> và dùng <code>PauseFetchPartitions</code> khi chưa tới hạn thay vì sleep.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Failure lanes"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Failure lanes</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Main Topic</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Retry Topic</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DLQ</text></svg><figcaption>Tách failure path thành tiered retry topics và DLT kèm header ngữ cảnh để replay an toàn.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">func routeFailure(ctx context.Context, cl *kgo.Client, rec *kgo.Record, err error, attempt int) error {
+    target, delay := "orders.dlt", time.Duration(0)
+    tiers := []struct{ t string; d time.Duration }{
+        {"orders.retry.30s", 30 * time.Second},
+        {"orders.retry.5m", 5 * time.Minute},
+        {"orders.retry.30m", 30 * time.Minute},
+    }
+    if isTransient(err) &amp;&amp; attempt &lt; len(tiers) {
+        target, delay = tiers[attempt].t, tiers[attempt].d
+    }
+    return cl.ProduceSync(ctx, &amp;kgo.Record{
+        Topic: target, Key: rec.Key, Value: rec.Value,
+        Headers: []kgo.RecordHeader{
+            {Key: "x-orig-topic", Value: []byte(rec.Topic)},
+            {Key: "x-orig-offset", Value: []byte(strconv.FormatInt(rec.Offset, 10))},
+            {Key: "x-retry-attempt", Value: []byte(strconv.Itoa(attempt + 1))},
+            {Key: "x-retry-after", Value: []byte(strconv.FormatInt(time.Now().Add(delay).UnixMilli(), 10))},
+            {Key: "x-error-class", Value: []byte(classifyError(err))},
+        },
+    }).FirstErr()
+}</code></pre>
+
+<h2 id="dlq-khong-phai-thung-rac">DLQ không phải thùng rác</h2>
+<p>DLT cần retention dài hơn main topic (14–30 ngày), alert trực ca, chủ sở hữu rõ ràng và CLI replay có bộ lọc theo <code>x-error-class</code> hoặc time window. Nếu chỉ đẩy lỗi vào DLT mà không vận hành replay định kỳ, hệ thống chỉ đang che giấu thất thoát dữ liệu.</p>
+
+<h2 id="poison-event">Poison event</h2>
+<p>Một poison pill đơn lẻ cần đi sang DLT để cứu partition, nhưng nếu downstream DB sập toàn bộ hoặc bản deploy mới có bug parsing, bạn cần <strong>circuit breaker</strong>: khi tỷ lệ lỗi vượt ngưỡng (ví dụ &gt;25% trong 60 giây), dừng route sang DLT và gọi <code>PauseFetchPartitions</code> để tránh ngập DLT bởi hàng trăm nghìn bản ghi hợp lệ:</p>
+
+<table>
+<thead>
+<tr>
+<th>Chiến lược</th>
+<th>Giữ thứ tự</th>
+<th>Chặn luồng</th>
+<th>Phù hợp nhất</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In-loop short retry (&lt;500ms)</td>
+<td>Có</td>
+<td>Thấp</td>
+<td>Network blip ngắn, DB deadlock</td>
+</tr>
+<tr>
+<td>Tiered retry topics</td>
+<td>Không (cần version)</td>
+<td>Không</td>
+<td>Webhook, API bên thứ ba timeout</td>
+</tr>
+<tr>
+<td>Pause + circuit breaker</td>
+<td>Có</td>
+<td>Cố ý tạm dừng</td>
+<td>Systemic outage, bug deploy</td>
+</tr>
+<tr>
+<td>Direct-to-DLT</td>
+<td>Có (bỏ 1 record)</td>
+<td>Không</td>
+<td>Poison pill, corrupt payload</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout warn"><strong>Phân biệt poison pill với systemic outage</strong>Đẩy sự cố sập DB sang DLT sẽ xả hàng triệu record sạch vào DLT và gây ác mộng replay. Luôn đặt circuit breaker chặn trước nhánh ghi DLT.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Rebalance loop do sleep backoff trong poll loop:</strong> Consumer ngủ chờ API vượt <code>max.poll.interval.ms</code>, bị loại khỏi group rồi pod khác lại dính đúng poison record. <em>Khắc phục:</em> dùng tiered retry topics hoặc <code>PauseFetchPartitions</code>. <em>Tín hiệu:</em> <code>consumer_rebalances_total</code> và <code>consumer_poll_interval_seconds</code>.</li>
+<li><strong>DLT flood do deploy bản có bug parsing:</strong> 100% sự kiện bắn thẳng vào DLT trong vài phút mà không dừng. <em>Khắc phục:</em> circuit breaker tự pause khi error ratio &gt; 20% trên 50 record liên tiếp. <em>Tín hiệu:</em> alert <code>rate(dlt_produced_total[2m]) &gt; 0</code> và <code>dlt_error_ratio</code>.</li>
+<li><strong>Replay amplification vô hạn:</strong> Replay DLT về main topic khi bug chưa vá xong hoặc quên giới hạn <code>x-replay-count</code>. <em>Khắc phục:</em> đặt trần số lần replay và dry-run 10 record trước khi mở toàn bộ. <em>Tín hiệu:</em> <code>retry_topic_lag</code> và <code>retry_attempt_exhausted_total</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Phân tách rõ transient error (tiered retry) và permanent error (direct DLT).</li>
+<li>Gắn đủ header <code>x-orig-topic</code>, <code>x-orig-offset</code>, <code>x-retry-attempt</code>, <code>x-error-class</code> cho mọi record lỗi.</li>
+<li>Triển khai circuit breaker + <code>PauseFetchPartitions</code> để ngăn DLT flood khi downstream sập.</li>
+<li>Đặt retention DLT 14–30 ngày, có alert và công cụ replay idempotent.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

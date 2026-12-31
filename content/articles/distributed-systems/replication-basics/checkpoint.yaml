@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-02-replication-basics
+article_slug: articles/distributed-systems/replication-basics
+title: "Replication Basics Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "co-che-wal-va-failover"
+    prompt: "In Leader–Follower WAL replication, how do Physical WAL Shipping and Logical Replication differ in trade-offs, and what does the monotonic LSN (Log Sequence Number) govern during failover?"
+    prompt_vi: "Trong Leader–Follower replication dựa trên WAL, Physical WAL Shipping và Logical Replication khác nhau ra sao về đánh đổi, và chỉ số LSN (Log Sequence Number) tăng đơn điệu quyết định điều gì khi failover?"
+    options:
+      - "Physical WAL shipping achieves high performance at the cost of tight engine-version coupling, whereas logical replication decodes row-level changes enabling zero-downtime upgrades or cross-system sync; during failover, orchestrators like Patroni elect the follower with the highest LSN to minimize data loss"
+      - "Physical WAL shipping automatically resolves multi-region write conflicts, whereas logical replication requires Full Synchronous mode on every follower"
+      - "Logical replication bypasses the Leader entirely, whereas physical WAL shipping ignores LSN ordering during standby promotion"
+      - "LSN only tracks read queries executed on followers and plays no role in selecting a failover target"
+    options_vi:
+      - "Physical WAL shipping cho hiệu năng cao nhưng gắn chặt phiên bản engine, còn logical replication giải mã thay đổi từng dòng cho phép nâng cấp zero-downtime hoặc đồng bộ chéo hệ thống; khi failover, orchestrator như Patroni bầu follower có LSN cao nhất để tối thiểu mất dữ liệu"
+      - "Physical WAL shipping tự động phân giải xung đột ghi đa vùng, còn logical replication bắt buộc chạy Full Synchronous trên mọi follower"
+      - "Logical replication bỏ qua hoàn toàn Leader, còn physical WAL shipping không dùng thứ tự LSN khi thăng cấp standby"
+      - "LSN chỉ theo dõi các truy vấn đọc chạy trên follower và không liên quan đến việc chọn node thăng cấp khi failover"
+    correct_index: 0
+    explanation: "Physical WAL shipping streams low-level log bytes fast but ties replicas to the same major engine version, whereas logical replication decodes row mutations for major upgrades or downstream sync. Because LSN monotonically marks WAL position, promoting the follower with the highest LSN preserves the most recent committed state."
+    explanation_vi: "Physical WAL shipping truyền byte WAL mức vật lý rất nhanh nhưng phụ thuộc chặt phiên bản engine, còn logical replication giải mã thay đổi từng dòng giúp nâng cấp không gián đoạn hay đồng bộ sang hệ khác. Vì LSN tăng đơn điệu theo vị trí WAL, chọn follower có LSN cao nhất khi failover giúp bảo toàn tối đa giao dịch mới nhất."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "One read replica in a PostgreSQL streaming replication cluster goes offline for hardware replacement over a long weekend. Two days later, the healthy Primary unexpectedly crashes with 100% disk utilization even though table data barely grew. What caused the Primary's disk to fill up?"
+    prompt_vi: "Một read replica trong cụm PostgreSQL streaming replication bị ngoại tuyến suốt kỳ nghỉ cuối tuần để thay phần cứng. Hai ngày sau, Primary đang khỏe bỗng sập vì đầy 100% ổ đĩa dù dung lượng bảng dữ liệu hầu như không tăng. Nguyên nhân nào làm đầy đĩa Primary?"
+    options:
+      - "PostgreSQL automatically switched to Logical Replication and duplicated every table twice on the Primary"
+      - "Running `pg_wal_lsn_diff` inside monitoring queries generated gigabytes of temporary WAL files"
+      - "Semi-Sync `ANY 1` blocked all checkpoints until the dead replica reconnected"
+      - "The dead follower's abandoned PostgreSQL replication slot kept pinning old WAL segments indefinitely on the Primary because `max_slot_wal_keep_size` was not configured"
+    options_vi:
+      - "PostgreSQL tự động chuyển sang Logical Replication và nhân đôi mọi bảng dữ liệu trên Primary"
+      - "Truy vấn giám sát `pg_wal_lsn_diff` sinh ra hàng gigabyte file WAL tạm thời"
+      - "Cấu hình Semi-Sync `ANY 1` chặn mọi tiến trình checkpoint cho đến khi replica chết kết nối lại"
+      - "Replication slot của follower đã chết bị treo nên giữ lại vô hạn các phân đoạn WAL cũ trên Primary vì chưa cấu hình giới hạn `max_slot_wal_keep_size`"
+    correct_index: 3
+    explanation: "A PostgreSQL replication slot prevents the Primary from recycling WAL segments not yet consumed by that replica. If a replica stays down without a cap like `max_slot_wal_keep_size = '16GB'`, WAL accumulates until the Primary's disk hits 100% and halts the entire cluster."
+    explanation_vi: "Replication slot trên PostgreSQL ngăn Primary dọn dẹp các segment WAL mà replica đó chưa đọc xong. Nếu replica chết kéo dài mà không đặt trần như `max_slot_wal_keep_size = '16GB'`, WAL sẽ phình kín 100% đĩa Primary và kéo sập cả cụm."
+  - id: q3
+    section_anchor: "so-sanh-che-do-replication"
+    prompt: "Why should a production PostgreSQL financial ledger configure Semi-Sync with `synchronous_standby_names = 'ANY 1 (replica_az1, replica_az2)'` rather than Full Synchronous across all followers or pure Asynchronous replication?"
+    prompt_vi: "Vì sao hệ thống sổ cái tài chính chạy PostgreSQL production nên cấu hình Semi-Sync bằng `synchronous_standby_names = 'ANY 1 (replica_az1, replica_az2)'` thay vì Full Synchronous lên mọi follower hay Asynchronous thuần túy?"
+    options:
+      - "Because `ANY 1` drops write latency to 0 RTT with zero network round-trips before commit"
+      - "Because `ANY 1` achieves RPO = 0 on failover to the sync standby while paying only 1 RTT to the fastest healthy candidate—avoiding Full Sync's complete write freeze if one follower stalls and avoiding Async's committed-data loss window on crash"
+      - "Because `ANY 1` disables WAL generation on the remaining asynchronous read replicas"
+      - "Because Full Synchronous replication cannot guarantee RPO = 0 whereas Asynchronous replication guarantees zero lag"
+    options_vi:
+      - "Vì `ANY 1` giảm độ trễ ghi xuống 0 RTT mà không cần bất kỳ vòng mạng nào trước khi commit"
+      - "Vì `ANY 1` đạt RPO = 0 khi failover sang sync standby mà chỉ tốn 1 RTT tới standby nhanh nhất còn khỏe — tránh việc Full Sync đóng băng toàn bộ đường ghi nếu 1 follower chậm đĩa và tránh cửa sổ mất dữ liệu đã commit của Async khi crash"
+      - "Vì `ANY 1` tắt việc tạo WAL trên các read replica bất đồng bộ còn lại"
+      - "Vì Full Synchronous không đảm bảo được RPO = 0 trong khi Asynchronous đảm bảo độ trễ lag bằng 0"
+    correct_index: 1
+    explanation: "Full Sync ties every write to the slowest follower (one stalled disk halts all writes), while pure Async acknowledges after local fsync and risks losing committed transactions (RPO > 0) upon sudden leader crash. Semi-Sync `ANY 1` across low-latency intra-region standbys balances RPO = 0 with availability if one standby fails."
+    explanation_vi: "Full Sync ràng buộc mọi lệnh ghi vào follower chậm nhất (chỉ 1 node treo đĩa là dừng toàn bộ ghi), còn Async thuần trả ACK sau local fsync nên có nguy cơ mất giao dịch đã commit (RPO > 0) khi leader sập. Semi-Sync `ANY 1` giữa các standby cùng vùng mạng độ trễ thấp cân bằng được RPO = 0 và tính sẵn sàng khi 1 standby lỗi."

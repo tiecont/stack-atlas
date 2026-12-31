@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-namespaces-cgroups
+article_slug: articles/linux/linux-namespaces-cgroups
+title: "Linux Namespaces và cgroups v2: Nền tảng Cô lập Container Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: failure-modes
+    prompt: "A Go microservice with a 0.5 vCPU cgroup limit (cpu.max = 50000 100000) shows only 35% average CPU utilization yet suffers recurring 80ms P99 latency spikes. What is the most likely cause?"
+    prompt_vi: "Một microservice Go đặt giới hạn 0.5 vCPU (cpu.max = 50000 100000) chỉ dùng trung bình 35% CPU nhưng liên tục gặp spike độ trễ P99 khoảng 80ms. Nguyên nhân khả dĩ nhất là gì?"
+    options:
+      - "The container ran out of PIDs in pids.max during garbage collection"
+      - "Too many OS threads (GOMAXPROCS matching host cores) burned the 50ms quota early in the 100ms period, triggering CFS CPU throttling"
+      - "The network namespace dropped packets due to missing MS_PRIVATE mount flags"
+      - "memory.high triggered an immediate SIGKILL before GC finished"
+    options_vi:
+      - "Container bị cạn PID trong pids.max trong quá trình garbage collection"
+      - "Quá nhiều OS thread (GOMAXPROCS lấy theo số core host) đốt sạch 50ms quota ngay đầu chu kỳ 100ms, gây CFS CPU throttling"
+      - "Network namespace đánh rơi gói tin vì thiếu cờ mount MS_PRIVATE"
+      - "memory.high kích hoạt SIGKILL ngay lập tức trước khi GC hoàn tất"
+    correct_index: 1
+    explanation: "When many threads run in parallel inside a tight cpu.max quota, they consume the entire 50ms budget in a few milliseconds and the kernel freezes all threads until the next 100ms period begins."
+    explanation_vi: "Khi nhiều luồng chạy song song trong hạn mức cpu.max nhỏ, chúng tiêu hết 50ms quota chỉ trong vài millisecond và kernel đóng băng mọi luồng cho tới chu kỳ 100ms tiếp theo."
+  - id: q2
+    section_anchor: cgroups-v2-architecture
+    prompt: "Why is writing '1' to cgroup.kill in cgroups v2 strictly safer than sending kill(-pgid, SIGKILL) when terminating an untrusted job?"
+    prompt_vi: "Vì sao ghi '1' vào cgroup.kill trong cgroups v2 an toàn tuyệt đối hơn so với gửi kill(-pgid, SIGKILL) khi kết thúc một job không tin cậy?"
+    options:
+      - "Because cgroup.kill sends SIGTERM first and waits 30 seconds for graceful shutdown"
+      - "Because kill(-pgid, SIGKILL) cannot terminate processes inside a User namespace"
+      - "Because cgroup.kill atomically kills every process and descendant in the cgroup, even grandchildren that called setsid() or are mid-fork"
+      - "Because cgroup.kill automatically deletes the cgroup directory and unmounts /proc"
+    options_vi:
+      - "Vì cgroup.kill gửi SIGTERM trước và chờ 30 giây cho graceful shutdown"
+      - "Vì kill(-pgid, SIGKILL) không thể kết thúc tiến trình bên trong User namespace"
+      - "Vì cgroup.kill tiêu diệt nguyên tử mọi tiến trình và con cháu trong cgroup, kể cả tiến trình cháu đã gọi setsid() hoặc đang dở fork"
+      - "Vì cgroup.kill tự động xóa thư mục cgroup và unmount /proc"
+    correct_index: 2
+    explanation: "A child process can escape a process group via setsid() or race with fork(); cgroup.kill terminates all processes belonging to the cgroup hierarchy atomically at the kernel level."
+    explanation_vi: "Tiến trình con có thể thoát khỏi process group bằng setsid() hoặc tạo race condition với fork(); cgroup.kill kết thúc nguyên tử toàn bộ tiến trình thuộc cây cgroup ở mức kernel."
+  - id: q3
+    section_anchor: linux-namespaces
+    prompt: "After creating a new Mount namespace (CLONE_NEWNS) on a systemd-based Linux host, what critical step prevents sandbox mount/unmount operations from propagating back to the host?"
+    prompt_vi: "Sau khi tạo Mount namespace mới (CLONE_NEWNS) trên máy chủ Linux dùng systemd, bước quan trọng nào ngăn các thao tác mount/unmount trong sandbox lan ngược ra host?"
+    options:
+      - "Setting memory.low to zero in the parent cgroup"
+      - "Unmapping UID 0 in /proc/self/uid_map before mounting"
+      - "Adding CLONE_NEWUTS alongside CLONE_NEWIPC"
+      - "Remounting '/' recursively as private via MS_REC | MS_PRIVATE"
+    options_vi:
+      - "Đặt memory.low bằng 0 ở cgroup cha"
+      - "Xóa ánh xạ UID 0 trong /proc/self/uid_map trước khi mount"
+      - "Thêm cờ CLONE_NEWUTS đi kèm CLONE_NEWIPC"
+      - "Đánh dấu đệ quy '/' là private bằng cờ MS_REC | MS_PRIVATE"
+    correct_index: 3
+    explanation: "Systemd marks '/' as MS_SHARED by default, so mount events propagate across cloned mount namespaces unless the new namespace recursively marks '/' as MS_PRIVATE."
+    explanation_vi: "Systemd mặc định đánh dấu '/' là MS_SHARED, do đó sự kiện mount sẽ lan truyền giữa các mount namespace trừ khi namespace mới đánh dấu đệ quy '/' bằng MS_REC | MS_PRIVATE."

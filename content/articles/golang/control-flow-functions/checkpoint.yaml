@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-03-control-flow-functions
+article_slug: articles/golang/control-flow-functions
+title: "Control Flow và Functions Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "A service normalizes a slice of structs using 'for _, o := range orders { o.Normalized = true }'. After the loop finishes, every element in 'orders' still has Normalized == false. Why?"
+    prompt_vi: "Một service chuẩn hóa slice struct bằng 'for _, o := range orders { o.Normalized = true }'. Sau khi vòng lặp kết thúc, mọi phần tử trong 'orders' vẫn có Normalized == false. Vì sao?"
+    options:
+      - "Starting in Go 1.22, per-iteration for-range loop variables make slice elements read-only unless the slice is passed by pointer"
+      - "Struct fields mutated inside a for-range loop are discarded at loop exit unless explicitly written back with copy()"
+      - "Using the blank identifier '_' for the index suppresses compiler write-back of the second range variable to the backing array"
+      - "o is a value copy of each element, so mutating o leaves the slice untouched; update orders[i].Normalized via index instead"
+    options_vi:
+      - "Từ Go 1.22, cơ chế tạo mới biến lặp theo từng iteration biến phần tử slice thành chỉ đọc trừ khi truyền con trỏ tới slice"
+      - "Các field struct bị sửa trong vòng lặp for-range sẽ bị hủy bỏ khi thoát vòng lặp trừ khi gọi tường minh copy() để ghi ngược"
+      - "Dùng ký hiệu blank identifier '_' ở vị trí index làm trình biên dịch bỏ qua thao tác ghi ngược biến lặp thứ hai xuống backing array"
+      - "o là bản sao giá trị của từng phần tử nên sửa o không đổi slice gốc; cần cập nhật trực tiếp theo chỉ số orders[i].Normalized"
+    correct_index: 3
+    explanation: "Range over a slice copies each element into the second loop variable. Mutating fields on that copy leaves the original slice unchanged; iterate by index ('for i := range orders') to mutate orders[i] in place."
+    explanation_vi: "Duyệt for range trên slice sẽ sao chép từng phần tử vào biến lặp thứ hai. Sửa field trên bản sao đó không ảnh hưởng tới slice gốc; cần duyệt theo chỉ số ('for i := range orders') để cập nhật trực tiếp orders[i]."
+  - id: q2
+    section_anchor: s5
+    prompt: "A background worker runs 'for { select { case <-ctx.Done(): break; case job := <-jobs: process(job) } }'. After ctx is canceled during shutdown, the worker spikes to 100% CPU and never exits. What is the bug?"
+    prompt_vi: "Một background worker chạy 'for { select { case <-ctx.Done(): break; case job := <-jobs: process(job) } }'. Khi ctx bị hủy lúc shutdown, worker vọt lên 100% CPU và không bao giờ thoát. Lỗi nằm ở đâu?"
+    options:
+      - "Closing ctx.Done() emits an unbounded stream of empty structs until the worker goroutine explicitly invokes cancel()"
+      - "Unlabeled 'break' exits only the select block, not the outer for loop, spinning endlessly on the closed ctx.Done() channel"
+      - "Go's select statement implicitly falls through to the next case whenever a channel case receives its zero value"
+      - "The jobs channel prevents select from unblocking on ctx.Done() unless a non-blocking default branch is also declared"
+    options_vi:
+      - "Đóng ctx.Done() sẽ phát liên tục các struct rỗng cho tới khi goroutine worker gọi tường minh hàm cancel()"
+      - "Lệnh 'break' không nhãn chỉ thoát khối select chứ không thoát vòng for ngoài, khiến channel ctx.Done() đã đóng quay vòng vô tận"
+      - "Câu lệnh select trong Go tự động fallthrough sang nhánh kế tiếp mỗi khi một nhánh channel nhận được zero value"
+      - "Channel jobs chặn select không cho thoát theo ctx.Done() trừ khi có khai báo thêm một nhánh default không chặn"
+    correct_index: 1
+    explanation: "In Go, an unlabeled break inside select or switch breaks out of that select/switch—not the outer for loop. Because a closed channel yields immediately without blocking, the loop spins at 100% CPU; use 'return' or a labeled 'break drain'."
+    explanation_vi: "Trong Go, break không có nhãn bên trong select hoặc switch chỉ thoát khỏi chính khối select/switch đó chứ không thoát vòng for ngoài. Vì channel đã đóng luôn đọc được ngay không chặn, vòng lặp quay liên tục đốt 100% CPU; cần dùng 'return' hoặc 'break drain' có nhãn."
+  - id: q3
+    section_anchor: s3
+    prompt: "Why should backend Go functions default to early-return guard clauses with explicit return values rather than long functions using named return values and naked 'return' statements?"
+    prompt_vi: "Vì sao các hàm backend Go nên mặc định dùng early return (guard clauses) với giá trị trả về tường minh thay vì hàm dài dùng named return kèm naked 'return'?"
+    options:
+      - "Guard clauses keep the happy path left-aligned and avoid inner-block err shadowing that makes naked returns yield stale nil/zero"
+      - "Named return values force every returned struct to escape onto the heap instead of being returned in CPU registers"
+      - "The Go compiler refuses to inline any helper function that declares named return parameters in its function signature"
+      - "Guard clauses automatically register deferred cleanup handlers for every local variable declared before the early return"
+    options_vi:
+      - "Guard clause giữ luồng chính sát lề trái và tránh shadow biến err trong block con khiến naked return trả nhầm nil/zero"
+      - "Named return buộc mọi struct trả về phải escape lên heap thay vì được truyền trực tiếp qua thanh ghi CPU"
+      - "Trình biên dịch Go từ chối inline bất kỳ hàm phụ nào khai báo tên biến trả về ngay trong chữ ký hàm"
+      - "Guard clause tự động đăng ký các bước dọn dẹp defer cho mọi biến cục bộ khai báo trước lệnh return sớm"
+    correct_index: 0
+    explanation: "Guard clauses eliminate deeply nested arrow code and make preconditions obvious during on-call debugging. Named returns with naked return easily hide which values are returned and invite subtle err-shadowing bugs when 'val, err := ...' runs inside an if block."
+    explanation_vi: "Guard clause loại bỏ cấu trúc if lồng sâu và giúp rà soát điều kiện tiên quyết rõ ràng khi trực on-call. Ngược lại, named return kết hợp naked return dễ che giấu giá trị trả về và dễ dính bug shadow biến err khi dùng ':=' bên trong block if."

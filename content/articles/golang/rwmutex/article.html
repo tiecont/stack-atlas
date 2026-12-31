@@ -1,13 +1,60 @@
-<h2 id="s1">1. RWMutex là gì?</h2><p class="lead"><code>sync.RWMutex</code> có hai chế độ: nhiều reader có thể cùng giữ read lock, nhưng writer cần quyền độc quyền.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Nhiều reader, một writer">
+<h2 id="s1">1. RWMutex là gì?</h2>
+<p class="lead"><code>sync.RWMutex</code> chia quyền truy cập làm hai loại: nhiều reader có thể cùng giữ <code>RLock()</code> song song, còn writer gọi <code>Lock()</code> đòi hỏi quyền độc quyền hoàn toàn với mọi reader và writer khác.</p>
+<p>Ý tưởng nghe rất hấp dẫn cho mọi bài toán đọc nhiều ghi ít như bảng routing, feature flag hay cache cấu hình. Tuy nhiên, trong thực tế production trên máy chủ đa nhân, <code>RWMutex</code> mang nhiều đánh đổi tinh vi về phần cứng CPU và cơ chế chống writer starvation mà kỹ sư cần nắm trước khi thay thế <code>sync.Mutex</code>.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Nhiều reader, một writer">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Nhiều reader, một writer</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Readers</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">RWMutex</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Shared config</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Reader có thể đi cùng nhau; writer chặn mọi reader/writer khác.</text></svg><figcaption>Reader có thể đi cùng nhau; writer chặn mọi reader/writer khác.</figcaption></figure><pre><span class="code-label">Go</span><code>mu.RLock()
-v := data[key]
-mu.RUnlock()
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Reader có thể đi cùng nhau; writer chặn mọi reader/writer khác.</text></svg><figcaption>Reader có thể đi cùng nhau; writer chặn mọi reader/writer khác.</figcaption></figure>
+<pre><span class="code-label">go</span><code class="language-go">type RouteTable struct {
+    mu     sync.RWMutex
+    routes map[string]string
+}
 
-mu.Lock()
-data[key] = value
-mu.Unlock()</code></pre><h2 id="s2">2. Nhiều reader</h2><p>RWMutex có ích khi workload thật sự read-heavy và critical section đủ đáng kể để contention của Mutex trở thành vấn đề.</p><h2 id="s3">3. Write lock vẫn độc quyền</h2><p>Khi writer giữ <code>Lock()</code>, reader mới phải chờ. Vì vậy write dài vẫn có thể làm latency tăng mạnh.</p><h2 id="s4">4. Khi không nên dùng</h2><p>RWMutex phức tạp hơn Mutex và không tự động nhanh hơn. Với critical section cực ngắn hoặc write khá thường xuyên, Mutex đơn giản có thể ngang hoặc tốt hơn.</p><h2 id="s5">5. Benchmark trước khi tối ưu</h2><div class="callout"><strong>Quy tắc thực dụng</strong>Bắt đầu bằng <code>sync.Mutex</code>. Chuyển sang <code>RWMutex</code> khi profiling/benchmark cho thấy contention đọc là vấn đề thật.</div>
+func (rt *RouteTable) Lookup(host string) (string, bool) {
+    rt.mu.RLock()
+    defer rt.mu.RUnlock()
+    target, ok := rt.routes[host]
+    return target, ok
+}
+
+func (rt *RouteTable) SwapAll(next map[string]string) {
+    cloned := maps.Clone(next) // clone ngoài write lock
+    rt.mu.Lock()
+    rt.routes = cloned
+    rt.mu.Unlock()
+}</code></pre>
+
+<h2 id="s2">2. Khi nào nhiều reader thực sự mở rộng tốt?</h2>
+<p><code>RWMutex</code> chỉ mang lại lợi ích rõ rệt khi workload vừa <strong>read-heavy</strong> (tỷ lệ đọc trên 90–95%) vừa có phần đọc <strong>đủ nặng</strong> (ví dụ quét một slice lớn, đánh giá regex hoặc tra cây trie tốn vài microsecond) để sự song song giữa các reader bù đắp được chi phí quản lý lock. Nếu thao tác đọc chỉ là một lookup map mất 20ns, chi phí cập nhật bộ đếm atomic bên trong <code>RLock</code> và <code>RUnlock</code> đã lớn hơn chính phần đọc.</p>
+
+<h2 id="s3">3. Write lock ưu tiên chống starvation nhưng tạo hiệu ứng chặn chuỗi</h2>
+<p>Để writer không bị bỏ đói mãi khi dòng reader đến liên tục, Go thiết kế <code>RWMutex</code> theo cơ chế <strong>writer-preferring</strong>: ngay khi một goroutine gọi <code>Lock()</code>, toàn bộ các goroutine gọi <code>RLock()</code> đến sau đều bị chặn lại chờ writer hoàn tất. Hệ quả thực tế là nếu một reader cũ đang giữ <code>RLock()</code> lâu trong lúc có một writer đứng chờ, mọi request đọc mới đến sau cũng bị đứng dây chuyền, đẩy P99 latency tăng vọt.</p>
+
+<h2 id="s4">4. Cache-line contention trên máy đa nhân và giải pháp thay thế</h2>
+<p>Mỗi lệnh <code>RLock()</code> và <code>RUnlock()</code> đều thực hiện thao tác atomic cộng/trừ trên cùng một biến nội bộ <code>readerCount</code> của struct <code>sync.RWMutex</code>. Trên máy chủ 32–64 vCPU với hàng chục nghìn request/giây, dòng cache chứa <code>readerCount</code> bị đẩy qua lại liên tục giữa các L1/L2 cache (cache-line bouncing), khiến thông lượng giảm mạnh dù chẳng có writer nào chạy. Với dữ liệu cấu hình gần như chỉ đọc và cập nhật theo đợt, mô hình copy-on-write dùng <code>atomic.Pointer[T]</code> loại bỏ hoàn toàn contention trên đường đọc.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Cơ chế</th><th>Đọc đồng thời trên 32+ core</th><th>Chi phí mỗi lần ghi</th><th>Rủi ro đặc thù</th></tr></thead>
+<tbody>
+<tr><td><code>sync.Mutex</code></td><td>Tuần tự, nhưng rất nhanh với critical section nhỏ</td><td>Thấp</td><td>Contention nếu reader giữ lock lâu</td></tr>
+<tr><td><code>sync.RWMutex</code></td><td>Song song nhưng vẫn bouncing trên <code>readerCount</code></td><td>Phải chờ hết reader hiện tại</td><td>Recursive <code>RLock</code> deadlock, chặn dây chuyền</td></tr>
+<tr><td><code>atomic.Pointer[T]</code></td><td>Lock-free hoàn toàn, scale tuyến tính</td><td>Cao (clone toàn bộ snapshot)</td><td>Tốn bộ nhớ nếu dữ liệu lớn và ghi thường xuyên</td></tr>
+<tr><td><code>sync.Map</code></td><td>Tối ưu cho key ít đổi hoặc disjoint keys</td><td>Trung bình</td><td>Mất type-safety, API phức tạp hơn map thường</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Benchmark trước khi tối ưu</h2>
+<div class="callout"><strong>Quy tắc thực dụng</strong>Luôn bắt đầu với <code>sync.Mutex</code> cho sự đơn giản. Chỉ chuyển sang <code>sync.RWMutex</code> hoặc <code>atomic.Pointer</code> khi <code>go test -bench -cpu=1,8,32</code> và pprof thực tế chứng minh contention đọc là nút cổ chai thật sự.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Deadlock do gọi <code>RLock()</code> đệ quy:</strong> Goroutine A giữ <code>RLock()</code>, goroutine B gọi <code>Lock()</code> và đứng chờ A; sau đó A gọi thêm một <code>RLock()</code> lồng bên trong. Vì B đang chờ ưu tiên ghi, lần <code>RLock()</code> thứ hai của A bị chặn sau B, tạo circular wait vĩnh viễn. Tuyệt đối không gọi lồng <code>RLock()</code>.</li>
+<li><strong>Nâng cấp lock sai (Lock upgrade race):</strong> Mở <code>RUnlock()</code> rồi gọi <code>Lock()</code> để chèn cache miss mà không kiểm tra lại điều kiện khiến hai goroutine cùng ghi đè nhau. Phải dùng mẫu double-checked locking sau khi đã lấy được write lock.</li>
+<li><strong>Chẩn đoán contention:</strong> Dùng <code>go tool pprof .../debug/pprof/block</code> (sau khi gọi <code>runtime.SetBlockProfileRate</code>) để phát hiện thời gian reader bị treo chờ writer, và kiểm tra phân bố thời gian giữ <code>RLock</code> bằng histogram metrics.</li>
+</ul>
+</section>

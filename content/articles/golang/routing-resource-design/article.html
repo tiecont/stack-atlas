@@ -1,4 +1,101 @@
-<p class="lead">Routing tốt không nằm ở việc router nào nhanh hơn vài nanosecond. Giá trị lớn hơn là resource boundary rõ, method semantics đúng và API dễ evolve.</p><h2 id="1-resource-tr-c-endpoint">1. Resource trước endpoint</h2><p>Hãy bắt đầu từ noun: users, orders, jobs. Sau đó dùng HTTP method để biểu đạt hành động chuẩn thay vì biến URL thành tên function RPC tùy tiện.</p><h2 id="2-route-v-i-servemux">2. Route với ServeMux</h2><pre><span class="code-label">go</span><code>mux := http.NewServeMux()
-mux.HandleFunc("GET /users/{id}", getUser)
-mux.HandleFunc("POST /orders", createOrder)
-mux.HandleFunc("DELETE /orders/{id}", cancelOrder)</code></pre><h2 id="3-method-semantics">3. Method semantics</h2><p><code>GET</code> phải safe; <code>PUT</code> thường idempotent; <code>POST</code> không mặc định idempotent. Những semantics này ảnh hưởng cache, retry và client behavior.</p><h2 id="4-versioning-v-compatibility">4. Versioning và compatibility</h2><p>Ưu tiên additive change khi có thể. Breaking change nên có migration path rõ ràng thay vì chỉ đổi response shape rồi hy vọng client cập nhật.</p><div class="callout note"><strong>Backend reality</strong>API contract là dependency giữa team/service. Compatibility thường quan trọng hơn route đẹp.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Route phản ánh resource model.</li><li>HTTP method semantics ảnh hưởng reliability.</li><li>Compatibility là một phần của architecture.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế API cho job marketplace với users, jobs, applications và bookmarks; ghi rõ method + path + idempotency expectation.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">HTTP Semantics RFC 9110</a></li><li><a href="https://pkg.go.dev/net/http#ServeMux" target="_blank" rel="noopener">ServeMux</a></li></ul></div>
+<p class="lead">Routing tốt không nằm ở việc bộ router chạy nhanh hơn vài nanosecond trên benchmark tổng hợp. Giá trị thực sự trong production nằm ở resource boundary rành mạch, HTTP method semantics chuẩn xác để proxy/client retry an toàn, và chiến lược tiến hóa API không làm gãy tích hợp đang chạy.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Luồng định tuyến Go 1.22 ServeMux theo HTTP method và resource path kèm semantics">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Go 1.22+ ServeMux: Method + Resource Pattern Routing</text>
+<rect x="18" y="84" width="114" height="58" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="75" y="108" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">HTTP Request</text>
+<text x="75" y="125" text-anchor="middle" fill="#475569" font-size="9">Method + /v1/...</text>
+<line x1="132" y1="113" x2="170" y2="113" stroke="#334155" stroke-width="1.8"/>
+<path d="M168,108 L178,113 L168,118 Z" fill="#334155"/>
+<rect x="180" y="64" width="154" height="98" rx="10" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.6"/>
+<text x="257" y="88" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">http.ServeMux</text>
+<text x="257" y="106" text-anchor="middle" fill="#334155" font-size="9">Specificity Precedence</text>
+<text x="257" y="122" text-anchor="middle" fill="#475569" font-size="9">PathValue("id")</text>
+<text x="257" y="138" text-anchor="middle" fill="#475569" font-size="9">Auto 405 + Allow Header</text>
+<line x1="334" y1="82" x2="394" y2="54" stroke="#334155" stroke-width="1.5"/>
+<path d="M391,50 L401,51 L395,59 Z" fill="#334155"/>
+<line x1="334" y1="104" x2="394" y2="96" stroke="#334155" stroke-width="1.5"/>
+<path d="M392,91 L402,95 L393,101 Z" fill="#334155"/>
+<line x1="334" y1="124" x2="394" y2="138" stroke="#334155" stroke-width="1.5"/>
+<path d="M394,133 L402,140 L391,142 Z" fill="#334155"/>
+<line x1="334" y1="146" x2="394" y2="180" stroke="#334155" stroke-width="1.5"/>
+<path d="M395,175 L401,184 L390,183 Z" fill="#334155"/>
+<rect x="404" y="38" width="296" height="32" rx="8" fill="#dcfce7" stroke="#86efac" stroke-width="1.4"/>
+<text x="552" y="58" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">GET /v1/orders/{id}  |  Safe, Cacheable (200/404)</text>
+<rect x="404" y="80" width="296" height="32" rx="8" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.4"/>
+<text x="552" y="100" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">POST /v1/orders  |  Create (201 + Location)</text>
+<rect x="404" y="122" width="296" height="32" rx="8" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.4"/>
+<text x="552" y="142" text-anchor="middle" fill="#0f172a" font-size="9.5" font-weight="700">PUT/DELETE /v1/orders/{id} | Idempotent (200/204)</text>
+<rect x="404" y="164" width="296" height="32" rx="8" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.4"/>
+<text x="552" y="184" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Method Mismatch  |  405 Method Not Allowed</text>
+</svg>
+<figcaption>ServeMux từ Go 1.22 hỗ trợ định tuyến theo method, path wildcard và tự sinh 405 với header Allow theo chuẩn RFC 9110.</figcaption>
+</figure>
+
+<h2 id="1-resource-tr-c-endpoint">1. Resource trước endpoint</h2>
+<p>Hãy mô hình hóa miền nghiệp vụ bằng danh từ số nhiều rõ ràng như <code>/v1/users</code>, <code>/v1/orders</code>, <code>/v1/jobs/{jobID}/applications</code> trước khi viết handler. Sử dụng HTTP method chuẩn để biểu đạt ý định thao tác thay vì nhồi động từ RPC tùy tiện vào URL (như <code>/getOrderById</code> hay <code>/deleteUser</code>). Với các chuyển đổi trạng thái phức tạp khó ép vào CRUD thuần (ví dụ hủy đơn có lý do hoặc phê duyệt thanh toán), ta có thể biểu diễn bằng sub-resource hành động rõ ràng như <code>POST /v1/orders/{id}/cancellations</code> để vẫn giữ lịch sử và tính nhất quán.</p>
+
+<h2 id="2-route-v-i-servemux">2. Route với Go 1.22+ ServeMux</h2>
+<p>Từ Go 1.22, <code>net/http.ServeMux</code> tích hợp sẵn method matching, path parameter <code>{id}</code>, độ ưu tiên theo tính cụ thể và tự trả <code>405 Method Not Allowed</code> kèm header <code>Allow</code>. Phần lớn production service không còn cần router bên thứ ba cho bài toán định tuyến cơ bản:</p>
+<pre><span class="code-label">go</span><code class="language-go">func NewRouter(orders *OrderHandler, users *UserHandler) http.Handler {
+	v1 := http.NewServeMux()
+	v1.HandleFunc("GET /users/{id}", users.GetByID)
+	v1.HandleFunc("POST /orders", orders.Create)
+	v1.HandleFunc("GET /orders/{id}", orders.GetByID)
+	v1.HandleFunc("PUT /orders/{id}", orders.Replace)
+	v1.HandleFunc("DELETE /orders/{id}", orders.Cancel)
+	v1.HandleFunc("POST /orders/{id}/cancellations", orders.RecordCancellation)
+
+	root := http.NewServeMux()
+	root.Handle("/v1/", http.StripPrefix("/v1", v1))
+	return root
+}
+
+func (h *OrderHandler) GetByID(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id") // trích trực tiếp wildcard {id} không cần regex
+	order, err := h.svc.Get(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=10")
+	writeJSON(w, http.StatusOK, order)
+}</code></pre>
+
+<h2 id="3-method-semantics">3. Method semantics theo RFC 9110</h2>
+<p>HTTP method không chỉ là nhãn trang trí — CDN, reverse proxy, load balancer và HTTP client tự động đưa ra quyết định cache hoặc retry dựa trên chúng. <code>GET</code> và <code>HEAD</code> bắt buộc <strong>safe</strong> (không gây thay đổi trạng thái nghiệp vụ); <code>PUT</code> và <code>DELETE</code> phải <strong>idempotent</strong> (gọi nhiều lần cho cùng kết quả tài nguyên); còn <code>POST</code> không mặc định idempotent nên cần <code>201 Created</code> kèm header <code>Location</code> trỏ đến tài nguyên vừa tạo.</p>
+
+<table>
+<thead>
+<tr><th>Method</th><th>Safe</th><th>Idempotent</th><th>Cacheable</th><th>Status chuẩn &amp; Ghi chú Retry</th></tr>
+</thead>
+<tbody>
+<tr><td><code>GET</code></td><td>Có</td><td>Có</td><td>Có (với <code>Cache-Control</code>/<code>ETag</code>)</td><td><code>200</code> / <code>404</code>; proxy &amp; client retry tự do</td></tr>
+<tr><td><code>POST</code></td><td>Không</td><td>Không</td><td>Mặc định không</td><td><code>201</code> + <code>Location</code> hoặc <code>202</code>; cần <code>Idempotency-Key</code> để retry</td></tr>
+<tr><td><code>PUT</code></td><td>Không</td><td>Có</td><td>Không</td><td><code>200</code> / <code>204</code>; thay thế toàn bộ representation</td></tr>
+<tr><td><code>PATCH</code></td><td>Không</td><td>Tùy thiết kế</td><td>Không</td><td><code>200</code>; dùng JSON Merge Patch rõ field null vs omitted</td></tr>
+<tr><td><code>DELETE</code></td><td>Không</td><td>Có</td><td>Không</td><td><code>204</code> / <code>404</code>; xóa lại tài nguyên đã mất không được gây 500</td></tr>
+</tbody>
+</table>
+
+<h2 id="4-versioning-v-compatibility">4. Versioning và chiến lược tương thích ngược</h2>
+<p>Trong hệ thống nhiều client (mobile app cũ, đối tác bên ngoài, microservice khác team), ưu tiên thay đổi mang tính <strong>additive</strong>: chỉ thêm trường optional mới, giữ nguyên ý nghĩa và kiểu dữ liệu của trường cũ. Chỉ tăng tiền tố major version (<code>/v2/</code>) khi thực sự thay đổi mô hình tài nguyên không thể tương thích ngược, đồng thời phát header <code>Deprecation</code> và <code>Sunset</code> cùng lịch trình migration rõ ràng để client có thời gian chuyển đổi.</p>
+<div class="callout note"><strong>Backend reality</strong>API contract là dependency cứng giữa các team và dịch vụ. Giữ tương thích ngược ổn định luôn quan trọng hơn một URL gọn đẹp trên giấy.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes thường gặp khi thiết kế Routing</h2>
+<ul>
+<li><strong>Thay đổi trạng thái trong <code>GET</code> (ví dụ <code>GET /orders/{id}/cancel</code>):</strong> Crawler, trình duyệt prefetch hoặc load balancer retry tự động sẽ vô tình kích hoạt hủy đơn hàng mà người dùng không hề bấm xác nhận.</li>
+<li><strong>Xung đột độ ưu tiên pattern trong Go 1.22 <code>ServeMux</code>:</strong> Đăng ký hai pattern giao nhau không rõ cái nào cụ thể hơn (như <code>/orders/{id}/items</code> và <code>/orders/recent/{type}</code>) sẽ khiến <code>ServeMux</code> panic ngay khi khởi động — cần kiểm thử đăng ký router trong unit test.</li>
+<li><strong>Redirect dấu gạch chéo cuối làm mất body của <code>POST</code>:</strong> Đăng ký <code>/orders/</code> rồi client gọi <code>POST /orders</code> khiến <code>ServeMux</code> trả <code>301 Moved Permanently</code>, nhiều HTTP client sẽ đổi phương thức sang <code>GET</code> và đánh rơi payload JSON.</li>
+<li><strong>Breaking change ngầm:</strong> Đổi kiểu trường từ <code>int</code> sang <code>string</code> hoặc đổi tên key JSON mà không tạo version mới làm toàn bộ mobile client phiên bản cũ crash khi unmarshal.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Route phản ánh resource model bằng danh từ nhất quán, không phải danh sách hàm RPC.</li><li>Tận dụng Go 1.22+ <code>ServeMux</code> với method prefix và <code>r.PathValue</code> trước khi kéo thêm router ngoài.</li><li>HTTP method semantics quyết định hành vi cache và retry của toàn bộ hạ tầng mạng.</li><li>Ưu tiên additive change; versioning luôn đi kèm chính sách deprecation đo lường được.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế API cho job marketplace với users, jobs, applications và bookmarks; ghi rõ method, path, status code và idempotency expectation cho từng endpoint.</div>
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">HTTP Semantics RFC 9110</a></li><li><a href="https://pkg.go.dev/net/http#ServeMux" target="_blank" rel="noopener">ServeMux</a></li></ul></div>

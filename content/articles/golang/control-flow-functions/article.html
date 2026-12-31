@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go cố tình có ít control-flow construct. Không có `while`; một từ khóa `for` bao phủ loop truyền thống, while-style loop và range loop. Sự đơn giản này khiến code backend của nhiều team trông khá giống nhau.</p><p>Functions trong Go đặc biệt quan trọng vì nhiều API trả về `(value, error)`. Đó không chỉ là syntax mà là cách control flow lỗi được làm rõ tại call site.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go cố tình tối giản control flow: không có <code>while</code>, chỉ một từ khóa <code>for</code> bao phủ vòng lặp đếm, vòng lặp điều kiện và <code>for range</code>. Sự đơn giản này khiến mã nguồn backend nhất quán giữa nhiều team.</p><p>Function trong Go thường trả về nhiều giá trị <code>(value, error)</code> — đây là cơ chế biến đường đi của lỗi và điểm thoát sớm trở nên tường minh ngay tại vị trí gọi hàm.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,20 +6,66 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Input</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Function</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Result + error</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>func findUser(id int64) (User, error) {
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">func FindActiveUser(ctx context.Context, repo UserRepo, id int64) (User, error) {
     if id &lt;= 0 {
-        return User{}, errors.New(&quot;invalid id&quot;)
+        return User{}, ErrInvalidID
     }
-
-    user, err := repo.Get(id)
+    user, err := repo.Get(ctx, id)
     if err != nil {
-        return User{}, err
+        return User{}, fmt.Errorf(&quot;get user %d: %w&quot;, id, err)
     }
-    return user, nil
+    switch user.Status {
+    case StatusActive:
+        return user, nil
+    case StatusSuspended:
+        return User{}, ErrUserSuspended
+    default:
+        return User{}, ErrUserInactive
+    }
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>`if` có thể có short statement trước condition, rất thường thấy với `if err := do(); err != nil`. `switch` trong Go không tự fallthrough mặc định. `for range` làm việc với nhiều collection nhưng bạn cần hiểu giá trị nó trả về cho từng type.</p><p>Multiple return values thường được dùng cho result + status/error. Named return values có chỗ dùng, nhưng nếu làm function dài khó đọc hơn thì không đáng.</p><pre><span class="code-label">Example</span><code>for i := 0; i &lt; 3; i++ { /* ... */ }
-for condition { /* ... */ }
-for key, value := range m { /* ... */ }</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Một handler tốt thường là chuỗi decision rõ ràng: validate → gọi service → map error → response. Go khuyến khích early return, nên happy path ít bị lồng nhiều tầng `if`. Đây là một style rất hợp với backend code.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Lồng `if` quá sâu thay vì early return.</li><li>Dùng `panic` như exception cho lỗi nghiệp vụ thông thường.</li><li>Viết function vừa query DB, gọi HTTP, format response và log mọi thứ — khó test và khó reuse.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Go ưu tiên control flow tường minh.</li><li>Multiple return values là nền tảng của error handling.</li><li>Function nhỏ với dependency rõ ràng dễ test hơn function “thông minh”.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p><code>if</code> hỗ trợ short statement (<code>if err := do(); err != nil</code>) để giới hạn vòng đời biến vào đúng nhánh kiểm tra. <code>switch</code> không tự fallthrough và chấp nhận biểu thức không điều kiện thay cho chuỗi <code>if / else if</code> dài.</p><p>Với <code>for range</code>: phần tử thứ hai trên slice là <em>bản copy</em> nên sửa nó không đổi slice gốc; trên <code>string</code>, <code>range</code> duyệt theo UTF-8 rune chứ không theo byte. Từ Go 1.22, mỗi vòng lặp tạo biến riêng, loại bỏ lỗi closure capture kinh điển ở phiên bản cũ.</p><pre><span class="code-label">go</span><code class="language-go">for i := range orders {
+    orders[i].Normalized = true // mutate theo index
+}
+drain:
+for {
+    select {
+    case &lt;-ctx.Done():
+        break drain // thoát đúng vòng lặp ngoài
+    case job := &lt;-jobs:
+        process(job)
+    }
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Style control flow</th>
+      <th>Độ dễ đọc</th>
+      <th>Rủi ro bug ẩn</th>
+      <th>Khi nên dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Early return / Guard clauses</td>
+      <td>Cao, happy path sát lề trái</td>
+      <td>Thấp, tách bạch từng điều kiện</td>
+      <td>Mặc định cho handler, service, validator</td>
+    </tr>
+    <tr>
+      <td>Nested <code>if / else</code> nhiều tầng</td>
+      <td>Thấp, thụt lề sâu</td>
+      <td>Dễ sót nhánh lỗi hoặc lặp cleanup</td>
+      <td>Tránh; chỉ dùng khi 2 nhánh rất ngắn</td>
+    </tr>
+    <tr>
+      <td>Named returns + naked <code>return</code></td>
+      <td>Kém với hàm dài</td>
+      <td>Cao: dễ shadow <code>err</code></td>
+      <td>Chỉ dùng khi <code>defer</code> cần sửa <code>err</code> trả về</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Một HTTP handler tốt đọc tuyến tính từ trên xuống: validate input → gọi service → map error bằng <code>switch</code> → trả response. Hàm nhỏ nhận dependency tường minh giúp viết table test gọn và cho phép compiler tự inline helper trên hot path.</p><div class="callout"><strong>Production note:</strong> Đẩy các nhánh lỗi về early return ở đầu hàm để happy path luôn sát lề trái; người trực on-call có thể quét qua luồng chính trong vài giây.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Lồng <code>if / else</code> nhiều cấp thay vì return sớm.</li><li>Viết một hàm ôm cả query DB, gọi HTTP ngoài, format JSON và log.</li><li>Dùng naked <code>return</code> trong hàm dài khiến khó lần dấu giá trị trả về.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Control flow tường minh giảm chi phí bảo trì và review.</li><li>Multiple return values là xương sống của error handling trong Go.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Mutate bản sao trong <code>for _, v := range items</code>:</strong> Sửa <code>v.Price</code> không ghi vào <code>items</code>, khiến tính thuế hoặc chuẩn hóa dữ liệu bị bỏ qua âm thầm. <em>Chẩn đoán:</em> unit test kiểm tra slice sau vòng lặp và linter <code>staticcheck</code>. <em>Khắc phục:</em> duyệt <code>for i := range items</code> rồi sửa <code>items[i]</code>.</li><li><strong>Shadow biến <code>err</code> trong named return:</strong> Dùng <code>val, err := fn()</code> bên trong block <code>if</code> che khuất biến <code>err</code> trả về, làm <code>defer</code> thấy <code>err == nil</code> và commit transaction lỗi. <em>Chẩn đoán:</em> <code>go vet -vettool=$(which shadow) ./...</code>. <em>Khắc phục:</em> tránh naked return, luôn <code>return err</code> tường minh.</li><li><strong>Infinite loop do <code>break</code> trong <code>select</code>/<code>switch</code>:</strong> <code>break</code> không nhãn chỉ thoát khỏi <code>select</code>, đốt 100% CPU khi <code>ctx.Done()</code> đã đóng. <em>Chẩn đoán:</em> <code>pprof</code> CPU profile nóng tại vòng lặp chính. <em>Khắc phục:</em> dùng <code>return</code> hoặc labeled <code>break loop</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

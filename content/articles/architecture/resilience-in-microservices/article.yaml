@@ -6,16 +6,26 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: microservices-architecture
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: microservices-boundaries
+prerequisites:
+- season-13-microservices-architecture-08-observability-across-services
+related:
+- season-11-reliability-engineering-04-circuit-breaker
+- season-13-microservices-architecture-10-deployment-ownership
+- season-13-microservices-architecture-11-anti-patterns
+exercises:
+- js-circuit-breaker
+- js-async-pool
+checkpoint_id: articles/architecture/resilience-in-microservices
 status: published
 url: /articles/architecture/resilience-in-microservices/
 authors:
 - tiecont
 legacy_urls:
 - /season-13-microservices-architecture/09-resilience-in-microservices.html
+created_at: '2026-03-10'
+updated_at: '2026-11-22'
 schema_version: 1

@@ -169,6 +169,8 @@ const decisions = new Map<string, [string, string]>([
 ]);
 
 const candidates = findCandidates(loadCatalog().articles);
+const writeReport = process.argv.includes('--write');
+
 if (process.argv.includes('--preview')) {
   candidates.forEach((candidate) =>
     process.stdout.write(
@@ -185,6 +187,10 @@ if (process.argv.includes('--preview')) {
       `${missing.length} candidate pair(s) need manual classification; run with --preview.\n`,
     );
     process.exitCode = 1;
+  } else if (!writeReport) {
+    process.stdout.write(
+      `Audit passed (read-only): ${candidates.length} classified candidate pairs across ${loadCatalog().articles.length} articles. Pass --write to regenerate docs/audits/canonical-duplicates.md.\n`,
+    );
   } else {
     const lines = [
       '# Canonical article overlap audit',

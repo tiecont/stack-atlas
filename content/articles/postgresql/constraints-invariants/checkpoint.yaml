@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-13-constraints-invariants
+article_slug: articles/postgresql/constraints-invariants
+title: "Constraints và Data Invariants Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-unique
+    prompt: "A soft-delete users table defines UNIQUE (email, deleted_at) with deleted_at TIMESTAMPTZ NULL. Under concurrent signups, two active rows with identical email and deleted_at IS NULL both insert successfully. Why?"
+    prompt_vi: "Bảng users dùng soft-delete định nghĩa UNIQUE (email, deleted_at) với deleted_at TIMESTAMPTZ NULL. Khi đăng ký đồng thời, hai tài khoản đang hoạt động trùng email và cùng có deleted_at IS NULL vẫn chèn thành công. Vì sao?"
+    options:
+      - "PostgreSQL defers UNIQUE checks until autovacuum runs whenever transactions execute under Read Committed isolation."
+      - "TIMESTAMPTZ columns cannot participate in composite UNIQUE constraints, causing PostgreSQL to silently skip enforcement."
+      - "In SQL, NULL != NULL so two (email, NULL) tuples do not conflict; use a partial unique index WHERE deleted_at IS NULL (or PG 15+ NULLS NOT DISTINCT)."
+      - "Concurrent INSERTs bypass B-tree unique index locking unless the table also enforces an EXCLUDE USING gist constraint."
+    options_vi:
+      - "PostgreSQL trì hoãn kiểm tra ràng buộc UNIQUE tới khi autovacuum chạy nếu transaction thực thi ở mức Read Committed."
+      - "Cột TIMESTAMPTZ không thể tham gia vào composite UNIQUE constraint nên PostgreSQL âm thầm bỏ qua bước kiểm tra."
+      - "Trong SQL chuẩn NULL != NULL nên hai dòng (email, NULL) không xung đột; hãy dùng partial unique index WHERE deleted_at IS NULL (hoặc NULLS NOT DISTINCT ở PG 15+)."
+      - "Các lệnh INSERT đồng thời bỏ qua khóa của B-tree unique index trừ khi bảng khai báo thêm ràng buộc EXCLUDE USING gist."
+    correct_index: 2
+    explanation: "Standard SQL treats NULL as distinct from NULL, so multiple active (same_email, NULL) rows pass a plain UNIQUE (email, deleted_at). A partial unique index ON users (lower(email)) WHERE deleted_at IS NULL (or UNIQUE NULLS NOT DISTINCT in PG 15+) fixes it atomically."
+    explanation_vi: "SQL chuẩn coi các giá trị NULL là khác nhau nên nhiều dòng (cùng email, NULL) vẫn lọt qua UNIQUE (email, deleted_at). Partial unique index ON users (lower(email)) WHERE deleted_at IS NULL (hoặc UNIQUE NULLS NOT DISTINCT từ PG 15+) chặn triệt để."
+  - id: q2
+    section_anchor: 3-foreign-key
+    prompt: "Deleting one row from the parent users table triggers huge I/O spikes, long row locks, and high seq_scan on the 30-million-row child table applications (user_id REFERENCES users(id)). What is the root cause?"
+    prompt_vi: "Xóa một dòng trên bảng cha users gây tăng vọt I/O đĩa, giữ row lock lâu và đẩy mạnh seq_scan trên bảng con applications 30 triệu dòng (user_id REFERENCES users(id)). Nguyên nhân gốc là gì?"
+    options:
+      - "ON DELETE RESTRICT acquires an ACCESS EXCLUSIVE lock on the entire database catalog until all child rows are vacuumed."
+      - "Foreign keys require PostgreSQL to re-evaluate all CHECK constraints across every parent row during each DELETE."
+      - "SQLSTATE 23503 forces PostgreSQL to scan every partition sequentially three times before returning a foreign-key error."
+      - "PostgreSQL does not auto-index child FK columns, forcing a full Seq Scan of applications on every parent DELETE; index applications(user_id) CONCURRENTLY."
+    options_vi:
+      - "ON DELETE RESTRICT lấy khóa ACCESS EXCLUSIVE trên toàn bộ catalog database cho tới khi mọi dòng con được vacuum xong."
+      - "Khóa ngoại buộc PostgreSQL phải kiểm duyệt lại toàn bộ CHECK constraint trên mọi dòng bảng cha ở mỗi lần DELETE."
+      - "Mã lỗi SQLSTATE 23503 ép PostgreSQL quét tuần tự mọi partition ba lần trước khi trả lỗi vi phạm khóa ngoại."
+      - "PostgreSQL không tự tạo index cho cột FK bảng con nên mỗi DELETE bảng cha phải Seq Scan toàn bộ applications; cần tạo index CONCURRENTLY trên applications(user_id)."
+    correct_index: 3
+    explanation: "PostgreSQL auto-indexes the referenced primary/unique key on the parent table, NOT the referencing FK column on the child table. Adding a B-tree index on the child FK column eliminates full sequential scans during parent DELETE or key updates."
+    explanation_vi: "PostgreSQL chỉ tự đánh index khóa chính bảng cha chứ KHÔNG tự đánh index cột khóa ngoại ở bảng con. Tạo B-tree index cho cột FK trên bảng con giúp loại bỏ Seq Scan khi xóa bản ghi bảng cha."
+  - id: q3
+    section_anchor: 4-app-validation-v-n-c-n
+    prompt: "Following the defense-in-depth rule for data invariants, how should responsibilities be split between the Go application layer and PostgreSQL?"
+    prompt_vi: "Theo nguyên tắc defense-in-depth cho data invariants, trách nhiệm nên được phân chia giữa tầng Go và PostgreSQL như thế nào?"
+    options:
+      - "Validate early in Go for field-level UX, enforce concurrency invariants in PostgreSQL, and map pgconn.PgError SQLSTATEs (23505/23514/23503/23P01) to domain errors."
+      - "Remove all Go request validation once DB constraints exist and forward raw pgconn.PgError strings directly to API clients."
+      - "Enforce uniqueness and balance invariants exclusively via Go pre-check SELECTs under Read Committed so writes stay lock-free."
+      - "Configure ON DELETE CASCADE on every foreign key so repositories never have to handle SQLSTATE 23503 errors."
+    options_vi:
+      - "Validate sớm ở Go cho UX rõ ràng theo trường, enforce invariant nhạy concurrency ở PostgreSQL, và dịch SQLSTATE từ pgconn.PgError (23505/23514/23503/23P01) sang lỗi domain."
+      - "Bỏ hết validation ở Go khi đã có constraint trong DB và trả thẳng chuỗi lỗi thô pgconn.PgError ra cho API client."
+      - "Chỉ kiểm tra tính duy nhất và số dư bằng câu SELECT kiểm tra trước ở Go dưới Read Committed để lệnh ghi không cần khóa."
+      - "Đặt ON DELETE CASCADE cho toàn bộ khóa ngoại để tầng repository không bao giờ phải xử lý mã lỗi SQLSTATE 23503."
+    correct_index: 0
+    explanation: "App pre-checks suffer TOCTOU races under concurrency, whereas PostgreSQL constraints serialize checks inside the storage engine. Pairing clear app validation with DB constraints and repository SQLSTATE translation yields both strong UX and absolute correctness."
+    explanation_vi: "Kiểm tra trước ở app luôn có khoảng hở TOCTOU dưới tải đồng thời, còn constraint PostgreSQL tuần tự hóa ngay trong storage engine. Kết hợp validation ở app, DB constraint và dịch SQLSTATE tại repository đảm bảo cả UX lẫn toàn vẹn dữ liệu."

@@ -1,0 +1,181 @@
+<p class="lead">Trên Linux không hề tồn tại đối tượng kernel nào mang tên "container". Một container thực chất chỉ là tiến trình Linux bình thường được ghép từ hai trụ cột: <strong>Namespaces</strong> giới hạn <em>những gì tiến trình nhìn thấy</em> (PID, mount, mạng, người dùng) và <strong>cgroups v2</strong> giới hạn <em>lượng tài nguyên tiến trình được phép tiêu thụ</em> (CPU, bộ nhớ, số tiến trình, băng thông đĩa).</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ hai trụ cột cô lập container trên Linux: Namespaces giới hạn tầm nhìn và cgroups v2 giới hạn tài nguyên thống nhất">
+    <defs>
+      <marker id="arr-linux-namespaces-cgroups" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Container = Linux Namespaces (Visibility) + cgroups v2 (Resource Control)</text>
+
+    <rect x="20" y="40" width="215" height="162" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="127" y="60" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Linux Namespaces (8 loại)</text>
+    <rect x="34" y="70" width="90" height="24" rx="4" fill="#ffffff" stroke="#38bdf8" stroke-width="1"/>
+    <text x="79" y="86" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">PID (PID 1)</text>
+    <rect x="132" y="70" width="90" height="24" rx="4" fill="#ffffff" stroke="#38bdf8" stroke-width="1"/>
+    <text x="177" y="86" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">MNT (rootfs)</text>
+    <rect x="34" y="102" width="90" height="24" rx="4" fill="#ffffff" stroke="#38bdf8" stroke-width="1"/>
+    <text x="79" y="118" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">NET (veth/lo)</text>
+    <rect x="132" y="102" width="90" height="24" rx="4" fill="#ffffff" stroke="#38bdf8" stroke-width="1"/>
+    <text x="177" y="118" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">USER (UID map)</text>
+    <rect x="34" y="134" width="90" height="24" rx="4" fill="#ffffff" stroke="#38bdf8" stroke-width="1"/>
+    <text x="79" y="150" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">IPC / UTS</text>
+    <rect x="132" y="134" width="90" height="24" rx="4" fill="#ffffff" stroke="#38bdf8" stroke-width="1"/>
+    <text x="177" y="150" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">CGROUP / TIME</text>
+    <text x="127" y="184" text-anchor="middle" fill="#075985" font-size="9">clone3() · unshare() · setns()</text>
+
+    <rect x="275" y="68" width="170" height="96" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/>
+    <text x="360" y="92" text-anchor="middle" fill="#78350f" font-size="11" font-weight="700">Isolated Workload</text>
+    <text x="360" y="112" text-anchor="middle" fill="#92400e" font-size="9">PID 1 (inside) / PID 4821 (host)</text>
+    <text x="360" y="128" text-anchor="middle" fill="#92400e" font-size="9">UID 65534 (unprivileged)</text>
+    <text x="360" y="144" text-anchor="middle" fill="#92400e" font-size="9">CLONE_INTO_CGROUP atomic</text>
+
+    <rect x="485" y="40" width="215" height="162" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="592" y="60" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">cgroups v2 Unified Hierarchy</text>
+    <rect x="499" y="70" width="187" height="26" rx="4" fill="#ffffff" stroke="#4ade80" stroke-width="1"/>
+    <text x="592" y="87" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">cpu.max (quota / period) · cpu.weight</text>
+    <rect x="499" y="102" width="187" height="26" rx="4" fill="#ffffff" stroke="#4ade80" stroke-width="1"/>
+    <text x="592" y="119" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">memory.high / memory.max / swap</text>
+    <rect x="499" y="134" width="187" height="26" rx="4" fill="#ffffff" stroke="#4ade80" stroke-width="1"/>
+    <text x="592" y="151" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">pids.max · io.max · cgroup.kill</text>
+    <text x="592" y="184" text-anchor="middle" fill="#166534" font-size="9">PSI: cpu / memory / io.pressure</text>
+
+    <line x1="235" y1="116" x2="273" y2="116" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-linux-namespaces-cgroups)"/>
+    <line x1="485" y1="116" x2="447" y2="116" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-linux-namespaces-cgroups)"/>
+  </svg>
+  <figcaption>Namespaces tạo góc nhìn riêng biệt cho từng tiến trình, trong khi cây phân cấp thống nhất cgroups v2 cưỡng chế hạn mức tài nguyên, ghi nhận PSI và hỗ trợ cgroup.kill nguyên tử.</figcaption>
+</figure>
+
+<section id="linux-namespaces">
+  <h2>1. Tám loại Linux Namespaces và cơ chế vận hành thực tế</h2>
+  <p>Linux chia các tài nguyên toàn cục của kernel thành 8 loại namespace độc lập: <strong>Mount (<code>mnt</code>)</strong>, <strong>PID (<code>pid</code>)</strong>, <strong>Network (<code>net</code>)</strong>, <strong>IPC (<code>ipc</code>)</strong>, <strong>UTS (<code>uts</code>)</strong>, <strong>User (<code>user</code>)</strong>, <strong>Cgroup (<code>cgroup</code>)</strong> và <strong>Time (<code>time</code>)</strong>. Tiến trình có thể tạo namespace mới ngay lúc sinh ra qua <code>clone()</code>/<code>clone3()</code> với cờ <code>CLONE_NEW*</code>, tự tách khỏi namespace hiện tại bằng <code>unshare()</code>, hoặc gia nhập một namespace có sẵn thông qua file descriptor <code>/proc/&lt;pid&gt;/ns/*</code> bằng lời gọi <code>setns()</code> (chính là cách <code>docker exec</code> và <code>kubectl exec</code> đưa shell vào trong container đang chạy).</p>
+  <p>Hai chi tiết tinh tế nhất trên production nằm ở <strong>Mount + PID namespace</strong> và <strong>User namespace</strong>:</p>
+  <ul>
+    <li><strong>Mount propagation &amp; private <code>/proc</code>:</strong> Tạo <code>CLONE_NEWPID</code> khiến tiến trình con thấy mình là PID 1, nhưng nếu bạn quên gắn lại <code>/proc</code> bên trong một <code>CLONE_NEWNS</code> riêng biệt (sau khi đặt <code>MS_REC | MS_PRIVATE</code> để chặn mount propagation rò ngược ra host), lệnh <code>ps</code> vẫn đọc <code>/proc</code> của host và làm lộ toàn bộ tiến trình máy chủ. Trong các hệ thống sandbox thực thi mã không tin cậy, sau khi <code>mount("proc", "/proc", ...)</code>, phải xác minh <code>/proc</code> chỉ chứa đúng PID 1.</li>
+    <li><strong>User Namespace (<code>CLONE_NEWUSER</code>):</strong> Cho phép một tiến trình thường trên host ánh xạ UID <code>0</code> (hoặc <code>65534</code>) bên trong namespace về một UID không đặc quyền bên ngoài thông qua <code>/proc/&lt;pid&gt;/uid_map</code> và <code>gid_map</code>. Nhờ đó, container có thể thực hiện <code>mount</code> hoặc thiết lập rootless sandbox mà không bao giờ sở hữu quyền root trên host kernel — miễn là hệ thống đóng chặt quyền capability trước khi <code>execve()</code> mã người dùng.</li>
+  </ul>
+</section>
+
+<section id="cgroups-v2-architecture">
+  <h2>2. Kiến trúc cây thống nhất cgroups v2 và các Controller cốt lõi</h2>
+  <p>Ở <strong>cgroups v1</strong>, mỗi controller (<code>cpu</code>, <code>memory</code>, <code>blkio</code>, <code>pids</code>) có một cây thư mục độc lập khiến việc kế toán writeback I/O (trang nhớ bẩn trong page cache được đẩy xuống đĩa) bị đứt gãy giữa memory controller và blkio controller. <strong>cgroups v2</strong> (được Kubernetes 1.25+ và mọi bản phân phối Linux hiện đại mặc định kích hoạt trên <code>/sys/fs/cgroup</code>) hợp nhất mọi controller về một cây phân cấp duy nhất, áp dụng quy tắc <em>no internal processes</em>: một nút không phải lá vừa có sub-cgroup vừa kích hoạt <code>cgroup.subtree_control</code> thì không được chứa trực tiếp tiến trình ứng dụng.</p>
+  <p>Các nút điều khiển quan trọng nhất mà mọi kỹ sư nền tảng phải nắm vững:</p>
+  <ul>
+    <li><strong><code>cpu.max</code> và <code>cpu.weight</code>:</strong> <code>cpu.max</code> định dạng <code>"$MAX $PERIOD"</code> (microsecond), ví dụ <code>200000 100000</code> cấp hạn mức cứng 2 vCPU trong mỗi chu kỳ 100ms. Nếu một ứng dụng đa luồng tiêu hết 200ms CPU trong 25ms đầu tiên (8 thread chạy song song), nó sẽ bị <strong>CPU throttling</strong> đóng băng suốt 75ms còn lại của chu kỳ — nguyên nhân hàng đầu gây spike độ trễ P99 dù CPU trung bình dưới 40%. Trong khi đó <code>cpu.weight</code> (1..10000, mặc định 100) chỉ phân chia tỷ lệ khi CPU thực sự tranh chấp.</li>
+    <li><strong><code>memory.min</code>, <code>memory.low</code>, <code>memory.high</code>, <code>memory.max</code>:</strong> cgroups v2 hỗ trợ bảo vệ hai tầng mềm trước khi OOMKill. <code>memory.high</code> đóng vai trò van điều tiết: khi vượt ngưỡng, kernel chủ động làm chậm cấp phát và kích hoạt reclaim thay vì giết ngay tiến trình; chỉ khi chạm <code>memory.max</code> và không thể reclaim thêm thì cgroup OOM Killer mới ra tay.</li>
+    <li><strong><code>pids.max</code> và <code>cgroup.kill</code>:</strong> <code>pids.max</code> chặn đứng fork bomb ở mức số lượng task/thread; còn ghi <code>1</code> vào <code>cgroup.kill</code> (Linux 5.14+) gửi <code>SIGKILL</code> nguyên tử tới mọi tiến trình trong cgroup và toàn bộ con cháu, loại bỏ hoàn toàn race condition khi tiến trình đang <code>fork()</code> hoặc gọi <code>setsid()</code> thoát khỏi process group.</li>
+  </ul>
+</section>
+
+<section id="v1-vs-v2-comparison">
+  <h2>3. So sánh kiến trúc cgroups v1 và cgroups v2</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>cgroups v1 (Legacy)</th>
+        <th>cgroups v2 (Unified)</th>
+        <th>Tác động vận hành Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Cấu trúc cây</strong></td>
+        <td>Nhiều cây riêng theo từng controller</td>
+        <td>Một cây thống nhất tại <code>/sys/fs/cgroup</code></td>
+        <td>Kế toán chính xác buffered writeback I/O giữa memory và disk</td>
+      </tr>
+      <tr>
+        <td><strong>Kiểm soát bộ nhớ mềm</strong></td>
+        <td><code>soft_limit_in_bytes</code> hoạt động yếu</td>
+        <td><code>memory.low</code> + <code>memory.high</code> phân tầng rõ</td>
+        <td>Giảm đột tử OOM bằng backpressure reclaim mượt mà</td>
+      </tr>
+      <tr>
+        <td><strong>Áp lực tài nguyên</strong></td>
+        <td>Không có, phải suy đoán gián tiếp</td>
+        <td><strong>PSI</strong> (<code>cpu/memory/io.pressure</code>) tích hợp sẵn</td>
+        <td>Đo trực tiếp % thời gian tác vụ bị đình trệ vì thiếu CPU/RAM/IO</td>
+      </tr>
+      <tr>
+        <td><strong>Gắn tiến trình nguyên tử</strong></td>
+        <td>Phải <code>fork()</code> xong rồi ghi PID vào <code>cgroup.procs</code></td>
+        <td><code>clone3(CLONE_INTO_CGROUP)</code> bằng cgroup FD</td>
+        <td>Không có cửa sổ race condition cho sandbox vượt hạn mức lúc khởi động</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="hands-on-cgroup-isolation">
+  <h2>4. Thao tác trực tiếp với cgroups v2, PSI và unshare</h2>
+  <p>Thay vì coi container runtime là hộp đen, bạn có thể tạo một cgroup v2, gắn hạn mức tài nguyên cứng, đọc <strong>Pressure Stall Information (PSI)</strong> và khởi chạy tiến trình cô lập bằng <code>unshare</code> ngay trên shell Linux (hoặc trong Go thông qua <code>SysProcAttr.UseCgroupFD</code>):</p>
+  <pre><code class="language-bash">#!/usr/bin/env bash
+# Tạo sub-cgroup v2 giới hạn 0.5 CPU, 128 MiB RAM, tối đa 64 tiến trình
+# và chạy một tiến trình bên trong PID + Mount + UTS + Net namespace riêng
+set -euo pipefail
+
+CGRP="/sys/fs/cgroup/atlas-demo"
+sudo mkdir -p "$CGRP"
+
+# Bật controller ở cấp cha nếu chưa có (root slice)
+# echo "+cpu +memory +pids" | sudo tee /sys/fs/cgroup/cgroup.subtree_control
+
+echo "50000 100000" | sudo tee "$CGRP/cpu.max" &gt;/dev/null     # 50ms / 100ms = 0.5 core
+echo "104857600"    | sudo tee "$CGRP/memory.high" &gt;/dev/null # 100 MiB throttle
+echo "134217728"    | sudo tee "$CGRP/memory.max" &gt;/dev/null  # 128 MiB hard OOM
+echo "64"           | sudo tee "$CGRP/pids.max" &gt;/dev/null    # Chống fork bomb
+
+# Khởi chạy workload trong namespace riêng và đưa PID vào cgroup
+sudo unshare --pid --fork --mount-proc --uts --net -- bash -c '
+  echo $$ &gt; /sys/fs/cgroup/atlas-demo/cgroup.procs 2&gt;/dev/null || true
+  hostname sandbox-node-01
+  echo "Hostname: $(hostname) | PID inside NS: $$"
+  ls /proc | grep -E "^[0-9]+$"
+'
+
+# Kiểm tra thống kê CPU throttling và PSI sau khi chạy
+echo "--- cpu.stat ---"
+grep -E "nr_throttled|throttled_usec" "$CGRP/cpu.stat"
+echo "--- memory.pressure (PSI) ---"
+cat "$CGRP/memory.pressure"
+
+# Dọn dẹp nguyên tử toàn bộ tiến trình con rồi xóa thư mục cgroup
+echo 1 | sudo tee "$CGRP/cgroup.kill" &gt;/dev/null
+sudo rmdir "$CGRP"</code></pre>
+  <p>Trong chỉ số PSI (ví dụ <code>some avg10=12.40 avg60=5.10 ... full avg10=2.05 ...</code>), dòng <code>some</code> cho biết tỷ lệ phần trăm thời gian có ít nhất một tác vụ phải chờ tài nguyên, còn dòng <code>full</code> cho biết tỷ lệ thời gian <strong>tất cả</strong> tác vụ không nhàn rỗi bị chặn đồng thời. PSI cao trên <code>memory.pressure</code> là tín hiệu cảnh báo sớm cực kỳ giá trị cho thấy thrashing sắp xảy ra trước cả khi OOM Killer nổ.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi thực tế với Namespaces và cgroups v2</h2>
+  <ul>
+    <li><strong>CFS CPU Throttling phá vỡ SLA P99 ở dịch vụ đa luồng:</strong> Đặt <code>limits.cpu: 500m</code> trên pod Go/JVM có <code>GOMAXPROCS</code> hoặc số luồng GC mặc định lấy theo số core của host (ví dụ 32 core). Cả 32 luồng bật dậy trong 1.5ms là dùng sạch hạn mức 50ms/100ms, khiến toàn bộ pod bị đóng băng 98.5ms. <em>Khắc phục:</em> luôn đồng bộ số luồng runtime với cgroup quota (dùng <code>automaxprocs</code> trong Go, flag <code>-XX:+UseContainerSupport</code> trên JVM) và theo dõi <code>nr_throttled / nr_periods</code> trong <code>cpu.stat</code>.</li>
+    <li><strong>Quên bật cờ <code>MS_PRIVATE</code> trước khi mount trong Mount Namespace:</strong> Hệ thống systemd mặc định đánh dấu <code>/</code> là <code>MS_SHARED</code>. Nếu một sandbox chỉ tạo <code>CLONE_NEWNS</code> rồi bind-mount hoặc unmount mà quên gọi <code>mount("", "/", "", MS_REC|MS_PRIVATE, "")</code>, thao tác mount đó có thể lan truyền thẳng ngược ra host làm hỏng filesystem máy chủ.</li>
+    <li><strong>Để tiến trình thoát khỏi giới hạn bằng <code>setsid()</code> hoặc fork race:</strong> Nếu bộ điều phối chỉ gửi <code>kill(-pgid, SIGKILL)</code> để dọn job quá hạn, một tiến trình con đã gọi <code>setsid()</code> tạo session/process group mới sẽ sống sót làm rò rỉ CPU ngầm. <em>Khắc phục:</em> đặt mỗi job vào một cgroup v2 riêng qua <code>CLONE_INTO_CGROUP</code> và kết thúc bằng ghi <code>1</code> vào <code>cgroup.kill</code>.</li>
+    <li><strong>Container runtime đọc sai giới hạn trên host dùng cgroups v2:</strong> Các bản runtime cũ (Node.js/Java/Python thư viện đọc <code>/sys/fs/cgroup/memory/memory.limit_in_bytes</code> của v1) không tìm thấy file và hiểu nhầm container có toàn bộ RAM của host 256 GiB, dẫn đến đặt heap quá lớn và chết OOM liên tục. <em>Khắc phục:</em> nâng cấp runtime hỗ trợ cgroups v2 và luôn kiểm thử đọc <code>/sys/fs/cgroup/memory.max</code> trong ảnh base mới.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Tận dụng PSI để phát hiện suy giảm trước sự cố:</strong> Thay vì chỉ đặt alert khi CPU đạt 90% hoặc pod đã bị OOMKilled, hãy thu thập metric PSI (<code>node_pressure_cpu_waiting_seconds_total</code>, <code>container_memory_pressure</code>). Ngay cả ở mức sử dụng RAM 85%, đường cong <code>memory.pressure full</code> tăng đột biến cho bạn thời gian chủ động scale-out hoặc giảm tải trước khi người dùng gặp timeout.</div>
+
+<section id="checklist">
+  <h2>6. Checklist thiết kế Cô lập bằng Namespaces và cgroups v2</h2>
+  <ul class="checklist">
+    <li>Xác nhận node chạy <strong>cgroups v2 unified hierarchy</strong> (<code>stat -fc %T /sys/fs/cgroup</code> trả về <code>cgroup2fs</code>) và bật đủ controller <code>cpu memory pids io</code>.</li>
+    <li>Đồng bộ số luồng runtime (<code>GOMAXPROCS</code>, thread pool, JVM processors) với <code>cpu.max</code>; giám sát tỷ lệ <code>nr_throttled</code> để tránh đóng băng P99.</li>
+    <li>Đặt cả <code>pids.max</code> lẫn <code>memory.high</code> / <code>memory.max</code> cho từng workload để ngăn một tenant lỗi kéo sập toàn bộ node.</li>
+    <li>Luôn chuyển mount root sang <code>MS_REC | MS_PRIVATE</code> và mount <code>/proc</code> riêng sau khi tạo Mount + PID namespace.</li>
+    <li>Ưu tiên <code>CLONE_INTO_CGROUP</code> và <code>cgroup.kill</code> khi xây dựng sandbox thực thi job ngắn hạn để đảm bảo gắn và thu hồi tài nguyên nguyên tử.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">The Linux Kernel Documentation: Control Group v2</a></li>
+    <li><a href="https://docs.kernel.org/accounting/psi.html">The Linux Kernel Documentation: PSI - Pressure Stall Information</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man7/namespaces.7.html">Linux man-pages: namespaces(7)</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man7/user_namespaces.7.html">Linux man-pages: user_namespaces(7)</a></li>
+  </ul>
+</section>

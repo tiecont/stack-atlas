@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-12-observability-capstone
+article_slug: articles/observability/observability-capstone
+title: "Capstone: Observe một Go Service từ Request tới Kafka Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "In an end-to-end Go order architecture (HTTP API -> PostgreSQL -> Kafka -> Worker -> External Payment API), the HTTP API returns 202 Accepted in 25ms with green RED metrics while thousands of orders silently back up behind a throttled external API. Which telemetry design closes this async blind spot?"
+    prompt_vi: "Trong kiến trúc xử lý đơn hàng Go đầu-cuối (HTTP API -> PostgreSQL -> Kafka -> Worker -> External Payment API), HTTP API trả 202 Accepted trong 25ms với RED xanh hoàn toàn trong khi hàng nghìn đơn hàng đang ùn tắc sau External API bị throttle. Thiết kế telemetry nào bịt kín điểm mù bất đồng bộ này?"
+    options:
+      - "Increase HTTP server timeouts to 10 minutes so the synchronous RED histogram captures worker completion time"
+      - "Combine HTTP RED with Kafka consumer lag, end-to-end event age (now - event_created_at), worker processing/DLQ metrics, outbound External API RED, and W3C traceparent injected into Kafka/outbox headers"
+      - "Switch Kafka from asynchronous consumers to synchronous HTTP polling from the frontend browser"
+      - "Log every JSON payload at DEBUG level on the HTTP API so engineers can grep order IDs via SSH"
+    options_vi:
+      - "Tăng timeout HTTP server lên 10 phút để histogram RED đồng bộ đo luôn cả thời gian hoàn tất của worker"
+      - "Kết hợp HTTP RED với Kafka consumer lag, độ tuổi sự kiện đầu-cuối (now - event_created_at), metric xử lý/DLQ của worker, RED cho External API outbound và lan truyền W3C traceparent qua header Kafka/bảng outbox"
+      - "Chuyển Kafka từ consumer bất đồng bộ sang HTTP polling đồng bộ từ trình duyệt người dùng"
+      - "Ghi toàn bộ payload JSON ở mức DEBUG trên HTTP API để kỹ sư SSH vào grep theo order_id"
+    correct_index: 1
+    explanation: "Synchronous HTTP 202 metrics only measure ingestion, not fulfillment; full observability requires instrumenting the async half (consumer lag, event freshness age, DLQ rate, outbound client RED) and propagating traceparent across Kafka/outbox boundaries."
+    explanation_vi: "Metric đồng bộ của HTTP 202 chỉ đo khâu tiếp nhận chứ không đo khâu hoàn tất đơn; observability trọn vẹn cần đo cả nửa bất đồng bộ (consumer lag, độ tuổi sự kiện, tỷ lệ DLQ, RED gọi ngoài) và nối traceparent qua ranh giới Kafka/outbox."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Two production bugs strike an Order API + Kafka Worker pipeline: (1) a single malformed JSON 'poison pill' message freezes an entire Kafka partition indefinitely, and (2) traces from the Outbox relay worker never link back to the original checkout HTTP trace. What are the exact fixes?"
+    prompt_vi: "Hai lỗi production xảy ra trên đường ống Order API + Kafka Worker: (1) một message JSON hỏng dạng 'poison pill' làm treo vô thời hạn cả một partition Kafka, và (2) trace từ Outbox relay worker không bao giờ nối được về trace HTTP đặt hàng ban đầu. Cách khắc phục chính xác là gì?"
+    options:
+      - "Enable auto-commit on Kafka offsets before processing and generate a fresh UUID trace_id inside the relay worker"
+      - "Disable PostgreSQL transactions on outbox inserts and increase consumer retry backoff to 24 hours"
+      - "Drop malformed messages silently without incrementing any counter and switch the relay worker to plain-text logging"
+      - "Cap consumer retries and route poison pills to a Dead-Letter Queue while incrementing worker_dlq_total with an alert, and persist the W3C traceparent column alongside each outbox_events row so the relay restores the trace context into Kafka headers"
+    options_vi:
+      - "Bật auto-commit offset Kafka trước khi xử lý và sinh một UUID trace_id mới tinh bên trong relay worker"
+      - "Tắt transaction PostgreSQL khi ghi bảng outbox và tăng thời gian retry backoff của consumer lên 24 giờ"
+      - "Âm thầm bỏ qua message hỏng mà không tăng bộ đếm nào và chuyển relay worker sang log văn bản thuần"
+      - "Giới hạn số lần retry, đẩy poison pill sang Dead-Letter Queue kèm tăng counter worker_dlq_total có cảnh báo, đồng thời lưu cột W3C traceparent cùng mỗi bản ghi outbox_events để relay khôi phục ngữ cảnh trace vào Kafka headers"
+    correct_index: 3
+    explanation: "Unbounded retries on a poison pill stall the whole partition—bounded retries + DLQ + worker_dlq_total alert keep partitions moving visibly—and storing traceparent in the outbox_events row preserves causal trace continuity across the database-to-Kafka hop."
+    explanation_vi: "Retry vô hạn với poison pill làm tắc cả partition — cần giới hạn retry, đẩy DLQ kèm cảnh báo worker_dlq_total — và lưu cột traceparent ngay trong bản ghi outbox_events giúp mạch trace liền lạc từ PostgreSQL sang Kafka."
+  - id: q3
+    section_anchor: "incident-drill-matrix"
+    prompt: "During a staging Incident Drill (Game Day), the team injects a 1.5s PostgreSQL lock delay on POST /v1/orders. Which end-to-end investigation chain confirms the observability stack meets production readiness?"
+    prompt_vi: "Trong buổi diễn tập Incident Drill (Game Day) trên staging, nhóm chủ động tiêm độ trễ khóa PostgreSQL 1.5 giây vào POST /v1/orders. Chuỗi điều tra đầu-cuối nào chứng minh hệ thống observability đạt chuẩn production?"
+    options:
+      - "SLO latency burn-rate alert fires -> Row 1 shows p99 spike and Row 3 shows db_pool_wait_duration surging -> clicking an Exemplar opens a Trace showing span pg.update_stock taking 1.5s+ -> correlated JSON logs confirm lock_timeout in under 3 minutes without SSH"
+      - "An engineer SSHes into the database host to run top, restarts the Go deployment, and checks Grafana 30 minutes later"
+      - "CPU alert > 80% fires on the Kafka broker -> engineer increases partition count -> HTTP latency returns to normal"
+      - "Log volume alert fires -> engineer greps INFO logs across all 40 pods until spotting a slow order_id"
+    options_vi:
+      - "Alert SLO Latency Burn Rate nổ -> Row 1 thấy p99 dựng đứng và Row 3 thấy db_pool_wait_duration tăng vọt -> bấm Exemplar mở Trace thấy span pg.update_stock mất >1.5s -> lọc log JSON theo trace_id chốt lock_timeout trong dưới 3 phút không cần SSH"
+      - "Kỹ sư SSH vào máy chủ database chạy lệnh top, khởi động lại Deployment Go rồi 30 phút sau quay lại xem Grafana"
+      - "Alert CPU > 80% nổ trên Kafka broker -> kỹ sư tăng số partition -> độ trễ HTTP trở lại bình thường"
+      - "Alert dung lượng log nổ -> kỹ sư grep log INFO trên cả 40 pod cho tới khi tìm ra một order_id chậm"
+    correct_index: 0
+    explanation: "A production-ready observability stack links Alert -> Dashboard (RED + USE) -> Exemplar/Trace -> Correlated Structured Logs so an engineer without prior knowledge pinpoints the exact DB lock bottleneck in minutes without SSH."
+    explanation_vi: "Hệ thống observability chuẩn production liên kết chặt Alert -> Dashboard (RED + USE) -> Exemplar/Trace -> Structured Logs cùng trace_id để kỹ sư chưa biết trước lỗi vẫn khoanh vùng đúng nút thắt DB lock trong vài phút không cần SSH."

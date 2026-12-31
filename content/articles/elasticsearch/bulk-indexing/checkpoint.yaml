@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-11-bulk-indexing
+article_slug: articles/elasticsearch/bulk-indexing
+title: "Bulk Indexing và Throughput Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: bulk-mechanics
+    prompt: "Why does sending 5–10MB batches via the _bulk API with controlled concurrency outperform single-document HTTP writes by an order of magnitude?"
+    prompt_vi: "Vì sao gửi theo lô 5–10MB qua _bulk API với mức đồng thời có kiểm soát lại đạt thông lượng vượt trội gấp nhiều lần so với ghi từng document lẻ qua HTTP?"
+    options:
+      - "_bulk bypasses primary-to-replica replication and skips writing to the Lucene translog"
+      - "It amortizes HTTP/TCP round-trip overhead, JSON parsing, and write thread-pool scheduling across thousands of operations while keeping per-request heap buffers small enough to avoid GC pressure"
+      - "Sending 500MB bulk requests is even faster because Coordinating Nodes stream NDJSON without buffering in RAM"
+      - "_bulk disables analyzer tokenization and stores raw JSON directly into Doc Values"
+    options_vi:
+      - "_bulk bỏ qua quá trình nhân bản từ primary sang replica và không ghi vào Lucene translog"
+      - "Nó phân bổ chi phí HTTP/TCP round-trip, parse JSON và điều phối write thread-pool cho hàng nghìn thao tác cùng lúc, đồng thời giữ kích thước gói đủ gọn để tránh áp lực GC heap"
+      - "Gửi gói bulk 500MB còn nhanh hơn nữa vì Coordinating Node stream NDJSON mà không cần buffer trên RAM"
+      - "_bulk tắt hoàn toàn bước tách token của analyzer và lưu thẳng JSON thô vào Doc Values"
+    correct_index: 1
+    explanation: "Single-doc writes waste most CPU/latency on network round-trips and thread-pool dispatch, whereas oversized (>50MB) bulk requests pin massive byte arrays on Coordinating Node heap. Tuning batches to ~5–10MB (with flush-by-size, doc-count, or timer) hits the throughput sweet spot."
+    explanation_vi: "Ghi lẻ lãng phí phần lớn tài nguyên cho round-trip mạng và lập lịch thread-pool, còn gói bulk quá to (>50MB) lại chiếm mảng byte khổng lồ trên heap của Coordinating Node. Cỡ lô ~5–10MB kết hợp điều kiện flush theo dung lượng/số doc/thời gian cho hiệu suất tối ưu."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Kafka-to-Elasticsearch Go indexer checks only `if resp.StatusCode == 200` and commits the Kafka offset, while retrying all non-200 items infinitely. What two silent or catastrophic failures result?"
+    prompt_vi: "Một Go indexer đọc Kafka ghi vào Elasticsearch chỉ kiểm tra `if resp.StatusCode == 200` là commit Kafka offset, đồng thời retry vô hạn mọi item lỗi khác. Hai sự cố nghiêm trọng nào sẽ xảy ra?"
+    options:
+      - "HTTP 200 guarantees 100% of bulk items succeeded, so the only risk is committing offsets too slowly"
+      - "Elasticsearch automatically routes 400 mapping errors into a built-in Dead Letter Queue index"
+      - "Retrying 429 EsRejectedExecutionException causes immediate data corruption in Lucene segments"
+      - "Partial failures inside an HTTP 200 bulk response (resp.Errors == true) cause silent permanent data loss, while retrying a 400 mapper_parsing_exception poison pill blocks the Kafka partition forever"
+    options_vi:
+      - "HTTP 200 đảm bảo 100% item trong bulk đã thành công nên rủi ro duy nhất là commit offset chậm"
+      - "Elasticsearch tự động định tuyến mọi lỗi mapping 400 sang một Dead Letter Queue index tích hợp sẵn"
+      - "Retry mã lỗi 429 EsRejectedExecutionException lập tức làm hỏng dữ liệu trong các Lucene segment"
+      - "Lỗi cục bộ bên trong phản hồi bulk HTTP 200 (resp.Errors == true) gây mất dữ liệu âm thầm vĩnh viễn, còn retry vô hạn một bản ghi poison pill lỗi 400 mapper_parsing_exception làm kẹt vĩnh viễn cả Kafka partition"
+    correct_index: 3
+    explanation: "Elasticsearch _bulk returns HTTP 200 even when individual items fail with 400, 409, or 429; consumers MUST inspect resp.Errors and per-item status codes: retry 429/5xx with backoff, route permanent 400 schema errors to a DLQ, and treat 409 with external versioning as an idempotent skip."
+    explanation_vi: "_bulk của Elasticsearch vẫn trả HTTP 200 ngay cả khi nhiều item bên trong lỗi 400, 409 hay 429; indexer bắt buộc phải kiểm tra resp.Errors và mã trạng thái từng item: retry có backoff với 429/5xx, đẩy lỗi schema 400 sang DLQ, và bỏ qua an toàn mã 409 khi dùng external versioning."
+  - id: q3
+    section_anchor: bulk-tradeoffs
+    prompt: "When using version_type=external with Kafka at-least-once delivery during bulk upserts, how should the indexer handle an item returning HTTP 409 Conflict?"
+    prompt_vi: "Khi dùng version_type=external với mô hình giao nhận at-least-once của Kafka trong bulk upsert, indexer phải xử lý ra sao nếu một item trả về HTTP 409 Conflict?"
+    options:
+      - "Treat HTTP 409 as an idempotent success and skip it without retrying or sending to the DLQ, because Elasticsearch already holds an equal or newer version of that document"
+      - "Retry the item with exponential backoff up to 10 times until the version conflict clears"
+      - "Send the item to the Dead Letter Queue and halt the Kafka consumer group for manual intervention"
+      - "Delete the document first and re-insert it without a version parameter to force overwrite"
+    options_vi:
+      - "Coi HTTP 409 là thành công có tính idempotent và bỏ qua (không retry, không đẩy vào DLQ), vì Elasticsearch đã lưu phiên bản bằng hoặc mới hơn của document đó"
+      - "Retry item đó với exponential backoff tối đa 10 lần cho tới khi hết xung đột phiên bản"
+      - "Đẩy item vào Dead Letter Queue và dừng toàn bộ Kafka consumer group để kỹ sư xử lý thủ công"
+      - "Xóa document hiện tại trước rồi chèn lại không kèm tham số version để ép ghi đè"
+    correct_index: 0
+    explanation: "Under at-least-once delivery or out-of-order replays, an older event arrives with version <= current document version, causing Elasticsearch to reject the stale overwrite with 409. Skipping 409 preserves monotonicity cleanly."
+    explanation_vi: "Với at-least-once delivery hoặc replay sự kiện lệch thứ tự, bản ghi cũ hơn sẽ mang version <= version hiện tại và bị Elasticsearch từ chối bằng mã 409 để bảo vệ dữ liệu mới hơn. Bỏ qua 409 đảm bảo tính đơn điệu và idempotency."

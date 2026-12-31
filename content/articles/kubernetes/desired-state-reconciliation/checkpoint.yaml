@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: k8s-desired-state-reconciliation
+article_slug: articles/kubernetes/desired-state-reconciliation
+title: "Desired State và Reconciliation: đọc control loop Kubernetes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "loop"
+    prompt: "Why are Kubernetes controllers designed around level-triggered reconciliation loops rather than pure edge-triggered event handlers?"
+    prompt_vi: "Vì sao các controller trong Kubernetes thiết kế theo vòng lặp reconciliation level-triggered thay vì chỉ xử lý sự kiện edge-triggered?"
+    options:
+      - "Because level-triggered controllers SSH straight onto nodes to edit running containers without touching kube-apiserver"
+      - "Because level-triggered loops execute synchronous ACID transactions spanning Deployment, Scheduler, and Kubelet"
+      - "Because even after a controller restart or missed watch event, the next loop reads full current vs. desired state from the Informer cache and heals drift with backoff"
+      - "Because edge-triggered handlers cannot read metadata.ownerReferences on ReplicaSets or Pods"
+    options_vi:
+      - "Vì controller level-triggered SSH trực tiếp vào worker node để sửa container mà không cần đi qua kube-apiserver"
+      - "Vì vòng lặp level-triggered thực thi giao dịch ACID đồng bộ xuyên suốt Deployment, Scheduler và Kubelet"
+      - "Vì kể cả khi controller restart hay bỏ lỡ watch event, vòng reconcile kế tiếp vẫn đọc trạng thái toàn cục từ Informer cache và bù độ lệch kèm backoff"
+      - "Vì cơ chế edge-triggered không đọc được trường metadata.ownerReferences trên ReplicaSet hay Pod"
+    correct_index: 2
+    explanation: "Edge-triggered hooks drift whenever an event is missed; level-triggered controllers repeatedly diff desired spec against observed Informer cache state, retrying transient errors like 409 conflicts with exponential backoff until converged."
+    explanation_vi: "Script edge-triggered dễ trôi trạng thái nếu mất một sự kiện; controller level-triggered luôn so sánh lại spec với trạng thái thực trong Informer cache, chạy lặp kèm exponential backoff khi gặp lỗi tạm thời như conflict 409."
+  - id: q2
+    section_anchor: "ownership"
+    prompt: "Running kubectl delete pod on a Deployment-managed Pod immediately spawns a replacement Pod with a new metadata.uid; on another cluster, a Deployment's replicas bounce up and down repeatedly. What explains both?"
+    prompt_vi: "Chạy kubectl delete pod trên một Pod thuộc Deployment lập tức tạo ra Pod thay thế có metadata.uid mới; ở cụm khác, số replica của Deployment liên tục tăng giảm qua lại. Nguyên nhân của cả hai là gì?"
+    options:
+      - "Pod ownerReferences point to a ReplicaSet (owned by Deployment), which immediately recreates the Pod with a new UID; replica oscillation is controller fighting between HPA and GitOps syncing static spec.replicas"
+      - "Kubelet restarted the container inside the same Pod, which always generates a brand-new metadata.uid and Pod IP"
+      - "Deleting a Pod cascades upward to delete the parent ReplicaSet, forcing the Deployment to oscillate replicas"
+      - "kube-scheduler keeps re-binding the deleted Pod because spec.nodeName stays locked until the Deployment is deleted"
+    options_vi:
+      - "ownerReferences của Pod trỏ tới ReplicaSet (do Deployment sở hữu) nên ReplicaSet lập tức tạo Pod mới có UID mới; còn dao động replica là controller fighting giữa HPA và GitOps liên tục sync đè spec.replicas tĩnh"
+      - "Kubelet chỉ khởi động lại container trong cùng Pod và thao tác đó luôn sinh metadata.uid cùng Pod IP hoàn toàn mới"
+      - "Xóa Pod sẽ xóa dây chuyền ngược lên ReplicaSet cha khiến Deployment dao động số lượng replica liên tục"
+      - "kube-scheduler liên tục gán lại Pod vừa xóa vì spec.nodeName bị khóa cứng tới khi xóa Deployment"
+    correct_index: 0
+    explanation: "Deployment owns ReplicaSets and ReplicaSets own Pods via metadata.ownerReferences, so deleting a Pod only replaces an instance; fix controller fighting by removing static spec.replicas from Git or ignoring it in Argo CD."
+    explanation_vi: "Deployment sở hữu ReplicaSet và ReplicaSet sở hữu Pod qua metadata.ownerReferences nên xóa Pod chỉ làm ReplicaSet tạo bản mới; tránh controller fighting bằng cách bỏ spec.replicas khỏi Git hoặc bật ignoreDifferences khi có HPA."
+  - id: q3
+    section_anchor: "what-does-not-reconcile"
+    prompt: "How does a container restart inside a Pod differ from Pod replacement by a ReplicaSet, and why does having a Deployment object not guarantee Ready Pods?"
+    prompt_vi: "Khởi động lại container trong cùng Pod khác gì với việc ReplicaSet thay mới Pod, và vì sao tồn tại Deployment object không đồng nghĩa có Pod Ready?"
+    options:
+      - "A container restart relocates the workload to a healthier node with a new IP, whereas Pod replacement keeps the old UID and emptyDir"
+      - "Container restart keeps Pod IP, UID, and emptyDir on the same node, whereas ReplicaSet replacement creates a clean Pod with a new IP/UID; reconciliation still stalls if nodes lack capacity, images fail, or admission blocks"
+      - "Deleting a Pod automatically orphans its ReplicaSet unless foreground cascading deletion is explicitly requested"
+      - "Custom controllers should write a fresh timestamp into status on every reconcile so kube-apiserver confirms liveness"
+    options_vi:
+      - "Khởi động lại container chuyển workload sang node khỏe hơn với IP mới, còn thay mới Pod giữ nguyên UID và emptyDir cũ"
+      - "Container restart giữ nguyên Pod IP, UID và emptyDir trên cùng node, còn ReplicaSet thay Pod sẽ lập lịch Pod sạch có IP/UID mới; vòng reconcile vẫn kẹt nếu thiếu CPU/RAM, sai image, lỗi PVC hoặc bị admission chặn"
+      - "Xóa một Pod sẽ tự động tách ReplicaSet cha sang trạng thái orphan trừ khi chỉ định xóa kiểu foreground"
+      - "Custom controller nên ghi timestamp mới vào status ở mọi vòng reconcile để kube-apiserver biết controller còn sống"
+    correct_index: 1
+    explanation: "Kubelet container restarts stay on the same node/IP/UID, whereas ReplicaSet replacements create a new Pod object; always compare spec.replicas with status.readyReplicas/availableReplicas and inspect Events (and avoid hot-loop status timestamp writes)."
+    explanation_vi: "Container restart giữ nguyên Pod object, IP và node, trong khi thay mới Pod tạo đối tượng hoàn toàn mới; luôn đối chiếu spec.replicas với status.readyReplicas/availableReplicas cùng Events (và tránh vòng hot-loop ghi timestamp vào status)."

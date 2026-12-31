@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-07-waitgroup
+article_slug: articles/golang/waitgroup
+title: "WaitGroup Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "In a batch enricher, N goroutines each write into their own unique index results[idx] of a pre-allocated slice and call defer wg.Done(). Why can the caller safely read results after wg.Wait() with no extra mutex?"
+    prompt_vi: "Trong hàm xử lý theo lô, N goroutine ghi vào từng chỉ số tách biệt results[idx] của slice cấp phát sẵn rồi gọi defer wg.Done(). Vì sao caller đọc results an toàn sau wg.Wait() mà không cần mutex phụ?"
+    options:
+      - "wg.Done() happens-before wg.Wait() returns, and disjoint slice indices prevent overlapping writes"
+      - "Allocating make([]Profile, len(ids)) automatically wraps every element assignment in an atomic store"
+      - "Calling wg.Wait() suspends garbage collection and copies worker stacks into the caller's stack frame"
+      - "Slice elements in Go stay goroutine-local until sent across an unbuffered synchronization channel"
+    options_vi:
+      - "wg.Done() có quan hệ happens-before với lúc wg.Wait() trả về, còn chỉ số tách biệt tránh ghi đè nhau"
+      - "Cấp phát make([]Profile, len(ids)) tự động bọc mọi phép gán phần tử bằng một lệnh ghi atomic"
+      - "Gọi wg.Wait() tạm dừng bộ thu gom rác và sao chép stack worker vào stack frame của hàm gọi"
+      - "Phần tử slice trong Go mặc định cục bộ theo goroutine cho tới khi truyền qua unbuffered channel"
+    correct_index: 0
+    explanation: "Per the Go Memory Model, every wg.Done() happens-before wg.Wait() returns, guaranteeing visibility of all prior worker writes while distinct pre-allocated indices prevent concurrent write races."
+    explanation_vi: "Theo Go Memory Model, mọi wg.Done() tạo cạnh happens-before với thời điểm wg.Wait() kết thúc, đảm bảo caller thấy đủ dữ liệu worker ghi trong khi các chỉ số tách biệt loại trừ xung đột ghi."
+  - id: q2
+    section_anchor: s4
+    prompt: "A loop runs go func() { wg.Add(1); defer wg.Done(); work() }() and then calls wg.Wait(). Under load, the parent sporadically returns early or panics with WaitGroup is reused before previous Wait has returned. Why?"
+    prompt_vi: "Một vòng lặp chạy go func() { wg.Add(1); defer wg.Done(); work() }() rồi gọi wg.Wait(). Dưới tải, hàm cha lúc return sớm khi việc chưa xong, lúc panic WaitGroup is reused before previous Wait has returned. Vì sao?"
+    options:
+      - "wg.Add(1) can only be called once per WaitGroup variable and rejects repeated calls inside loops"
+      - "defer wg.Done() runs before wg.Add(1) whenever the goroutine migrates onto a different OS thread"
+      - "wg.Wait() can run while the counter is still 0 before the child calls wg.Add(1); call Add before go"
+      - "Capturing wg inside a closure passes sync.WaitGroup by value and resets its counter every iteration"
+    options_vi:
+      - "wg.Add(1) chỉ được gọi đúng một lần trên mỗi biến WaitGroup và từ chối gọi lặp trong vòng lặp"
+      - "defer wg.Done() chạy trước wg.Add(1) mỗi khi goroutine được chuyển sang chạy trên OS thread khác"
+      - "wg.Wait() có thể chạy lúc counter vẫn bằng 0 trước khi goroutine con gọi Add; phải gọi Add trước go"
+      - "Bắt biến wg trong closure truyền sync.WaitGroup theo giá trị làm reset bộ đếm về 0 ở mỗi vòng"
+    correct_index: 2
+    explanation: "Goroutine startup is asynchronous, so calling wg.Add(1) inside the child races with wg.Wait() on the parent; always call wg.Add synchronously before the go statement (and pass *sync.WaitGroup, never by value)."
+    explanation_vi: "Goroutine con khởi chạy bất đồng bộ nên đặt wg.Add(1) bên trong sẽ race với wg.Wait() ở cha; luôn gọi wg.Add đồng bộ trước lệnh go (và truyền *sync.WaitGroup nếu đưa sang hàm khác)."
+  - id: q3
+    section_anchor: s5
+    prompt: "When running concurrent downstream calls where the first failure must cancel sibling calls, surface the error, and cap concurrency at 8, why prefer golang.org/x/sync/errgroup over bare sync.WaitGroup?"
+    prompt_vi: "Khi chạy đồng thời nhiều lời gọi downstream mà lỗi đầu tiên cần hủy ngay các tác vụ còn lại, trả lỗi về caller và giới hạn 8 tác vụ chạy song song, vì sao nên dùng golang.org/x/sync/errgroup thay vì sync.WaitGroup thuần?"
+    options:
+      - "sync.WaitGroup cannot synchronize more than GOMAXPROCS goroutines concurrently without deadlocking"
+      - "errgroup forcibly terminates sibling goroutines so workers no longer need to check ctx.Done()"
+      - "sync.WaitGroup drops happens-before visibility on ARM64 CPUs whenever a task returns an error"
+      - "WaitGroup only waits; errgroup adds first-error propagation, WithContext cancellation, and SetLimit(n)"
+    options_vi:
+      - "sync.WaitGroup không thể đồng bộ quá GOMAXPROCS goroutine cùng lúc mà không gây deadlock"
+      - "errgroup cưỡng bức dừng các goroutine anh em nên worker không cần kiểm tra ctx.Done() nữa"
+      - "sync.WaitGroup mất đảm bảo happens-before trên CPU ARM64 khi có tác vụ trả về lỗi"
+      - "WaitGroup chỉ biết chờ; errgroup tích hợp sẵn truyền lỗi đầu tiên, hủy qua WithContext và SetLimit(n)"
+    correct_index: 3
+    explanation: "sync.WaitGroup has no built-in error return, sibling cancellation, or concurrency limit; golang.org/x/sync/errgroup provides WithContext cancellation, first-error propagation, and g.SetLimit(8) directly."
+    explanation_vi: "sync.WaitGroup không truyền lỗi, không cancel sibling và không giới hạn concurrency; golang.org/x/sync/errgroup cung cấp trọn bộ WithContext, trả lỗi đầu tiên và g.SetLimit(8)."

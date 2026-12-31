@@ -1,1 +1,102 @@
-<p class="lead">At-least-once là lựa chọn rất phổ biến vì dễ phục hồi. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="process-roi-commit">Process rồi commit</h2><p>Pattern phổ biến: đọc record → thực hiện side effect → commit offset. Nếu crash sau side effect nhưng trước commit, record sẽ chạy lại.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="At-least-once path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">At-least-once path</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Read</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Side Effect</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Commit</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Crash?</text></svg><figcaption>Duplicate là failure mode bình thường.</figcaption></figure><h2 id="idempotent-consumer">Idempotent consumer</h2><p>Dùng business key hoặc event ID để side effect lặp lại vẫn cho cùng kết quả. Ví dụ insert với unique constraint, UPSERT hoặc bảng processed_events.</p><h2 id="inbox-pattern">Inbox pattern</h2><p>Khi cần transaction với database, có thể ghi event ID và domain update trong cùng DB transaction. Duplicate lần sau bị unique constraint loại bỏ.</p><h2 id="commit-batch">Commit batch</h2><p>Commit theo batch giảm overhead nhưng mở rộng replay window. Chọn dựa trên cost duplicate và throughput.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>At-least-once đòi hỏi idempotent side effects.</li><li>Commit offset không phải business transaction.</li><li>Replay window là tham số thiết kế.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">At-least-once kết hợp manual commit và idempotent consumer là mặc định an toàn cho Kafka production vì dễ phục hồi sạch sẽ khi pod crash hoặc rebalance.</p>
+
+<h2 id="process-roi-commit">Process rồi commit</h2>
+<p>Bật <code>enable.auto.commit=true</code> khiến client tự commit offset theo timer nền ngay sau <code>PollFetches</code>, bất kể DB đã ghi xong hay chưa — pod bị OOMKill giữa chừng sẽ làm mất dữ liệu âm thầm. Với <code>franz-go</code>, hãy dùng <code>kgo.DisableAutoCommit()</code>, hoàn tất DB commit trước rồi mới gọi <code>MarkCommitRecords</code> kết hợp <code>CommitMarkedOffsets</code> (hoặc <code>CommitRecords</code> cho từng nhóm bản ghi liên tục). Đồng thời đăng ký <code>kgo.BlockRebalanceOnPoll()</code> cùng hook <code>kgo.OnPartitionsRevoked</code> để flush và commit sạch toàn bộ offset đã xử lý xong ngay trước khi cooperative rebalance thu hồi partition về pod khác.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="At-least-once path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">At-least-once path</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Read</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Side Effect</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Commit</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Crash?</text></svg><figcaption>Crash giữa Side Effect và Commit là tình huống bình thường; duplicate phải là đầu vào hợp lệ.</figcaption></figure>
+
+<h2 id="idempotent-consumer">Idempotent consumer</h2>
+<p>Vì Kafka offset tách rời DB nghiệp vụ, mọi side effect phải đảm bảo chạy lại vẫn ra cùng trạng thái: dùng natural idempotency (<code>UPDATE orders SET status=$1, version=$2 WHERE id=$3 AND version &lt; $2</code>) hoặc synthetic idempotency qua khóa <code>event_id UNIQUE</code>.</p>
+
+<h2 id="inbox-pattern">Inbox pattern</h2>
+<p>Gộp thao tác chèn bảng <code>processed_events</code> và cập nhật domain vào cùng một PostgreSQL transaction; bản ghi trùng lặp sẽ bị <code>ON CONFLICT DO NOTHING</code> loại bỏ trước khi commit offset Kafka:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">cl, err := kgo.NewClient(
+    kgo.SeedBrokers(brokers...),
+    kgo.ConsumerGroup("billing-cg"),
+    kgo.ConsumeTopics("order-events"),
+    kgo.DisableAutoCommit(),
+    kgo.BlockRebalanceOnPoll(),
+    kgo.OnPartitionsRevoked(func(ctx context.Context, c *kgo.Client, _ map[string][]int32) {
+        _ = c.CommitMarkedOffsets(ctx)
+    }),
+)
+tx, _ := db.Begin(ctx)
+tag, err := tx.Exec(ctx,
+    `INSERT INTO processed_events(event_id, partition, offset_num)
+     VALUES ($1, $2, $3) ON CONFLICT (event_id) DO NOTHING`,
+    evt.ID, rec.Partition, rec.Offset,
+)
+if err == nil &amp;&amp; tag.RowsAffected() == 1 {
+    _, err = tx.Exec(ctx, `UPDATE wallets SET balance = balance - $1 WHERE id = $2`, evt.Amount, evt.WalletID)
+}
+if err == nil &amp;&amp; tx.Commit(ctx) == nil {
+    cl.MarkCommitRecords(rec)
+}
+_ = cl.CommitMarkedOffsets(ctx)</code></pre>
+
+<h2 id="commit-batch">Commit batch</h2>
+<p>Commit từng bản ghi giữ replay window bằng 1 nhưng tăng tải ghi lên <code>__consumer_offsets</code>; commit theo batch kèm <code>OnPartitionsRevoked</code> cân bằng tốt thông lượng và chi phí deduplication:</p>
+
+<table>
+<thead>
+<tr>
+<th>Chiến lược commit</th>
+<th>Mất dữ liệu</th>
+<th>Replay window</th>
+<th>Overhead broker</th>
+<th>Phù hợp khi</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Auto-commit định kỳ</td>
+<td>Cao</td>
+<td>5s hoặc mất hẳn</td>
+<td>Thấp</td>
+<td>Metrics/log không quan trọng</td>
+</tr>
+<tr>
+<td>Manual từng record</td>
+<td>Không</td>
+<td>1 record</td>
+<td>Rất cao</td>
+<td>Tải thấp, dedup đắt đỏ</td>
+</tr>
+<tr>
+<td>Manual sau DB batch tx</td>
+<td>Không</td>
+<td>1 batch</td>
+<td>Thấp</td>
+<td>Thanh toán, đơn hàng, tồn kho</td>
+</tr>
+<tr>
+<td>Mark + flush định kỳ + Revoke</td>
+<td>Không</td>
+<td>1–2 giây</td>
+<td>Rất thấp</td>
+<td>High-throughput có Inbox/UPSERT</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout warn"><strong>Bẫy offset leapfrogging</strong>Không gọi <code>CommitUncommittedOffsets</code> khi xử lý bất đồng bộ: commit offset record N+5 sẽ âm thầm bỏ qua record N đang lỗi phía trước. Chỉ đánh dấu record đã hoàn tất liên tục bằng <code>MarkCommitRecords</code>.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Silent data loss do auto-commit:</strong> Pod OOMKill giữa lúc gọi DB nhưng background timer đã gửi <code>OffsetCommit</code>. <em>Khắc phục:</em> bật <code>DisableAutoCommit()</code> và commit sau <code>tx.Commit()</code>. <em>Tín hiệu:</em> đối chiếu tổng dòng <code>processed_events</code> với <code>kafka_consumergroup_current_offset</code> và <code>consumer_commit_errors_total</code>.</li>
+<li><strong>Duplicate storm khi deploy/scale:</strong> Consumer xử lý xong hàng nghìn record nhưng chưa flush trong <code>OnPartitionsRevoked</code>, khiến pod mới replay toàn bộ cửa sổ. <em>Khắc phục:</em> dùng <code>BlockRebalanceOnPoll()</code> + <code>CommitMarkedOffsets</code> trong hook revoke. <em>Tín hiệu:</em> <code>consumer_group_rebalances_total</code> và <code>inbox_duplicate_skipped_total</code>.</li>
+<li><strong>Bảng <code>processed_events</code> phình to gây timeout poll:</strong> Index vượt RAM làm DB tx vượt <code>max.poll.interval.ms</code>, kích hoạt rebalance lặp. <em>Khắc phục:</em> partition bảng theo ngày và drop partition cũ hơn topic retention. <em>Tín hiệu:</em> <code>db_inbox_tx_duration_seconds</code> (p99) và <code>consumer_poll_interval_seconds</code>.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Tắt auto-commit trên mọi consumer nghiệp vụ; chỉ commit sau khi DB transaction đã bền vững.</li>
+<li>Bắt buộc gắn <code>BlockRebalanceOnPoll()</code> cùng <code>OnPartitionsRevoked</code> để flush offset sạch trước rebalance.</li>
+<li>Dùng Inbox pattern (<code>processed_events</code> cùng DB tx) hoặc monotonic UPSERT để vô hiệu hóa duplicate.</li>
+<li>Partition bảng inbox theo thời gian khớp với retention horizon của Kafka topic.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

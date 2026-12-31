@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-09-aggregations
+article_slug: articles/elasticsearch/aggregations
+title: "Aggregations Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: agg-categories
+    prompt: "Why can a terms aggregation return slightly inaccurate doc_count values across a multi-shard index, and how do you detect and tighten its error bound?"
+    prompt_vi: "Vì sao một terms aggregation trên index nhiều shard có thể trả về doc_count hơi sai lệch, và làm thế nào phát hiện cũng như thu hẹp sai số đó?"
+    options:
+      - "terms aggregations sample only 10% of Lucene segments unless fielddata is enabled on keyword fields"
+      - "Each shard returns only its local top shard_size terms to the Coordinating Node, so a globally popular term can miss a shard's local cut; inspect doc_count_error_upper_bound and increase shard_size"
+      - "Coordinating nodes round doc_count using HyperLogLog++ automatically unless size is set to 0"
+      - "Distributed terms aggregations skip replica shards completely, dropping half of all documents"
+    options_vi:
+      - "terms aggregation chỉ lấy mẫu ngẫu nhiên 10% Lucene segment trừ khi bật fielddata trên trường keyword"
+      - "Mỗi shard chỉ gửi về Coordinating Node top shard_size term cục bộ nên một term phổ biến toàn cục có thể bị lọt khỏi danh sách cắt ở vài shard; kiểm tra doc_count_error_upper_bound và tăng shard_size"
+      - "Coordinating node tự làm tròn doc_count bằng HyperLogLog++ trừ khi đặt size bằng 0"
+      - "terms aggregation phân tán bỏ qua toàn bộ replica shard làm rơi mất một nửa số document"
+    correct_index: 1
+    explanation: "Distributed terms aggregations merge top-K local lists from each shard rather than transferring every unique term over the network. Checking doc_count_error_upper_bound and raising shard_size reduces missed local counts (at the expense of extra memory/network)."
+    explanation_vi: "terms aggregation phân tán gom top-K cục bộ từ mỗi shard thay vì truyền toàn bộ danh sách term qua mạng. Kiểm tra doc_count_error_upper_bound và nâng shard_size giúp giảm sai số đếm (đánh đổi thêm một phần RAM và mạng)."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A dashboard runs a 3-level nested terms aggregation (user_id -> url -> status_code) on high-cardinality fields, triggering too_many_buckets_exception and Coordinating Node heap spikes. What is the root cause and safer alternative?"
+    prompt_vi: "Một dashboard chạy terms aggregation lồng 3 cấp (user_id -> url -> status_code) trên các trường cardinality cao, lập tức gây lỗi too_many_buckets_exception và heap spike trên Coordinating Node. Nguyên nhân gốc và giải pháp an toàn hơn là gì?"
+    options:
+      - "Raise search.max_buckets to 10,000,000 and set terms.size to 100,000 so the Coordinating Node finishes in one pass"
+      - "Move the nested aggregations into bool.filter so they are cached as roaring bitsets"
+      - "Cartesian bucket explosion creates millions of candidate buckets in heap (especially under default depth_first collection); switch to breadth_first pruning for heavy sub-aggs or paginate buckets with a composite aggregation"
+      - "Enable track_total_hits: false, which eliminates all memory allocation for nested buckets"
+    options_vi:
+      - "Nâng search.max_buckets lên 10,000,000 và đặt terms.size thành 100,000 để Coordinating Node tính xong trong một lượt"
+      - "Chuyển toàn bộ aggregation lồng nhau vào bool.filter để được cache dưới dạng roaring bitset"
+      - "Bùng nổ tổ hợp bucket tạo hàng triệu bucket trên heap (đặc biệt khi dùng collect_mode: depth_first mặc định); hãy chuyển sang breadth_first để cắt top bucket trước khi tính sub-agg hoặc dùng composite aggregation để phân trang bucket"
+      - "Đặt track_total_hits: false để loại bỏ hoàn toàn cấp phát bộ nhớ cho các bucket lồng nhau"
+    correct_index: 2
+    explanation: "Multiplying three high-cardinality terms levels creates a massive bucket tree that trips search.max_buckets (default 65,536) or the Parent Circuit Breaker. Using collect_mode: breadth_first prunes top parent buckets before computing child sub-aggs, and composite aggregations stream paginated multi-key buckets safely."
+    explanation_vi: "Nhân tổ hợp 3 cấp terms cardinality cao sinh ra cây bucket khổng lồ chạm trần search.max_buckets (mặc định 65,536) hoặc Parent Circuit Breaker. Chuyển collect_mode sang breadth_first giúp cắt bớt parent bucket trước khi tính sub-agg, còn composite aggregation cho phép phân trang an toàn tập bucket lớn."
+  - id: q3
+    section_anchor: agg-tradeoffs
+    prompt: "An API endpoint only needs faceted brand counts (no search hits) over a small matched subset of documents on a high-cardinality keyword field. Which two aggregation optimizations minimize latency and heap cost?"
+    prompt_vi: "Một API chỉ cần trả số đếm facet theo thương hiệu (không cần danh sách hits) trên một tập kết quả khớp nhỏ thuộc trường keyword có cardinality rất lớn. Hai tối ưu aggregation nào giúp giảm độ trễ và tốn heap nhất?"
+    options:
+      - "Set size: 0 so the query qualifies for the Shard Request Cache, and use execution_hint: \"map\" to aggregate directly on matched values instead of building costly global ordinals"
+      - "Set size: 10000 to pre-warm document fetch buffers and enable fielddata: true for faster ordinal lookups"
+      - "Wrap the aggregation in a post_filter so facets are calculated after slicing the top 10 hits"
+      - "Use a scripted_metric aggregation in Painless to bypass Doc Values completely"
+    options_vi:
+      - "Đặt size: 0 để truy vấn tận dụng Shard Request Cache, và đặt execution_hint: \"map\" để gom nhóm trực tiếp trên tập khớp nhỏ thay vì xây bảng global ordinals tốn kém"
+      - "Đặt size: 10000 để làm nóng bộ đệm fetch document và bật fielddata: true để tra cứu ordinal nhanh hơn"
+      - "Bọc aggregation vào trong post_filter để facet chỉ tính sau khi cắt top 10 hits"
+      - "Dùng scripted_metric bằng Painless để bỏ qua hoàn toàn cấu trúc Doc Values"
+    correct_index: 0
+    explanation: "Elasticsearch's Shard Request Cache only caches requests with size: 0. Meanwhile, when a filter narrows results to few documents on a high-cardinality field, execution_hint: \"map\" avoids eagerly constructing large global ordinal tables in heap."
+    explanation_vi: "Shard Request Cache của Elasticsearch chỉ cache các truy vấn có size: 0. Đồng thời, khi bộ lọc thu hẹp còn ít document trên trường có cardinality lớn, execution_hint: \"map\" tránh được chi phí xây bảng global ordinals nặng nề trên heap."

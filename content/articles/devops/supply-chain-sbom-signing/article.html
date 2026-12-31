@@ -1,0 +1,193 @@
+<p class="lead">Hơn 75% mã nguồn trong một dịch vụ hiện đại đến từ thư viện mã nguồn mở, base image và công cụ build bên thứ ba. Một hệ thống chạy tường lửa chặt chẽ đến đâu vẫn có thể bị chiếm quyền hoàn toàn nếu kẻ tấn công chèn mã độc vào một thư viện transitive, chiếm quyền tài khoản CI hoặc tráo đổi container image trên registry. <strong>Software Supply Chain Security</strong> giải quyết bài toán này bằng ba trụ cột mật mã học liên hoàn: <strong>SBOM</strong> (biết rõ bên trong artifact có gì), <strong>SLSA Provenance</strong> (chứng minh artifact được build ở đâu, từ commit nào) và <strong>Image Signing + Admission Verification</strong> (chỉ cho phép artifact đã xác thực chạy trên production).</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ chuỗi cung ứng phần mềm từ CI Build đạt chuẩn SLSA sinh SBOM và ký Sigstore Cosign lưu OCI Referrers tới cổng xác minh Admission Controller">
+    <defs>
+      <marker id="arr-supply-chain-sbom-signing" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Bảo mật Chuỗi Cung ứng: SLSA Provenance, SBOM và Keyless Signing</text>
+
+    <rect x="16" y="40" width="146" height="64" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="89" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. Hardened CI</text>
+    <text x="89" y="79" text-anchor="middle" fill="#0369a1" font-size="9">SLSA Build L3</text>
+    <text x="89" y="94" text-anchor="middle" fill="#334155" font-size="8">Isolated Runner · OIDC</text>
+
+    <rect x="188" y="40" width="154" height="64" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="265" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. Sign &amp; Attest</text>
+    <text x="265" y="79" text-anchor="middle" fill="#5b21b6" font-size="9">Cosign + Fulcio + Rekor</text>
+    <text x="265" y="94" text-anchor="middle" fill="#334155" font-size="8">Chứng chỉ ngắn hạn · Log</text>
+
+    <rect x="368" y="40" width="152" height="64" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="444" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">3. OCI Registry</text>
+    <text x="444" y="79" text-anchor="middle" fill="#92400e" font-size="9">Image@sha256 + Bundle</text>
+    <text x="444" y="94" text-anchor="middle" fill="#334155" font-size="8">SBOM · Provenance · Sig</text>
+
+    <rect x="546" y="40" width="158" height="64" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+    <text x="625" y="62" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">4. Admission Gate</text>
+    <text x="625" y="79" text-anchor="middle" fill="#166534" font-size="9">Kyverno / Ratify</text>
+    <text x="625" y="94" text-anchor="middle" fill="#334155" font-size="8">Verify trước khi lập lịch</text>
+
+    <line x1="162" y1="72" x2="186" y2="72" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-supply-chain-sbom-signing)"/>
+    <line x1="342" y1="72" x2="366" y2="72" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-supply-chain-sbom-signing)"/>
+    <line x1="520" y1="72" x2="544" y2="72" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-supply-chain-sbom-signing)"/>
+
+    <rect x="16" y="130" width="326" height="72" rx="8" fill="#f8fafc" stroke="#475569" stroke-width="1.4"/>
+    <text x="179" y="151" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Chứng thực gắn chặt với Digest (in-toto Attestations)</text>
+    <text x="179" y="169" text-anchor="middle" fill="#334155" font-size="9">• SBOM (SPDX / CycloneDX): Bản kê toàn bộ gói OS &amp; ứng dụng</text>
+    <text x="179" y="186" text-anchor="middle" fill="#334155" font-size="9">• SLSA Provenance: Commit SHA, Workflow URI, Builder ID</text>
+
+    <rect x="368" y="130" width="336" height="72" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+    <text x="536" y="151" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Thực thi Zero-Trust tại Production (Fail-Closed)</text>
+    <text x="536" y="169" text-anchor="middle" fill="#7f1d1d" font-size="9">• Chặn ngay image chưa ký hoặc ký bởi OIDC identity lạ</text>
+    <text x="536" y="186" text-anchor="middle" fill="#7f1d1d" font-size="9">• Chặn mutable tag (:latest) và cảnh báo CVE mới theo SBOM</text>
+  </svg>
+  <figcaption>Bảo mật chuỗi cung ứng chỉ trọn vẹn khi chữ ký mật mã học sinh ra từ CI độc lập được xác minh tự động ngay tại cổng Admission Controller của cụm production.</figcaption>
+</figure>
+
+<section id="sbom-and-slsa">
+  <h2>1. Hiểu đúng bản chất của SBOM, VEX và Khung SLSA</h2>
+  <p>Khi một lỗ hổng nghiêm trọng tương tự Log4Shell hay XZ Utils bùng phát, câu hỏi đầu tiên ban điều hành đặt ra trong vòng 15 phút là: <em>"Dịch vụ nào trên production đang chứa gói thư viện này ở phiên bản nào?"</em>. Nếu không có <strong>SBOM (Software Bill of Materials)</strong>, đội kỹ thuật phải lục soát hàng trăm repository và quét lại từng container đang chạy một cách chắp vá. SBOM là bản kê khai nguyên liệu có cấu trúc máy đọc được (chuẩn <strong>SPDX</strong> hoặc <strong>CycloneDX</strong>) liệt kê toàn bộ gói hệ điều hành, thư viện trực tiếp, thư viện bắc cầu (transitive) cùng hàm băm và giấy phép đi kèm, được sinh tự động ngay tại thời điểm build.</p>
+  <p>Tuy nhiên, SBOM đơn lẻ vẫn tạo ra cơn bão cảnh báo giả (alert fatigue) khi máy quét báo 40 CVE nhưng 35 lỗ hổng nằm trong hàm không bao giờ được gọi hoặc bị vô hiệu hóa ở cấu hình runtime. Đó là lý do các tổ chức trưởng thành kết hợp thêm <strong>VEX (Vulnerability Exploitability eXchange)</strong> — tài liệu khai báo trạng thái bị ảnh hưởng thực tế (<code>not_affected</code>, <code>affected</code>, <code>fixed</code>) để tách biệt nhiễu với nguy cơ thực sự cần vá khẩn.</p>
+  <p>Song hành cùng SBOM là khung <strong>SLSA (Supply-chain Levels for Software Artifacts)</strong> nhằm bảo vệ tính toàn vẹn của <em>quá trình build</em>. Ở SLSA Build Level 1, hệ thống chỉ cần ghi lại provenance (biên bản xuất xứ). Level 2 yêu cầu provenance được tạo bởi nền tảng build tập trung và ký xác thực. Đến <strong>SLSA Build Level 3</strong> — chuẩn mực cho hệ thống production nhạy cảm — tiến trình build phải chạy trên môi trường cô lập ngắn hạn (ephemeral isolated builder) nơi mã nguồn người dùng không thể truy cập hay giả mạo khóa ký provenance của nền tảng build.</p>
+</section>
+
+<section id="signing-models-comparison">
+  <h2>2. So sánh các mô hình Ký Image và Chứng thực Attestation</h2>
+  <p>Quản lý cặp khóa ký dài hạn (static GPG/RSA private key) từng là rào cản lớn khiến nhiều doanh nghiệp bỏ cuộc với việc ký container image vì rủi ro lộ khóa, quy trình xoay vòng phức tạp và mất khóa khi nhân sự nghỉ việc. Hệ sinh thái <strong>Sigstore (Cosign + Fulcio + Rekor)</strong> đã thay đổi cuộc chơi bằng mô hình Keyless Signing dựa trên OIDC.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>Khóa tĩnh tự quản (Self-managed Keys)</th>
+        <th>Cloud KMS Signing (AWS/GCP KMS)</th>
+        <th>Sigstore Keyless (OIDC + Fulcio + Rekor)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Quản lý khóa riêng</strong></td>
+        <td>Lưu secret trong CI; rủi ro rò rỉ và gánh nặng rotate cao</td>
+        <td>Khóa nằm trong HSM của Cloud KMS, không xuất ra ngoài</td>
+        <td>Sinh cặp khóa tạm thời trong RAM, hết hạn sau ~10 phút</td>
+      </tr>
+      <tr>
+        <td><strong>Bằng chứng danh tính</strong></td>
+        <td>Chỉ chứng minh ai đó có khóa, không rõ workflow nào build</td>
+        <td>Gắn với IAM role, cần đối chiếu thêm audit log cloud</td>
+        <td>Chứng chỉ X.509 nhúng thẳng GitHub Repo, Workflow URI và Commit SHA</td>
+      </tr>
+      <tr>
+        <td><strong>Tính minh bạch (Transparency)</strong></td>
+        <td>Không có log công khai chống chối bỏ</td>
+        <td>Phụ thuộc CloudTrail/Audit Logs nội bộ</td>
+        <td>Ghi bất biến vào Rekor Transparency Log (hoặc Rekor nội bộ cho mạng kín)</td>
+      </tr>
+      <tr>
+        <td><strong>Trường hợp sử dụng</strong></td>
+        <td>Môi trường air-gapped cũ không có KMS/OIDC</td>
+        <td>Doanh nghiệp cần giữ 100% hạ tầng ký trong tài khoản cloud riêng</td>
+        <td>Mặc định khuyến nghị cho CI hiện đại (GitHub Actions, GitLab CI)</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="cosign-and-kyverno">
+  <h2>3. Thực chiến: Sinh SBOM, Ký Cosign và Xác minh tại Kubernetes Admission</h2>
+  <p>Dưới đây là quy trình hoàn chỉnh trong CI để sinh SBOM chuẩn CycloneDX bằng <code>syft</code>, ký image theo <strong>SHA-256 digest</strong> (tuyệt đối không ký theo mutable tag), đính kèm attestation lên OCI Registry và đảm bảo mọi log kiểm toán đều được lọc sạch dữ liệu nhạy cảm trước khi xuất lưu trữ:</p>
+  <pre><code class="language-bash"># 1. Gán biến digest bất biến sau khi push image lên registry
+IMAGE_REF="ghcr.io/org/audit-service@sha256:8e41c7b9d2a0f31e..."
+
+# 2. Sinh SBOM định dạng CycloneDX JSON từ đúng digest đã đẩy
+syft "${IMAGE_REF}" -o cyclonedx-json=sbom.cdx.json
+
+# 3. Ký container image theo cơ chế Keyless OIDC (tạo Sigstore bundle mới)
+cosign sign --yes "${IMAGE_REF}"
+
+# 4. Đính kèm và ký SBOM như một in-toto attestation gắn vào digest
+cosign attest --yes \
+  --predicate sbom.cdx.json \
+  --type cyclonedx \
+  "${IMAGE_REF}"
+
+# 5. Quét lỗ hổng từ chính SBOM (nhanh hơn quét lại cả image) và fail nếu có Critical đã có bản vá
+grype sbom:./sbom.cdx.json --fail-on critical --only-fixed</code></pre>
+  <p>Ký image sẽ chỉ là động tác hình thức nếu cụm Kubernetes production không kiểm tra chữ ký trước khi tạo Pod. Bằng <strong>Kyverno ClusterPolicy</strong> (ở chế độ <code>Enforce</code>), cụm production sẽ đồng thời biến đổi tham chiếu sang digest bất biến, xác minh chữ ký Cosign khớp đúng danh tính OIDC của workflow phát hành chính thức, và từ chối tức thì mọi container không rõ nguồn gốc:</p>
+  <pre><code class="language-yaml">apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-signed-production-images
+spec:
+  validationFailureAction: Enforce
+  background: false
+  webhookTimeoutSeconds: 15
+  failurePolicy: Fail
+  rules:
+    - name: check-cosign-oidc-signature
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["commerce-prod", "payments-prod"]
+      verifyImages:
+        - imageReferences:
+            - "ghcr.io/org/*"
+          mutateDigest: true
+          verifyDigest: true
+          required: true
+          attestors:
+            - entries:
+                - keyless:
+                    subject: "https://github.com/org/platform-services/.github/workflows/release.yml@refs/tags/v*"
+                    issuer: "https://token.actions.githubusercontent.com"
+                    rekor:
+                      url: "https://rekor.sigstore.dev"
+          attestations:
+            - type: https://cyclonedx.org/bom
+              attestors:
+                - entries:
+                    - keyless:
+                        subject: "https://github.com/org/platform-services/.github/workflows/release.yml@refs/tags/v*"
+                        issuer: "https://token.actions.githubusercontent.com"</code></pre>
+</section>
+
+<section id="continuous-monitoring-and-redaction">
+  <h2>4. Giám sát liên tục sau phát hành và An toàn nhật ký kiểm toán</h2>
+  <p>Một image đạt 0 CVE vào lúc 10 giờ sáng hôm nay có thể đột ngột xuất hiện lỗ hổng mức Critical vào 4 giờ chiều khi cơ sở dữ liệu NVD/OSV công bố bản tin mới. Vì SBOM đã được lưu trữ tập trung (trong OCI registry hoặc hệ thống như Dependency-Track), đội bảo mật có thể đối chiếu lại toàn bộ SBOM của các dịch vụ đang chạy với cơ sở dữ liệu lỗ hổng mới mỗi giờ mà <strong>không cần build lại hay kéo lại gigabyte image</strong>.</p>
+  <p>Một yêu cầu kỹ thuật quan trọng khác khi triển khai chuỗi kiểm chứng (attestation, audit logs của Admission Controller và báo cáo quét) là <strong>không làm rò rỉ bí mật hoặc dữ liệu cá nhân (PII) vào bản ghi kiểm toán công khai</strong>. Đặc biệt khi dùng Sigstore Rekor công khai, mọi metadata nằm trong chứng chỉ OIDC (tên repo nội bộ, email tác giả nếu dùng tên miền nhạy cảm) đều được ghi công khai bất biến; doanh nghiệp cần cân nhắc kỹ cấu trúc định danh hoặc triển khai cụm Sigstore/Rekor riêng tư nội bộ cho các hệ thống tuân thủ nghiêm ngặt.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi nghiêm trọng thường gặp khi triển khai Supply Chain Security</h2>
+  <ul>
+    <li><strong>Ký theo Mutable Tag (<code>:v1.2.0</code> hoặc <code>:latest</code>) thay vì Digest:</strong> Khoảng thời gian vài giây giữa lúc <code>docker push</code> và <code>cosign sign</code> tạo ra lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) cho phép tráo tag hoặc khiến chữ ký gắn nhầm sang kiến trúc khác của multi-arch manifest list. <em>Khắc phục:</em> Luôn ký trực tiếp trên manifest list SHA-256 digest do bước push trả về.</li>
+    <li><strong>Cấu hình <code>subject</code> quá rộng trên Kyverno/Policy Controller:</strong> Cho phép <code>subjectRegExp: "https://github.com/org/.*"</code> khiến bất kỳ nhánh dev hay workflow thử nghiệm nào trong tổ chức cũng ký được image hợp lệ cho production. <em>Khắc phục:</em> Khóa chặt đường dẫn workflow phát hành duy nhất và mẫu ref được bảo vệ (ví dụ chỉ <code>@refs/tags/v*</code> hoặc <code>@refs/heads/main</code>).</li>
+    <li><strong>Bật <code>failurePolicy: Fail</code> cho Admission Webhook nhưng bỏ quên ngoại lệ cho chính Namespace hệ thống:</strong> Khi cụm khởi động lại hoặc mạng tới Rekor/registry gián đoạn, Admission Webhook tự chặn cả Pod của chính Kyverno, CoreDNS hoặc CNI khiến toàn cụm rơi vào deadlock không thể hồi phục. <em>Khắc phục:</em> Luôn loại trừ <code>kube-system</code> và namespace chứa chính policy engine khỏi phạm vi chặn, đồng thời cache chứng chỉ gốc (TUF root) cục bộ trong cụm.</li>
+    <li><strong>Rò rỉ dữ liệu nội bộ lên Rekor công khai hoặc quên quét khóa bí mật trước khi đóng gói:</strong> Đẩy tên dự án bảo mật hoặc token lỡ lọt vào biên bản build lên transparency log công khai sẽ không thể xóa bỏ vì Rekor là append-only Merkle tree. <em>Khắc phục:</em> Áp dụng bộ lọc redact nhật ký kiểm toán bắt buộc và chạy máy quét secrets (Gitleaks/TruffleHog) trước bước build &amp; ký.</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Chiến lược áp dụng theo từng giai đoạn (Crawl -&gt; Walk -&gt; Run)</strong>Đừng bật chế độ <code>Enforce</code> ngay ngày đầu tiên trên toàn bộ cụm production. Hãy bắt đầu bằng chế độ <code>Audit</code> trong 2 tuần để phát hiện tất cả Helm chart bên thứ ba và dịch vụ cũ chưa ký, sau đó áp dụng <code>Enforce</code> từng namespace trọng yếu một (bắt đầu từ nhóm thanh toán và xác thực).</div>
+
+<section id="checklist">
+  <h2>6. Checklist bảo mật Chuỗi Cung ứng Phần mềm</h2>
+  <ul class="checklist">
+    <li>Mọi dependency bên thứ ba (Go modules, npm lockfile, base image, GitHub Actions) đều được ghim bằng hash/digest bất biến.</li>
+    <li>CI tự động sinh SBOM (SPDX/CycloneDX) và SLSA Build Provenance cho đúng SHA-256 digest của artifact.</li>
+    <li>Ký container image và attestations bằng Sigstore Cosign (OIDC keyless) hoặc Cloud KMS HSM — không dùng khóa tĩnh trong repo.</li>
+    <li>Admission Controller (Kyverno/Ratify) trên production xác minh chữ ký, khóa chặt <code>issuer</code> + <code>subject</code> của workflow phát hành chính thức.</li>
+    <li>Đã loại trừ namespace hệ thống (<code>kube-system</code>, policy engine) khỏi rule chặn để tránh deadlock khi phục hồi cụm.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://slsa.dev/spec/v1.0/levels">SLSA Specification v1.0 — Build Track Levels</a></li>
+    <li><a href="https://docs.sigstore.dev/cosign/signing/overview/">Sigstore Docs — Cosign Keyless Signing &amp; Attestations</a></li>
+    <li><a href="https://kyverno.io/docs/writing-policies/verify-images/">Kyverno Docs — Verify Container Images &amp; Attestations</a></li>
+    <li><a href="https://cyclonedx.org/specification/overview/">OWASP CycloneDX — SBOM &amp; VEX Specification</a></li>
+  </ul>
+</section>

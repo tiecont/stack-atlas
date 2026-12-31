@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: k8s-kubernetes-api-objects
+article_slug: articles/kubernetes/kubernetes-api-objects
+title: "Kubernetes API và Objects: đọc apiVersion, spec, status Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "identity"
+    prompt: "How do metadata.uid, metadata.resourceVersion, and metadata.generation differ on a Kubernetes API object?"
+    prompt_vi: "Ba trường metadata.uid, metadata.resourceVersion và metadata.generation trên một Kubernetes API object khác nhau như thế nào?"
+    options:
+      - "resourceVersion is a monotonic timestamp you should parse as an integer, while uid stays identical if you delete and recreate an object with the same name"
+      - "generation increments on every /status update, whereas resourceVersion changes only when spec is edited"
+      - "All three server-generated fields should be copied into Git YAML manifests to make cluster migrations portable"
+      - "uid uniquely identifies one object lifetime (recreating the same name creates a new UID), resourceVersion is an opaque etcd token changing on any write (watch resume + 409 concurrency), and generation increments when spec changes"
+    options_vi:
+      - "resourceVersion là timestamp tăng dần nên parse thành số nguyên, còn uid giữ nguyên khi xóa rồi tạo lại object trùng tên"
+      - "generation tăng lên ở mọi lần ghi /status, trong khi resourceVersion chỉ đổi khi sửa trường spec"
+      - "Cả ba trường do server sinh ra này nên được chép vào manifest Git để dễ di chuyển cấu hình giữa các cluster"
+      - "uid nhận diện duy nhất vòng đời một object (xóa tạo lại cùng tên sinh UID mới), resourceVersion là token opaque từ etcd đổi theo mọi cập nhật (watch + chống ghi đè 409), còn generation tăng khi desired state trong spec đổi"
+    correct_index: 3
+    explanation: "Never commit server-managed fields (uid, resourceVersion, status) to Git or parse resourceVersion as an integer; status-only updates change resourceVersion without incrementing generation, whereas spec mutations increment generation."
+    explanation_vi: "Không lưu các trường server sinh ra (uid, resourceVersion, status) vào Git và không parse resourceVersion như số nguyên; cập nhật status làm đổi resourceVersion nhưng không tăng generation, chỉ đổi spec mới làm tăng generation."
+  - id: q2
+    section_anchor: "failure"
+    prompt: "Right after kubectl apply of v2, a CI check reads status.readyReplicas == spec.replicas and declares success even though v2 Pods are failing; meanwhile a controller logs repeated HTTP 409 Conflict errors. What caused both?"
+    prompt_vi: "Ngay sau khi kubectl apply bản v2, script CI thấy status.readyReplicas == spec.replicas liền báo thành công dù Pod v2 đang lỗi; ở chỗ khác, controller liên tục báo lỗi HTTP 409 Conflict. Nguyên nhân của cả hai là gì?"
+    options:
+      - "Using apiVersion: apps/v1 prevented kube-apiserver from refreshing status.readyReplicas during rollouts"
+      - "Running --dry-run=server cached v1's status inside etcd and caused subsequent 409 conflicts"
+      - "The CI script read stale v1 status without verifying status.observedGeneration == metadata.generation, and 409 Conflict happened because two writers sent concurrent PUTs with the same stale resourceVersion"
+      - "Updating metadata.annotations without changing spec bypassed resourceVersion validation on kube-apiserver"
+    options_vi:
+      - "Khai báo apiVersion: apps/v1 ngăn kube-apiserver cập nhật status.readyReplicas trong quá trình rollout"
+      - "Chạy --dry-run=server lưu cache status của bản v1 vào etcd và gây ra chuỗi lỗi 409"
+      - "Script CI đọc status cũ của v1 mà bỏ qua kiểm tra status.observedGeneration == metadata.generation, còn 409 Conflict xảy ra khi hai tiến trình đọc cùng một resourceVersion cũ rồi gửi PUT đồng thời"
+      - "Sửa metadata.annotations mà không thay đổi spec đã bỏ qua bước kiểm tra resourceVersion trên kube-apiserver"
+    correct_index: 2
+    explanation: "Always wait until status.observedGeneration == metadata.generation before trusting status conditions (just as kubectl rollout status does), and handle 409 Conflicts using read-modify-write retries or Server-Side Apply."
+    explanation_vi: "Luôn chờ status.observedGeneration == metadata.generation trước khi đọc trạng thái sẵn sàng (như cách kubectl rollout status làm), và xử lý lỗi 409 Conflict bằng vòng retry read-modify-write hoặc Server-Side Apply."
+  - id: q3
+    section_anchor: "shape"
+    prompt: "Why does kube-apiserver reject changing spec.selector on an existing Deployment, and what does kubectl apply --server-side --dry-run=server validate (and NOT validate)?"
+    prompt_vi: "Vì sao kube-apiserver từ chối sửa spec.selector trên Deployment đang chạy, và lệnh kubectl apply --server-side --dry-run=server kiểm chứng được gì (và KHÔNG kiểm chứng được gì)?"
+    options:
+      - "spec.selector is immutable because mutating it in place would orphan live Pods (create a new Deployment via blue/green instead); --dry-run=server runs AuthN, RBAC, schema validation, defaulting, and admission webhooks without persisting to etcd, but cannot prove runtime startup"
+      - "spec.selector lives in /status rather than spec; --dry-run=server skips RBAC and admission webhooks so CI needs no cluster permissions"
+      - "spec.selector becomes mutable if you commit metadata.uid in Git; --dry-run=server boots test containers to verify app health"
+      - "spec.selector is rejected only by client-side apply; --dry-run=server temporarily writes objects to etcd and rolls back"
+    options_vi:
+      - "spec.selector bất biến vì đổi tại chỗ sẽ làm mồ côi các Pod đang chạy traffic (hãy tạo Deployment mới theo blue/green); --dry-run=server chạy đủ AuthN, RBAC, schema, defaulting và admission webhooks mà không ghi etcd, nhưng không kiểm chứng được container khởi chạy thực tế"
+      - "spec.selector nằm ở /status chứ không nằm trong spec; --dry-run=server bỏ qua RBAC và admission webhook nên CI không cần quyền"
+      - "spec.selector có thể sửa trực tiếp nếu commit metadata.uid vào Git; --dry-run=server chạy thử container kiểm tra ứng dụng"
+      - "spec.selector chỉ bị chặn ở client-side apply; --dry-run=server ghi tạm vào etcd rồi tự rollback sau kiểm tra"
+    correct_index: 0
+    explanation: "Unknown-field, apiVersion, and immutable-field rejections occur synchronously before etcd writes; server-side dry-run tests that entire admission pipeline in CI while runtime image startup and behavior still require live verification."
+    explanation_vi: "Lỗi sai schema, sai apiVersion hay sửa trường immutable đều bị API server chặn ngay trước khi lưu etcd; server-side dry-run kiểm thử trọn chuỗi admission này trong CI nhưng không thay thế việc xác minh container chạy thật."

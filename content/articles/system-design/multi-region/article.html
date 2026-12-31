@@ -1,6 +1,132 @@
-<section id="patterns"><h2>Patterns</h2><ul><li>active-passive</li><li>active-active</li><li>home region</li><li>regional reads + global writes</li></ul></section><section id="hard-parts"><h2>Hard parts</h2><div class="diagram"><pre>Region A write
-   |
-replication lag
-   |
-Region B read
-=&gt; stale? route back? accept?</pre></div></section><section id="decision"><h2>Decision</h2><p>Không có multi-region design tốt nếu chưa biết business consistency và RTO/RPO.</p></section>
+<p class="lead">Triển khai Multi-Region giúp hạ độ trễ mạng cho người dùng toàn cầu từ 220ms xuống dưới 40ms, đáp ứng yêu cầu lưu trú dữ liệu (GDPR) và sống sót qua sự cố sập cả một vùng dữ liệu đám mây. Tuy nhiên, giới hạn vật lý của tốc độ ánh sáng tạo ra độ trễ đồng bộ 70–180ms xuyên lục địa, buộc kiến trúc sư phải chọn minh bạch giữa độ tươi dữ liệu, độ trễ ghi và mục tiêu RTO/RPO.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Multi-region architecture showing global geo-routing, Region A home primary, Region B read replica, replication lag, and read-your-writes routing">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="21" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Multi-Region: Data Placement &amp; Cross-Region Lag</text>
+    <rect x="210" y="32" width="220" height="34" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="320" y="47" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Anycast / Geo-DNS Router</text>
+    <text x="320" y="60" text-anchor="middle" fill="#334155" font-size="8">Health checks + Home-Region claim</text>
+    <line x1="250" y1="66" x2="155" y2="86" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <line x1="390" y1="66" x2="485" y2="86" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="18" y="88" width="268" height="82" rx="10" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="152" y="106" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Region A (us-east | Home Primary)</text>
+    <rect x="32" y="114" width="110" height="44" rx="7" fill="#ffffff" stroke="#087f70" stroke-width="1.2"/>
+    <text x="87" y="133" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">App + Cache</text>
+    <text x="87" y="147" text-anchor="middle" fill="#334155" font-size="8">Local R/W &lt;30ms</text>
+    <rect x="156" y="114" width="116" height="44" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="214" y="133" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Primary DB (RW)</text>
+    <text x="214" y="147" text-anchor="middle" fill="#334155" font-size="8">LSN = 9042</text>
+    <rect x="354" y="88" width="268" height="82" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="488" y="106" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Region B (ap-southeast | Replica)</text>
+    <rect x="368" y="114" width="116" height="44" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="426" y="133" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Read Replica</text>
+    <text x="426" y="147" text-anchor="middle" fill="#dc2626" font-size="8">LSN = 9039 (lag)</text>
+    <rect x="498" y="114" width="110" height="44" rx="7" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+    <text x="553" y="133" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">App Router</text>
+    <text x="553" y="147" text-anchor="middle" fill="#334155" font-size="8">Check X-Min-LSN</text>
+    <line x1="272" y1="130" x2="366" y2="130" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#svg-arrow-warn)"/>
+    <text x="320" y="123" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Async lag ~120ms</text>
+    <path d="M553 158 L553 176 L87 176 L87 160" fill="none" stroke="#087f70" stroke-width="1.5" marker-end="url(#svg-arrow)"/>
+    <text x="320" y="190" text-anchor="middle" fill="#475569" font-size="9">If replica LSN &lt; session watermark, forward read/write to Home Primary to avoid stale data</text>
+  </svg>
+  <figcaption>Kiến trúc Home-Region kết hợp read replica nội vùng: mọi lượt đọc nhạy cảm kiểm tra watermark LSN để quyết định đọc tại chỗ hay chuyển tiếp về Primary.</figcaption>
+</figure>
+
+<section id="sec-topologies">
+  <h2 id="cac-mo-hinh-multi-region-va-bai-toan-do-tre-dong-bo">Các mô hình Multi-Region và bài toán độ trễ đồng bộ</h2>
+  <p>Ánh sáng truyền trong cáp quang mất ít nhất ~75ms khứ hồi (RTT) giữa bờ Đông Mỹ và Châu Âu, và ~170ms giữa Mỹ và Singapore. Vì vậy, mọi giao dịch đòi hỏi đồng thuận đồng bộ xuyên vùng (cross-region synchronous quorum) chắc chắn trả giá bằng độ trễ ghi &gt; 100ms, trong khi nhân bản bất đồng bộ (async replication) giữ ghi cục bộ dưới 20ms nhưng mở ra cửa sổ <strong>RPO &gt; 0</strong> (có thể mất vài trăm mili-giây dữ liệu cuối nếu region gốc chết đột ngột) và hiện tượng đọc phải dữ liệu cũ (stale read).</p>
+  <p>Trong thực tế production, <strong>Home-Region (Geo-Partitioning)</strong> thường là điểm cân bằng tốt nhất cho SaaS và ứng dụng toàn cầu: mỗi tenant hoặc user được gán cố định một vùng chủ quản (ví dụ khách EU ở <code>eu-west</code>, khách APAC ở <code>ap-southeast</code>). Mọi thao tác ghi của user đó xảy ra cục bộ không tranh chấp đa vùng, đáp ứng gọn quy định chủ quyền dữ liệu, trong khi dữ liệu danh mục dùng chung (catalog) được nhân bản bất đồng bộ sang các vùng còn lại để phục vụ đọc siêu nhanh.</p>
+</section>
+
+<section id="sec-topology-tradeoffs">
+  <h2 id="so-sanh-4-kien-truc-multi-region">So sánh 4 kiến trúc Multi-Region</h2>
+  <p>Không có mô hình thắng tuyệt đối; lựa chọn phụ thuộc trực tiếp vào yêu cầu RTO (thời gian phục hồi), RPO (dữ liệu tối đa được phép mất) và xung đột ghi.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Mô hình</th>
+        <th>Độ trễ ghi</th>
+        <th>RTO / RPO mục tiêu</th>
+        <th>Độ phức tạp &amp; xung đột ghi</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Active-Passive (DR)</strong></td>
+        <td>Nhanh ở vùng chính, chậm ở vùng xa</td>
+        <td>RTO 5–15 phút / RPO 5–60 giây</td>
+        <td>Thấp, không có xung đột ghi; standby dễ "nguội" nếu ít diễn tập</td>
+      </tr>
+      <tr>
+        <td><strong>Regional Reads + Global Write</strong></td>
+        <td>Chậm cho user xa Primary (100–200ms)</td>
+        <td>RTO 2–5 phút / RPO 1–10 giây</td>
+        <td>Trung bình, cần xử lý Read-Your-Writes sau khi ghi</td>
+      </tr>
+      <tr>
+        <td><strong>Home-Region Partitioning</strong></td>
+        <td>Rất nhanh (&lt; 30ms trong vùng chủ)</td>
+        <td>RTO 1–5 phút per cell / RPO thấp</td>
+        <td>Không có xung đột ghi cùng user; khó khi hai user khác vùng tương tác</td>
+      </tr>
+      <tr>
+        <td><strong>Active-Active Multi-Master</strong></td>
+        <td>Nhanh (async CRDT) hoặc chậm (Spanner)</td>
+        <td>RTO &lt; 30 giây / RPO ≈ 0 (sync)</td>
+        <td>Rất cao: phải giải quyết conflict (LWW/CRDT) hoặc trả giá consensus</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-routing">
+  <h2 id="dinh-tuyen-read-your-writes-theo-lsn-bang-go">Định tuyến Read-Your-Writes theo LSN bằng Go</h2>
+  <p>Sau khi ghi thành công, server trả về cookie/header chứa vị trí log <code>X-Min-LSN</code>; các request kế tiếp kiểm tra xem replica nội vùng đã bắt kịp mốc LSN đó chưa trước khi quyết định đọc tại chỗ hay chuyển về vùng chủ.</p>
+  <pre><code class="language-go">func (r *RegionRouter) SelectDB(ctx context.Context, userHome string, minLSN uint64, isWrite bool) DBClient {
+	if isWrite || userHome == r.localRegion {
+		if userHome == r.localRegion {
+			return r.localPrimary
+		}
+		return r.remotePrimary(userHome) // forward write to authoritative home region
+	}
+	if minLSN &gt; 0 &amp;&amp; r.localReplica.CurrentLSN(ctx) &lt; minLSN {
+		return r.remotePrimary(userHome) // prevent stale read right after user's write
+	}
+	return r.localReplica
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="su-co-nghiem-trong-va-bay-failover-xuyen-vung">Sự cố nghiêm trọng và bẫy failover xuyên vùng</h2>
+  <ul>
+    <li><strong>Split-brain khi thăng cấp Primary tự động:</strong> Mạng giữa Region A và Region B bị đứt nhưng cả hai vẫn nhận traffic từ bên ngoài; nếu Region B tự thăng cấp làm Primary trong khi Region A vẫn đang nhận ghi sẽ tạo ra hai nhánh dữ liệu xung đột không thể tự hợp nhất. Bắt buộc có cơ chế fencing epoch/quorum witness vùng thứ 3 hoặc quy trình xác nhận cô lập vùng cũ trước khi promote.</li>
+    <li><strong>Bẫy "Cold Standby" chết đúng lúc cần failover:</strong> Vùng dự phòng không chạy traffic thật trong 6 tháng sẽ ẩn chứa lệch cấu hình, thiếu quota cloud hoặc thiếu index; phải định kỳ diễn tập Game Day chuyển 100% traffic thật sang vùng dự phòng hàng quý và luôn duy trì headroom N+1 trên các vùng sống sót.</li>
+    <li><strong>Chatty microservices vượt biên giới vùng:</strong> Một request ở Singapore gọi 12 RPC nội bộ sang dịch vụ đặt ở Mỹ tốn hơn 2 giây chờ mạng và hóa đơn cross-region egress khổng lồ; thiết kế từng region như một <em>cell khép kín</em> chứa đủ toàn bộ tầng ứng dụng cần thiết.</li>
+    <li><strong>DNS TTL cao làm kẹt traffic vào vùng đã chết:</strong> Bản ghi DNS có TTL 300 giây khiến hàng triệu trình duyệt vẫn đâm vào vùng lỗi trong 5 phút; sử dụng Anycast IP tầng edge hoặc hạ TTL xuống 30 giây kết hợp health check chủ động.</li>
+  </ul>
+</section>
+
+<div class="callout warn">
+  <strong>Điều kiện tiên quyết trước khi làm Multi-Region</strong>
+  Không tồn tại kiến trúc multi-region tốt nếu chưa chốt rõ yêu cầu nhất quán nghiệp vụ (chấp nhận stale read bao nhiêu mili-giây?), ràng buộc data residency và cam kết <strong>RTO/RPO</strong> cụ thể; đôi khi Multi-AZ trong một region kèm backup xuyên vùng đã đủ và rẻ hơn gấp 3 lần.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Đã chốt định lượng RTO, RPO, tính nhất quán đọc/ghi và yêu cầu lưu trú dữ liệu (GDPR/local compliance) cho từng bảng dữ liệu.</li>
+    <li>Luồng đọc nhạy cảm sau khi ghi áp dụng session pinning hoặc kiểm tra watermark <code>LSN</code> để đảm bảo Read-Your-Writes.</li>
+    <li>Cơ chế failover có fencing chống split-brain, không tự động promote mù khi mất liên lạc hai vùng.</li>
+    <li>Các vùng hoạt động như cell độc lập, hạn chế tối đa RPC đồng bộ xuyên lục địa và kiểm soát chi phí cross-region egress.</li>
+    <li>Định kỳ chạy failover drill trên môi trường thật và đảm bảo các vùng còn lại đủ 40–50% headroom gánh tải khi mất 1 vùng.</li>
+  </ul>
+</section>

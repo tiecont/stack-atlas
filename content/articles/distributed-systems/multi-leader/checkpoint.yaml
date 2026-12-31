@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-03-multi-leader
+article_slug: articles/distributed-systems/multi-leader
+title: "Multi-leader Replication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-va-xung-dot"
+    prompt: "In an All-to-All Multi-Leader replication topology across US, EU, and APAC, why must every replicated write carry an `OriginRegion` (origin node ID) and what unique ordering hazard does All-to-All introduce compared to Star/Circular topologies?"
+    prompt_vi: "Trong topology Multi-Leader All-to-All giữa Mỹ, Châu Âu và APAC, vì sao mọi bản ghi đồng bộ bắt buộc phải gắn `OriginRegion` (ID node gốc) và topology All-to-All phát sinh rủi ro thứ tự đặc thù nào so với Star/Circular?"
+    options:
+      - "OriginRegion is used solely to compute wall-clock NTP offsets, and All-to-All risks single-node relay outages"
+      - "OriginRegion stops infinite replication loops when a change circulates back to its source, while All-to-All risks causal reordering where a region receives an UPDATE from B before the original INSERT from A due to varying WAN speeds"
+      - "OriginRegion guarantees global UNIQUE constraints across regions, and All-to-All guarantees strict serializability"
+      - "OriginRegion replaces primary keys so auto-increment IDs never collide, and All-to-All eliminates all write conflicts"
+    options_vi:
+      - "OriginRegion chỉ dùng để tính độ lệch NTP đồng hồ tường, còn All-to-All có rủi ro sập node trung gian duy nhất"
+      - "OriginRegion chặn vòng lặp đồng bộ vô hạn khi sự kiện quay lại vùng gốc, còn All-to-All có rủi ro đảo thứ tự nhân quả khi một vùng nhận gói UPDATE từ B trước gói INSERT gốc từ A do tốc độ đường WAN khác nhau"
+      - "OriginRegion đảm bảo ràng buộc UNIQUE toàn cục giữa các vùng, còn All-to-All đảm bảo tính khả tuần tự chặt"
+      - "OriginRegion thay thế khóa chính để ID tự tăng không bao giờ trùng, còn All-to-All loại bỏ hoàn toàn xung đột ghi"
+    correct_index: 1
+    explanation: "Checking `ev.OriginRegion == r.localRegion` drops echoed changes so they do not loop infinitely. While All-to-All avoids the single-node relay bottleneck of Star/Circular topologies, faster network paths can deliver a dependent UPDATE ahead of the initial INSERT (causal violation)."
+    explanation_vi: "Kiểm tra `ev.OriginRegion == r.localRegion` chặn sự kiện phản hồi ngược gây vòng lặp vô hạn. Dù All-to-All tránh được điểm nghẽn node trung gian của Star/Circular, sự chênh lệch tốc độ đường WAN có thể đưa gói UPDATE đến trước gói INSERT ban đầu (đảo thứ tự nhân quả)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Two regional leaders in an Active-Active Multi-Leader setup use standard database `AUTO_INCREMENT` primary keys and Last-Write-Wins (LWW) based on wall-clock timestamps. Soon after launch, replication breaks on duplicate primary key errors and customer profile edits silently vanish. What caused both failures?"
+    prompt_vi: "Hai leader vùng trong hệ thống Multi-Leader Active-Active dùng khóa chính `AUTO_INCREMENT` mặc định và giải quyết xung đột bằng Last-Write-Wins (LWW) theo timestamp đồng hồ tường. Ngay sau khi ra mắt, luồng replication gãy vì lỗi trùng khóa chính và nhiều chỉnh sửa hồ sơ khách hàng biến mất không dấu vết. Nguyên nhân của cả hai lỗi là gì?"
+    options:
+      - "Independent leaders generated colliding auto-increment IDs (e.g., both issuing ID 1001), and NTP clock skew between datacenters caused LWW to silently discard genuinely newer writes"
+      - "Conflict avoidance via home-region pinning routed writes to the wrong leader, and CRDT merges dropped older profile fields"
+      - "The replicator checked BaseVersion before applying writes and queued every single update as a conflict"
+      - "Using UUIDv7 exhausted index space and caused Star topology relays to drop packets"
+    options_vi:
+      - "Hai leader độc lập cùng sinh khóa tự tăng trùng nhau (ví dụ cùng tạo ID 1001), và lệch đồng hồ NTP giữa hai trung tâm dữ liệu khiến LWW âm thầm hủy bỏ các lệnh ghi thực tế xảy ra sau"
+      - "Chiến lược tránh xung đột theo home-region đã định tuyến sai leader, và phép gộp CRDT làm mất các trường hồ sơ cũ"
+      - "Replicator kiểm tra BaseVersion trước khi áp dụng nên đưa toàn bộ lệnh cập nhật vào hàng đợi xung đột"
+      - "Dùng UUIDv7 làm cạn không gian chỉ mục khiến các node trung gian trong topology Star đánh rơi gói tin"
+    correct_index: 0
+    explanation: "Local auto-increment counters collide across independent leaders (requiring UUIDv7, region-prefixed Snowflake IDs, or odd/even strides), and LWW using physical clocks silently drops data whenever one datacenter's clock runs ahead via NTP drift."
+    explanation_vi: "Bộ đếm auto-increment cục bộ sẽ trùng nhau giữa các leader độc lập (phải thay bằng UUIDv7, Snowflake ID gắn bit vùng hoặc bước nhảy lẻ/chẵn), còn LWW theo đồng hồ vật lý sẽ âm thầm xóa dữ liệu mới hơn mỗi khi đồng hồ một datacenter chạy nhanh hơn do lệch NTP."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-multi-region"
+    prompt: "You are designing a global SaaS app with users in Europe and North America that also enforces strict global invariants like booking the last seat or deducting account balances. Which multi-region write architecture best matches these requirements?"
+    prompt_vi: "Bạn đang thiết kế ứng dụng SaaS toàn cầu có người dùng ở Châu Âu và Bắc Mỹ, đồng thời phải đảm bảo bất biến toàn cục nghiêm ngặt như đặt chiếc ghế cuối cùng hoặc trừ số dư tài khoản. Kiến trúc ghi đa vùng nào phù hợp nhất?"
+    options:
+      - "Unrestricted Active-Active Multi-Leader across all regions because asynchronous replication guarantees global UNIQUE constraints"
+      - "Active-Active Multi-Leader with LWW conflict resolution so the last booking timestamp wins the seat automatically"
+      - "Prefer Conflict Avoidance (pinning each tenant/entity to a single home-region leader) or Single-Leader for strict global invariants/UNIQUE constraints, avoiding async active-active for immediate balance deductions"
+      - "Circular Multi-Leader replication without OriginRegion checks so updates propagate fastest around the ring"
+    options_vi:
+      - "Multi-Leader Active-Active tự do trên mọi vùng vì replication bất đồng bộ tự đảm bảo ràng buộc UNIQUE toàn cục"
+      - "Multi-Leader Active-Active kết hợp hòa giải LWW để yêu cầu đặt ghế có timestamp muộn hơn tự động thắng"
+      - "Ưu tiên Conflict Avoidance (ghim mỗi tenant/thực thể vào một home-region leader duy nhất) hoặc Single-Leader cho các bất biến toàn cục và ràng buộc UNIQUE, không dùng multi-leader bất đồng bộ để trừ số dư tức thời"
+      - "Multi-Leader dạng vòng tròn (Circular) bỏ qua kiểm tra OriginRegion để cập nhật lan truyền nhanh nhất quanh vòng"
+    correct_index: 2
+    explanation: "Asynchronous multi-leader cannot enforce global invariants like preventing double-booking the last seat or overdrafting a balance before cross-WAN replication arrives. Home-region pinning (Conflict Avoidance) or single-leader serialization should always be preferred unless offline/local multi-writer edits are strictly required."
+    explanation_vi: "Multi-leader bất đồng bộ không thể bảo vệ bất biến toàn cục như tránh bán trùng ghế cuối hay chi vượt số dư trước khi gói tin đồng bộ WAN tới nơi. Luôn ưu tiên Conflict Avoidance (ghim home-region) hoặc Single-Leader trừ khi nghiệp vụ bắt buộc cho phép ghi ngoại tuyến hoặc đồng thời nhiều vùng."

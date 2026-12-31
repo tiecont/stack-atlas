@@ -6,16 +6,24 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: microservices-architecture
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: microservices-boundaries
+prerequisites:
+- season-13-microservices-architecture-02-service-boundaries
+related:
+- season-13-microservices-architecture-04-sync-async-communication
+- season-13-microservices-architecture-05-api-gateway-bff
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/data-ownership
 status: published
 url: /articles/architecture/data-ownership/
 authors:
 - tiecont
 legacy_urls:
 - /season-13-microservices-architecture/03-data-ownership.html
+created_at: '2026-02-20'
+updated_at: '2026-10-11'
 schema_version: 1

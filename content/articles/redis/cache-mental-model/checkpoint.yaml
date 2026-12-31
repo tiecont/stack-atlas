@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-01-cache-mental-model
+article_slug: articles/redis/cache-mental-model
+title: "Cache là gì và tại sao nó khó? Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-cache-kh-ng-ph-i-source-of-truth
+    prompt: "What architectural litmus test confirms whether a Redis deployment is genuinely operating as a cache rather than an accidental in-memory system of record?"
+    prompt_vi: "Bài kiểm tra tư duy kiến trúc nào xác nhận cụm Redis thực sự đang đóng vai trò cache chứ không vô tình trở thành in-memory system of record?"
+    options:
+      - "If FLUSHALL causes only temporary latency while state rebuilds from Postgres, it's a cache; data loss means system of record."
+      - "If Redis maintains a keyspace hit ratio above 95% for a week, PostgreSQL can safely stop persisting those entities on disk."
+      - "Any Redis key created with a TTL under 24 hours automatically shares transactional MVCC consistency with PostgreSQL."
+      - "Enabling periodic RDB snapshots converts Redis into a durable source of truth without needing replication or backup plans."
+    options_vi:
+      - "Nếu FLUSHALL chỉ gây chậm tạm thời rồi dựng lại được từ Postgres thì đó là cache; mất dữ liệu vĩnh viễn là system of record."
+      - "Nếu Redis duy trì keyspace hit ratio trên 95% trong một tuần, PostgreSQL có thể ngừng lưu bền vững các thực thể đó xuống đĩa."
+      - "Mọi khóa Redis tạo ra có TTL dưới 24 giờ đều tự động chia sẻ tính nhất quán MVCC theo transaction với PostgreSQL."
+      - "Bật snapshot RDB định kỳ tự động biến Redis thành source of truth bền vững mà không cần thiết kế replication hay backup."
+    correct_index: 0
+    explanation: "In cache-aside, PostgreSQL remains the source of truth and Redis holds rebuildable copies. If losing Redis RAM permanently loses business data, you are operating an in-memory database requiring completely different durability and backup guarantees."
+    explanation_vi: "Trong cache-aside, PostgreSQL là source of truth còn Redis chỉ giữ bản sao dựng lại được. Nếu mất RAM Redis làm mất vĩnh viễn dữ liệu nghiệp vụ, bạn đang chạy in-memory database với yêu cầu durability và backup khác hẳn."
+  - id: q2
+    section_anchor: 2-hit-v-miss
+    prompt: "During a rolling update, v2 pods change a field type in cached Product JSON while reusing key prefix product:42, causing v1 pods to fail json.Unmarshal on cache hits. How do you prevent and observe this?"
+    prompt_vi: "Khi rolling update, pod v2 đổi kiểu một trường trong JSON Product nhưng vẫn dùng chung prefix product:42 khiến pod v1 lỗi json.Unmarshal trên cache hit. Cách phòng tránh và quan sát là gì?"
+    options:
+      - "Fold json.Unmarshal errors and Redis timeouts into the normal miss counter so fallback traffic looks uniform in dashboards."
+      - "Version the key prefix (product:v2:42) with compatible schemas and track separate counters for hit, miss (redis.Nil), error, and corrupt."
+      - "Pass the 5-second HTTP request context straight into rdb.Get so failing unmarshals retry until v1 pods terminate."
+      - "Execute KEYS product:* and DEL during every pod startup hook so v1 and v2 pods never share any keys."
+    options_vi:
+      - "Gộp chung lỗi json.Unmarshal và timeout Redis vào counter miss thông thường để lưu lượng fallback đồng nhất trên dashboard."
+      - "Gắn phiên bản vào prefix khóa (product:v2:42) tương thích ngược và tách riêng counter cho hit, miss (redis.Nil), error và corrupt."
+      - "Truyền thẳng context 5 giây của HTTP request vào rdb.Get để việc giải mã lỗi tự thử lại cho tới khi pod v1 tắt hẳn."
+      - "Chạy KEYS product:* rồi DEL trong hook khởi động của mỗi pod để v1 và v2 không bao giờ đọc chung khóa nào."
+    correct_index: 1
+    explanation: "Schema-versioned key prefixes prevent rolling-deploy payload collisions, while separating cache_requests_total{result=\"hit|miss|error|corrupt\"} immediately distinguishes corrupt payloads and Redis outages from normal cache misses."
+    explanation_vi: "Gắn phiên bản schema trong khóa cô lập payload giữa các bản deploy, còn tách counter hit/miss/error/corrupt giúp phát hiện ngay lỗi giải mã hoặc lỗi mạng thay vì bị chôn lẫn trong tỷ lệ miss."
+  - id: q3
+    section_anchor: 4-cost-c-a-m-t-b-n-copy
+    prompt: "An indexed PostgreSQL query already completes in 1.2 ms at 300 QPS with low DB CPU. Why can inserting a Redis cache in front of it be a net negative?"
+    prompt_vi: "Một truy vấn PostgreSQL có index chuẩn đã chạy xong trong 1,2 ms ở tải 300 QPS với CPU DB thấp. Vì sao chèn thêm Redis cache phía trước có thể gây hại nhiều hơn lợi?"
+    options:
+      - "Redis refuses to cache query results whose origin PostgreSQL latency is faster than 5 ms per request."
+      - "Adding Redis disables PostgreSQL's internal shared_buffers and OS page cache for the queried table."
+      - "It saves under 1 ms while adding RAM cost, JSON/Protobuf GC allocations, another failure hop, and invalidation complexity."
+      - "A single Redis GET within the same VPC Availability Zone typically adds 50–100 ms of TCP round-trip overhead."
+    options_vi:
+      - "Redis không hỗ trợ lưu đệm các kết quả có độ trễ truy vấn PostgreSQL gốc nhanh hơn 5 ms mỗi request."
+      - "Chèn thêm Redis sẽ vô hiệu hóa shared_buffers nội bộ và OS page cache của PostgreSQL đối với bảng đang truy vấn."
+      - "Chỉ giảm dưới 1 ms nhưng gánh thêm RAM đắt đỏ, áp lực Go GC từ serialize, thêm điểm lỗi mạng và độ phức tạp invalidation."
+      - "Một lệnh GET tới Redis trong cùng Availability Zone của VPC thường tốn thêm 50–100 ms độ trễ vòng mạng TCP."
+    correct_index: 2
+    explanation: "Every cache copy trades origin load for RAM, serialization CPU/GC, and distributed consistency complexity. Only introduce Redis once EXPLAIN ANALYZE and production telemetry confirm the database is an actual bottleneck."
+    explanation_vi: "Mỗi bản copy đều đổi tải DB lấy chi phí RAM, CPU/GC tuần tự hóa và bài toán consistency phân tán. Chỉ thêm Redis sau khi EXPLAIN ANALYZE và số liệu đo chứng minh database thực sự là nút cổ chai."

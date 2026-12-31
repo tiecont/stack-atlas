@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-03-request-correlation
+article_slug: articles/observability/request-correlation
+title: "Request ID và Correlation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why can a flat `X-Request-ID` header NOT fully replace W3C Trace Context (`traceparent`) in a microservice architecture, even if every service logs `request_id` consistently?"
+    prompt_vi: "Vì sao header phẳng `X-Request-ID` không thể thay thế hoàn toàn W3C Trace Context (`traceparent`) trong kiến trúc microservice, ngay cả khi mọi service đều ghi log `request_id` nhất quán?"
+    options:
+      - "Because HTTP/2 forbids custom headers starting with `X-` on TLS connections"
+      - "Because `X-Request-ID` cannot be echoed back in HTTP response headers for customer support"
+      - "Because `X-Request-ID` only groups logs into a flat list; it lacks parent-span hierarchy (`parent-span-id`) and sampling flags needed to reconstruct causal parent-child trees, parallel vs sequential execution, and exact bottleneck spans"
+      - "Because Go's `context.Context` can store only one string key per goroutine"
+    options_vi:
+      - "Vì HTTP/2 cấm mọi header tùy biến bắt đầu bằng `X-` trên kết nối TLS"
+      - "Vì `X-Request-ID` không thể trả ngược lại trong HTTP response header cho bộ phận hỗ trợ khách hàng"
+      - "Vì `X-Request-ID` chỉ gom log thành một danh sách phẳng; nó thiếu quan hệ cha-con (`parent-span-id`) và cờ sampling cần thiết để dựng cây nhân quả, phân biệt chạy song song hay tuần tự và định vị đúng span nghẽn"
+      - "Vì `context.Context` trong Go chỉ lưu được duy nhất một khóa chuỗi trên mỗi goroutine"
+    correct_index: 2
+    explanation: "X-Request-ID is great at the user/support boundary for flat log lookup, whereas W3C traceparent (`00-<traceID>-<spanID>-<flags>`) carries parent-child span linkage and sampling state required for distributed causal graphs."
+    explanation_vi: "X-Request-ID tiện hiển thị cho người dùng/support để gom log phẳng, còn W3C traceparent (`00-<traceID>-<spanID>-<flags>`) mang thêm quan hệ cha-con và cờ sampling để dựng cây nhân quả phân tán."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An HTTP handler spawns an asynchronous background goroutine to write an audit log and send a confirmation email after returning HTTP 200. The developer passed `context.Background()` so the goroutine wouldn't be canceled when the HTTP response closes—and now all background logs are missing `request_id` and `trace_id`. What is the idiomatic Go 1.21+ fix?"
+    prompt_vi: "Một HTTP handler khởi chạy goroutine nền bất đồng bộ để ghi audit và gửi email xác nhận sau khi đã trả HTTP 200. Lập trình viên truyền `context.Background()` để goroutine không bị hủy theo HTTP response — kết quả là toàn bộ log nền mất sạch `request_id` và `trace_id`. Cách sửa chuẩn từ Go 1.21+ là gì?"
+    options:
+      - "Store request_id and trace_id in package-level global variables guarded by a sync.Mutex"
+      - "Pass `context.WithoutCancel(r.Context())` (optionally wrapped with a bounded background timeout) so the detached goroutine retains all correlation values and span context without inheriting HTTP request cancellation"
+      - "Keep the HTTP response open until the email SMTP server responds so `r.Context()` never cancels"
+      - "Copy the raw `X-Request-ID` header into `os.Setenv` before spawning the goroutine"
+    options_vi:
+      - "Lưu request_id và trace_id vào biến toàn cục cấp package được bảo vệ bởi sync.Mutex"
+      - "Truyền `context.WithoutCancel(r.Context())` (có thể bọc thêm timeout nền riêng) để goroutine tách rời vẫn giữ nguyên mọi giá trị tương quan và span context mà không bị hủy theo HTTP request"
+      - "Giữ kết nối HTTP mở chờ máy chủ SMTP gửi xong email để `r.Context()` không bị hủy"
+      - "Chép thẳng header `X-Request-ID` vào `os.Setenv` trước khi tạo goroutine"
+    correct_index: 1
+    explanation: "context.Background() wipes all context values (request_id, OTel span), breaking correlation; context.WithoutCancel(ctx) detaches cancellation/deadlines while preserving context values for async background work."
+    explanation_vi: "context.Background() xóa sạch mọi giá trị gắn trong context (request_id, OTel span) làm đứt mạch tương quan; context.WithoutCancel(ctx) tách tín hiệu hủy/deadline nhưng bảo toàn trọn vẹn ngữ cảnh cho tác vụ nền."
+  - id: q3
+    section_anchor: "correlation-headers"
+    prompt: "What two security risks arise if an edge gateway blindly trusts inbound `X-Request-ID` headers from the public Internet and forwards internal W3C `baggage` headers on outbound third-party HTTP calls?"
+    prompt_vi: "Hai rủi ro bảo mật nào phát sinh nếu edge gateway tin mù quáng vào `X-Request-ID` gửi từ Internet công khai và tự động chuyển tiếp header W3C `baggage` nội bộ sang các cuộc gọi HTTP tới đối tác bên thứ ba?"
+    options:
+      - "TLS certificate pinning breaks immediately and Prometheus stops scraping /metrics"
+      - "gRPC interceptors reject valid UUIDv7 strings and Kafka drops partition keys"
+      - "Go's log/slog panics on hyphens in UUIDs and OpenTelemetry disables head sampling"
+      - "Attackers can send oversized/control-character or duplicate X-Request-ID values causing log injection, DoS, or cross-user log mixing, while forwarding W3C baggage leaks internal metadata (such as tenant_id or canary_group) to external vendors"
+    options_vi:
+      - "TLS certificate pinning bị gãy ngay lập tức và Prometheus ngừng scrape /metrics"
+      - "Interceptor gRPC từ chối các chuỗi UUIDv7 hợp lệ và Kafka đánh rơi partition key"
+      - "log/slog của Go bị panic khi gặp dấu gạch ngang trong UUID và OpenTelemetry tắt head sampling"
+      - "Kẻ tấn công có thể gửi X-Request-ID quá dài/chứa ký tự điều khiển hoặc cố tình gửi trùng để tiêm log, gây DoS hoặc trộn lẫn log giữa nhiều người dùng, còn chuyển tiếp W3C baggage làm rò rỉ metadata nội bộ (như tenant_id, canary_group) ra đối tác ngoài"
+    correct_index: 3
+    explanation: "Untrusted inbound X-Request-ID must be strictly validated (short safe ASCII charset) or overwritten at the edge; W3C baggage carries internal business context and must be stripped at trust boundaries before calling external APIs."
+    explanation_vi: "X-Request-ID từ Internet phải được kiểm định chặt (ASCII ngắn hợp lệ) hoặc ghi đè tại edge để tránh log injection/trộn log; còn W3C baggage chứa thông tin nội bộ nên phải lọc bỏ trước khi gọi ra API bên thứ ba."

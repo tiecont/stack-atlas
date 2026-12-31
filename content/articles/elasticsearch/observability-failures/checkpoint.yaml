@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-14-observability-failures
+article_slug: articles/elasticsearch/observability-failures
+title: "Observability và Failure Modes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: core-signals
+    prompt: "Why is a GREEN cluster health status insufficient on its own to prove an Elasticsearch cluster is healthy in production?"
+    prompt_vi: "Vì sao trạng thái cluster health GREEN đơn lẻ là chưa đủ để kết luận một Elasticsearch cluster đang khỏe mạnh trên production?"
+    options:
+      - "GREEN means all primary shards are allocated but replica shards are still unassigned"
+      - "GREEN is cached for 24 hours by the Master node and never updates when a data node crashes"
+      - "GREEN only confirms all primary and replica shards are allocated; a GREEN cluster can still suffer sustained search/write thread-pool rejections, 5-second JVM Old Gen GC pauses, hot-shard I/O saturation, or severe p99 latency spikes"
+      - "GREEN indicates disk utilization is below 50% and Search Slow Logs are completely empty"
+    options_vi:
+      - "GREEN chỉ có nghĩa mọi primary shard đã hoạt động còn replica shard vẫn đang chưa được phân bổ"
+      - "Trạng thái GREEN bị Master node cache suốt 24 giờ và không cập nhật khi một data node bị sập"
+      - "GREEN chỉ xác nhận mọi primary và replica shard đều đã được phân bổ; một cluster GREEN vẫn có thể đang từ chối request ở thread-pool search/write, pause JVM Old Gen GC tới 5 giây, nghẽn I/O shard nóng hoặc spike p99 nghiêm trọng"
+      - "GREEN chứng tỏ mức dùng đĩa đang dưới 50% và Search Slow Logs hoàn toàn không có truy vấn chậm"
+    correct_index: 2
+    explanation: "Cluster status only reflects shard allocation (YELLOW = missing replica, RED = missing primary). Production observability must track all four Golden Signals: shard/master pending tasks, thread_pool rejections, JVM Old Gen GC & Circuit Breakers, and disk/merge/search latency."
+    explanation_vi: "Trạng thái cluster chỉ phản ánh việc phân bổ shard (YELLOW = thiếu replica, RED = thiếu primary). Observability thực chiến phải theo dõi đủ 4 nhóm tín hiệu: shard/pending tasks trên Master, thread_pool rejections, JVM Old Gen GC & Circuit Breakers, và áp lực đĩa/merge/độ trễ."
+  - id: q2
+    section_anchor: recovery-pitfalls
+    prompt: "During a rolling OS upgrade, an operator restarts three data nodes simultaneously without changing allocation settings, triggering a massive network/disk recovery storm. What runbook step prevents this?"
+    prompt_vi: "Khi nâng cấp hệ điều hành, kỹ sư vận hành restart đồng loạt ba data node cùng lúc mà không đổi cấu hình phân bổ shard, gây ra bão phục hồi (recovery storm) làm nghẽn mạng và đĩa. Bước runbook nào ngăn tình trạng này?"
+    options:
+      - "Restart one node at a time and temporarily set cluster.routing.allocation.enable to \"primaries\" before stopping the node (preventing unnecessary replica shuffling), then restore it to \"all\" once the node rejoins"
+      - "Set number_of_replicas to 0 on all indices before restarting and recreate replicas from PostgreSQL afterward"
+      - "Run POST /_forcemerge on every index right before killing all three data nodes together"
+      - "Disable the Parent Circuit Breaker so nodes can absorb unlimited recovery streams in JVM Heap"
+    options_vi:
+      - "Restart tuần tự từng node một và tạm đặt cluster.routing.allocation.enable thành \"primaries\" trước khi tắt node (tránh di chuyển replica vô ích qua mạng), rồi bật lại \"all\" ngay khi node quay lại cluster"
+      - "Đặt number_of_replicas về 0 trên mọi index trước khi restart rồi nạp lại replica từ PostgreSQL sau"
+      - "Chạy POST /_forcemerge trên mọi index ngay trước khi tắt đồng thời cả ba data node"
+      - "Tắt Parent Circuit Breaker để các node tiếp nhận không giới hạn luồng recovery trong JVM Heap"
+    correct_index: 0
+    explanation: "Restarting nodes with allocation enabled causes Elasticsearch to immediately begin copying gigabytes of replica shards across the network before the restarted node returns minutes later. Setting allocation to primaries (and rolling one node at a time) avoids wasted shard shuffling."
+    explanation_vi: "Tắt node khi vẫn mở allocation khiến Elasticsearch vội vàng sao chép hàng chục GB replica qua mạng trong khi node chỉ tắt vài phút. Đặt allocation thành primaries và restart từng node một giúp tránh bão recovery vô ích."
+  - id: q3
+    section_anchor: checklist
+    prompt: "A cluster recovers from a 95% flood-stage disk watermark incident after old indices are deleted and free space drops to 75%, yet older indices still reject writes with read-only errors. What setting should you inspect and reset?"
+    prompt_vi: "Sau sự cố chạm flood-stage disk watermark 95%, kỹ sư đã xóa các index cũ đưa dung lượng dùng về 75%, nhưng một số index vẫn từ chối lệnh ghi với lỗi read-only. Cần kiểm tra và gỡ thiết lập nào?"
+    options:
+      - "Reset cluster.routing.allocation.disk.threshold_enabled to false permanently"
+      - "Clear indices.breaker.total.limit to 0% so writes bypass disk checks"
+      - "Set index.refresh_interval to 0s to force immediate reopening of blocked shards"
+      - "Inspect index.blocks.read_only_allow_delete on the affected indices and reset it to null if it was not auto-cleared"
+    options_vi:
+      - "Tắt vĩnh viễn cờ cluster.routing.allocation.disk.threshold_enabled thành false"
+      - "Đặt indices.breaker.total.limit về 0% để lệnh ghi bỏ qua kiểm tra dung lượng đĩa"
+      - "Đặt index.refresh_interval về 0s để ép mở lại ngay các shard đang bị khóa"
+      - "Kiểm tra cấu hình index.blocks.read_only_allow_delete trên các index bị ảnh hưởng và đặt lại về null nếu phiên bản/trạng thái chưa tự gỡ"
+    correct_index: 3
+    explanation: "Crossing the 95% flood watermark applies index.blocks.read_only_allow_delete: true to prevent disk corruption. After freeing disk space below the high watermark (90%), modern ES auto-clears it, but verifying and setting it to null guarantees writes resume."
+    explanation_vi: "Khi vượt flood watermark 95%, Elasticsearch gắn index.blocks.read_only_allow_delete: true để bảo vệ đĩa. Sau khi giải phóng dung lượng xuống dưới ngưỡng 90%, cần kiểm tra và đặt lại cờ này về null nếu nó chưa tự gỡ để mở lại quyền ghi."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-02-tls-https
+article_slug: articles/security/tls-https
+title: "TLS và HTTPS Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "What cryptographic protection does TLS 1.3 add over older TLS configs, and what security boundary must backend engineers still keep in mind?"
+    prompt_vi: "TLS 1.3 mang lại bảo vệ mật mã nào vượt trội cấu hình TLS cũ, và ranh giới bảo mật nào kỹ sư backend vẫn bắt buộc phải nhớ?"
+    options:
+      - "TLS 1.3 encrypts requests all the way into PostgreSQL so SQL injection, stolen JWTs, and IDOR are automatically blocked once HTTPS is on"
+      - "TLS 1.3 mandates 1-RTT ECDHE Forward Secrecy (future key leaks cannot decrypt past traffic) and AEAD ciphers while dropping RSA key exchange/CBC/SHA-1—yet secures only transport, not SQLi, stolen JWTs, or IDOR"
+      - "TLS 1.3 relies on static RSA key exchange for 1-RTT handshakes, meaning recorded past sessions become decryptable if the server private key leaks later"
+      - "TLS 1.3 automatically performs mutual X.509 client-and-server certificate authentication on every public browser HTTPS connection"
+    options_vi:
+      - "TLS 1.3 mã hóa dữ liệu xuyên suốt tới tận PostgreSQL nên SQL injection, JWT bị đánh cắp và IDOR tự động bị chặn khi bật HTTPS"
+      - "TLS 1.3 ép ECDHE 1-RTT đảm bảo Forward Secrecy (lộ private key sau này không giải mã được traffic cũ) và cipher AEAD, bỏ RSA key exchange/CBC/SHA-1—nhưng chỉ bảo vệ kênh truyền, không chặn được SQLi, JWT bị trộm hay IDOR"
+      - "TLS 1.3 dùng trao đổi khóa RSA tĩnh để rút handshake còn 1-RTT nên lưu lượng đã ghi trước đó bị giải mã nếu private key server bị lộ"
+      - "TLS 1.3 tự động bật xác thực chứng chỉ X.509 hai chiều (client và server) cho mọi kết nối HTTPS công khai từ trình duyệt"
+    correct_index: 1
+    explanation: "TLS 1.3 cuts handshakes to 1-RTT, mandates Forward Secrecy via ECDHE and modern AEAD ciphers (AES-256-GCM/ChaCha20-Poly1305), and removes weak legacy suites. Still, TLS only secures the transport hop; application AuthN, AuthZ, and injection defenses remain mandatory."
+    explanation_vi: "TLS 1.3 rút handshake xuống 1-RTT, bắt buộc Forward Secrecy (ECDHE) cùng cipher AEAD (AES-256-GCM/ChaCha20-Poly1305) và loại bỏ cipher yếu. Tuy nhiên TLS chỉ bảo vệ kênh truyền giữa hai đầu nối; SQLi, IDOR hay token bị đánh cắp vẫn đi qua HTTPS bình thường."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go client sets InsecureSkipVerify: true, ingress terminates TLS with plaintext pod-to-pod traffic and no HSTS header, and certificates are rotated manually. What production risks follow?"
+    prompt_vi: "Một HTTP client Go bật InsecureSkipVerify: true, ingress giải mã TLS rồi gửi plaintext giữa các pod không có HSTS, và chứng chỉ xoay vòng thủ công. Những sự cố và lỗ hổng nào sẽ xảy ra?"
+    options:
+      - "InsecureSkipVerify: true only ignores expiration dates while still validating CA chains and hostnames, and Kubernetes encrypts pod-to-pod traffic automatically"
+      - "Missing HSTS downgrades TLS 1.3 to plaintext inside Go handlers, while manual certificate expiry only impacts public ingress and never internal mTLS"
+      - "Enforcing MinVersion: tls.VersionTLS13 conflicts with Strict-Transport-Security headers and breaks automated renewal via ACME/cert-manager"
+      - "InsecureSkipVerify: true enables trivial MITM, plaintext internal hops leak cookies/tokens on node sniff, missing HSTS allows SSL stripping, and manual rotation causes cascading expiry outages"
+    options_vi:
+      - "InsecureSkipVerify: true chỉ bỏ qua ngày hết hạn nhưng vẫn kiểm tra chuỗi CA và hostname, còn Kubernetes tự động mã hóa lưu lượng giữa các pod"
+      - "Thiếu HSTS làm hạ cấp TLS 1.3 xuống plaintext trong Go handler, còn chứng chỉ hết hạn thủ công chỉ ảnh hưởng ingress công khai mà không ảnh hưởng mTLS"
+      - "Ép MinVersion: tls.VersionTLS13 xung đột với header Strict-Transport-Security và làm hỏng tự động gia hạn qua ACME/cert-manager"
+      - "InsecureSkipVerify: true tắt kiểm tra cert/hostname gây MITM, plaintext nội bộ làm lộ cookie/token nếu node bị sniff, thiếu HSTS dễ dính SSL stripping và xoay cert thủ công gây downtime dây chuyền khi hết hạn"
+    correct_index: 3
+    explanation: "InsecureSkipVerify: true turns off all certificate and hostname verification (MITM), unencrypted internal hops expose tokens to compromised nodes, missing HSTS + strict 308/301 redirect enables SSL stripping, and manual cert renewals inevitably trigger expiry outages without ACME/cert-manager or SPIRE."
+    explanation_vi: "InsecureSkipVerify: true tắt hoàn toàn xác minh cert và hostname (MITM), truyền plaintext nội bộ làm lộ sạch token khi một node bị chiếm, thiếu HSTS + redirect chặt dễ dính SSL stripping, còn xoay cert thủ công rất dễ gây sập dây chuyền lúc nửa đêm."
+  - id: q3
+    section_anchor: "go-tls-config"
+    prompt: "In Go's NewMTLSConfig with MinVersion: tls.VersionTLS13 and ClientAuth: tls.RequireAndVerifyClientCert, why is VerifyPeerCertificate still required for internal authorization?"
+    prompt_vi: "Trong hàm NewMTLSConfig của Go với MinVersion: tls.VersionTLS13 và ClientAuth: tls.RequireAndVerifyClientCert, vì sao vẫn cần VerifyPeerCertificate để phân quyền dịch vụ nội bộ?"
+    options:
+      - "A cert signed by the Internal CA only proves the caller belongs to your organization; inspecting the peer SAN (DNS or SPIFFE URI) in VerifyPeerCertificate restricts access to specific authorized caller workloads"
+      - "tls.RequireAndVerifyClientCert checks only that a client sent a certificate without verifying signatures against ClientCAs unless VerifyPeerCertificate re-checks it"
+      - "ClientCAs is ignored whenever MinVersion: tls.VersionTLS13 is set, so VerifyPeerCertificate must downgrade the handshake to TLS 1.2 for mutual auth"
+      - "Checking the peer SAN in VerifyPeerCertificate eliminates the need for automated certificate renewal (SPIRE/cert-manager) and allows disabling hostname checks"
+    options_vi:
+      - "Chứng chỉ do Internal CA ký chỉ chứng minh caller thuộc cùng tổ chức; kiểm tra thêm SAN (DNS name hoặc SPIFFE URI) trong VerifyPeerCertificate mới giới hạn đúng service được phép gọi endpoint nội bộ"
+      - "tls.RequireAndVerifyClientCert chỉ kiểm tra client có gửi chứng chỉ hay không chứ không đối chiếu chữ ký với ClientCAs trừ khi VerifyPeerCertificate kiểm tra lại"
+      - "Trường ClientCAs bị bỏ qua khi đặt MinVersion: tls.VersionTLS13 nên VerifyPeerCertificate phải hạ phiên bản bắt tay xuống TLS 1.2 để bật mTLS"
+      - "Kiểm tra SAN trong VerifyPeerCertificate thay thế hoàn toàn cơ chế tự động gia hạn chứng chỉ (SPIRE/cert-manager) và cho phép tắt kiểm tra hostname"
+    correct_index: 0
+    explanation: "Validating against an Internal CA establishes organizational identity, not endpoint-level authorization. Verifying the caller's SAN DNS name or SPIFFE URI inside VerifyPeerCertificate enforces least privilege between internal microservices."
+    explanation_vi: "Xác thực chứng chỉ từ Internal CA mới chỉ xác nhận dịch vụ thuộc cùng tổ chức. Kiểm tra SAN (DNS name hoặc SPIFFE URI) trong VerifyPeerCertificate mới đảm bảo chỉ đúng caller workload được phép gọi endpoint nhạy cảm."

@@ -1,1 +1,63 @@
-<p class="lead">Key quyết định locality, ordering và nguy cơ hot partition. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="key-de-lam-gi">Key để làm gì?</h2><p>Producer partitioner thường hash key để cùng key đi vào cùng partition. Ví dụ mọi event của một <code>order_id</code> có thể giữ thứ tự tương đối.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Key routing"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Key routing</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">order-42</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hash</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Partition 3</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Ordered Events</text></svg><figcaption>Cùng key giúp gom ordering domain vào một partition.</figcaption></figure><h2 id="khong-phai-luc-nao-cung-can-key">Không phải lúc nào cũng cần key</h2><p>Event độc lập có thể phân phối đều để tối đa throughput. Nhưng khi business cần per-entity ordering, key phải phản ánh đúng ordering boundary.</p><h2 id="hot-partition">Hot partition</h2><p>Nếu một key chiếm phần lớn traffic, hashing vẫn tạo hotspot vì tất cả record của key đó phải vào cùng partition. Đây là trade-off giữa ordering và parallelism.</p><h2 id="thay-doi-so-partition">Thay đổi số partition</h2><p>Hash modulo partition-count khiến mapping có thể đổi khi tăng partition. Nếu downstream giả định “cùng key luôn nằm cùng partition vĩnh viễn”, hãy thiết kế migration hoặc partition strategy rõ ràng.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Key là quyết định semantics, không chỉ performance.</li><li>Per-key ordering có giá là giới hạn parallelism của key đó.</li><li>Hot key cần xử lý ở business model hoặc partitioning.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Message key quyết định partition đích, qua đó chi phối trực tiếp ordering, phân bố tải và nguy cơ hot partition. Chọn sai key là nguyên nhân hàng đầu gây lệch tải dù cụm còn dư tài nguyên.</p>
+
+<h2 id="key-de-lam-gi">Key để làm gì?</h2>
+<p>Khi record có key, partitioner chuẩn Kafka tính <code>toPositive(murmur2(keyBytes)) % numPartitions</code> để mọi sự kiện mang cùng key luôn rơi vào cùng một partition. Nhờ đó các thay đổi trạng thái của một thực thể như <code>order_id</code> (<code>CREATED → PAID → SHIPPED</code>) giữ nguyên thứ tự tuyệt đối khi consumer đọc tuần tự.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Key routing"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Key routing</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">order-42</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Hash</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Partition 3</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Ordered Events</text></svg><figcaption>Cùng key giúp gom ordering domain vào một partition.</figcaption></figure>
+
+<h2 id="khong-phai-luc-nao-cung-can-key">Không phải lúc nào cũng cần key</h2>
+<p>Với sự kiện độc lập như clickstream hay telemetry không cần thứ tự theo thực thể, hãy để <code>Key = nil</code>. Kafka hiện đại áp dụng <strong>Sticky Partitioner (KIP-480)</strong>: producer bám vào một partition cho đến khi đầy batch (hoặc hết <code>linger.ms</code>) rồi mới chuyển sang partition khác, vừa phân tải đều theo thời gian vừa tránh vỡ batch như round-robin cũ.</p>
+
+<h2 id="hot-partition">Hot partition</h2>
+<p>Nếu phân bố key lệch kiểu Zipf — một merchant flash sale chiếm 55% lưu lượng nhưng bạn chọn <code>merchant_id</code> làm key — mọi record dồn vào đúng một partition, đẩy một consumer chạm trần CPU trong khi phần còn lại nhàn rỗi. Hãy hạ key xuống ranh giới ordering nhỏ nhất (<code>merchant_id:order_id</code>), dùng key salting hoặc tách VIP tenant sang topic riêng.</p>
+
+<table>
+<thead>
+<tr><th>Chiến lược Partitioning</th><th>Ordering</th><th>Nguy cơ Hot Partition</th><th>Hiệu quả Batching</th><th>Khi tăng Partition</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Keyed (Murmur2)</strong></td><td>Chặt chẽ theo key</td><td>Cao nếu phân bố key lệch</td><td>Trung bình</td><td>Đổi ánh xạ <code>hash % N</code></td></tr>
+<tr><td><strong>Keyless (Sticky KIP-480)</strong></td><td>Không đảm bảo</td><td>Rất thấp</td><td>Cao nhất</td><td>An toàn hoàn toàn</td></tr>
+<tr><td><strong>Composite / Salted Key</strong></td><td>Theo sub-key hoặc từng shard</td><td>Thấp</td><td>Trung bình</td><td>Đổi ánh xạ <code>hash % N</code></td></tr>
+<tr><td><strong>Custom / Manual</strong></td><td>Tự kiểm soát (ví dụ VIP riêng)</td><td>Kiểm soát chủ động</td><td>Phụ thuộc phân bố</td><td>Phải tự quản lý bảng định tuyến</td></tr>
+</tbody>
+</table>
+
+<pre><code class="language-go">// Dùng StickyKeyPartitioner(nil) trong franz-go để khớp thuật toán Murmur2 với Java Kafka client
+client, err := kgo.NewClient(
+    kgo.SeedBrokers("kafka-1:9092"),
+    kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)),
+)
+if err != nil {
+    log.Fatal(err)
+}
+defer client.Close()
+
+// Hạ granularity xuống ranh giới ordering thực sự để tránh hot key theo merchant
+key := fmt.Sprintf("%s:%s", event.MerchantID, event.OrderID)
+rec := &amp;kgo.Record{Topic: "order-events", Key: []byte(key), Value: payload}
+client.Produce(ctx, rec, handleResult)</code></pre>
+
+<h2 id="thay-doi-so-partition">Thay đổi số partition</h2>
+<p>Vì công thức modulo phụ thuộc trực tiếp vào tổng số partition <code>N</code>, tăng từ 12 lên 24 partition khiến phần lớn key nhảy sang partition mới. Điều này đặc biệt nguy hiểm với <strong>compacted topic</strong> (cùng key nằm ở hai partition khác nhau khiến log compaction không xóa được bản cũ) và <strong>co-partitioned stream join</strong>.</p>
+
+<div class="callout warn"><strong>Cảnh báo đa ngôn ngữ (Go + Java + Python):</strong> Nếu service Java dùng Murmur2 còn Go dùng FNV-1a/CRC32, cùng một <code>order_id</code> sẽ rẽ sang hai partition khác nhau và vỡ ordering. Luôn dùng <code>kgo.StickyKeyPartitioner(nil)</code> và viết test đối chiếu cross-language.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production điển hình</h2>
+<ul>
+<li><strong>Hot partition do Zipfian skew:</strong> Dùng <code>tenant_id</code> hoặc khóa <code>"anonymous"</code> làm key khiến 1/12 partition gánh 70% tải, lag dựng đứng trong khi 11 partition kia rỗi 95%. <em>Khắc phục:</em> thu hẹp key về <code>entity_id</code>, để keyless sticky cho <code>anonymous</code> hoặc tách topic VIP. <em>Tín hiệu:</em> <code>kafka_consumergroup_lag{partition=...}</code>, <code>kafka.server:type=BrokerTopicMetrics,name=BytesInPerSec</code>.</li>
+<li><strong>Sai thứ tự chéo dịch vụ do lệch hàm băm:</strong> Hai service viết bằng Go và Java dùng thuật toán băm khác nhau, đẩy <code>PAYMENT_AUTHORIZED</code> và <code>ORDER_CREATED</code> vào hai partition riêng. <em>Khắc phục:</em> chuẩn hóa Murmur2 (<code>StickyKeyPartitioner(nil)</code>) và kiểm thử bằng bộ key vector chung. <em>Tín hiệu:</em> <code>consumer_out_of_order_events_total</code>, <code>kgo_produce_bytes_total</code> theo partition.</li>
+<li><strong>Gãy log compaction sau khi tăng partition in-place:</strong> Tăng partition trên topic <code>cleanup.policy=compact</code> làm khóa <code>user-99</code> nằm song song ở P2 và P14, gây sai lệch state store. <em>Khắc phục:</em> tạo topic v2 và dual-write/cutover thay vì tăng trực tiếp. <em>Tín hiệu:</em> <code>kafka.log:type=LogCleanerManager,name=max-dirty-percent</code>, alert sai lệch state.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Chọn key ở mức độ mịn nhỏ nhất vừa đủ bảo vệ ordering nghiệp vụ, tránh gom cả tenant vào một khóa.</li>
+<li>Bỏ trống key để tận dụng Sticky Partitioner (KIP-480) khi sự kiện không cần thứ tự.</li>
+<li>Thống nhất hàm băm Murmur2 (<code>kgo.StickyKeyPartitioner(nil)</code>) giữa mọi ngôn ngữ cùng ghi vào một topic.</li>
+<li>Giám sát độ lệch lag và tốc độ ghi giữa từng partition để phát hiện sớm hot key trước khi quá tải.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

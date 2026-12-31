@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-11-distributed-locks
+article_slug: articles/distributed-systems/11-distributed-locks
+title: "Distributed Locks, Lease và Fencing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trien-khai-etcd-fencing-sql-go"
+    prompt: "In `WriteWithFence`, why must PostgreSQL execute `UPDATE accounts SET payload = $1, fence_token = $2, updated_by = $3 WHERE id = $4 AND fence_token < $2` with a monotonic token from etcd `CreateRevision`, and return `ErrStaleFencingToken` when `RowsAffected() == 0`?"
+    prompt_vi: "Trong hàm `WriteWithFence`, vì sao PostgreSQL phải thực thi nguyên tử câu lệnh `UPDATE accounts SET payload = $1, fence_token = $2, updated_by = $3 WHERE id = $4 AND fence_token < $2` với token tăng đơn điệu từ etcd `CreateRevision`, và trả về `ErrStaleFencingToken` khi `RowsAffected() == 0`?"
+    options:
+      - "Because etcd leases cannot expire on timeout without an explicit PostgreSQL row update from the lock holder"
+      - "Because `fence_token < $2` preserves liveness by automatically renewing the worker's lease TTL on each write"
+      - "Because `RowsAffected() == 0` means PostgreSQL failed over and the client must retry using `time.Now().UnixNano()`"
+      - "Because lease TTL only ensures liveness; atomic storage rejection of older epochs is what guarantees safety against zombie owners"
+    options_vi:
+      - "Vì lease trên etcd không thể tự hết hạn theo timeout nếu thiếu câu lệnh cập nhật tường minh từ PostgreSQL"
+      - "Vì điều kiện `fence_token < $2` đảm bảo liveness bằng cách tự động gia hạn TTL của lease sau mỗi lần ghi"
+      - "Vì `RowsAffected() == 0` báo hiệu PostgreSQL vừa failover nên client phải thử lại bằng `time.Now().UnixNano()`"
+      - "Vì lease TTL chỉ giải quyết liveness; việc storage bác bỏ nguyên tử mọi epoch cũ mới bảo vệ safety trước zombie owner"
+    correct_index: 3
+    explanation: "Expiring leases prevent deadlocks when an owner crashes (liveness), but cannot stop a paused process from sending a delayed write after losing its lock. Atomic `WHERE fence_token < $2` enforcement at the storage layer rejects any token <= the highest accepted epoch (safety)."
+    explanation_vi: "Lease tự hết hạn chỉ ngăn deadlock khi owner crash (liveness), nhưng không ngăn được tiến trình bị treo gửi lệnh ghi trễ sau khi mất lock. Kiểm tra nguyên tử `WHERE fence_token < $2` ngay tại tầng storage mới bác bỏ token nhỏ hơn hoặc bằng epoch mới nhất (safety)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A ledger worker acquires a 10-second etcd lock, queries `SELECT fence_token FROM accounts` first to verify its token is higher, then issues an unconditional `UPDATE accounts SET payload = $1 WHERE id = $2`. During a 15-second Stop-The-World GC pause between the two SQL statements, data corruption occurs. What caused the failure?"
+    prompt_vi: "Một worker ghi sổ cái lấy lock etcd có lease 10 giây, chạy `SELECT fence_token FROM accounts` ở bước 1 để kiểm tra token của mình lớn hơn, rồi mới chạy `UPDATE accounts SET payload = $1 WHERE id = $2` không điều kiện. Khi xảy ra Stop-The-World GC pause 15 giây giữa hai câu SQL, dữ liệu bị ghi đè hỏng. Nguyên nhân là gì?"
+    options:
+      - "Check-Then-Write left a non-atomic race window where a new owner wrote a higher token before the paused worker's unguarded `UPDATE` ran"
+      - "etcd's `CreateRevision` wrapped around after 10 seconds and handed the exact same fencing token to both workers"
+      - "A 15-second GC pause caused PostgreSQL to temporarily disable its `PRIMARY KEY` constraint on `accounts`"
+      - "The worker failed to deploy Redlock across 5 Redis nodes to synchronize physical wall clocks across clients"
+    options_vi:
+      - "Check-Then-Write mở ra race window không nguyên tử để chủ mới ghi bằng token cao hơn trước khi `UPDATE` không điều kiện của worker cũ chạy"
+      - "`CreateRevision` của etcd bị tràn số sau 10 giây và cấp trùng fencing token cho cả hai worker"
+      - "GC pause kéo dài 15 giây làm PostgreSQL tạm thời vô hiệu hóa ràng buộc `PRIMARY KEY` trên bảng `accounts`"
+      - "Worker đã không triển khai Redlock trên 5 node Redis để đồng bộ hóa đồng hồ vật lý giữa các client"
+    correct_index: 0
+    explanation: "Checking `fence_token` in a separate `SELECT` before an unguarded `UPDATE` leaves a TOCTOU race window: once the lease expires during the 15s pause, Client B acquires a newer token and writes, then Client A's stale `UPDATE` blindly overwrites B. Token comparison must be atomic inside the write statement."
+    explanation_vi: "Kiểm tra `fence_token` bằng câu `SELECT` tách rời trước lệnh `UPDATE` không có mệnh đề `WHERE` tạo hở race window: khi lease hết hạn trong lúc pause 15s, Client B ghi bằng token mới hơn rồi lệnh `UPDATE` cũ của Client A vẫn ghi đè hỏng dữ liệu của B. Việc so sánh token phải nguyên tử ngay trong câu lệnh ghi."
+  - id: q3
+    section_anchor: "so-sanh-co-che-distributed-lock"
+    prompt: "Why does the article classify Redlock (Multi-Redis Quorum) as an Efficiency Lock rather than a Correctness Lock for financial ledger writes?"
+    prompt_vi: "Vì sao bài viết xếp Redlock (Multi-Redis Quorum) vào nhóm Efficiency Lock thay vì Correctness Lock cho các thao tác ghi sổ cái tài chính?"
+    options:
+      - "Because Redlock runs only on a single Redis node and loses every lock during any routine replica restart"
+      - "Because Redlock assumes bounded wall-clock drift and lacks storage-enforced fencing tokens, so GC pauses or clock jumps break safety"
+      - "Because Redlock requires an extra ZooKeeper `zxid` round-trip on every write, making latency too high for financial jobs"
+      - "Because Redlock forces Compare-And-Delete on unlock, which deletes locks held by subsequent owners"
+    options_vi:
+      - "Vì Redlock chỉ chạy trên một node Redis đơn lẻ và mất sạch lock mỗi khi có replica khởi động lại"
+      - "Vì Redlock phụ thuộc giả định sai số đồng hồ vật lý và thiếu fencing token cưỡng chế ở storage, nên GC pause hay nhảy đồng hồ vẫn phá safety"
+      - "Vì Redlock bắt buộc gọi thêm vòng ZooKeeper `zxid` ở mỗi lệnh ghi khiến độ trễ quá cao cho tác vụ tài chính"
+      - "Vì Redlock dùng Compare-And-Delete khi mở khóa nên vô tình xóa mất lock của người kế nhiệm"
+    correct_index: 1
+    explanation: "Even with a quorum of Redis nodes, Redlock depends on bounded wall-clock timing assumptions and cannot stop a paused client from issuing a late write after lease expiration. Financial correctness requires consensus-issued monotonic fencing tokens checked atomically by storage (or DB unique constraints/CAS)."
+    explanation_vi: "Ngay cả với quorum nhiều node Redis, Redlock vẫn phụ thuộc giả định đồng hồ vật lý và không chặn được client bị pause gửi ghi trễ sau khi hết lease. Correctness tài chính đòi hỏi fencing token đơn điệu từ consensus được tầng storage kiểm tra nguyên tử (hoặc unique constraint/CAS trực tiếp trên DB)."

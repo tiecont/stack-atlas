@@ -1,1 +1,96 @@
-<p class="lead">Queue cho phép hệ thống chịu burst, nhưng buffer không vô hạn. Nếu average produce rate lớn hơn consume rate lâu dài, backlog chỉ tăng mãi.</p><h2 id="1-lag-l-work-debt">1. Lag là work debt</h2><p>Lag 1 triệu messages không nói đủ. Nếu consumer xử lý 100k/s thì có thể chỉ 10 giây; nếu 1k/s thì là hơn 16 phút.</p><h2 id="2-scale-consumers">2. Scale consumers</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Scale consume capacity"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Scale consume capacity</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker backlog</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">C1</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">C2</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">C3</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Downstream</text></svg><figcaption>Thêm consumers chỉ hữu ích nếu partitions và downstream capacity cho phép.</figcaption></figure><h2 id="3-downstream-bottleneck">3. Downstream bottleneck</h2><p>Consumer có thể nhanh nhưng database/API phía sau không chịu được. Worker concurrency phải bounded theo downstream.</p><h2 id="4-load-shedding-priority">4. Load shedding/priority</h2><p>Một số systems cần ưu tiên message critical hoặc drop/coalesce telemetry khi backlog quá lớn.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Lag phải quy đổi thành thời gian phục hồi.</li><li>Consumer scaling bị giới hạn bởi partition/downstream.</li><li>Queue không tạo capacity từ không khí.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Producer 20k msg/s, consumer group xử lý 15k msg/s. Tính backlog tăng sau 10 phút và thời gian catch-up nếu producer giảm còn 5k/s.</div>
+<p class="lead">Queue hấp thụ được đột biến lưu lượng nhưng bộ đệm không vô hạn. Nếu tốc độ produce trung bình vượt consume kéo dài, backlog sẽ tăng mãi cho đến khi cạn đĩa broker hoặc phá vỡ SLA.</p>
+
+<h2 id="1-lag-l-work-debt">1. Lag là work debt</h2>
+<p>Một triệu message lag chưa nói đủ mức độ nguy cấp: với consumer 100k msg/s chỉ là 10 giây, còn 1k msg/s là hơn 16 phút. Trên production, hãy theo dõi <strong>độ tuổi thông điệp cũ nhất</strong> (<code>oldest_unacked_age_seconds</code>) và thời gian bắt kịp <code>T = Backlog / (ConsumeRate - ProduceRate)</code>.</p>
+
+<h2 id="2-scale-consumers">2. Scale consumers</h2>
+<p>Thêm replica chỉ tăng thông lượng khi còn partition trống và downstream còn dư tải. Với Kafka, số consumer vượt số partition sẽ sinh pod nhàn rỗi; với queue không giới hạn prefetch, pod mới dễ tranh hút quá nhiều message vào RAM.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Scale consume capacity"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Scale consume capacity</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker backlog</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">C1</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">C2</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">C3</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Downstream</text></svg><figcaption>Thêm consumers chỉ tăng thông lượng thực tế khi partitions và downstream còn chịu tải.</figcaption></figure>
+
+<h2 id="3-downstream-bottleneck">3. Downstream bottleneck</h2>
+<p>Nút thắt thường nằm ở PostgreSQL hoặc API đối tác phía sau consumer. Nếu concurrency không bị chặn, cụm consumer tự biến thành DDoS đánh sập DB. Áp dụng <strong>backpressure chủ động</strong> bằng pull batch nhỏ, semaphore giới hạn goroutine và circuit breaker tạm dừng kéo khi lỗi tăng.</p>
+
+<pre><span class="code-label">go</span><code class="language-go">func runWorker(ctx context.Context, sub PullSub, sem chan struct{}, cb *CircuitBreaker) error {
+	for ctx.Err() == nil {
+		if cb.IsOpen() {
+			time.Sleep(500 * time.Millisecond) // Tạm ngừng kéo khi DB quá tải
+			continue
+		}
+		msgs, err := sub.Fetch(ctx, 16)
+		if err != nil { continue }
+		for _, m := range msgs {
+			sem &lt;- struct{}{} // Tạo backpressure khi chạm trần concurrency
+			go func(msg BrokerMessage) {
+				defer func() { &lt;-sem }()
+				cb.Observe(processOrder(ctx, msg))
+			}(m)
+		}
+	}
+	return ctx.Err()
+}</code></pre>
+
+<h2 id="4-load-shedding-priority">4. Load shedding/priority</h2>
+<p>Tách riêng hàng đợi ưu tiên (<code>critical</code> cho OTP/thanh toán, <code>bulk</code> cho marketing) kèm worker pool riêng để tránh batch lớn làm nghẽn SLA. Với telemetry hoặc làm mới cache, cho phép gộp bản ghi trùng khóa (coalescing) hoặc drop theo TTL khi quá tải.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Biện pháp</th>
+      <th>Giảm lag</th>
+      <th>Tải downstream</th>
+      <th>Mất dữ liệu</th>
+      <th>Khi áp dụng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Scale replicas</td>
+      <td>Cao nếu còn partition</td>
+      <td>Tăng tuyến tính</td>
+      <td>Không</td>
+      <td>CPU consumer cao, DB dư tải</td>
+    </tr>
+    <tr>
+      <td>Prefetch / semaphore</td>
+      <td>Gián tiếp</td>
+      <td>Ổn định p99</td>
+      <td>Không</td>
+      <td>Mọi worker gọi DB/API ngoài</td>
+    </tr>
+    <tr>
+      <td>Priority queues</td>
+      <td>Giữ SLA luồng chính</td>
+      <td>Đóng khung theo lane</td>
+      <td>Không</td>
+      <td>Trộn realtime với bulk job</td>
+    </tr>
+    <tr>
+      <td>Load shedding / TTL</td>
+      <td>Tức thì</td>
+      <td>Giảm mạnh</td>
+      <td>Có chủ đích</td>
+      <td>Telemetry, cache refresh</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Autoscaling consumer làm sập connection pool DB</h3>
+  <p><strong>Nguyên nhân:</strong> KEDA scale từ 5 lên 45 pod vượt <code>max_connections</code> PostgreSQL khiến cả API lẫn worker timeout. <strong>Khắc phục:</strong> Khóa <code>maxReplicas</code> theo ngân sách kết nối DB, dùng PgBouncer và semaphore per pod. <strong>Tín hiệu giám sát:</strong> <code>pg_stat_activity_active</code> và <code>consumer_db_wait_ms</code>.</p>
+
+  <h3>5.2. Bulk campaign làm nghẽn OTP đăng nhập</h3>
+  <p><strong>Nguyên nhân:</strong> 1,5 triệu email khuyến mãi đổ chung queue với OTP khiến mã xác thực trễ 20 phút. <strong>Khắc phục:</strong> Tách queue theo độ ưu tiên với worker pool và rate limit riêng. <strong>Tín hiệu giám sát:</strong> <code>queue_oldest_message_age_seconds</code> theo nhãn <code>priority</code>.</p>
+
+  <h3>5.3. Prefetch không giới hạn gây OOM và bão redelivery</h3>
+  <p><strong>Nguyên nhân:</strong> Broker đẩy hàng chục nghìn message vào RAM một pod; xử lý quá <code>AckWait</code> làm đỏ toàn bộ cụm vì redelivery. <strong>Khắc phục:</strong> Chuyển pull consumer hoặc đặt prefetch khớp worker pool. <strong>Tín hiệu giám sát:</strong> <code>consumer_inflight_messages</code> và <code>message_redelivery_rate</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí quản trị lag và backpressure trên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Cảnh báo theo độ tuổi message cũ nhất (<code>oldest_unacked_age_seconds</code>) và thời gian catch-up thay vì chỉ đếm tổng lag.</li>
+    <li>Khóa trần concurrency ở code (semaphore) và trần <code>maxReplicas</code> phù hợp sức chịu tải DB phía sau.</li>
+    <li>Tách riêng hàng đợi và worker pool giữa traffic <code>critical</code> (OTP, thanh toán) và <code>bulk</code> (batch, marketing).</li>
+    <li>Load test chứng minh tốc độ tiêu thụ đỉnh cao hơn tốc độ phát sinh bình thường ít nhất 1,5–2 lần.</li>
+  </ul>

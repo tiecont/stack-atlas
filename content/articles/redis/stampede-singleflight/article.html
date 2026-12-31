@@ -1,3 +1,92 @@
-<p class="lead">Cache làm giảm load khi hit. Nhưng đúng khoảnh khắc hot key expire, nó có thể tạo load spike lớn hơn hệ thống không cache nếu mọi request cùng rebuild dữ liệu.</p><h2 id="1-stampede">1. Stampede</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Hot key expires"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Hot key expires</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">1000 requests</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">MISS</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">1000 DB queries</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB overload</text></svg><figcaption>Một cache miss đồng bộ trên hot key có thể tạo thundering herd.</figcaption></figure><h2 id="2-singleflight-mental-model">2. Singleflight mental model</h2><p>Chỉ một goroutine load giá trị cho một key; các goroutine khác chờ cùng result thay vì cùng query origin.</p><h2 id="3-go-example">3. Go example</h2><pre><span class="code-label">go</span><code>v, err, _ := group.Do(key, func() (any, error) {
-    return repo.Load(ctx, key)
-})</code></pre><h2 id="4-distributed-stampede">4. Distributed stampede</h2><p><code>singleflight</code> trong process chỉ gom requests của một instance. Nhiều pods vẫn có thể cùng rebuild. Có thể thêm jitter, soft TTL, distributed coordination hoặc tolerate bounded duplicate loads.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Hot miss là failure mode riêng.</li><li>singleflight giúp trong một process.</li><li>Jitter và stale-while-revalidate có thể smooth load.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thêm singleflight cho cache-aside GetUser và đo số query DB khi 100 goroutine cùng miss một key.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://pkg.go.dev/golang.org/x/sync/singleflight" target="_blank" rel="noopener">golang.org/x/sync/singleflight</a></li></ul></div>
+<p class="lead">Cache làm giảm tải tuyệt vời khi đang hit. Nhưng đúng mili-giây một hot key hết hạn (hoặc vừa bị xóa sau cập nhật), hàng nghìn request đồng thời cùng thấy miss và đồng loạt lao xuống PostgreSQL tính lại đúng một kết quả giống hệt nhau. Hiện tượng <strong>Cache Stampede</strong> (hay <em>Thundering Herd</em>) có thể tạo đỉnh tải lớn gấp nhiều lần hệ thống không hề có cache.</p>
+
+<h2 id="1-stampede">1. Cơ chế hình thành Cache Stampede</h2>
+<p>Giả sử trang chi tiết sự kiện flash-sale nhận 4.000 RPS và truy vấn gốc trên PostgreSQL tốn 250 ms để tổng hợp tồn kho kèm khuyến mãi. Khi khóa còn trong Redis, PostgreSQL gần như nhàn rỗi. Ngay giây khóa hết TTL, trong suốt 250 ms đầu tiên trước khi request sớm nhất kịp ghi lại giá trị vào Redis, toàn bộ <code>4.000 × 0.25 = 1.000</code> request kế tiếp đều thấy cache miss và mở 1.000 câu truy vấn giống hệt nhau xuống PostgreSQL. Connection pool cạn kiệt, thời gian truy vấn phình từ 250 ms lên 3 giây, kéo thêm hàng chục nghìn request khác xếp hàng tạo hiệu ứng tuyết lở.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Hot key expires"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Hot key expires</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">1000 requests</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">MISS</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">1000 DB queries</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB overload</text></svg><figcaption>Một cache miss đồng bộ trên hot key có thể tạo thundering herd.</figcaption></figure>
+
+<h2 id="2-singleflight-mental-model">2. Singleflight: gom Request Coalescing ngay trong Go process</h2>
+<p>Gói <code>golang.org/x/sync/singleflight</code> chặn stampede ở cấp từng pod bằng cách duy trì bảng map theo khóa các lời gọi đang bay (in-flight). Khi 200 goroutine cùng gọi <code>group.Do(key, fn)</code> cho cùng một khóa, chỉ goroutine đầu tiên (leader) thực sự chạy hàm truy vấn PostgreSQL và ghi kết quả lên Redis; 199 goroutine còn lại dừng chờ trên cùng một <code>WaitGroup</code> và nhận chung kết quả trả về (kèm cờ <code>shared == true</code> để đo lường hiệu quả chống trùng lặp).</p>
+
+<h2 id="3-go-example">3. Cài đặt Go Singleflight đúng chuẩn Production (tránh bẫy Context Cancel)</h2>
+<p>Một lỗi cực kỳ phổ biến khi dùng <code>singleflight.Do</code> là truyền thẳng <code>ctx</code> của request đầu tiên vào hàm load DB và không có lối thoát nếu các request đến sau đã hết deadline. Nếu người dùng đầu tiên bấm hủy trình duyệt sau 5 ms, <code>ctx</code> bị cancel và kéo theo toàn bộ 199 request khỏe mạnh khác cùng thất bại dây chuyền! Cách chuẩn là dùng <code>DoChan</code> để từng caller tự tôn trọng deadline của riêng mình, đồng thời tách context nền <code>context.WithoutCancel</code> có timeout cứng cho lệnh DB:</p>
+<pre><code class="language-go">func (s *CatalogService) GetHotCampaign(ctx context.Context, id string) (Campaign, error) {
+	key := "campaign:v2:" + id
+	if c, ok := s.getFromRedis(ctx, key); ok {
+		return c, nil
+	}
+
+	ch := s.sf.DoChan(key, func() (any, error) {
+		// Tách khỏi cancel của caller đầu tiên, nhưng luôn đặt trần cứng
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+		defer cancel()
+
+		// Double-check Redis phòng trường hợp pod khác vừa nạp xong
+		if c, ok := s.getFromRedis(loadCtx, key); ok {
+			return c, nil
+		}
+		c, err := s.repo.LoadCampaign(loadCtx, id)
+		if err != nil {
+			// Nếu DB lỗi tạm thời, quên khóa sớm để lượt sau thử lại ngay
+			return Campaign{}, err
+		}
+		s.setToRedis(loadCtx, key, c, 5*time.Minute+time.Duration(rand.IntN(45))*time.Second)
+		return c, nil
+	})
+
+	select {
+	case &lt;-ctx.Done():
+		return Campaign{}, ctx.Err()
+	case res := &lt;-ch:
+		if res.Err != nil {
+			return Campaign{}, res.Err
+		}
+		if res.Shared {
+			s.metrics.SingleflightCoalesced.Inc()
+		}
+		return res.Val.(Campaign), nil
+	}
+}</code></pre>
+
+<h2 id="4-distributed-stampede">4. Chống Stampede xuyên nhiều Pods: Soft TTL &amp; Probabilistic Early Expiration</h2>
+<p><code>singleflight</code> chỉ gom được request trong phạm vi một Go process. Nếu bạn chạy 40 pod Kubernetes, khi một khóa siêu nóng hết hạn, tối đa vẫn có 40 truy vấn đồng thời chạm PostgreSQL (tốt hơn nhiều so với 4.000, nhưng có thể vẫn quá nặng với truy vấn báo cáo phức tạp). Để xử lý ở quy mô cụm, có ba vũ khí phối hợp:</p>
+<ul>
+<li><strong>Soft TTL (Stale-While-Revalidate):</strong> Lưu trong giá trị JSON một trường <code>soft_expire_at</code> (ví dụ 5 phút) trong khi đặt Redis hard TTL dài hơn (ví dụ 15 phút). Khi vượt qua soft TTL, request đầu tiên lấy cờ khóa làm mới bằng <code>SET lock:key 1 NX PX 3000</code> để chạy nền nạp lại dữ liệu mới, trong khi tất cả các request khác lập tức nhận dữ liệu cũ hợp lệ với độ trễ dưới 1 ms.</li>
+<li><strong>Probabilistic Early Expiration (thuật toán XFetch):</strong> Mỗi request khi thấy thời gian còn lại sắp chạm TTL sẽ tự tính xác suất nhỏ phụ thuộc vào thời gian tính toán gốc <code>delta</code> (<code>now - delta * beta * log(rand()) &gt;= expiry</code>) để chủ động làm mới trước khi khóa thực sự hết hạn.</li>
+<li><strong>Distributed Rebuild Lock:</strong> Chỉ cho phép 1 pod giữ khóa phân tán đi truy vấn DB; các pod khác ngủ backoff 20–50 ms rồi đọc lại Redis.</li>
+</ul>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Kỹ thuật chống Stampede</th><th>Phạm vi gom tải</th><th>Chi phí độ trễ khi làm mới</th><th>Độ tươi dữ liệu</th><th>Độ phức tạp triển khai</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Go <code>singleflight.DoChan</code></strong></td><td>Trong 1 pod (giảm xuống ≤ N pods)</td><td>Các caller sau chờ chung 1 DB query</td><td>Cao (dữ liệu vừa đọc DB)</td><td>Thấp; nên bật mặc định</td></tr>
+<tr><td><strong>Soft TTL (Stale-While-Revalidate)</strong></td><td>Toàn cụm (1 pod refresh nền)</td><td>Gần như 0 ms (trả stale tức thì)</td><td>Chấp nhận trễ nhẹ lúc làm mới</td><td>Trung bình</td></tr>
+<tr><td><strong>XFetch (Early Expiration)</strong></td><td>Toàn cụm không cần lock</td><td>Chỉ 1 request sớm chịu latency</td><td>Rất cao; không có đỉnh hết hạn</td><td>Trung bình</td></tr>
+<tr><td><strong>Redis Rebuild Lock (<code>SET NX</code>)</strong></td><td>Toàn cụm (1 pod query DB)</td><td>Pod khác phải chờ sleep/retry</td><td>Cao; nguy cơ stall nếu chủ lock chết</td><td>Trung bình – Cao</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Caller đầu tiên hủy request đánh sập cả nhóm Singleflight:</strong> Dùng <code>group.Do</code> và truyền trực tiếp <code>r.Context()</code> vào truy vấn DB; khi thiết bị di động của user đầu tiên rớt mạng sau 30 ms, <code>r.Context()</code> bị hủy khiến <code>repo.Load</code> trả <code>context.Canceled</code> cho tất cả 300 người dùng đang chờ chung khóa. <em>Khắc phục:</em> luôn dùng <code>DoChan</code> kết hợp <code>context.WithoutCancel(ctx)</code> bọc thêm timeout nội bộ cứng.</li>
+<li><strong>Lỗ hổng chia sẻ con trỏ dữ liệu (Shared Mutable Struct):</strong> Trả về <code>*User</code> hoặc slice/map trực tiếp từ <code>singleflight</code> rồi caller bên ngoài chỉnh sửa các trường (ví dụ lọc danh sách hoặc mask token) gây data race nghiêm trọng giữa các goroutine dùng chung kết quả. <em>Khắc phục:</em> trả về kiểu giá trị bất biến (value struct) hoặc tạo bản sao (defensive copy) trước khi trả về caller.</li>
+<li><strong>Bế tắc (Head-of-Line Blocking) khi hàm load bị treo không timeout:</strong> Một truy vấn DB bị kẹt khóa bảng kéo dài 20 giây mà không có context timeout làm toàn bộ goroutine gọi <code>singleflight</code> cho khóa đó bị ghim cứng trên bộ nhớ. <em>Khắc phục:</em> luôn đặt timeout cứng trong hàm load, gọi <code>sf.Forget(key)</code> có kiểm soát khi quá ngưỡng thời gian, và giám sát số khóa đang in-flight.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>singleflight_inflight_keys</code>, tỷ lệ request được gom (<code>singleflight_shared_total / singleflight_calls_total</code>), độ trễ của nhánh leader load DB, và số lần <code>stale_while_revalidate_served_total</code> khi triển khai Soft TTL.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chuẩn Singleflight trong Go:</strong> Luôn dùng <code>DoChan</code> + <code>select</code> trên <code>ctx.Done()</code> kết hợp <code>context.WithoutCancel</code> có timeout cứng bên trong hàm load; không bao giờ để hủy bỏ của một client đơn lẻ giết chết kết quả của hàng trăm client khác.</div>
+<ul class="checklist">
+<li>Bọc đường miss của các khóa nóng bằng <code>golang.org/x/sync/singleflight</code> để gom hàng nghìn miss đồng thời về 1 truy vấn mỗi pod.</li>
+<li>Trả về dữ liệu bất biến (value type hoặc deep copy) từ <code>singleflight</code> để loại bỏ data race giữa các goroutine dùng chung.</li>
+<li>Kết hợp TTL jitter và Soft TTL (Stale-While-Revalidate) khi số lượng pod lớn làm tải N-pod miss vẫn vượt ngưỡng chịu đựng của PostgreSQL.</li>
+<li>Đo tỷ lệ <code>shared</code> và kiểm thử thực tế với kịch bản 500 goroutine cùng miss một khóa nóng khi TTL hết hạn.</li>
+</ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://pkg.go.dev/golang.org/x/sync/singleflight" target="_blank" rel="noopener">golang.org/x/sync/singleflight</a></li></ul></div>

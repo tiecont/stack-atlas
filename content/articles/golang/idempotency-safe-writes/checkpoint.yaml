@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-09-idempotency-safe-writes
+article_slug: articles/golang/idempotency-safe-writes
+title: "Idempotency và Safe Writes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-store-result-atomically
+    prompt: "How must an API store and evaluate an Idempotency-Key for POST /payments so retries remain safe across multiple stateless Go service replicas?"
+    prompt_vi: "Một API cần lưu trữ và kiểm tra Idempotency-Key cho POST /payments như thế nào để việc retry luôn an toàn trên nhiều replica Go service stateless?"
+    options:
+      - "Persist the key, request payload fingerprint, and response result atomically in shared durable storage alongside the domain write"
+      - "Cache processed Idempotency-Key strings in an in-memory sync.Map inside each Go process for 5 minutes with periodic cleanup"
+      - "Generate a fresh UUID Idempotency-Key on the server inside middleware before forwarding POST /payments to the payment service"
+      - "Check whether the client sent an X-Retry: true header and skip inserting into the payments table whenever that header appears"
+    options_vi:
+      - "Lưu bền vững key, dấu vân tay payload và kết quả phản hồi một cách nguyên tử trong storage dùng chung cùng transaction ghi nghiệp vụ"
+      - "Lưu các chuỗi Idempotency-Key đã xử lý vào sync.Map trong RAM của từng tiến trình Go trong 5 phút kèm bộ dọn dẹp định kỳ"
+      - "Sinh mới một UUID Idempotency-Key ngay trên server trong middleware trước khi chuyển POST /payments vào tầng payment service"
+      - "Kiểm tra client có gửi header X-Retry: true hay không rồi bỏ qua bước chèn vào bảng payments mỗi khi thấy header đó xuất hiện"
+    correct_index: 0
+    explanation: "In-memory maps fail when load balancers route retries to another replica or after a pod restart. Binding the client-generated key, payload identity, and recorded outcome atomically in durable storage guarantees consistent replay across all instances."
+    explanation_vi: "Lưu trong RAM cục bộ sẽ thất bại khi load balancer điều hướng retry sang replica khác hoặc sau khi pod restart. Gắn key do client sinh, định danh payload và kết quả một cách nguyên tử trong storage dùng chung mới đảm bảo phản hồi nhất quán trên mọi instance."
+  - id: q2
+    section_anchor: 1-ambiguous-timeout
+    prompt: "A mobile client sends POST /payments, hits a 5-second network timeout, and automatically retries. The customer ends up charged twice even though the database never returned an error. Why did this happen?"
+    prompt_vi: "Một ứng dụng di động gửi POST /payments, gặp lỗi network timeout sau 5 giây và tự động retry. Khách hàng bị trừ tiền hai lần dù database không hề báo lỗi. Điều gì đã xảy ra?"
+    options:
+      - "PostgreSQL automatically rolls back committed transactions whenever the Go HTTP server detects a broken TCP pipe on write"
+      - "HTTP/1.1 specifies that POST requests are inherently idempotent, so the client library bypassed TLS verification on retry"
+      - "Timeouts are ambiguous: the server committed the first charge before the response dropped, so the unprotected retry billed again"
+      - "The retry arrived before the first request finished parsing JSON, causing both requests to share one http.Request pointer"
+    options_vi:
+      - "PostgreSQL tự động rollback các transaction đã commit mỗi khi Go HTTP server phát hiện kết nối TCP bị đứt lúc gửi response"
+      - "HTTP/1.1 quy định phương thức POST vốn đã idempotent nên thư viện client bỏ qua bước xác thực TLS khi gửi lại request"
+      - "Timeout mang tính mơ hồ: server đã commit giao dịch đầu trước khi response mất trên mạng, nên lần retry không idempotent trừ tiền lần hai"
+      - "Request retry tới trước khi request đầu phân tích xong JSON khiến cả hai dùng chung một con trỏ http.Request trong bộ nhớ"
+    correct_index: 2
+    explanation: "Network timeouts only tell the client that no response arrived in time—never whether the server failed before commit or succeeded right before the response packet dropped. Safe write retries therefore require explicit idempotency semantics."
+    explanation_vi: "Network timeout chỉ cho client biết không nhận được phản hồi kịp lúc chứ không khẳng định server thất bại. Giao dịch có thể đã commit xong rồi response mới thất lạc, nên mọi thao tác ghi hỗ trợ retry bắt buộc phải có idempotency."
+  - id: q3
+    section_anchor: 4-unique-constraint-l-ng-minh
+    prompt: "When designing POST /orders with Idempotency-Key, what two safeguards protect invariants against concurrent duplicate requests and accidental key reuse with a modified payload?"
+    prompt_vi: "Khi thiết kế POST /orders hỗ trợ Idempotency-Key, hai chốt bảo vệ nào giữ vững tính bất biến trước các request gửi đồng thời bị trùng và trường hợp client dùng lại cùng key với payload khác?"
+    options:
+      - "Overwrite the existing order row with the new payload whenever the same Idempotency-Key arrives with a different total amount"
+      - "Use a Go sync.Mutex in the HTTP handler to serialize all POST /orders traffic without defining any database unique constraints"
+      - "Delete the idempotency record immediately after sending HTTP 201 so future requests can safely reuse the same key string"
+      - "Back the key with a DB UNIQUE constraint to turn races into conflicts, and verify payload hash to reject mismatched reuse (409/422)"
+    options_vi:
+      - "Ghi đè bản ghi đơn hàng cũ bằng payload mới mỗi khi nhận được cùng Idempotency-Key nhưng tổng tiền hoặc sản phẩm khác nhau"
+      - "Dùng sync.Mutex trong HTTP handler để tuần tự hóa toàn bộ POST /orders mà không cần đặt bất kỳ unique constraint nào ở database"
+      - "Xóa bản ghi idempotency ngay sau khi trả về HTTP 201 để các request sau có thể tái sử dụng lại chuỗi key đó mà không đụng độ"
+      - "Đặt UNIQUE constraint ở DB để biến race thành conflict có kiểm soát, và đối chiếu hash payload để từ chối khi tái dùng key khác nội dung (409/422)"
+    correct_index: 3
+    explanation: "A database UNIQUE constraint acts as the final concurrency backstop across all replicas, while binding the key to a request payload hash catches client bugs that accidentally reuse a key for a different order instead of silently returning a mismatched prior result."
+    explanation_vi: "UNIQUE constraint trong DB là tuyến phòng thủ cuối cùng chống race condition giữa các replica, còn đối chiếu hash payload giúp phát hiện lỗi client dùng lại key cho đơn hàng khác thay vì âm thầm trả về kết quả sai lệch."

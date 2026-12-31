@@ -7,16 +7,24 @@ category: runtime
 tags:
 - golang
 - runtime
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: go-runtime
-prerequisites: []
-related: []
+prerequisites:
+- season-02-runtime-03-escape-analysis
+related:
+- season-02-runtime-05-slice-internals
+- season-02-runtime-06-map-internals
+exercises:
+- go-ring-buffer
+checkpoint_id: articles/golang/allocation-lifetime
 status: published
 url: /articles/golang/allocation-lifetime/
 authors:
 - tiecont
 legacy_urls:
 - /season-02-runtime/04-allocation-lifetime.html
+created_at: '2025-10-14'
+updated_at: '2026-11-19'
 schema_version: 1

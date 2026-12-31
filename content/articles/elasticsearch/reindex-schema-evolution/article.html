@@ -1,4 +1,112 @@
-<section id="alias-pattern"><h2>Alias pattern</h2><div class="diagram"><pre>write alias -&gt; index_v1
-build index_v2
-reindex/backfill
-switch alias -&gt; index_v2</pre></div></section><section id="zero-downtime"><h2>Zero downtime</h2><p>Alias giúp cutover read/write mà client không đổi index name.</p></section><section id="rollback"><h2>Rollback</h2><p>Giữ old index đủ lâu để rollback khi validation chưa ổn.</p></section>
+<p class="lead">Vì Lucene segments là bất biến và kiểu dữ liệu của field hay số primary shard không thể sửa tại chỗ, tiến hóa schema không downtime trong Elasticsearch bắt buộc phải đi qua mẫu <strong>Index Alias + Versioned Index + Dual-Write / Reindex</strong>.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Quy trình Zero-Downtime Reindex bằng Atomic Alias Swap giữa products_v1 và products_v2">
+    <defs>
+      <marker id="es-arr-12" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Zero-Downtime Schema Evolution bằng Atomic Alias Swap</text>
+    <rect x="20" y="68" width="128" height="60" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="84" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Search API</text>
+    <text x="84" y="110" text-anchor="middle" fill="#334155" font-size="10">Gọi alias duy nhất</text>
+    <rect x="192" y="68" width="142" height="60" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="263" y="92" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Alias: products_read</text>
+    <text x="263" y="110" text-anchor="middle" fill="#92400e" font-size="10">Atomic _aliases swap</text>
+    <rect x="394" y="42" width="224" height="50" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="506" y="64" text-anchor="middle" fill="#475569" font-size="11" font-weight="700">products_v1 (Cũ — remove)</text>
+    <text x="506" y="80" text-anchor="middle" fill="#64748b" font-size="9">Giữ 24h để rollback nhanh</text>
+    <rect x="394" y="114" width="224" height="56" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="506" y="137" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">products_v2 (Mới — add)</text>
+    <text x="506" y="154" text-anchor="middle" fill="#166534" font-size="9">Mapping mới + Reindex + Dual-write</text>
+    <line x1="148" y1="98" x2="190" y2="98" stroke="#475569" stroke-width="2" marker-end="url(#es-arr-12)"/>
+    <line x1="334" y1="88" x2="392" y2="68" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#es-arr-12)"/>
+    <line x1="334" y1="108" x2="392" y2="140" stroke="#16a34a" stroke-width="2.5" marker-end="url(#es-arr-12)"/>
+  </svg>
+  <figcaption>Ứng dụng luôn đọc qua alias ổn định; khi index mới đã backfill xong và đồng bộ kịp thời gian thực, thao tác swap diễn ra nguyên tử không gián đoạn.</figcaption>
+</figure>
+
+<section id="evolution-rules">
+  <h2>1. Thay đổi nào làm tại chỗ được, thay đổi nào phải Reindex?</h2>
+  <p>Trong Elasticsearch, việc <strong>thêm field mới</strong> hoặc <strong>thêm sub-field vào multi-field</strong> (nhưng chỉ áp dụng cho document ghi sau đó) có thể thực hiện bằng <code>PUT /_mapping</code> mà không cần tạo lại index. Tuy nhiên, nếu bạn cần đổi kiểu field (vd <code>text</code> sang <code>keyword</code>, <code>integer</code> sang <code>long</code>), đổi analyzer, đổi <code>number_of_shards</code>, hoặc đổi cài đặt <code>doc_values</code>, bạn bắt buộc phải tạo index mới (<code>products_v2</code>) và di chuyển dữ liệu.</p>
+  <p>Thách thức lớn nhất khi reindex hệ thống đang chạy là <strong>dữ liệu mới liên tục được ghi vào trong lúc copy kéo dài hàng giờ</strong>. Nếu chỉ chạy <code>_reindex</code> từ <code>v1</code> sang <code>v2</code> rồi đổi alias, bạn sẽ mất toàn bộ bản ghi phát sinh từ lúc bắt đầu reindex. Quy trình chuẩn production gồm 4 bước: (1) Tạo <code>v2</code> với mapping mới và tắt tạm refresh/replica, (2) Bật dual-write từ Kafka indexer vào cả <code>v1</code> và <code>v2</code> (hoặc chạy 1 consumer group riêng cho <code>v2</code> từ offset trước thời điểm snapshot), (3) Backfill dữ liệu lịch sử vào <code>v2</code> với <code>op_type: create</code> hoặc <code>version_type: external</code> để không ghi đè thay đổi mới hơn, (4) Bật lại refresh + replica, xác minh số đếm &amp; shadow query, rồi chạy <strong>Atomic <code>POST /_aliases</code> swap</strong>.</p>
+</section>
+
+<section id="strategy-comparison">
+  <h2>2. So sánh các chiến lược Reindex Production</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược</th>
+        <th>Nguồn dữ liệu</th>
+        <th>Ưu điểm</th>
+        <th>Nhược điểm &amp; Lưu ý</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Elasticsearch <code>_reindex</code> API</strong></td>
+        <td>Copy từ <code>v1</code> sang <code>v2</code></td>
+        <td>Đơn giản, hỗ trợ <code>slices=auto</code> và <code>requests_per_second</code> throttle</td>
+        <td>Phụ thuộc <code>_source</code> đã bật; không giải quyết delta writes nếu thiếu dual-write</td>
+      </tr>
+      <tr>
+        <td><strong>Rebuild từ PostgreSQL / Kafka</strong></td>
+        <td>Source of Truth gốc</td>
+        <td>Tự sửa luôn mọi lệch dữ liệu cũ, dễ áp dụng logic transform mới bằng Go</td>
+        <td>Cần read replica của Postgres để không ảnh hưởng OLTP</td>
+      </tr>
+      <tr>
+        <td><strong>Runtime Fields (tạm thời)</strong></td>
+        <td>Tính khi query trên <code>v1</code></td>
+        <td>Thêm field mới ngay lập tức không cần reindex</td>
+        <td>Chậm hơn index thực; chỉ nên dùng tạm trước kỳ reindex kế tiếp</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="alias-swap-example">
+  <h2>3. Thực hiện Reindex có Throttle và Atomic Alias Swap</h2>
+  <p>Luôn chạy <code>_reindex</code> bất đồng bộ (<code>wait_for_completion=false</code>) và giới hạn tốc độ <code>requests_per_second</code> để không làm cạn I/O của traffic tìm kiếm thực tế.</p>
+  <pre><code class="language-http"># 1. Chạy reindex bất đồng bộ có phân luồng và giới hạn tốc độ
+POST /_reindex?slices=auto&amp;requests_per_second=500&amp;wait_for_completion=false
+Content-Type: application/json
+
+{
+  "source": { "index": "products_v1", "size": 1000 },
+  "dest": { "index": "products_v2", "version_type": "external" }
+}
+
+# 2. Chuyển alias nguyên tử trong 1 cluster state update duy nhất
+POST /_aliases
+Content-Type: application/json
+
+{
+  "actions": [
+    { "remove": { "index": "products_v1", "alias": "products_read" } },
+    { "add":    { "index": "products_v2", "alias": "products_read" } }
+  ]
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes khi Reindex trên Production</h2>
+  <ul>
+    <li><strong>Hardcode tên index vật lý trong code Go:</strong> Không dùng alias ngay từ ngày đầu khiến mọi lần đổi mapping sau đó đều buộc phải deploy đồng bộ và chịu downtime hoặc kết quả rỗng.</li>
+    <li><strong>Cạn dung lượng đĩa giữa chừng (Disk Watermark 85%/90%):</strong> Reindex cần tạm thời chứa đồng thời cả <code>v1</code> và <code>v2</code> (cộng thêm không gian merge). Nếu đĩa đã dùng &gt; 50%, cluster sẽ chuyển sang chế độ read-only block (<code>429 FORBIDDEN/12</code>).</li>
+    <li><strong>Xóa <code>v1</code> ngay lập tức sau khi swap:</strong> Nếu mapping hoặc analyzer mới gây lỗi ranking ngầm, bạn sẽ không còn đường rollback tức thì bằng lệnh swap ngược alias.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc Alias ngay từ ngày đầu</strong>Mọi index vật lý đều nên đặt hậu tố phiên bản (<code>products_v0001</code>) và chỉ để ứng dụng giao tiếp qua alias (<code>products_read</code>, <code>products_write</code>) ngay cả khi bạn nghĩ mình sẽ không bao giờ sửa schema.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Zero-Downtime Reindex</h2>
+  <ul class="checklist">
+    <li>Xác nhận đĩa còn đủ trống cho toàn bộ kích thước <code>v2</code> cộng tối thiểu 25% headroom cho merge.</li>
+    <li>Đã có cơ chế dual-write hoặc Kafka replay đảm bảo không rơi mất document ghi trong suốt quá trình backfill.</li>
+    <li>Sử dụng <code>version_type=external</code> khi backfill để tránh dữ liệu cũ ghi đè cập nhật mới hơn.</li>
+    <li>Giữ nguyên <code>v1</code> ít nhất 24–72 giờ sau khi swap alias để đảm bảo khả năng rollback trong 1 giây.</li>
+  </ul>
+</section>

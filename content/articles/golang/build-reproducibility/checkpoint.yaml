@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-03-build-reproducibility
+article_slug: articles/golang/build-reproducibility
+title: "Reproducible Build và Version Metadata Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: reproducible-build-mechanics
+    prompt: "How do the -trimpath and -buildvcs=true flags work together with runtime/debug.ReadBuildInfo() in a reproducible Go build?"
+    prompt_vi: "Hai cờ -trimpath và -buildvcs=true phối hợp với runtime/debug.ReadBuildInfo() như thế nào trong một quy trình Reproducible Build chuẩn Go?"
+    options:
+      - "-trimpath removes unused functions from go.sum dependencies, while -buildvcs=true pushes the compiled binary hash back to Git"
+      - "-trimpath embeds the CI runner hostname into stack traces for debugging, while -buildvcs=true forces CGO_ENABLED=1 on link"
+      - "-trimpath removes local host paths for identical SHA-256 hashes, while -buildvcs=true embeds deterministic Git commit and dirty flags"
+      - "-buildvcs=true replaces go.sum verification so builds succeed offline even when transitive module checksums change"
+    options_vi:
+      - "-trimpath xóa các hàm không dùng trong go.sum, còn -buildvcs=true tự động đẩy mã băm binary lên kho Git sau khi biên dịch"
+      - "-trimpath nhúng tên máy chủ CI runner vào stack trace để debug, còn -buildvcs=true ép đặt CGO_ENABLED=1 lúc liên kết"
+      - "-trimpath xóa đường dẫn máy build để trùng mã băm SHA-256, còn -buildvcs=true nhúng thông tin Git commit và cờ dirty xác định"
+      - "-buildvcs=true thay thế bước kiểm tra checksum trong go.sum để build vẫn thành công ngoại tuyến khi checksum module thay đổi"
+    correct_index: 2
+    explanation: "Without -trimpath, build directory paths like /home/runner/work/... differ across machines and break bit-for-bit reproducibility. Combining -trimpath with -buildvcs=true embeds vcs.revision, vcs.time, and vcs.modified readable via debug.ReadBuildInfo() and 'go version -m'."
+    explanation_vi: "Nếu thiếu -trimpath, đường dẫn cục bộ như /home/runner/work/... khác nhau giữa các máy sẽ làm lệch mã băm từng byte. Kết hợp -trimpath và -buildvcs=true nhúng vcs.revision, vcs.time, vcs.modified đọc được bằng debug.ReadBuildInfo() và 'go version -m'."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "Two consecutive CI builds of the exact same Git commit produce different binary SHA-256 hashes, busting Docker layer caches, while inside the running container debug.ReadBuildInfo() reports Commit=\"unknown\". What two mistakes caused this?"
+    prompt_vi: "Hai lần build CI liên tiếp trên cùng một Git commit sinh ra hai mã băm SHA-256 khác nhau làm vỡ cache container layer, đồng thời trong container đang chạy debug.ReadBuildInfo() trả về Commit=\"unknown\". Hai sai lầm nào đã gây ra tình trạng này?"
+    options:
+      - "Injecting wall-clock time via -X buildTime=$(date -u) broke hash determinism, and ignoring .git in .dockerignore stripped vcs.revision"
+      - "Passing -mod=readonly forces the Go linker to randomize function addresses on every build, and -trimpath erases vcs.revision"
+      - "Setting CGO_ENABLED=0 disables runtime/debug.ReadBuildInfo(), and pinning toolchain in go.mod randomizes build IDs"
+      - "Compiling with -ldflags \"-s -w\" strips the BuildInfo section completely, forcing Commit to fall back to \"unknown\""
+    options_vi:
+      - "Tiêm thời gian thực -X buildTime=$(date -u) phá tính xác định của hash, và loại .git trong .dockerignore làm mất vcs.revision"
+      - "Truyền cờ -mod=readonly buộc linker của Go xáo trộn địa chỉ hàm mỗi lần build, còn -trimpath xóa mất vcs.revision"
+      - "Đặt CGO_ENABLED=0 làm vô hiệu hóa runtime/debug.ReadBuildInfo(), còn ghim toolchain trong go.mod làm đổi build ID ngẫu nhiên"
+      - "Biên dịch với -ldflags \"-s -w\" xóa sạch phần BuildInfo trong binary khiến Commit rơi về giá trị \"unknown\""
+    correct_index: 0
+    explanation: "Wall-clock timestamps ensure every rebuild has a distinct hash, breaking reproducibility checks and cache reuse. Meanwhile, -buildvcs=true reads metadata from .git; if .dockerignore strips .git, CI must pass an explicit deterministic GIT_SHA build-arg or retain minimal VCS metadata."
+    explanation_vi: "Tiêm thời gian thực làm mỗi lần build sinh ra một hash khác nhau, phá vỡ kiểm chứng reproducible và cache layer. Ngoài ra, .dockerignore bỏ qua .git khiến -buildvcs=true không lấy được vcs.revision nên cần truyền rõ GIT_SHA từ CI nếu bỏ .git."
+  - id: q3
+    section_anchor: so-sanh-ky-thuat-build
+    prompt: "What is the operational trade-off of adding -ldflags \"-s -w\" to a production Go release build, and how should version provenance be exposed to on-call teams?"
+    prompt_vi: "Đánh đổi vận hành của việc thêm -ldflags \"-s -w\" vào bản build Go production là gì, và version metadata nên được công bố cho đội on-call như thế nào?"
+    options:
+      - "-s -w disables Go's pprof profiler and stack traces for 2x execution speed, so provenance should live only in GitHub Release notes"
+      - "-s -w shrinks binaries 20-30% while keeping pprof intact (at the cost of harder dlv debugging); expose commit via logs and app_build_info=1"
+      - "-s -w automatically pins the Go toolchain version in go.mod so using golang:latest in CI becomes safe and deterministic"
+      - "-s -w prevents vcs.modified from turning true even when CI runs code generators that edit tracked files after checkout"
+    options_vi:
+      - "-s -w tắt hoàn toàn pprof và stack trace để đổi lấy tốc độ chạy gấp đôi, nên phiên bản chỉ cần lưu trên GitHub Release notes"
+      - "-s -w giảm 20-30% dung lượng binary mà vẫn giữ pprof (chỉ khó debug bằng dlv); công bố commit qua startup log và metric app_build_info=1"
+      - "-s -w tự động ghim phiên bản Go toolchain trong go.mod nên việc dùng image golang:latest trên CI trở nên hoàn toàn xác định"
+      - "-s -w ngăn cờ vcs.modified chuyển sang true ngay cả khi CI chạy lệnh sinh code sửa đổi các file trong repo sau bước checkout"
+    correct_index: 1
+    explanation: "Stripping symbol tables and DWARF (-s -w) trims image size without breaking Go stack traces or pprof, though Delve source debugging becomes harder. Publishing app_build_info{version,commit,go_version}=1 alongside startup JSON logs and OTel service.version lets Grafana correlate incidents with exact deploys."
+    explanation_vi: "-s -w bỏ bảng symbol và DWARF giúp giảm kích thước binary mà không làm hỏng stack trace hay pprof, chỉ làm khó gắn debugger dlv. Xuất gauge app_build_info{version,commit,go_version}=1 kèm startup log và OTel service.version giúp đối chiếu tức thì sự cố với commit vừa deploy."

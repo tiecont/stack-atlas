@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-03-tcp-server-with-net
+article_slug: articles/networking/tcp-server-with-net
+title: "Viết TCP Server bằng package net Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "server"
+    prompt: "In a Go TCP server built with net.Listen(\"tcp\", \":9000\"), why must the accept loop hand each accepted net.Conn off to its own goroutine (go handle(conn)) instead of reading and processing client data directly inside the for { ln.Accept() } loop?"
+    prompt_vi: "Trong một TCP server Go xây bằng net.Listen(\"tcp\", \":9000\"), vì sao vòng lặp accept phải giao ngay mỗi net.Conn nhận được sang goroutine riêng (go handle(conn)) thay vì đọc và xử lý dữ liệu client trực tiếp ngay trong vòng for { ln.Accept() }?"
+    options:
+      - "Because Go's net.Listener panics if Read is called on the same OS thread that invoked Accept()"
+      - "Because bufio.NewReader(conn) only works when executed inside a freshly spawned goroutine"
+      - "So the accept loop stays short and immediately loops back to accept new clients instead of blocking all incoming connections behind one slow peer"
+      - "Because defer conn.Close() does not release file descriptors unless invoked inside a separate goroutine"
+    options_vi:
+      - "Vì net.Listener của Go sẽ panic nếu hàm Read được gọi trên cùng OS thread vừa gọi Accept()"
+      - "Vì bufio.NewReader(conn) chỉ hoạt động khi được chạy bên trong một goroutine vừa tạo mới"
+      - "Để vòng lặp accept luôn ngắn và quay lại nhận ngay các client mới thay vì làm mọi kết nối đến khác bị chặn đứng phía sau một peer chậm"
+      - "Vì defer conn.Close() không giải phóng file descriptor nếu không được gọi bên trong một goroutine tách biệt"
+    correct_index: 2
+    explanation: "If the accept loop performs blocking reads or slow request processing inline, no other client can be accepted until the current connection finishes. Handing conn to a goroutine keeps Accept responsive across concurrent clients."
+    explanation_vi: "Nếu vòng lặp accept thực hiện đọc blocking hoặc xử lý lâu ngay tại chỗ, không client nào khác được chấp nhận cho đến khi kết nối hiện tại xong. Giao conn sang goroutine riêng giữ vòng accept luôn sẵn sàng phục vụ đồng thời."
+  - id: q2
+    section_anchor: "deadline"
+    prompt: "During a stress test, 10,000 malicious clients open TCP connections to your Go echo server and never send a newline delimiter, causing file descriptors and goroutines to climb until the process hits ulimit. How does conn.SetReadDeadline fix this, and what subtlety about deadlines must you remember on multi-message connections?"
+    prompt_vi: "Khi stress test, 10.000 client cố ý mở kết nối TCP tới echo server Go nhưng không bao giờ gửi ký tự xuống dòng, khiến file descriptor và goroutine tăng tới mức chạm ulimit. conn.SetReadDeadline xử lý sự cố này ra sao và bạn cần nhớ đặc tính quan trọng nào của deadline trên kết nối gửi nhiều thông điệp?"
+    options:
+      - "SetReadDeadline takes a relative idle duration that automatically resets itself after every successful Read call"
+      - "SetReadDeadline sets an absolute point in time (time.Now().Add(...)) that bounds blocking reads so idle peers release their FD and goroutine, and it remains fixed until you explicitly refresh or clear it for subsequent I/O"
+      - "SetReadDeadline drops incoming SYN packets inside iptables before ln.Accept() returns a net.Conn"
+      - "SetReadDeadline only interrupts Write calls and cannot unblock bufio.Reader.ReadString('\\n')"
+    options_vi:
+      - "SetReadDeadline nhận một khoảng thời gian nhàn rỗi tương đối và tự động đặt lại sau mỗi lần Read thành công"
+      - "SetReadDeadline đặt một mốc thời điểm tuyệt đối (time.Now().Add(...)) giúp ngắt các thao tác đọc bị treo để giải phóng FD và goroutine, đồng thời mốc này giữ nguyên cho các thao tác I/O sau cho tới khi bạn cập nhật hoặc xóa tường minh"
+      - "SetReadDeadline loại bỏ các gói SYN ngay tại iptables trước khi ln.Accept() trả về net.Conn"
+      - "SetReadDeadline chỉ có tác dụng ngắt lời gọi Write chứ không thể mở chặn bufio.Reader.ReadString('\\n')"
+    correct_index: 1
+    explanation: "Deadlines protect server resources (FDs and goroutines) from peers that connect and stall. Because net.Conn deadlines are absolute timestamps rather than sliding idle timers, long-lived loops must refresh them before subsequent reads."
+    explanation_vi: "Deadline là lớp bảo vệ tài nguyên (FD và goroutine) trước các kết nối mở ra rồi im lặng. Vì deadline của net.Conn là thời điểm tuyệt đối chứ không phải bộ đếm trượt, vòng lặp giữ kết nối lâu phải cập nhật lại mốc này trước các lần đọc kế tiếp."
+  - id: q3
+    section_anchor: "client"
+    prompt: "When dialing a remote TCP service from inside a Go request handler, why should you use (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, \"tcp\", addr) instead of net.Dial(\"tcp\", addr)?"
+    prompt_vi: "Khi mở kết nối TCP tới dịch vụ từ xa từ bên trong một handler Go, vì sao bạn nên dùng (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, \"tcp\", addr) thay vì net.Dial(\"tcp\", addr)?"
+    options:
+      - "Because net.Dial(\"tcp\", addr) cannot resolve IPv4 loopback addresses like 127.0.0.1:9000"
+      - "Because DialContext automatically converts a raw TCP stream into an HTTP/2 multiplexed transport"
+      - "Because net.Dialer.DialContext bypasses the OS TCP handshake when a timeout is specified"
+      - "Because net.Dialer enforces an explicit connect timeout and DialContext respects parent request cancellation/deadlines during the connect phase"
+    options_vi:
+      - "Vì net.Dial(\"tcp\", addr) không thể kết nối tới các địa chỉ loopback IPv4 như 127.0.0.1:9000"
+      - "Vì DialContext tự động chuyển đổi một dòng TCP thô thành transport ghép kênh HTTP/2"
+      - "Vì net.Dialer.DialContext bỏ qua bước bắt tay TCP của hệ điều hành khi có chỉ định timeout"
+      - "Vì net.Dialer áp đặt timeout kết nối tường minh và DialContext tôn trọng tín hiệu hủy cùng deadline của request cha ngay trong pha thiết lập kết nối"
+    correct_index: 3
+    explanation: "Plain net.Dial has no application timeout and ignores request cancellation. Configuring net.Dialer{Timeout: ...} with DialContext bounds connect latency and aborts dialing immediately if the parent context is canceled."
+    explanation_vi: "Hàm net.Dial thông thường không có timeout ứng dụng và không lắng nghe tín hiệu hủy. Cấu hình net.Dialer{Timeout: ...} kết hợp DialContext vừa giới hạn pha kết nối vừa dừng dial ngay lập tức khi context cha bị hủy."

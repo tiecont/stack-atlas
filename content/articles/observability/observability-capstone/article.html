@@ -1,7 +1,137 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Client
-  |
-HTTP API -&gt; PostgreSQL
-  |
-Kafka -&gt; Worker
-  |
-External API</pre></div></section><section id="instrumentation"><h2>Instrumentation</h2><ul><li>structured logs</li><li>HTTP RED metrics</li><li>DB pool metrics</li><li>Kafka lag</li><li>trace propagation</li><li>business metric</li><li>SLO dashboard</li></ul></section><section id="incident-drill"><h2>Incident drill</h2><div class="callout ">Giả lập DB chậm hoặc consumer lag và phải chứng minh telemetry đủ để tìm bottleneck trong vài bước.</div></section>
+<p class="lead">Bài kiểm tra thực sự của observability không phải là danh sách công cụ đã cài, mà là việc bạn có thể đi từ một cảnh báo SLO đỏ lúc cao điểm xuống tới đúng truy vấn PostgreSQL khóa bảng hoặc Kafka consumer lag chỉ trong <strong>vài phút không cần SSH</strong>. Kiến trúc capstone dưới đây hợp nhất Logs, Metrics, Traces và Alerting xuyên suốt từ HTTP API tới Kafka Worker.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc Observability end-to-end cho Go service gồm HTTP API, PostgreSQL, Kafka, Worker, External API và pipeline OTel Collector">
+    <defs>
+      <marker id="arr-ocap" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="14" y="20" width="84" height="54" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="56" y="42" text-anchor="middle" fill="#0c4a6e" font-size="11" font-weight="700">Client</text>
+    <text x="56" y="58" text-anchor="middle" fill="#0369a1" font-size="9">X-Request-ID</text>
+    <rect x="120" y="20" width="128" height="54" rx="6" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="184" y="41" text-anchor="middle" fill="#134e4a" font-size="11" font-weight="700">Go Order API</text>
+    <text x="184" y="57" text-anchor="middle" fill="#115e59" font-size="9">RED + OTel + slog</text>
+    <rect x="120" y="96" width="128" height="44" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="184" y="115" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">PostgreSQL</text>
+    <text x="184" y="130" text-anchor="middle" fill="#15803d" font-size="9">Pool USE + SQL Span</text>
+    <rect x="276" y="20" width="106" height="54" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="329" y="41" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Kafka Topic</text>
+    <text x="329" y="57" text-anchor="middle" fill="#78350f" font-size="9">Lag USE + trace</text>
+    <rect x="408" y="20" width="114" height="54" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="465" y="41" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="700">Go Worker</text>
+    <text x="465" y="57" text-anchor="middle" fill="#5b21b6" font-size="9">Extract + DLQ</text>
+    <rect x="544" y="20" width="82" height="54" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="585" y="41" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Ext API</text>
+    <text x="585" y="57" text-anchor="middle" fill="#b91c1c" font-size="9">Client RED</text>
+    <line x1="98" y1="47" x2="118" y2="47" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ocap)"/>
+    <line x1="184" y1="74" x2="184" y2="94" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ocap)"/>
+    <line x1="248" y1="47" x2="274" y2="47" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ocap)"/>
+    <line x1="382" y1="47" x2="406" y2="47" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ocap)"/>
+    <line x1="522" y1="47" x2="542" y2="47" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ocap)"/>
+    <rect x="276" y="102" width="350" height="80" rx="8" fill="#e2e8f0" stroke="#64748b" stroke-width="1.4"/>
+    <text x="451" y="123" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Unified Telemetry Backbone (OTel Collector)</text>
+    <text x="451" y="143" text-anchor="middle" fill="#334155" font-size="10">Prometheus (RED/USE/SLO Burn) • Tempo (Tail-Sampled Traces)</text>
+    <text x="451" y="162" text-anchor="middle" fill="#334155" font-size="10">Loki (Wide JSON Logs + trace_id) • Alertmanager (Runbooks)</text>
+    <line x1="465" y1="74" x2="465" y2="100" stroke="#7c3aed" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ocap)"/>
+    <path d="M 248 64 L 262 64 L 262 142 L 274 142" fill="none" stroke="#0f766e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ocap)"/>
+  </svg>
+  <figcaption>Mọi mắt xích từ HTTP API, PostgreSQL, Kafka Producer/Consumer cho tới External API cùng chia sẻ một W3C trace_id và đẩy telemetry về chung backbone OTel.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Hợp nhất Instrumentation xuyên suốt luồng Đồng bộ và Bất đồng bộ</h2>
+  <p>Trong một dịch vụ Go xử lý đơn hàng thực tế, nửa đầu diễn ra đồng bộ (<code>Client → HTTP API → PostgreSQL → Kafka Producer</code>) và nửa sau chạy bất đồng bộ (<code>Kafka Consumer → Worker → External Payment/Shipping API</code>). Điểm gãy observability phổ biến nhất chính là ranh giới Kafka: HTTP API trả <code>202 Accepted</code> trong 25ms với chỉ số RED đẹp hoàn hảo, trong khi phía sau hàng chục nghìn đơn hàng đang ùn tắc trong partition vì External API bị throttle.</p>
+  <p>Thiết kế chuẩn production buộc phải bao phủ trọn vẹn cả hai nửa bằng một bộ <strong>7 tín hiệu cốt lõi</strong>: (1) HTTP RED metrics theo route template, (2) PostgreSQL pool USE metrics (<code>InUse</code>, <code>WaitDuration</code>), (3) Kafka consumer lag &amp; processing duration histogram, (4) Outbound External API RED metrics, (5) Business metrics (<code>orders_fulfilled_total</code>, <code>orders_dlq_total</code>), (6) W3C <code>traceparent</code> lan truyền qua Kafka record headers, và (7) Canonical JSON <code>log/slog</code> gắn <code>trace_id</code> cùng <code>order_id</code>.</p>
+</section>
+
+<section id="sec-drill">
+  <h2 id="incident-drill-matrix">Kịch bản Diễn tập Sự cố (Incident Drill Playbook)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Kịch bản sự cố</th>
+        <th>Bước 1: Alert kích hoạt</th>
+        <th>Bước 2: Khoanh vùng Dashboard</th>
+        <th>Bước 3: Trace &amp; Log chốt nguyên nhân</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>PostgreSQL slow query / lock</strong></td>
+        <td>SLO Latency Burn Rate trên <code>POST /v1/orders</code></td>
+        <td>Row 1 p99 dựng đứng; Row 3 <code>db_pool_wait_duration</code> tăng vọt</td>
+        <td>Bấm Exemplar → Trace thấy span <code>pg.update_stock</code> mất 1.8s; Log xác nhận <code>lock_timeout</code></td>
+      </tr>
+      <tr>
+        <td><strong>External API chậm gây Kafka lag</strong></td>
+        <td>Alert Consumer Lag SLO &amp; <code>orders_dlq_total</code> tăng</td>
+        <td>HTTP API xanh; Worker lag tăng tuyến tính; Row 2 Ext API p99 = 4.5s</td>
+        <td>Trace từ Kafka header cho thấy span <code>ext.shipping.Create</code> retry 3 lần rồi trả <code>429</code></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-kafka">
+  <h2 id="go-kafka-propagation">Lan truyền Trace Context và đo Metric qua Kafka trong Go</h2>
+  <p>Cầu nối quan trọng nhất giữa HTTP API và Kafka Worker là inject/extract W3C <code>traceparent</code> qua Kafka message headers bằng <code>otel.GetTextMapPropagator()</code>, kèm metric thời gian xử lý và log lỗi gắn <code>trace_id</code>:</p>
+  <pre><code class="language-go">// Producer (trong HTTP API): tiêm traceparent vào Kafka headers
+func PublishOrderEvent(ctx context.Context, w KafkaWriter, evt OrderEvent) error {
+    headers := map[string]string{}
+    otel.GetTextMapPropagator().Inject(ctx, propagation.MapCarrier(headers))
+    return w.Write(ctx, evt.OrderID, evt, headers)
+}
+
+// Consumer (trong Async Worker): khôi phục context, tạo span và đo duration
+func HandleOrderMessage(baseCtx context.Context, msg KafkaMessage, tracer trace.Tracer, logger *slog.Logger) error {
+    start := time.Now()
+    ctx := otel.GetTextMapPropagator().Extract(baseCtx, propagation.MapCarrier(msg.Headers))
+    ctx, span := tracer.Start(ctx, "kafka.consume.order_created",
+        trace.WithSpanKind(trace.SpanKindConsumer),
+        trace.WithAttributes(attribute.String("order.id", msg.Key)),
+    )
+    defer span.End()
+
+    err := callExternalFulfillment(ctx, msg.Value)
+    outcome := "ok"
+    if err != nil {
+        outcome = "error"
+        span.RecordError(err)
+        span.SetStatus(codes.Error, "fulfillment failed")
+        logger.ErrorContext(ctx, "order_fulfillment_failed",
+            "trace_id", span.SpanContext().TraceID().String(),
+            "order_id", msg.Key,
+            "partition", msg.Partition,
+            "err", err,
+        )
+    }
+    workerDuration.WithLabelValues("order_created", outcome).Observe(time.Since(start).Seconds())
+    return err
+}</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Điểm mù hay gặp trong kiến trúc API + Kafka Production</h2>
+  <ul>
+    <li><strong>Chỉ đặt SLO cho HTTP API mà bỏ quên độ trễ đầu-cuối (end-to-end freshness):</strong> người dùng nhận HTTP 202 nhanh nhưng phải chờ 40 phút mới nhận email xác nhận đơn hàng vì worker đã ngưng commit offset mà không có alert theo độ tuổi message (<code>now - event_created_at</code>).</li>
+    <li><strong>Consumer nuốt lỗi hoặc retry vô hạn trên poison pill:</strong> một message JSON hỏng lặp đi lặp lại mãi làm kẹt toàn bộ partition; phải giới hạn số lần retry, đẩy vào Dead-Letter Queue (DLQ) và tăng counter <code>worker_dlq_total</code> kèm alert.</li>
+    <li><strong>Đứt mạch <code>trace_id</code> khi dùng Outbox Pattern:</strong> lưu sự kiện vào bảng <code>outbox_events</code> trong PostgreSQL rồi relay sang Kafka nhưng quên lưu cột <code>traceparent</code> cùng bản ghi outbox khiến trace phía worker bị tách rời khỏi request đặt hàng.</li>
+    <li><strong>Thiếu diễn tập thực tế (Game Day):</strong> mọi biểu đồ trông rất ổn lúc bình yên nhưng đến lúc sự cố thật mới phát hiện thiếu quyền đọc Tempo, chưa gắn Exemplar hay bucket histogram dừng ở 1s trong khi lỗi thực tế mất 8s.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Tiêu chuẩn hoàn thành của Capstone Incident Drill</strong>Chủ động tiêm hai lỗi trên staging — làm chậm một câu lệnh PostgreSQL 1.5 giây và giới hạn tốc độ mock External API trả 429 — sau đó chứng minh một kỹ sư khác không biết trước lỗi vẫn xác định chính xác nút thắt cổ chai trong dưới 3 phút chỉ bằng Alert, Dashboard, Trace và Log.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist hoàn thiện Observability cho Go Service + Kafka</h2>
+  <ul class="checklist">
+    <li>Instrument đầy đủ HTTP RED, PostgreSQL pool USE, Kafka consumer lag + end-to-end event age, External API client RED và business counters.</li>
+    <li>Lan truyền W3C <code>traceparent</code> xuyên suốt HTTP → Outbox/Kafka Headers → Worker → External API và đính kèm <code>trace_id</code> vào mọi dòng <code>log/slog</code>.</li>
+    <li>Thiết lập OTel Collector với <code>memory_limiter</code>, <code>batch</code>, PII scrubbing và <code>tail_sampling</code> giữ 100% lỗi và tail latency.</li>
+    <li>Xây dựng 1 Service Dashboard 4 hàng tải nhanh bằng Recording Rules, có Deploy Annotations và Exemplars bấm trực tiếp sang Trace.</li>
+    <li>Bật Multi-Window SLO Burn-Rate Alert cho cả API lẫn Consumer Lag/DLQ, kèm runbook và diễn tập Incident Drill định kỳ.</li>
+  </ul>
+</section>

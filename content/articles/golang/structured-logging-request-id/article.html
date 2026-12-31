@@ -1,7 +1,111 @@
-<p class="lead">Ở một request đơn lẻ, print log có vẻ đủ. Khi có hàng trăm instance và hàng triệu request, structured fields mới cho phép query và correlate.</p><h2 id="1-structured-fields">1. Structured fields</h2><pre><span class="code-label">go</span><code>logger.Info("request completed",
-    "request_id", requestID,
-    "method", r.Method,
-    "path", r.URL.Path,
-    "status", status,
-    "duration_ms", time.Since(start).Milliseconds(),
-)</code></pre><h2 id="2-correlation-id">2. Correlation ID</h2><p>Request ID giúp nối log trong một service. Distributed tracing dùng trace/span IDs để nối qua nhiều service.</p><h2 id="3-kh-ng-log-secrets">3. Không log secrets</h2><p>Authorization header, password, token, session cookie và sensitive PII không nên xuất hiện trong log mặc định.</p><h2 id="4-log-volume-l-cost">4. Log volume là cost</h2><p>Access log cho mọi request có thể rất lớn. Thiết kế fields, sampling và retention theo mục tiêu điều tra.</p><div class="callout "><strong>Signal > noise</strong>Một log tốt trả lời: request nào, chuyện gì xảy ra, mất bao lâu, lỗi ở boundary nào.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Log fields thay vì ghép string tùy ý.</li><li>Correlation IDs giúp điều tra.</li><li>Không log secret/PII vô tội vạ.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Định nghĩa schema access log cho API và viết 3 query bạn muốn chạy khi p99 tăng.</div><div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://pkg.go.dev/log/slog" target="_blank" rel="noopener">log/slog</a></li></ul></div>
+<p class="lead">Với một request chạy cục bộ, <code>fmt.Println</code> có vẻ đủ dùng. Khi hệ thống vận hành hàng chục pod với hàng triệu request mỗi ngày, chỉ có structured logging theo chuẩn <code>log/slog</code> gắn <code>request_id</code> và nguyên tắc redact dữ liệu nhạy cảm mới cho phép điều tra sự cố trong vài giây.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Luồng gắn Request ID qua Context, ghi log có cấu trúc bằng log/slog và che giấu dữ liệu nhạy cảm trước khi xuất JSON">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Request Correlation &amp; Redacted Structured Logging (log/slog)</text>
+<rect x="16" y="54" width="142" height="72" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="87" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">1. RequestID MW</text>
+<text x="87" y="96" text-anchor="middle" fill="#334155" font-size="9">Sanitize / Gen UUID</text>
+<text x="87" y="112" text-anchor="middle" fill="#475569" font-size="9">Set Header + Context</text>
+<line x1="158" y1="90" x2="184" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M182,85 L192,90 L182,95 Z" fill="#334155"/>
+<rect x="194" y="54" width="154" height="72" rx="10" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.5"/>
+<text x="271" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">2. Handler &amp; Service</text>
+<text x="271" y="96" text-anchor="middle" fill="#334155" font-size="9">slog.InfoContext(ctx)</text>
+<text x="271" y="112" text-anchor="middle" fill="#475569" font-size="9">Propagate Outbound ID</text>
+<line x1="348" y1="90" x2="374" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M372,85 L382,90 L372,95 Z" fill="#334155"/>
+<rect x="384" y="54" width="144" height="72" rx="10" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/>
+<text x="456" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">3. Redaction Hook</text>
+<text x="456" y="96" text-anchor="middle" fill="#334155" font-size="9">ReplaceAttr / LogValuer</text>
+<text x="456" y="112" text-anchor="middle" fill="#475569" font-size="9">Strip Token &amp; PII</text>
+<line x1="528" y1="90" x2="554" y2="90" stroke="#334155" stroke-width="1.8"/>
+<path d="M552,85 L562,90 L552,95 Z" fill="#334155"/>
+<rect x="564" y="54" width="140" height="72" rx="10" fill="#dcfce7" stroke="#86efac" stroke-width="1.6"/>
+<text x="634" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">4. JSON Log Line</text>
+<text x="634" y="96" text-anchor="middle" fill="#334155" font-size="9">stdout -&gt; Loki/ELK</text>
+<text x="634" y="112" text-anchor="middle" fill="#475569" font-size="9">Indexed Fields</text>
+<rect x="16" y="148" width="688" height="50" rx="9" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="360" y="168" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Canonical Wide Access Log Fields</text>
+<text x="360" y="186" text-anchor="middle" fill="#475569" font-size="9">ts | level | request_id | trace_id | method | route | status | duration_ms | bytes | tenant_id | err_code</text>
+</svg>
+<figcaption>Mỗi request mang theo correlation ID từ đầu đến cuối, đi qua tầng redact trước khi phát ra một dòng JSON sạch vào stdout.</figcaption>
+</figure>
+
+<h2 id="1-structured-fields">1. Structured fields với log/slog</h2>
+<p>Từ Go 1.21, thư viện chuẩn <code>log/slog</code> cung cấp JSON structured logging hiệu năng cao. Thay vì ghép chuỗi khó parse bằng regex, hãy xuất cặp key-value chuẩn hóa và phát một <strong>canonical access log</strong> ở cuối request chứa đủ <code>request_id</code>, <code>method</code>, <code>route</code> (dùng mẫu route thay vì path có ID thô nếu gom nhóm), <code>status</code> và <code>duration_ms</code>:</p>
+<pre><span class="code-label">go</span><code class="language-go">func NewLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, &amp;slog.HandlerOptions{
+		Level: slog.LevelInfo,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			switch strings.ToLower(a.Key) {
+			case "authorization", "password", "token", "secret":
+				return slog.String(a.Key, "[REDACTED]")
+			}
+			return a
+		},
+	}))
+}
+
+func AccessLogMiddleware(logger *slog.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			reqID := sanitizeOrNewID(r.Header.Get("X-Request-ID"))
+			ctx := WithRequestID(r.Context(), reqID)
+			w.Header().Set("X-Request-ID", reqID)
+
+			rec := &amp;statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r.WithContext(ctx))
+
+			logger.InfoContext(ctx, "http request",
+				"request_id", reqID,
+				"method", r.Method,
+				"route", r.Pattern,
+				"status", rec.status,
+				"bytes", rec.bytes,
+				"duration_ms", time.Since(start).Milliseconds(),
+			)
+		})
+	}
+}</code></pre>
+
+<h2 id="2-correlation-id">2. Correlation ID và Distributed Tracing</h2>
+<p><code>request_id</code> nối toàn bộ log trong cùng một tiến trình và được trả lại cho client qua header <code>X-Request-ID</code> để khách hàng gửi kèm khi báo lỗi. Khi gọi sang microservice khác, hãy truyền tiếp header chuẩn W3C <code>traceparent</code> (OpenTelemetry) và ghi cả <code>trace_id</code> lẫn <code>request_id</code> vào log để nhảy thẳng từ dòng log lỗi sang biểu đồ span.</p>
+
+<h2 id="3-kh-ng-log-secrets">3. Không log secrets và PII</h2>
+<p>Tuyệt đối không dump nguyên header <code>Authorization</code>, <code>Cookie</code>, mật khẩu, thẻ thanh toán hay toàn bộ request body mặc định. Ngoài <code>ReplaceAttr</code> ở tầng handler, hãy cài đặt giao diện <code>slog.LogValuer</code> cho các kiểu dữ liệu nhạy cảm như <code>SecretString</code> hoặc <code>Email</code> (mask thành <code>a***@domain.com</code>) để không thể vô tình rò rỉ.</p>
+
+<h2 id="4-log-volume-l-cost">4. Log volume là chi phí thật</h2>
+<p>Một dịch vụ 2.000 RPS nếu ghi 5 dòng log cho mỗi request sẽ sinh hơn 800 triệu dòng mỗi ngày, gây áp lực cực lớn lên ổ đĩa, băng thông agent và hóa đơn lưu trữ log. Hãy gộp thông tin request vào 1 canonical access log (<code>INFO</code>), bật log lỗi chi tiết cho <code>WARN</code>/<code>ERROR</code>, và tránh log mức <code>DEBUG</code> trên production ngoại trừ bật có chọn lọc theo thời hạn.</p>
+
+<table>
+<thead>
+<tr><th>Kiểu ghi nhận</th><th>Mục đích chính</th><th>Khả năng truy vấn</th><th>Chi phí lưu trữ</th></tr>
+</thead>
+<tbody>
+<tr><td><strong><code>fmt.Printf</code> text tự do</strong></td><td>Debug nhanh lúc code local</td><td>Kém (phải grep/regex)</td><td>Thấp đến trung bình</td></tr>
+<tr><td><strong>Canonical Access Log (JSON)</strong></td><td>Điều tra lỗi &amp; latency theo request</td><td>Rất cao (lọc theo field)</td><td>Trung bình (1 dòng/request)</td></tr>
+<tr><td><strong>Metrics (Prometheus)</strong></td><td>Đo tỷ lệ lỗi, p95/p99, cảnh báo SLO</td><td>Tổng hợp cực nhanh</td><td>Rất thấp (time-series)</td></tr>
+<tr><td><strong>Distributed Trace (OTel)</strong></td><td>Tìm nút cổ chai xuyên nhiều service</td><td>Cao (theo <code>trace_id</code>)</td><td>Kiểm soát qua head/tail sampling</td></tr>
+</tbody>
+</table>
+
+<div class="callout "><strong>Signal &gt; noise</strong>Một dòng log tốt trả lời trọn vẹn: request nào, tenant nào, gọi route nào, mất bao lâu và lỗi xảy ra ở ranh giới nào.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes thường gặp trong Structured Logging</h2>
+<ul>
+<li><strong>Rò rỉ token/PII vào hệ thống log tập trung:</strong> Ghi nguyên <code>r.Header</code> hoặc struct đăng nhập vào log khiến JWT và mật khẩu nằm dạng plain-text trong Elasticsearch/Datadog, vi phạm quy chuẩn bảo mật.</li>
+<li><strong>Tin nguyên văn <code>X-Request-ID</code> từ client không kiểm lọc:</strong> Client độc hại gửi header dài 32 KB hoặc chứa ký tự xuống dòng gây phình kích thước log và làm giả mạo dòng log.</li>
+<li><strong>Log lặp ở mọi tầng (Log Amplification):</strong> Repository, service và middleware cùng log một lỗi DB timeout làm nhân 3–4 lần hóa đơn log và sai lệch thống kê đếm số sự cố.</li>
+<li><strong>Dùng <code>r.URL.Path</code> thô có ID làm label metric:</strong> Khác với log field, đưa <code>/orders/982341</code> vào Prometheus label gây bùng nổ cardinality làm sập server giám sát; hãy dùng <code>r.Pattern</code> (Go 1.23+) cho cả metric lẫn chuẩn hóa route.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Dùng <code>log/slog</code> xuất JSON có trường cố định thay vì chuỗi tự do.</li><li>Gắn <code>request_id</code> (và <code>trace_id</code>) xuyên suốt context, log và response header.</li><li>Chặn rò rỉ secret/PII bằng <code>ReplaceAttr</code> và <code>slog.LogValuer</code>.</li><li>Giữ 1 canonical log mỗi request ở mức <code>INFO</code> để kiểm soát chi phí và tăng tỷ lệ tín hiệu.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Định nghĩa schema canonical access log bằng <code>log/slog</code> có <code>ReplaceAttr</code> che secret và viết 3 câu truy vấn lọc sự cố bạn sẽ chạy đầu tiên khi latency p99 đột ngột tăng gấp đôi.</div>
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://pkg.go.dev/log/slog" target="_blank" rel="noopener">log/slog</a></li></ul></div>

@@ -1,1 +1,122 @@
-<section id="pprof"><h2>pprof</h2><p>pprof rất hữu ích khi incident nhưng debug endpoint không nên public Internet không kiểm soát.</p></section><section id="debug-surface"><h2>Debug surface</h2><ul><li>authenticated/admin network</li><li>rate limit</li><li>separate port</li><li>disable when policy requires</li></ul></section><section id="goal"><h2>Goal</h2><p>Diagnostics phải có sẵn trước incident; lúc hệ thống đang cháy không phải lúc bắt đầu thêm instrumentation.</p></section>
+<p class="lead">Hệ sinh thái Go cung cấp bộ công cụ chẩn đoán runtime xuất sắc ngay trong standard library như <code>net/http/pprof</code>, <code>runtime/metrics</code> và <code>runtime/trace</code>. Tuy nhiên, chúng chỉ phát huy tác dụng nếu đã được tích hợp sẵn <strong>trước khi sự cố xảy ra</strong> — và chỉ an toàn khi bị cô lập chặt chẽ khỏi bề mặt Internet công cộng.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Kiến trúc tách cổng public API và cổng nội bộ diagnostics cho pprof và metrics trong Go production service">
+<defs>
+<marker id="dg-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="dg-arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+<marker id="dg-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Isolated Diagnostics Surface: Public Listener vs Private Admin Listener</text>
+<rect x="16" y="42" width="144" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="88" y="65" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Public Internet</text>
+<text x="88" y="82" text-anchor="middle" fill="#475569" font-size="9">Ingress / API GW</text>
+<line x1="160" y1="71" x2="226" y2="71" stroke="#0284c7" stroke-width="1.8" marker-end="url(#dg-arr-sky)"/>
+<rect x="16" y="118" width="144" height="64" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="88" y="139" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">On-Call / Scraper</text>
+<text x="88" y="155" text-anchor="middle" fill="#475569" font-size="8">kubectl port-forward</text>
+<text x="88" y="169" text-anchor="middle" fill="#475569" font-size="8">or Admin NetworkPolicy</text>
+<line x1="160" y1="150" x2="226" y2="150" stroke="#9333ea" stroke-width="1.8" stroke-dasharray="4,2" marker-end="url(#dg-arr-purple)"/>
+<rect x="232" y="38" width="390" height="148" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<text x="427" y="55" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">Go Production Process (Zero DefaultServeMux Usage)</text>
+<rect x="248" y="64" width="358" height="44" rx="7" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.6"/>
+<text x="427" y="82" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Public Mux (:8080) -&gt; Business APIs + /readyz + /livez</text>
+<text x="427" y="98" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">NEVER mount /debug/pprof or /metrics on public port!</text>
+<rect x="248" y="118" width="358" height="58" rx="7" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.6"/>
+<text x="427" y="136" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Admin Mux (127.0.0.1:6060 / Internal Port)</text>
+<text x="427" y="152" text-anchor="middle" fill="#0f172a" font-size="9">/metrics  |  /debug/pprof/{profile,heap,goroutine,mutex,trace}</text>
+<text x="427" y="167" text-anchor="middle" fill="#475569" font-size="8">Guarded by: Loopback/Auth + Concurrency Limit + 45s WriteTimeout</text>
+</svg>
+<figcaption>Tách hoàn toàn cổng chẩn đoán nội bộ khỏi cổng phục vụ traffic công cộng giúp đội on-call thu thập pprof tức thì trong sự cố mà không mở lỗ hổng bảo mật hay DoS.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="bao-ve-debug-surface">Tại sao phải chuẩn bị sẵn và cô lập Debug Surface?</h2>
+<p>Khi một Go service bất ngờ rò rỉ goroutine hoặc tăng CPU 100% lúc cao điểm, việc sửa code gắn thêm profiler rồi chờ CI build và deploy lại vừa mất thời gian vừa <strong>xóa sạch hiện trường</strong> vì tiến trình cũ đã bị restart. Do đó, mọi production binary cần tích hợp sẵn bộ instrumentation chuẩn: Prometheus metrics (kết hợp <code>runtime/metrics</code> cho số liệu GC, scheduler latency, heap), các endpoint <code>pprof</code>, và cơ chế bật/tắt bằng cấu hình theo chính sách tuân thủ bảo mật.</p>
+<p>Rủi ro lớn nhất của <code>net/http/pprof</code> đến từ thói quen dùng blank import <code>_ "net/http/pprof"</code>. Hàm <code>init()</code> của package này âm thầm đăng ký toàn bộ <code>/debug/pprof/*</code> vào biến toàn cục <code>http.DefaultServeMux</code>. Nếu ứng dụng dùng <code>http.ListenAndServe(":8080", nil)</code> hoặc chuyển tiếp vào default mux, bất kỳ ai ngoài Internet cũng có thể gọi <code>/debug/pprof/profile?seconds=60</code> để tấn công DoS, làm lộ tên hàm nội bộ, hoặc đọc command-line arguments qua <code>/debug/pprof/cmdline</code>. Cách làm chuẩn là <strong>không bao giờ dùng <code>http.DefaultServeMux</code></strong> và đăng ký tường minh các handler <code>pprof</code> trên một listener riêng ở địa chỉ <code>127.0.0.1:6060</code> (truy cập qua <code>kubectl port-forward</code>) hoặc cổng quản trị có NetworkPolicy và xác thực.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-cong-cu-diagnostics">So sánh các công cụ Go Runtime Diagnostics trong Production</h2>
+<table>
+<thead>
+<tr><th>Công cụ / Endpoint</th><th>Bài toán chẩn đoán chính</th><th>Overhead khi chạy</th><th>Lưu ý an toàn Production</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>CPU Profile (<code>/pprof/profile</code>)</strong></td><td>Hàm nóng (hotspots), GC CPU cao</td><td>Thấp (~1–3% trong thời gian lấy mẫu 15–30s)</td><td>Giới hạn chỉ 1 request profile tại một thời điểm</td></tr>
+<tr><td><strong>Heap / Allocs (<code>/pprof/heap</code>)</strong></td><td>Memory retention, allocation rate lớn</td><td>Rất thấp (mẫu mặc định mỗi 512KB)</td><td>Gọi <code>?gc=1</code> sẽ kích hoạt STW GC, tránh dùng khi quá tải</td></tr>
+<tr><td><strong>Goroutine (<code>/pprof/goroutine</code>)</strong></td><td>Goroutine leak, deadlock, nghẽn channel</td><td>Thấp với <code>?debug=1</code>, cao hơn khi hàng chục nghìn goroutine</td><td>Rất hữu ích để phát hiện thiếu timeout hoặc leak lock</td></tr>
+<tr><td><strong>Execution Trace (<code>/pprof/trace</code>)</strong></td><td>Scheduler stall, lock contention, tail latency</td><td>Trung bình; file lớn (chỉ nên lấy 1–5s)</td><td>Từ Go 1.25+ có thể dùng <code>trace.FlightRecorder</code> lấy vết gọn nhẹ</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="admin-pprof-server-go">Admin Diagnostics Server an toàn với Dedicated ServeMux</h2>
+<p>Đăng ký tường minh các handler của <code>net/http/pprof</code> lên một <code>http.NewServeMux()</code> riêng, bind trên loopback hoặc cổng nội bộ, đặt <code>WriteTimeout</code> lớn hơn thời lượng lấy mẫu profile và chặn các yêu cầu profile chồng chéo:</p>
+<pre><code class="language-go">package diagnostics
+
+import (
+	"net/http"
+	"net/http/pprof"
+	"sync/atomic"
+	"time"
+)
+
+// NewAdminServer tạo listener nội bộ tách biệt hoàn toàn khỏi public API và DefaultServeMux.
+func NewAdminServer(addr string, metricsHandler http.Handler, enablePprof bool) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", metricsHandler)
+
+	if enablePprof {
+		var profiling atomic.Bool
+		singleFlight := func(next http.HandlerFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				if !profiling.CompareAndSwap(false, true) {
+					http.Error(w, "another profile is in progress", http.StatusTooManyRequests)
+					return
+				}
+				defer profiling.Store(false)
+				next(w, r)
+			}
+		}
+
+		mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+		mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("GET /debug/pprof/profile", singleFlight(pprof.Profile))
+		mux.HandleFunc("GET /debug/pprof/trace", singleFlight(pprof.Trace))
+		// Lưu ý: cố tình không mở /debug/pprof/cmdline nếu CLI args có nguy cơ chứa config nhạy cảm.
+	}
+
+	return &amp;http.Server{
+		Addr:              addr, // vd: "127.0.0.1:6060"
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      65 * time.Second, // đủ cho profile 30s-60s
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp với Runtime Diagnostics</h2>
+<ul>
+<li><strong>Vô tình công khai <code>/debug/pprof</code> qua <code>DefaultServeMux</code>:</strong> Một dependency hoặc file phụ gọi <code>import _ "net/http/pprof"</code> trong khi public HTTP server dùng handler <code>nil</code> khiến toàn bộ debug endpoints bị phơi bày ra Internet.</li>
+<li><strong><code>WriteTimeout</code> ngắn hơn thời lượng CPU profile:</strong> Đặt <code>WriteTimeout: 10s</code> giống public server khiến mọi lệnh <code>go tool pprof .../profile?seconds=30</code> đều bị đóng kết nối ở giây thứ 10 và không thu được dữ liệu.</li>
+<li><strong>Lạm dụng <code>SetBlockProfileRate(1)</code> hoặc <code>SetMutexProfileFraction(1)</code>:</strong> Lấy mẫu mọi sự kiện lock trên hệ thống tải cao làm tăng đáng kể chi phí CPU; trong production chỉ nên bật tỷ lệ lấy mẫu thưa (ví dụ <code>SetMutexProfileFraction(5)</code>) khi đang điều tra contention.</li>
+<li><strong>Không dùng continuous profiling cho sự cố thoáng qua:</strong> Các đợt tăng đột biến CPU hoặc OOMKill diễn ra trong 15 giây rồi container bị restart khiến thu thập thủ công không kịp; tích hợp continuous profiler (Pyroscope/Parca) giúp lưu lại lịch sử profile tự động.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Kỷ luật vận hành:</strong> Thời điểm hệ thống đang cháy không phải là lúc bắt đầu thêm instrumentation. Hãy đảm bảo mọi kỹ sư trực on-call đều biết lệnh <code>kubectl port-forward pod/&lt;name&gt; 6060:6060</code> và <code>go tool pprof -http=:0</code> trước khi dịch vụ đi vào vận hành chính thức.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-diagnostics">Checklist cho Runtime Diagnostics</h2>
+<ul class="checklist">
+<li>Không bao giờ dùng <code>http.DefaultServeMux</code> hay blank import <code>_ "net/http/pprof"</code> trong ứng dụng production.</li>
+<li>Tách cổng admin/diagnostics riêng (<code>127.0.0.1:6060</code> hoặc cổng nội bộ có NetworkPolicy + auth), không expose qua Ingress.</li>
+<li>Áp dụng concurrency limiter cho CPU profile/trace và đặt <code>WriteTimeout</code> đủ dài (&gt;= 60s) trên admin server.</li>
+<li>Cung cấp cờ cấu hình để tắt pprof ngay lập tức nếu môi trường tuân thủ bảo mật nghiêm ngặt yêu cầu.</li>
+<li>Xuất đầy đủ Go runtime metrics (goroutines, heap in-use, GC pause, scheduler latency) sang Prometheus/Grafana.</li>
+</ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-filesystem-io-epoll
+article_slug: articles/linux/linux-filesystem-io-epoll
+title: "VFS, Page Cache và Event-driven I/O với epoll trên Linux Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: vfs-and-file-descriptors
+    prompt: "On a production server, 'df -h' reports 99% disk usage on /var/log, yet 'du -sh /var/log/*' accounts for only 12% of the partition. What VFS behavior explains this discrepancy?"
+    prompt_vi: "Trên máy chủ production, 'df -h' báo phân vùng /var/log đầy 99%, nhưng 'du -sh /var/log/*' chỉ tìm thấy 12% dung lượng. Hành vi nào của VFS giải thích hiện tượng này?"
+    options:
+      - "The kernel Page Cache pinned read-only shared libraries onto the disk partition"
+      - "ext4 reserved 87% of blocks exclusively for epoll red-black trees"
+      - "Large log files were unlinked (deleted) while a running process still holds open file descriptors to their inodes, delaying block reclamation"
+      - "O_DIRECT bypassed the VFS dentry cache and hid the files from du"
+    options_vi:
+      - "Page Cache của kernel ghim các thư viện chia sẻ chỉ đọc vào phân vùng đĩa"
+      - "ext4 dành riêng 87% số block cho cây đỏ-đen của epoll"
+      - "Các tệp log lớn đã bị xóa (unlink) trong khi tiến trình đang chạy vẫn giữ file descriptor mở tới inode của chúng, trì hoãn giải phóng block"
+      - "O_DIRECT bỏ qua dentry cache của VFS nên ẩn tệp khỏi lệnh du"
+    correct_index: 2
+    explanation: "Unlinking a file removes its dentry, but the kernel does not free the inode or its disk blocks until the last open file descriptor referencing it is closed (visible via 'lsof +L1')."
+    explanation_vi: "Xóa tệp chỉ gỡ bỏ dentry; kernel không giải phóng inode và các block đĩa cho tới khi file descriptor cuối cùng trỏ tới nó đóng lại (có thể kiểm tra qua 'lsof +L1')."
+  - id: q2
+    section_anchor: epoll-edge-vs-level-code
+    prompt: "When monitoring a socket with epoll in Edge-Triggered mode (EPOLLET), what mandatory rule prevents unread bytes from stalling indefinitely?"
+    prompt_vi: "Khi theo dõi socket bằng epoll ở chế độ Edge-Triggered (EPOLLET), quy tắc bắt buộc nào ngăn dữ liệu còn dư bị kẹt vĩnh viễn?"
+    options:
+      - "Keep the socket in blocking mode and perform exactly one read() per epoll_wait() wakeup"
+      - "Call fsync() on the socket descriptor after each epoll_wait() batch"
+      - "Re-add the socket with EPOLL_CTL_ADD after every single byte received"
+      - "Mark the socket O_NONBLOCK and loop read()/write() until the kernel returns EAGAIN or EWOULDBLOCK"
+    options_vi:
+      - "Giữ socket ở chế độ blocking và chỉ gọi đúng một lần read() cho mỗi lần epoll_wait() đánh thức"
+      - "Gọi fsync() trên socket descriptor sau mỗi đợt epoll_wait()"
+      - "Đăng ký lại socket bằng EPOLL_CTL_ADD sau mỗi byte nhận được"
+      - "Đặt socket là O_NONBLOCK và lặp read()/write() cho tới khi kernel trả về EAGAIN hoặc EWOULDBLOCK"
+    correct_index: 3
+    explanation: "EPOLLET notifies only on state transitions; failing to drain a non-blocking socket until EAGAIN leaves unread bytes queued with no further epoll notification until new data arrives."
+    explanation_vi: "EPOLLET chỉ thông báo khi chuyển trạng thái; nếu không đọc cạn socket non-blocking tới khi gặp EAGAIN, phần dữ liệu dư sẽ nằm chờ mà không có thêm thông báo epoll nào."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "Why can default percentage-based vm.dirty_ratio=20 cause multi-second latency stalls on a 128 GiB RAM Linux database server?"
+    prompt_vi: "Vì sao tham số phần trăm mặc định vm.dirty_ratio=20 có thể gây treo độ trễ nhiều giây trên máy chủ cơ sở dữ liệu Linux có 128 GiB RAM?"
+    options:
+      - "It allows ~25 GiB of dirty pages to accumulate before blocking writers for synchronous disk flush, overwhelming SSD bandwidth"
+      - "It disables the Linux Page Cache completely whenever free RAM drops below 20%"
+      - "It forces epoll_wait() to scan all 128 GiB of RAM linearly on every syscall"
+      - "It lowers RLIMIT_NOFILE automatically when dirty pages exceed 20%"
+    options_vi:
+      - "Nó cho phép tích tụ ~25 GiB trang bẩn trước khi chặn cứng các tiến trình ghi để xả đồng bộ xuống đĩa, gây nghẽn băng thông SSD"
+      - "Nó tắt hoàn toàn Page Cache của Linux mỗi khi RAM trống xuống dưới 20%"
+      - "Nó ép epoll_wait() quét tuyến tính toàn bộ 128 GiB RAM trên mỗi syscall"
+      - "Nó tự động giảm RLIMIT_NOFILE khi lượng trang bẩn vượt quá 20%"
+    correct_index: 0
+    explanation: "On high-RAM servers, 20% equals tens of gigabytes of dirty pages; switching to byte-capped vm.dirty_background_bytes and vm.dirty_bytes ensures smooth continuous writeback."
+    explanation_vi: "Trên máy chủ nhiều RAM, 20% tương đương hàng chục GiB trang bẩn; chuyển sang giới hạn cố định theo byte bằng vm.dirty_background_bytes và vm.dirty_bytes giúp xả đĩa đều đặn."

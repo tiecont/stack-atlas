@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-01-reliability-mental-model
+article_slug: articles/reliability/reliability-mental-model
+title: "Reliability không phải là “không bao giờ lỗi” Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: failure-l-tr-ng-th-i-b-nh-th-ng
+    prompt: "In a call chain `Request -> API -> DB -> Cache -> Payment`, how does a localized slowdown in Payment escalate into a full-system cascading failure if no reliability boundaries exist?"
+    prompt_vi: "Trong chuỗi gọi `Request -> API -> DB -> Cache -> Payment`, một cú chậm cục bộ tại Payment leo thang thành sự cố sụp đổ dây chuyền (cascading failure) toàn hệ thống như thế nào nếu thiếu các ranh giới độ tin cậy?"
+    options:
+      - "TCP automatically drops slow downstream sockets after 50ms, forcing all upstream services to reboot simultaneously"
+      - "A Payment error corrupts the CPU cache of the API server directly over the network"
+      - "Slow downstream calls stall upstream callers, holding goroutines, threads, and DB/HTTP connections until every upstream layer exhausts its resources and fails even for unrelated routes"
+      - "Cascading failures happen only when a downstream server loses electrical power, never from elevated latency"
+    options_vi:
+      - "Giao thức TCP tự động ngắt mọi socket downstream chậm quá 50ms khiến tất cả service phía trên khởi động lại đồng loạt"
+      - "Lỗi ở Payment làm hỏng trực tiếp bộ nhớ đệm CPU của máy chủ API qua đường mạng"
+      - "Các lời gọi downstream chậm làm treo caller phía trên, chiếm giữ goroutine, thread và kết nối DB/HTTP cho tới khi từng tầng phía trên cạn sạch tài nguyên và kéo sập cả các tính năng không liên quan"
+      - "Cascading failure chỉ xảy ra khi máy chủ downstream mất điện hoàn toàn, không bao giờ xảy ra chỉ vì độ trễ tăng cao"
+    correct_index: 2
+    explanation: "Latency is often more lethal than instant errors because slow dependencies tie up finite concurrency slots, memory, and connection pools upstream, propagating exhaustion backward through the entire call graph."
+    explanation_vi: "Độ trễ cao thường nguy hiểm hơn lỗi trả về ngay vì dependency chậm sẽ giữ chặt các slot đồng thời, RAM và connection pool của tầng trên, lan truyền sự cạn kiệt tài nguyên ngược toàn bộ chuỗi gọi."
+  - id: q2
+    section_anchor: m-c-ti-u-th-c-t
+    prompt: "Why does Reliability Engineering reject the goal of \"never failing\" in favor of bounding blast radius, failing fast, and recovering cleanly?"
+    prompt_vi: "Vì sao Reliability Engineering bác bỏ mục tiêu \"không bao giờ lỗi\" để tập trung vào giới hạn blast radius, fail nhanh và phục hồi có kiểm soát?"
+    options:
+      - "Because eliminating failures completely is trivial once you deploy two load balancers in front of one database"
+      - "Because failing fast means hiding all errors from users by returning HTTP 200 with empty bodies"
+      - "Because recovery controls eliminate the need for timeouts, monitoring, or error handling in application code"
+      - "Network glitches, dependency timeouts, restarts, and traffic bursts are normal operating conditions in distributed systems, so architecture must contain partial failures rather than assuming zero faults"
+    options_vi:
+      - "Vì việc loại bỏ 100% lỗi là quá dễ dàng chỉ cần đặt hai load balancer trước một database duy nhất"
+      - "Vì fail nhanh có nghĩa là che giấu mọi lỗi với người dùng bằng cách luôn trả HTTP 200 kèm thân rỗng"
+      - "Vì cơ chế phục hồi giúp loại bỏ hoàn toàn nhu cầu viết timeout, giám sát hay xử lý lỗi trong code"
+      - "Mạng chập chờn, timeout phụ thuộc, khởi động lại tiến trình và traffic burst là trạng thái bình thường của hệ phân tán, nên kiến trúc phải cô lập lỗi cục bộ thay vì ảo tưởng không có lỗi"
+    correct_index: 3
+    explanation: "Distributed components fail routinely. Designing explicitly for failure limits blast radius so a broken non-critical dependency fails fast and recovers gracefully without taking down core user flows."
+    explanation_vi: "Các thành phần trong hệ phân tán luôn gặp lỗi thường nhật. Thiết kế sẵn cho trạng thái lỗi giúp khoanh vùng blast radius để lỗi cục bộ fail nhanh và hồi phục trật tự mà không đánh sập luồng cốt lõi."
+  - id: q3
+    section_anchor: ba-c-u-h-i
+    prompt: "When reviewing a new backend architecture for resilience, what are the three foundational questions Reliability Engineering asks before writing mitigation code?"
+    prompt_vi: "Khi đánh giá độ tin cậy của một kiến trúc backend mới, ba câu hỏi nền tảng mà Reliability Engineering đặt ra trước khi cài đặt cơ chế bảo vệ là gì?"
+    options:
+      - "Where can failures happen, by what mechanism do those failures propagate upstream/across layers, and how does the system shed load and recover?"
+      - "Which programming language is fastest, how many microservices can we split into, and how to guarantee 100% uptime?"
+      - "How big is the largest available cloud VM, how many infinite retries can we add, and how long can we set every timeout?"
+      - "Which database vendor has zero bugs, how to disable all client errors, and how to remove all queues?"
+    options_vi:
+      - "Failure xảy ra ở đâu, failure lan truyền bằng cơ chế nào giữa các tầng, và hệ thống giảm tải cũng như phục hồi ra sao?"
+      - "Ngôn ngữ lập trình nào nhanh nhất, có thể tách thành bao nhiêu microservice, và làm sao cam kết 100% uptime?"
+      - "Máy ảo lớn nhất có cấu hình bao nhiêu, thêm được bao nhiêu lượt retry vô hạn, và kéo dài mọi timeout tối đa bao lâu?"
+      - "Hãng database nào không bao giờ có bug, làm sao tắt mọi lỗi phía client, và làm sao bỏ hết hàng đợi?"
+    correct_index: 0
+    explanation: "Mapping failure points, propagation paths (thread pools, connection pools, queues, retry amplification), and controlled degradation/recovery mechanisms turns reliability from guesswork into systematic engineering."
+    explanation_vi: "Xác định rõ điểm có thể lỗi, đường lan truyền (pool kết nối, hàng đợi, khuếch đại retry) và cơ chế giảm tải/phục hồi biến độ tin cậy từ phán đoán cảm tính thành thiết kế kỹ thuật bài bản."

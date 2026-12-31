@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-13-structured-logging-request-id
+article_slug: articles/golang/structured-logging-request-id
+title: "Structured Logging và Request Correlation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-structured-fields
+    prompt: "When investigating a p99 latency spike across 100 Go API instances, why are structured log fields (such as log/slog key-value pairs with request_id, path, status, duration_ms) combined with trace/span IDs far more effective than free-form fmt.Printf lines?"
+    prompt_vi: "Khi điều tra đợt tăng đột biến độ trễ p99 trên 100 instance Go API, vì sao structured log với các trường khóa-giá trị (như log/slog chứa request_id, path, status, duration_ms) kết hợp trace/span ID hiệu quả hơn hẳn việc ghép chuỗi fmt.Printf tự do?"
+    options:
+      - "log/slog automatically encrypts all JSON fields with TLS keys before writing to stdout, eliminating the need for secret filtering"
+      - "Structured fields support indexed filtering/aggregation by duration_ms and status, while request_id and trace IDs correlate logs"
+      - "Structured JSON logs always occupy fewer disk bytes per line than short plain-text printf statements across every log level"
+      - "request_id automatically propagates across Kafka queues and PostgreSQL queries without passing Go context or HTTP headers"
+    options_vi:
+      - "log/slog tự động mã hóa mọi trường JSON bằng khóa TLS trước khi ghi ra stdout nên loại bỏ nhu cầu lọc thông tin bí mật"
+      - "Các trường có cấu trúc cho phép lọc và tổng hợp nhanh theo duration_ms/status, còn request_id và trace ID nối các log liên quan"
+      - "Structured log dạng JSON luôn tốn ít byte dung lượng đĩa trên mỗi dòng hơn hẳn chuỗi printf văn bản thuần ở mọi mức log"
+      - "request_id tự động lan truyền qua hàng đợi Kafka và truy vấn PostgreSQL mà không cần truyền context của Go hay header HTTP"
+    correct_index: 1
+    explanation: "Free-form text logs break regex queries at scale. Structured fields turn logs into queryable events answering which request ran, what happened, how long it took, and at which boundary it failed—correlated intra-service by request_id and cross-service by trace/span IDs."
+    explanation_vi: "Log ghép chuỗi tự do rất khó truy vấn ở quy mô lớn. Structured fields biến mỗi dòng log thành sự kiện có thể lọc và gom nhóm ngay lập tức để trả lời request nào, chuyện gì xảy ra, mất bao lâu và lỗi ở boundary nào."
+  - id: q2
+    section_anchor: 3-kh-ng-log-secrets
+    prompt: "To speed up debugging a 401 authentication bug, an engineer logs the full inbound http.Request headers and JSON payload at Info level on every request. What production risk does this introduce?"
+    prompt_vi: "Để đẩy nhanh việc debug lỗi xác thực 401, một kỹ sư ghi log toàn bộ header của http.Request và thân JSON ở mức Info cho mọi request. Thao tác này tạo ra rủi ro production nghiêm trọng nào?"
+    options:
+      - "Authorization headers, passwords, bearer tokens, session cookies, and sensitive PII leak into centralized log storage and retention"
+      - "Logging r.Header with log/slog mutates the map concurrently and strips the Content-Type header before the downstream handler runs"
+      - "Go's slog.JSONHandler drops the request_id field whenever a log entry contains more than five key-value attributes"
+      - "Info-level logs bypass stdout buffering and block the HTTP listener until the external log collector acknowledges receipt"
+    options_vi:
+      - "Authorization header, mật khẩu, bearer token, session cookie và dữ liệu PII nhạy cảm bị rò rỉ vào hệ thống log tập trung"
+      - "Ghi log r.Header bằng log/slog sẽ sửa đổi map đồng thời và xóa mất header Content-Type trước khi handler phía sau chạy"
+      - "slog.JSONHandler của Go tự động bỏ qua trường request_id mỗi khi một dòng log chứa nhiều hơn năm cặp khóa-giá trị"
+      - "Log mức Info bỏ qua cơ chế đệm của stdout và chặn HTTP listener cho tới khi log collector bên ngoài xác nhận đã nhận xong"
+    correct_index: 0
+    explanation: "Default request logs must never capture secrets (Authorization headers, passwords, tokens, cookies) or unrestricted PII, because centralized log indices typically have broader read permissions and longer retention than transient request memory."
+    explanation_vi: "Log mặc định tuyệt đối không được chứa secret (Authorization header, mật khẩu, token, cookie) hay PII nhạy cảm, bởi kho log tập trung thường có phạm vi truy cập rộng và thời gian lưu trữ dài hơn rất nhiều."
+  - id: q3
+    section_anchor: 4-log-volume-l-cost
+    prompt: "A high-traffic Go API emits five verbose access and debug log entries per request, causing log ingestion bills to exceed compute costs while obscuring incident signals. How should log volume be managed?"
+    prompt_vi: "Một Go API lưu lượng lớn ghi năm dòng access log và debug log dài dòng cho mỗi request, khiến chi phí nạp log vượt cả chi phí máy chủ trong khi che mờ tín hiệu sự cố. Cần kiểm soát dung lượng log như thế nào?"
+    options:
+      - "Disable all access logs and error logs in production and rely exclusively on manual SSH inspection when incidents occur"
+      - "Concatenate all structured fields into a single unstructured string because log platforms bill strictly by JSON key count"
+      - "Move all log writing into a separate unbounded goroutine per log line so high log volume never affects handler latency"
+      - "Keep one concise high-signal schema per request, disable verbose debug logs by default, and tune sampling and retention policies"
+    options_vi:
+      - "Tắt toàn bộ access log và error log trên production rồi chỉ dựa vào việc SSH thủ công vào máy chủ khi có sự cố xảy ra"
+      - "Nối tất cả các trường có cấu trúc thành một chuỗi văn bản phẳng vì hệ thống log tính phí thuần theo số lượng khóa JSON"
+      - "Đẩy từng dòng log sang một goroutine riêng không giới hạn để dung lượng log lớn không bao giờ ảnh hưởng độ trễ của handler"
+      - "Giữ một schema ngắn gọn giàu tín hiệu mỗi request, tắt debug log thừa mặc định, và tinh chỉnh chính sách sampling cùng retention"
+    correct_index: 3
+    explanation: "Log volume directly translates to ingestion, indexing, and storage cost—and excessive noise hides real errors. Curating concise structured fields, sampling routine traffic, and tuning retention preserve high signal-to-noise ratio."
+    explanation_vi: "Dung lượng log chuyển hóa trực tiếp thành chi phí nạp, đánh chỉ mục và lưu trữ, đồng thời log quá nhiễu làm chìm mất lỗi thật. Giữ schema cô đọng, sampling lưu lượng bình thường và tinh chỉnh retention giúp tối ưu tỷ lệ tín hiệu trên nhiễu."

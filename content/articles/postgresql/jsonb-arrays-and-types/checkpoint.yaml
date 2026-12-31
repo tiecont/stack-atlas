@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-15-jsonb-arrays-and-types
+article_slug: articles/postgresql/jsonb-arrays-and-types
+title: "JSONB, Arrays và PostgreSQL Types Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-index-jsonb-c-trade-off
+    prompt: "A jobs table has a GIN index ON jobs USING gin (meta jsonb_path_ops), yet EXPLAIN shows a full Seq Scan for WHERE meta ->> 'level' = 'senior'. Why, and how do you fix it?"
+    prompt_vi: "Bảng jobs có GIN index ON jobs USING gin (meta jsonb_path_ops), nhưng EXPLAIN vẫn báo Seq Scan toàn bảng cho WHERE meta ->> 'level' = 'senior'. Vì sao và cách sửa là gì?"
+    options:
+      - "jsonb_path_ops only indexes TEXT[] arrays; recreating the index with the btree_gist operator class enables ->> lookups."
+      - "PostgreSQL automatically disables GIN index scans whenever fastupdate = on is enabled on the index storage parameters."
+      - "Using ->> forces TOAST decompression before index lookup; converting the column from JSONB to plain JSON unlocks GIN."
+      - "->> cannot use a GIN index (jsonb_path_ops indexes containment paths); rewrite using meta @> '{\"level\":\"senior\"}'::jsonb or add an expression B-tree."
+    options_vi:
+      - "jsonb_path_ops chỉ đánh index cho mảng TEXT[]; tạo lại index bằng lớp toán tử btree_gist sẽ dùng được cho ->>."
+      - "PostgreSQL tự động tắt toàn bộ GIN index scan mỗi khi tham số lưu trữ fastupdate = on được bật trên index."
+      - "Dùng ->> ép giải nén TOAST trước khi tra index nên đổi kiểu cột từ JSONB sang JSON thuần sẽ tận dụng được GIN."
+      - "Toán tử ->> không dùng được GIN index (jsonb_path_ops chỉ phục vụ containment); viết lại bằng meta @> '{\"level\":\"senior\"}'::jsonb hoặc tạo B-tree biểu thức."
+    correct_index: 3
+    explanation: "GIN jsonb_path_ops is 30–60% smaller than jsonb_ops and excels at @> / @?, but GIN does not support ->> equality predicates. Use @> for GIN or a lightweight expression B-tree index ON jobs ((meta ->> 'level')) for a hot scalar field."
+    explanation_vi: "GIN jsonb_path_ops nhỏ hơn 30–60% so với jsonb_ops và tối ưu cho @> / @?, nhưng GIN không hỗ trợ phép bằng với ->>. Hãy đổi điều kiện sang @> hoặc tạo B-tree biểu thức gọn nhẹ cho trường nóng cố định."
+  - id: q2
+    section_anchor: 1-jsonb-ph-h-p-metadata-bi-n-i
+    prompt: "A service stores a 60 KB metadata blob in a JSONB column and calls jsonb_set() on every request to increment an embedded view_count key. WAL volume jumps 20× and pg_total_relation_size dwarfs pg_relation_size. What is happening?"
+    prompt_vi: "Một service lưu khối metadata 60 KB trong cột JSONB và gọi jsonb_set() ở mỗi request để tăng một khóa view_count bên trong. Lượng WAL tăng gấp 20 lần và pg_total_relation_size lớn vượt trội pg_relation_size. Chuyện gì xảy ra?"
+    options:
+      - "Blobs > ~2 KB live compressed in TOAST; every jsonb_set() decompresses and rewrites the whole 60 KB blob and WAL—extract hot fields into typed columns."
+      - "jsonb_set() acquires an ACCESS EXCLUSIVE lock on the TOAST table and replays prior WAL segments on every increment."
+      - "PostgreSQL creates a hidden catalog table per JSONB key, doubling system relation size every time a field updates."
+      - "pgx/v5 encodes Go structs as uncompressed XML over the wire before PostgreSQL converts them into JSONB heap pages."
+    options_vi:
+      - "Blob > ~2 KB được nén tách sang bảng TOAST; mỗi lệnh jsonb_set() phải giải nén và viết lại cả 60 KB kèm WAL—hãy tách trường nóng ra cột quan hệ."
+      - "jsonb_set() lấy khóa ACCESS EXCLUSIVE lên bảng TOAST và phát lại các phân đoạn WAL cũ sau mỗi lần tăng bộ đếm."
+      - "PostgreSQL tạo một bảng catalog ẩn cho từng khóa JSONB nên kích thước bảng hệ thống nhân đôi sau mỗi lần sửa trường."
+      - "pgx/v5 mã hóa struct Go thành XML không nén trên mạng trước khi PostgreSQL chuyển đổi vào các trang heap JSONB."
+    correct_index: 0
+    explanation: "TOAST compresses and stores values over ~2 KB out-of-line. Because MVCC cannot patch bytes in place inside a TOASTed JSONB blob, mutating one tiny counter rewrites the entire 60 KB value and logs it to WAL on every update."
+    explanation_vi: "TOAST nén và tách các giá trị trên ~2 KB sang bảng ngoài dòng. Do MVCC không sửa tại chỗ bên trong blob TOAST, cập nhật một trường nhỏ trong JSONB 60 KB buộc viết lại toàn bộ 60 KB và sinh lượng WAL khổng lồ."
+  - id: q3
+    section_anchor: 3-arrays
+    prompt: "When modeling job skills in PostgreSQL, when is a TEXT[] column with a GIN index appropriate versus a normalized junction table (job_skills)?"
+    prompt_vi: "Khi mô hình hóa kỹ năng (skills) của tin tuyển dụng trong PostgreSQL, khi nào cột mảng TEXT[] kèm GIN index là phù hợp và khi nào phải dùng bảng nối (job_skills)?"
+    options:
+      - "Use TEXT[] whenever individual skills need foreign-key enforcement, because PostgreSQL supports native REFERENCES on array elements."
+      - "Use TEXT[] + GIN (@>, &&) for small bounded tag lists (5–20 items); use a junction table when elements need foreign keys or per-link attributes."
+      - "Avoid TEXT[] in Go completely because pgx/v5 cannot map PostgreSQL arrays to []string without custom JSON marshaling."
+      - "Use a junction table only when each job has fewer than 5 skills, switching to unbounded TEXT[] once skills grow into thousands."
+    options_vi:
+      - "Dùng TEXT[] khi từng kỹ năng cần khóa ngoại vì PostgreSQL hỗ trợ sẵn ràng buộc REFERENCES trên từng phần tử mảng."
+      - "Dùng TEXT[] + GIN (@>, &&) cho danh sách nhãn nhỏ có biên độ (5–20 mục); dùng bảng nối khi cần khóa ngoại từng phần tử hoặc thuộc tính riêng trên liên kết."
+      - "Tránh hoàn toàn TEXT[] trong Go vì pgx/v5 không ánh xạ được mảng PostgreSQL sang []string nếu không tự chuyển qua JSON."
+      - "Chỉ dùng bảng nối khi mỗi job có dưới 5 kỹ năng, và chuyển sang TEXT[] không giới hạn khi số kỹ năng lên tới hàng nghìn."
+    correct_index: 1
+    explanation: "TEXT[] maps directly to []string in pgx/v5 and supports @>/&& via GIN for small bounded tag sets, but arrays cannot enforce per-element foreign keys or store link attributes like required years of experience—requiring a junction table."
+    explanation_vi: "TEXT[] ánh xạ thẳng sang []string trong pgx/v5 và hỗ trợ @>/&& bằng GIN cho tập nhãn nhỏ, nhưng mảng không có khóa ngoại cho từng phần tử hay thuộc tính trên mối liên kết — khi đó cần bảng nối."

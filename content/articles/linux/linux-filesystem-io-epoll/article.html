@@ -1,0 +1,208 @@
+<p class="lead">Tốc độ đọc ghi của một hệ thống backend trên Linux phụ thuộc rất lớn vào hai đường ống kernel: <strong>VFS + Page Cache</strong> quyết định cách dữ liệu đi từ bộ nhớ người dùng xuống thiết bị lưu trữ, còn <strong>epoll</strong> (và thế hệ mới <strong>io_uring</strong>) quyết định cách một số ít luồng phục vụ hàng trăm nghìn kết nối đồng thời mà không sụp đổ vì chi phí chuyển ngữ cảnh (context switch).</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ hai đường ống I/O trên Linux: VFS Page Cache xuống NVMe Block Layer và epoll Event Loop xử lý socket không chặn">
+    <defs>
+      <marker id="arr-linux-filesystem-io-epoll" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Linux I/O Paths: Storage (VFS + Page Cache) &amp; Network (epoll Ready List)</text>
+
+    <rect x="20" y="38" width="680" height="76" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="34" y="55" fill="#475569" font-size="10" font-weight="700">STORAGE PATH (Buffered vs O_DIRECT)</text>
+    <rect x="34" y="64" width="128" height="38" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/>
+    <text x="98" y="80" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">User Buffer</text>
+    <text x="98" y="94" text-anchor="middle" fill="#0369a1" font-size="9">read() / write()</text>
+
+    <rect x="192" y="64" width="136" height="38" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="260" y="80" text-anchor="middle" fill="#78350f" font-size="10" font-weight="700">VFS (inode/dentry)</text>
+    <text x="260" y="94" text-anchor="middle" fill="#92400e" font-size="9">ext4 / XFS / tmpfs</text>
+
+    <rect x="358" y="64" width="144" height="38" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/>
+    <text x="430" y="80" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Page Cache (Dirty)</text>
+    <text x="430" y="94" text-anchor="middle" fill="#166534" font-size="9">writeback / fsync()</text>
+
+    <rect x="532" y="64" width="152" height="38" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+    <text x="608" y="80" text-anchor="middle" fill="#4c1d95" font-size="10" font-weight="700">blk-mq / NVMe</text>
+    <text x="608" y="94" text-anchor="middle" fill="#5b21b6" font-size="9">DMA + Disk Cache</text>
+
+    <line x1="162" y1="83" x2="190" y2="83" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-filesystem-io-epoll)"/>
+    <line x1="328" y1="83" x2="356" y2="83" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-filesystem-io-epoll)"/>
+    <line x1="502" y1="83" x2="530" y2="83" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-filesystem-io-epoll)"/>
+
+    <rect x="20" y="128" width="680" height="78" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="34" y="145" fill="#475569" font-size="10" font-weight="700">EVENT-DRIVEN NETWORK I/O (epoll O(1) Ready List)</text>
+    <rect x="34" y="154" width="170" height="40" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4"/>
+    <text x="119" y="170" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">RB-Tree (Watched FDs)</text>
+    <text x="119" y="185" text-anchor="middle" fill="#991b1b" font-size="9">epoll_ctl(ADD/MOD/DEL)</text>
+
+    <rect x="250" y="154" width="190" height="40" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/>
+    <text x="345" y="170" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">Kernel Callback -&gt; rdlist</text>
+    <text x="345" y="185" text-anchor="middle" fill="#166534" font-size="9">Only active sockets queued</text>
+
+    <rect x="486" y="154" width="198" height="40" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/>
+    <text x="585" y="170" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">epoll_wait() Event Loop</text>
+    <text x="585" y="185" text-anchor="middle" fill="#0369a1" font-size="9">Non-blocking read until EAGAIN</text>
+
+    <line x1="204" y1="174" x2="248" y2="174" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-filesystem-io-epoll)"/>
+    <line x1="440" y1="174" x2="484" y2="174" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-filesystem-io-epoll)"/>
+  </svg>
+  <figcaption>VFS trừu tượng hóa mọi hệ tệp qua inode/dentry và Page Cache; còn epoll tách tập FD đang theo dõi (RB-Tree) khỏi danh sách FD sẵn sàng (rdlist) để tránh quét tuyến tính O(N).</figcaption>
+</figure>
+
+<section id="vfs-and-file-descriptors">
+  <h2>1. Virtual File System (VFS): FD, Open File Description và Inode</h2>
+  <p>Triết lý "mọi thứ đều là tệp" trên Linux được hiện thực nhờ lớp trừu tượng <strong>Virtual File System (VFS)</strong> gồm bốn cấu trúc cốt lõi: <strong>superblock</strong> (siêu dữ liệu một phân vùng gắn kết), <strong>inode</strong> (danh tính vật lý của tệp: quyền, kích thước, con trỏ block dữ liệu — không chứa tên tệp), <strong>dentry</strong> (bộ đệm ánh xạ tên đường dẫn sang inode) và <strong>struct file</strong> (<em>open file description</em> lưu vị trí con trỏ đọc/ghi <code>offset</code> và cờ mở <code>O_NONBLOCK</code>, <code>O_APPEND</code>).</p>
+  <p>Cấu trúc ba tầng <em>File Descriptor (riêng tiến trình) -&gt; struct file (chia sẻ sau <code>fork</code>/<code>dup</code>) -&gt; inode (duy nhất trên filesystem)</em> giải thích nhiều hiện tượng hóc búa trên production. Chẳng hạn, khi bạn chạy <code>rm app.log</code> lúc dịch vụ vẫn đang mở FD tới tệp đó, <code>unlink()</code> chỉ xóa <strong>dentry</strong> và giảm <code>link count</code> xuống 0; còn <code>inode</code> và toàn bộ hàng chục GiB block đĩa <strong>chỉ được giải phóng khi FD cuối cùng đóng lại</strong>. Vì vậy lệnh <code>df -h</code> báo đĩa đầy 100% trong khi <code>du -sh</code> không tìm thấy dung lượng đó — lúc này <code>lsof +L1</code> sẽ chỉ đích danh tiến trình đang giữ file đã xóa.</p>
+</section>
+
+<section id="page-cache-and-durability">
+  <h2>2. Page Cache, Dirty Writeback và bài toán độ bền dữ liệu (fsync)</h2>
+  <p>Mặc định, mọi lời gọi <code>read()</code> và <code>write()</code> thông thường đều là <strong>Buffered I/O</strong> đi qua <strong>Page Cache</strong> trong RAM. Khi ứng dụng gọi <code>write()</code> ghi log hoặc WAL, kernel chỉ sao chép dữ liệu vào trang nhớ Page Cache, đánh dấu trang đó là <strong>dirty</strong> và trả về thành công gần như tức thì (vài microsecond). Các luồng kernel <code>flush</code>/<code>kworker</code> sẽ âm thầm đẩy trang bẩn xuống đĩa định kỳ dựa trên tham số sysctl <code>vm.dirty_background_ratio</code> (mặc định 10% RAM — bắt đầu đẩy nền) và <code>vm.dirty_ratio</code> (mặc định 20% RAM — <strong>chặn cứng mọi tiến trình đang ghi</strong> để ép đồng bộ trực tiếp xuống đĩa).</p>
+  <p>Bởi vì <code>write()</code> thành công chưa đồng nghĩa dữ liệu nằm trên ổ cứng, mọi hệ quản trị cơ sở dữ liệu (PostgreSQL, Kafka, RocksDB) đều phải kiểm soát chặt chẽ giữa hai chiến lược:</p>
+  <ul>
+    <li><strong><code>fsync(fd)</code> / <code>fdatasync(fd)</code>:</strong> Buộc kernel xả toàn bộ trang bẩn của tệp (và metadata kích thước trong trường hợp <code>fsync</code>) xuống bộ lưu trữ bền vững. Đừng quên rằng sau khi tạo tệp mới hoặc thực hiện mẫu <em>write-temp-then-rename</em> nguyên tử, bạn phải gọi <code>fsync()</code> trên cả <strong>file descriptor của thư mục cha</strong> để bảo đảm mục dentry mới không biến mất khi mất điện đột ngột.</li>
+    <li><strong><code>O_DIRECT</code>:</strong> Bỏ qua hoàn toàn Page Cache và DMA thẳng giữa bộ đệm user-space (căn chỉnh 4 KiB) với block layer. Các database tự quản lý buffer pool riêng (như MySQL InnoDB, ScyllaDB, ClickHouse) chọn <code>O_DIRECT</code> để tránh hiện tượng <em>double caching</em> và loại bỏ cơn bão writeback khó đoán do kernel gây ra.</li>
+  </ul>
+</section>
+
+<section id="io-multiplexing-comparison">
+  <h2>3. So sánh cơ chế I/O Multiplexing: select, poll, epoll và io_uring</h2>
+  <p>Với server mạng xử lý 100.000 kết nối WebSocket hoặc HTTP keep-alive nhàn rỗi, mô hình mỗi kết nối một thread sụp đổ vì chi phí stack và lập lịch. Bảng dưới đây đối chiếu các cơ chế I/O trên Linux:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế</th>
+        <th>Độ phức tạp đánh thức</th>
+        <th>Giới hạn FD &amp; Cơ chế</th>
+        <th>Lưu ý Production thực tế</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>select / poll</strong></td>
+        <td><code>O(N)</code> mỗi lần gọi</td>
+        <td><code>select</code> cứng 1024 FD; cả hai phải copy toàn bộ mảng FD từ user sang kernel</td>
+        <td>Chỉ phù hợp kịch bản rất nhỏ (&lt; vài trăm FD); CPU tăng tuyến tính theo số kết nối nhàn rỗi</td>
+      </tr>
+      <tr>
+        <td><strong>epoll (LT / ET)</strong></td>
+        <td><code>O(K)</code> (K = số FD sẵn sàng)</td>
+        <td>Lưu FD trong RB-Tree kernel; callback đẩy FD sẵn sàng vào <code>rdlist</code></td>
+        <td>Xương sống của Nginx, Go <code>netpoller</code>, Node.js/libuv, Netty; tệp thường (regular file) luôn báo sẵn sàng</td>
+      </tr>
+      <tr>
+        <td><strong>io_uring</strong></td>
+        <td><code>O(1)</code> lock-free ring</td>
+        <td>Cặp Submission/Completion Ring dùng chung bộ nhớ giữa user &amp; kernel, giảm syscall</td>
+        <td>Hỗ trợ <strong>true async disk I/O</strong> lẫn socket; cần kernel 5.10+ và kiểm soát chặt seccomp vì diện tấn công rộng</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="epoll-edge-vs-level-code">
+  <h2>4. epoll Level-Triggered vs Edge-Triggered và vòng lặp sự kiện chuẩn</h2>
+  <p><code>epoll</code> cung cấp hai chế độ thông báo. Ở chế độ mặc định <strong>Level-Triggered (LT)</strong>, miễn là bộ đệm đọc của socket vẫn còn dữ liệu chưa lấy hết, lần gọi <code>epoll_wait()</code> kế tiếp sẽ tiếp tục trả về FD đó — rất an toàn và khó bỏ sót dữ liệu. Ngược lại, ở chế độ <strong>Edge-Triggered (<code>EPOLLET</code>)</strong>, kernel chỉ phát thông báo <em>một lần duy nhất</em> khi trạng thái chuyển từ rỗng sang có dữ liệu (hoặc từ đầy sang còn chỗ ghi). Vì vậy, mọi socket đăng ký <code>EPOLLET</code> <strong>bắt buộc phải đặt <code>O_NONBLOCK</code></strong> và phải đọc/ghi trong vòng lặp cho tới khi gặp <code>EAGAIN</code> / <code>EWOULDBLOCK</code>; nếu bạn chỉ đọc một phần buffer rồi quay lại <code>epoll_wait()</code>, dữ liệu còn lại sẽ kẹt vĩnh viễn cho tới khi peer gửi thêm gói mới (gây deadlock giao thức).</p>
+  <p>Ví dụ Go bên dưới minh họa trực tiếp vòng lặp <code>epoll</code> Edge-Triggered dùng gói <code>golang.org/x/sys/unix</code> (hoặc <code>syscall</code> chuẩn của Linux) với cấu trúc <code>EPOLLET | EPOLLIN</code> và xử lý triệt để <code>EAGAIN</code>:</p>
+  <pre><code class="language-go">package main
+
+import (
+	"errors"
+	"fmt"
+	"syscall"
+)
+
+func drainEdgeTriggeredFD(fd int, buf []byte) ([]byte, bool, error) {
+	var out []byte
+	for {
+		n, err := syscall.Read(fd, buf)
+		if n &gt; 0 {
+			out = append(out, buf[:n]...)
+			continue
+		}
+		if n == 0 {
+			// Peer đã đóng kết nối (EOF)
+			return out, true, nil
+		}
+		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
+			// Đã rút cạn hoàn toàn kernel receive buffer cho edge hiện tại
+			return out, false, nil
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		return out, false, err
+	}
+}
+
+func runEpollLoop(listenFD int) error {
+	epfd, err := syscall.EpollCreate1(syscall.EPOLL_CLOEXEC)
+	if err != nil {
+		return fmt.Errorf("epoll_create1: %w", err)
+	}
+	defer syscall.Close(epfd)
+
+	ev := &amp;syscall.EpollEvent{
+		Events: syscall.EPOLLIN | (1 &lt;&lt; 31), // EPOLLIN | EPOLLET (uint32)
+		Fd:     int32(listenFD),
+	}
+	if err := syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, listenFD, ev); err != nil {
+		return fmt.Errorf("epoll_ctl add: %w", err)
+	}
+
+	events := make([]syscall.EpollEvent, 128)
+	buf := make([]byte, 4096)
+	for {
+		n, err := syscall.EpollWait(epfd, events, -1)
+		if err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return err
+		}
+		for i := 0; i &lt; n; i++ {
+			fd := int(events[i].Fd)
+			if _, eof, rerr := drainEdgeTriggeredFD(fd, buf); rerr != nil || eof {
+				_ = syscall.EpollCtl(epfd, syscall.EPOLL_CTL_DEL, fd, nil)
+				_ = syscall.Close(fd)
+			}
+		}
+	}
+}</code></pre>
+  <p>Trong thực tế Go runtime, bạn hiếm khi phải gọi trực tiếp <code>EpollWait</code> vì <strong>Go netpoller</strong> đã gói trọn <code>epoll</code> ở chế độ <code>EPOLLET</code> kết hợp với goroutine scheduler: khi goroutine gọi <code>conn.Read()</code> gặp <code>EAGAIN</code>, runtime tự park goroutine đó (tốn chỉ vài KiB stack, không chặn OS thread) và đánh thức lại ngay khi <code>epoll_wait</code> báo FD sẵn sàng.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi thực tế với VFS, Page Cache và epoll trên Production</h2>
+  <ul>
+    <li><strong>Cơn bão Dirty Writeback làm đóng băng độ trễ (Dirty Throttling Stall):</strong> Máy chủ có 128 GiB RAM chạy thiết lập mặc định <code>vm.dirty_ratio = 20</code> cho phép tích tới 25 GiB trang bẩn trước khi chặn cứng mọi tiến trình ghi để đồng bộ xuống đĩa SSD có băng thông 500 MiB/s — tạo ra đợt treo kéo dài hàng chục giây. <em>Khắc phục:</em> chuyển sang giới hạn tuyệt đối bằng byte (<code>vm.dirty_background_bytes = 67108864</code>, <code>vm.dirty_bytes = 268435456</code>) để kernel xả đều đặn thay vì gom cục lớn.</li>
+    <li><strong>Đặt tệp đĩa thường (regular file) vào <code>epoll</code> và kỳ vọng non-blocking:</strong> Linux coi regular file luôn ở trạng thái "sẵn sàng" trong <code>epoll</code> (thậm chí <code>epoll_ctl</code> trả về <code>EPERM</code> cho regular file). Nếu event loop đơn luồng (như Node.js main thread) đọc tệp đĩa lớn không qua threadpool hoặc <code>io_uring</code>, toàn bộ kết nối mạng khác trên luồng đó sẽ bị chặn cứng khi gặp cache miss.</li>
+    <li><strong>Rò rỉ File Descriptor chạm ngưỡng <code>EMFILE: Too many open files</code>:</strong> Dịch vụ mở kết nối HTTP/DB hoặc tệp tạm nhưng quên gọi <code>Close()</code> trên nhánh lỗi, hoặc chỉ nâng <code>ulimit -n</code> trong shell mà quên đặt <code>LimitNOFILE=65536</code> trong unit systemd. Khi FD đầy, ngay cả <code>accept()</code> cũng thất bại liên tục tạo thành vòng lặp busy-spin đốt 100% CPU trên event loop.</li>
+    <li><strong>Thiếu <code>EPOLL_CLOEXEC</code> / <code>O_CLOEXEC</code> làm rò rỉ socket sang tiến trình con:</strong> Khi tiến trình cha <code>fork()</code> + <code>exec()</code> tiến trình phụ mà các listening socket hoặc tệp chứa secret không gắn cờ <code>FD_CLOEXEC</code>, tiến trình con thừa kế nguyên vẹn FD đó — khiến port không thể mở lại sau restart hoặc làm lộ tệp nhạy cảm sang sandbox.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Chú ý với <code>fsync()</code> và ổ đĩa không có tụ điện (PLP):</strong> Gọi <code>write()</code> mà không có <code>fsync()</code> chỉ đảm bảo dữ liệu sống sót nếu <em>tiến trình</em> crash, không bảo vệ khi <em>kernel panic hoặc mất điện máy chủ</em>. Trên hệ thống lưu trữ giao dịch, hãy luôn xác nhận cả tầng ứng dụng (<code>fsync</code> WAL + thư mục cha) lẫn tầng phần cứng (tắt write-back cache không an toàn hoặc bật Power Loss Protection).</div>
+
+<section id="checklist">
+  <h2>6. Checklist tối ưu VFS, Page Cache và Event-driven I/O</h2>
+  <ul class="checklist">
+    <li>Cấu hình <code>vm.dirty_background_bytes</code> và <code>vm.dirty_bytes</code> theo băng thông đĩa thực tế trên các máy chủ nhiều RAM để triệt tiêu writeback stall.</li>
+    <li>Luôn mở mọi file descriptor và <code>epoll</code> instance kèm cờ <code>O_CLOEXEC</code> / <code>EPOLL_CLOEXEC</code> và theo dõi <code>/proc/&lt;pid&gt;/fd</code> so với <code>RLIMIT_NOFILE</code>.</li>
+    <li>Khi dùng <code>EPOLLET</code> (Edge-Triggered), bắt buộc đặt socket ở chế độ <code>O_NONBLOCK</code> và rút cạn vòng lặp cho tới khi nhận <code>EAGAIN</code>.</li>
+    <li>Kiểm tra <code>lsof +L1</code> ngay khi <code>df</code> và <code>du</code> chênh lệch lớn để phát hiện tệp đã <code>unlink</code> nhưng vẫn bị giữ FD mở.</li>
+    <li>Dùng <code>fdatasync()</code>/<code>fsync()</code> đúng chỗ (gồm cả thư mục cha sau <code>rename()</code>) và cân nhắc <code>io_uring</code> chỉ khi đã đánh giá kỹ kernel version và chính sách seccomp.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://man7.org/linux/man-pages/man7/epoll.7.html">Linux man-pages: epoll(7) — Edge vs Level Triggered</a></li>
+    <li><a href="https://docs.kernel.org/filesystems/vfs.html">The Linux Kernel Documentation: Overview of the Linux Virtual File System</a></li>
+    <li><a href="https://docs.kernel.org/admin-guide/sysctl/vm.html">The Linux Kernel Documentation: sysctl/vm dirty writeback parameters</a></li>
+    <li><a href="https://kernel.dk/io_uring.pdf">Efficient IO with io_uring (Jens Axboe — Linux Block Maintainer)</a></li>
+  </ul>
+</section>

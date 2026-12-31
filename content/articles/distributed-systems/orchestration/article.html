@@ -1,5 +1,124 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>Saga Orchestrator
-  |-&gt; Order: create
-  |-&gt; Inventory: reserve
-  |-&gt; Payment: charge
-  |-&gt; Order: confirm</pre></div></section><section id="u-i-m"><h2>Ưu điểm</h2><ul><li>workflow nhìn thấy tập trung</li><li>dễ quan sát state machine</li><li>dễ implement timeout/retry/compensation</li></ul></section><section id="nh-i"><h2>Đánh đổi</h2><p>Orchestrator trở thành thành phần quan trọng và có coupling tới workflow business.</p></section>
+<p class="lead"><strong>Saga Orchestration</strong> đặt toàn bộ kịch bản điều phối vào một <strong>Orchestrator</strong> trung tâm: Orchestrator gửi Command rõ ràng tới từng participant (Inventory, Payment, Shipping), theo dõi phản hồi, quản lý timeout và điều khiển chính xác thứ tự bù trừ khi có lỗi.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ Saga Orchestration dạng Hub-and-Spoke với Order Orchestrator gửi Command qua Kafka/gRPC tới Inventory, Payment và Shipping">
+    <defs>
+      <marker id="dtx-arr-6" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Saga Orchestration: Tập trung State Machine &amp; Command/Reply Rõ Ràng</text>
+    <rect x="20" y="54" width="190" height="96" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/>
+    <text x="115" y="78" text-anchor="middle" fill="#92400e" font-size="12" font-weight="700">Order Orchestrator</text>
+    <text x="115" y="98" text-anchor="middle" fill="#334155" font-size="10">State Machine DB / Temporal</text>
+    <text x="115" y="116" text-anchor="middle" fill="#334155" font-size="9">Step Timers · Retry · Undo</text>
+    <text x="115" y="134" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Single Source of Workflow</text>
+    <rect x="330" y="38" width="142" height="40" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="401" y="56" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Inventory Service</text>
+    <text x="401" y="70" text-anchor="middle" fill="#0369a1" font-size="9">Reserve / Release</text>
+    <rect x="330" y="88" width="142" height="40" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="401" y="106" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment Service</text>
+    <text x="401" y="120" text-anchor="middle" fill="#166534" font-size="9">Charge / Refund</text>
+    <rect x="330" y="138" width="142" height="40" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="401" y="156" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Fulfillment</text>
+    <text x="401" y="170" text-anchor="middle" fill="#6b21a8" font-size="9">Dispatch Shipment</text>
+    <rect x="498" y="54" width="126" height="96" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+    <text x="561" y="78" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Observability</text>
+    <text x="561" y="98" text-anchor="middle" fill="#334155" font-size="9">1 bảng tra cứu</text>
+    <text x="561" y="114" text-anchor="middle" fill="#334155" font-size="9">mọi Saga đang chạy</text>
+    <text x="561" y="130" text-anchor="middle" fill="#166534" font-size="9" font-weight="700">Không vòng lặp ẩn</text>
+    <line x1="210" y1="84" x2="328" y2="58" stroke="#0284c7" stroke-width="2" marker-end="url(#dtx-arr-6)"/>
+    <line x1="210" y1="102" x2="328" y2="108" stroke="#16a34a" stroke-width="2" marker-end="url(#dtx-arr-6)"/>
+    <line x1="210" y1="122" x2="328" y2="158" stroke="#9333ea" stroke-width="2" marker-end="url(#dtx-arr-6)"/>
+    <text x="270" y="64" text-anchor="middle" fill="#0369a1" font-size="8" font-weight="700">Cmd/Reply</text>
+  </svg>
+  <figcaption>Participant không cần biết nhau tồn tại: chúng chỉ thực thi lệnh từ Orchestrator và trả kết quả, giúp luồng phức tạp dễ đọc, dễ test và dễ vận hành.</figcaption>
+</figure>
+
+<section id="orchestration-mechanics">
+  <h2>1. Kiến trúc Command/Reply và Vai trò của Durable Execution</h2>
+  <p>Trong Saga Orchestration, chỉ duy nhất <strong>Orchestrator</strong> nắm bản đồ quy trình nghiệp vụ (ví dụ: Tạo đơn -&gt; Giữ kho -&gt; Thu tiền -&gt; Tạo vận đơn). Các service thành viên (<code>Inventory</code>, <code>Payment</code>) không phụ thuộc ngược vào nhau — chúng chỉ nhận lệnh tường minh (Command qua Kafka topic lệnh hoặc gRPC), xử lý idempotent rồi trả kết quả (Reply event hoặc RPC response).</p>
+  <p>Điểm vượt trội của Orchestration khi quy trình có từ 3–4 bước trở lên là <strong>khả năng kiểm soát trạng thái tập trung</strong>: bạn biết chính xác ngay tại một nơi đơn hàng đang kẹt ở bước nào, đã retry bao nhiêu lần, khi nào cần bật timeout (ví dụ quá 15 phút chưa có webhook thanh toán thì tự động hủy giữ kho) và chạy lại compensation theo đúng thứ tự ngược. Với hệ thống quy mô lớn, thay vì tự viết bảng state machine + timer polling, nhiều đội ngũ dùng <strong>Durable Execution Engine</strong> như <strong>Temporal</strong> để viết workflow bằng code Go tuần tự mà vẫn chịu crash an toàn.</p>
+</section>
+
+<section id="implementation-options">
+  <h2>2. So sánh các cách triển khai Saga Orchestrator</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cách triển khai</th>
+        <th>Cơ chế giao tiếp</th>
+        <th>Ưu điểm</th>
+        <th>Nhược điểm</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Custom State Machine + Outbox/Kafka</strong></td>
+        <td>Async Command/Reply Topics</td>
+        <td>Tách rời hoàn toàn availability, không phụ thuộc thêm infra mới</td>
+        <td>Phải tự viết logic retry timer, dead-letter và dashboard tra cứu</td>
+      </tr>
+      <tr>
+        <td><strong>Temporal / Durable Workflow Engine</strong></td>
+        <td>Event History Replay + Activity Workers</td>
+        <td>Code Go cực kỳ dễ đọc, có sẵn UI debug, timer, retry, versioning</td>
+        <td>Thêm cụm Temporal cluster để vận hành (hoặc dùng Temporal Cloud)</td>
+      </tr>
+      <tr>
+        <td><strong>Sync HTTP/gRPC Orchestrator (In-memory)</strong></td>
+        <td>Sync RPC nối tiếp trong 1 handler</td>
+        <td>Đơn giản cho quy trình ngắn &lt; 2 giây</td>
+        <td>Rất mỏng manh khi Pod crash giữa chừng nếu không persist state trước mỗi bước</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="go-orchestrator-code">
+  <h2>3. Cấu trúc State Machine Transition của Orchestrator trong Go</h2>
+  <p>Mỗi khi nhận một Reply Event, Orchestrator tải trạng thái Saga (kèm <code>SELECT ... FOR UPDATE</code>), kiểm tra idempotency và ghi đồng thời trạng thái mới + lệnh bước kế tiếp vào bảng <code>outbox_events</code>.</p>
+  <pre><code class="language-go">func (o *OrderSaga) OnInventoryReply(ctx context.Context, tx *sql.Tx, reply InventoryReply) error {
+	saga, err := o.repo.LockSagaTx(ctx, tx, reply.SagaID)
+	if err != nil || saga.Status != "WAITING_INVENTORY" {
+		return err // Đã xử lý hoặc hết hạn -&gt; bỏ qua idempotent
+	}
+	if reply.Reserved {
+		if err := o.repo.UpdateStateTx(ctx, tx, saga.ID, "WAITING_PAYMENT"); err != nil {
+			return err
+		}
+		return o.outbox.EnqueueTx(ctx, tx, "payment.commands", saga.OrderID, ChargePaymentCmd{
+			SagaID:         saga.ID,
+			IdempotencyKey: "pay:" + saga.OrderID,
+			AmountMinor:    saga.AmountMinor,
+		})
+	}
+	// Hết hàng -&gt; không cần bù trừ kho, hủy luôn đơn hàng
+	if err := o.repo.UpdateStateTx(ctx, tx, saga.ID, "COMPENSATING_ORDER"); err != nil {
+		return err
+	}
+	return o.outbox.EnqueueTx(ctx, tx, "order.commands", saga.OrderID, CancelOrderCmd{
+		SagaID: saga.ID, Reason: "OUT_OF_STOCK",
+	})
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes &amp; Anti-patterns của Saga Orchestration</h2>
+  <ul>
+    <li><strong>Biến Orchestrator thành "God Service" ôm hết Business Logic:</strong> Orchestrator chỉ nên điều phối thứ tự bước và trạng thái workflow; toàn bộ quy tắc tính thuế, kiểm kho, đối soát thẻ vẫn phải nằm gọn trong domain service tương ứng.</li>
+    <li><strong>Thiếu Step Timeout (Zombie Sagas):</strong> Nếu <code>Payment Service</code> crash và đánh rơi reply hoặc gặp bug không bao giờ phát phản hồi, hàng nghìn Saga sẽ nằm mãi ở trạng thái <code>WAITING_PAYMENT</code> và giữ tồn kho vĩnh viễn. Luôn đặt <code>step_deadline_at</code> cho mọi bước chờ.</li>
+    <li><strong>Quên versioning khi nâng cấp luồng Saga đang chạy:</strong> Đang có 5,000 đơn hàng chạy theo quy trình <code>v1</code> (3 bước) trong khi bạn deploy code <code>v2</code> (4 bước); cần lưu <code>workflow_version</code> trong mỗi dòng <code>saga_instances</code> để xử lý an toàn các phiên bản song song.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Giữ Orchestrator nhẹ và không có Single Point of Failure</strong>Bản thân Orchestrator là stateless deployment chạy nhiều replica; trạng thái nằm trong PostgreSQL (khóa hàng theo <code>saga_id</code>) hoặc Temporal cluster, nên việc 1 pod Orchestrator bị kill giữa chừng không hề làm mất quy trình.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Production cho Saga Orchestration</h2>
+  <ul class="checklist">
+    <li>Mọi chuyển trạng thái của Orchestrator đều persist xuống DB cùng lúc với lệnh tiếp theo qua Transactional Outbox.</li>
+    <li>Mọi trạng thái chờ phản hồi đều có <code>step_deadline_at</code> và sweeper worker xử lý timeout tự động.</li>
+    <li>Lưu <code>workflow_version</code> để các Saga khởi tạo trước khi deploy vẫn hoàn tất mượt mà sau rolling update.</li>
+    <li>Giữ Orchestrator chỉ chứa logic điều phối mỏng, không kéo quy tắc domain của các service khác vào chung.</li>
+  </ul>
+</section>

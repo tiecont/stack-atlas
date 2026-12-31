@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: nestjs-architecture-di
+article_slug: articles/nestjs/nestjs-architecture-di
+title: "Kiến trúc NestJS: Module Graph, DI Container và Provider Scopes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: module-graph-ioc
+    prompt: "What happens if OrdersModule lists BillingService directly in its own providers array instead of importing BillingModule (which exports BillingService)?"
+    prompt_vi: "Điều gì xảy ra nếu OrdersModule khai báo trực tiếp BillingService trong mảng providers của chính nó thay vì import BillingModule (nơi đã export BillingService)?"
+    options:
+      - "NestJS instantiates a second, separate BillingService instance inside OrdersModule, risking duplicate state or pools"
+      - "NestJS automatically deduplicates both registrations into one shared global singleton"
+      - "TypeScript refuses to compile because a class can only appear in one @Module decorator"
+      - "NestJS silently converts BillingService into Scope.REQUEST"
+    options_vi:
+      - "NestJS khởi tạo một instance BillingService thứ hai tách biệt trong OrdersModule, gây rủi ro nhân đôi state hoặc connection pool"
+      - "NestJS tự động gộp cả hai đăng ký thành một singleton toàn cục duy nhất"
+      - "TypeScript từ chối biên dịch vì một class chỉ được xuất hiện trong đúng một decorator @Module"
+      - "NestJS âm thầm chuyển BillingService sang Scope.REQUEST"
+    correct_index: 0
+    explanation: "Each NestJS module owns its provider registry. Re-declaring a class in another module's providers array creates a separate instance instead of sharing the exported provider."
+    explanation_vi: "Mỗi module trong NestJS quản lý bảng đăng ký provider riêng. Khai báo lại một class trong mảng providers của module khác sẽ tạo ra một instance hoàn toàn tách biệt thay vì dùng chung provider đã export."
+  - id: q2
+    section_anchor: provider-scopes-tradeoffs
+    prompt: "Why does marking a low-level Repository as Scope.REQUEST degrade throughput and p99 latency under high traffic?"
+    prompt_vi: "Tại sao gắn Scope.REQUEST cho một Repository ở tầng đáy lại làm giảm throughput và tăng p99 latency khi lưu lượng cao?"
+    options:
+      - "Because Scope.REQUEST disables PostgreSQL connection pooling in node-postgres"
+      - "Because scope bubbling forces every upstream Service and Controller depending on it to be re-instantiated per request, increasing DI resolution and V8 GC pressure"
+      - "Because NestJS serializes all Scope.REQUEST handlers onto a single lock"
+      - "Because Scope.REQUEST prevents Express or Fastify from using keep-alive sockets"
+    options_vi:
+      - "Vì Scope.REQUEST vô hiệu hóa cơ chế connection pooling của node-postgres"
+      - "Vì cơ chế scope bubbling ép mọi Service và Controller phụ thuộc ở tầng trên phải khởi tạo lại theo từng request, làm tăng chi phí phân giải DI và áp lực V8 GC"
+      - "Vì NestJS tuần tự hóa toàn bộ handler dùng Scope.REQUEST trên cùng một khóa"
+      - "Vì Scope.REQUEST ngăn Express hoặc Fastify sử dụng kết nối keep-alive"
+    correct_index: 1
+    explanation: "Injection scopes bubble up the dependency graph: a single request-scoped leaf causes all dependent services and controllers to become request-scoped, multiplying per-request allocations."
+    explanation_vi: "Provider scope lan truyền ngược lên đồ thị phụ thuộc: chỉ một provider tầng đáy mang Scope.REQUEST sẽ kéo toàn bộ service và controller phía trên phải cấp phát mới theo từng request."
+  - id: q3
+    section_anchor: custom-providers-dynamic-modules
+    prompt: "What is required in main.ts so that a provider's OnApplicationShutdown hook actually drains the PostgreSQL pool when Kubernetes sends SIGTERM?"
+    prompt_vi: "Cần cấu hình gì trong main.ts để lifecycle hook OnApplicationShutdown của provider thực sự xả và đóng PostgreSQL pool khi Kubernetes gửi tín hiệu SIGTERM?"
+    options:
+      - "Attach @Global() to DatabaseModule so NestJS tracks its lifecycle"
+      - "Set Scope.TRANSIENT on DatabaseService so each shutdown signal gets a fresh handle"
+      - "Call app.enableShutdownHooks() during application bootstrap"
+      - "Register DatabaseService inside app.useGlobalFilters()"
+    options_vi:
+      - "Gắn @Global() lên DatabaseModule để NestJS theo dõi vòng đời của nó"
+      - "Đặt Scope.TRANSIENT trên DatabaseService để mỗi tín hiệu shutdown nhận handle mới"
+      - "Gọi app.enableShutdownHooks() trong bước bootstrap ứng dụng"
+      - "Đăng ký DatabaseService bên trong app.useGlobalFilters()"
+    correct_index: 2
+    explanation: "NestJS disables OS signal shutdown hooks by default to save listeners; calling app.enableShutdownHooks() is mandatory for OnApplicationShutdown hooks to execute on SIGTERM/SIGINT."
+    explanation_vi: "NestJS mặc định tắt shutdown hooks cho tín hiệu hệ điều hành; bắt buộc phải gọi app.enableShutdownHooks() để các hook OnApplicationShutdown được kích hoạt khi nhận SIGTERM/SIGINT."

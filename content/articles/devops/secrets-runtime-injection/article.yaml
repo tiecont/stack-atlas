@@ -1,0 +1,35 @@
+id: secrets-runtime-injection
+title: 'Quản lý Secrets và Runtime Injection: Vault, CSI và Rotation'
+description: 'Kiến trúc quản lý bí mật production không lưu trong Git hay ảnh container: Workload Identity,
+  HashiCorp Vault, Secrets Store CSI Driver trên tmpfs và xoay vòng zero-downtime.'
+type: article
+domain: devops
+category: platform-delivery
+tags:
+- secrets-management
+- hashicorp-vault
+- csi-driver
+- secret-rotation
+- workload-identity
+difficulty: advanced
+learning_paths:
+- path_id: kubernetes-engineer
+  module_id: k8s-devops-delivery
+- path_id: linux-devops-platform
+  module_id: devops-gitops-supply-chain
+prerequisites:
+- docker-multistage-distroless
+- iac-terraform-state-drift
+related: []
+labs: []
+exercises:
+- go-config-env-parser
+checkpoint_id: articles/devops/secrets-runtime-injection
+status: published
+url: /articles/devops/secrets-runtime-injection/
+authors:
+- tiecont
+legacy_urls: []
+created_at: '2026-12-04'
+updated_at: '2026-12-30'
+schema_version: 1

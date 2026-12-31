@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-09-buffered-unbuffered
+article_slug: articles/golang/buffered-unbuffered
+title: "Buffered vs Unbuffered Channel Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "What core synchronization difference separates an unbuffered channel (make(chan Job)) from a buffered channel (make(chan Job, 100)) on a send?"
+    prompt_vi: "Sự khác biệt đồng bộ cốt lõi nào tách biệt unbuffered channel (make(chan Job)) với buffered channel (make(chan Job, 100)) khi gửi dữ liệu?"
+    options:
+      - "Unbuffered enforces direct sender-receiver rendezvous; buffered decouples them until all 100 slots fill"
+      - "Unbuffered drops messages when no receiver waits, while buffered retries delivery for up to 100ms"
+      - "Unbuffered allows only one producer and one consumer, while buffered unlocks multiple concurrent producers"
+      - "Unbuffered hands off pointers unsynchronized, while buffered copies structs under a global runtime lock"
+    options_vi:
+      - "Unbuffered buộc sender và receiver gặp nhau trực tiếp; buffered tách hai bên cho tới khi đầy 100 slot"
+      - "Unbuffered hủy message nếu chưa có receiver chờ, còn buffered thử gửi lại trong tối đa 100ms"
+      - "Unbuffered chỉ cho phép một producer và một consumer, còn buffered mới hỗ trợ nhiều producer đồng thời"
+      - "Unbuffered truyền con trỏ không đồng bộ, còn buffered sao chép struct dưới một khóa runtime toàn cục"
+    correct_index: 0
+    explanation: "An unbuffered channel is a direct synchronization point where send completes only upon matching receive, whereas a buffered channel absorbs short rate bursts up to capacity before blocking senders."
+    explanation_vi: "Unbuffered channel là điểm đồng bộ trực tiếp (rendezvous) nơi send chỉ xong khi có receive tương ứng, còn buffered channel tạo đệm tạm hấp thụ burst ngắn trước khi block khi đầy."
+  - id: q2
+    section_anchor: s4
+    prompt: "Producers emit 10,000 jobs/sec while consumers sustain only 1,000 jobs/sec. An engineer enlarges the channel buffer from 100 to 1,000,000, yet minutes later RAM spikes, queueing latency balloons, and senders still block. Why?"
+    prompt_vi: "Producer tạo 10.000 job/giây còn consumer chỉ xử lý 1.000 job/giây. Một kỹ sư nâng buffer từ 100 lên 1.000.000, nhưng vài phút sau RAM tăng vọt, độ trễ kéo dài và bên gửi vẫn block. Vì sao?"
+    options:
+      - "Go's channel ring buffer degrades from O(1) to O(N) lookup latency once capacity exceeds 65,536"
+      - "Buffered channels automatically throttle consumers above 50% fill to reduce lock contention"
+      - "Large channel buffers disable work-stealing queues and pin all consumer workers onto one P"
+      - "Buffers add no downstream capacity; sustained overload still fills them while inflating RAM and lag"
+    options_vi:
+      - "Ring buffer của channel Go suy giảm từ O(1) xuống O(N) ngay khi dung lượng vượt quá 65.536"
+      - "Buffered channel tự bóp tốc độ consumer khi đầy quá 50% để giảm tranh chấp khóa nội bộ"
+      - "Buffer lớn tắt cơ chế work stealing và dồn toàn bộ worker consumer chạy trên một P duy nhất"
+      - "Buffer không tạo thêm năng lực downstream; quá tải kéo dài vẫn làm đầy và tăng nặng RAM cùng độ trễ"
+    correct_index: 3
+    explanation: "Do not confuse queue size with processing capacity: when ingress persistently exceeds consumer throughput, enlarging a channel buffer only postpones saturation while increasing memory footprint and tail latency."
+    explanation_vi: "Đừng nhầm hàng đợi với năng lực xử lý: khi tốc độ vào luôn vượt tốc độ xử lý, tăng buffer chỉ trì hoãn thời điểm đầy trong khi làm phình RAM và tăng độ trễ xếp hàng."
+  - id: q3
+    section_anchor: s5
+    prompt: "How should you choose a channel's buffer size in a production Go service instead of picking an arbitrary constant?"
+    prompt_vi: "Bạn nên chọn kích thước buffer của một channel trong dịch vụ Go production dựa trên cơ sở nào thay vì đặt con số cảm tính?"
+    options:
+      - "Always set capacity to runtime.NumCPU() * 1024 to maximize throughput across all workload types"
+      - "Match capacity to max int32 so producer goroutines never experience scheduler parking under load"
+      - "Size from measured burst, RAM/latency budgets, and the desired full-buffer policy (block, drop, spill)"
+      - "Keep every production channel unbuffered because buffers remove Go's happens-before visibility rules"
+    options_vi:
+      - "Luôn đặt capacity bằng runtime.NumCPU() * 1024 để đạt thông lượng tối đa cho mọi workload"
+      - "Đặt capacity lớn sát ngưỡng int32 để goroutine producer không bao giờ bị scheduler park khi tải cao"
+      - "Chọn theo kích thước burst, ngân sách RAM/latency và hành vi mong muốn khi đầy (block, drop, spill)"
+      - "Giữ toàn bộ channel production là unbuffered vì buffer làm mất quy tắc happens-before của Go"
+    correct_index: 2
+    explanation: "There is no universal magic number: buffer size must match real burst profiles, memory and latency budgets, and whether saturation should apply backpressure, drop items, or spill to a durable queue."
+    explanation_vi: "Không có con số thần kỳ cố định: kích thước buffer cần dựa trên burst thực tế, ngân sách RAM/độ trễ và chiến lược xử lý khi đầy (chậm lại, drop hay đẩy sang durable queue)."

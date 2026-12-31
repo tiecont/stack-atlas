@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-08-locking-concurrency
+article_slug: articles/postgresql/locking-concurrency
+title: "Row Locks và Concurrency Control Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-optimistic-locking
+    prompt: "How does optimistic locking with UPDATE documents SET body = $1, version = version + 1 WHERE id = $2 AND version = $3 protect against lost updates without holding long-lived row locks?"
+    prompt_vi: "Cơ chế optimistic locking với UPDATE documents SET body = $1, version = version + 1 WHERE id = $2 AND version = $3 chống lost update mà không giữ row lock dài bằng cách nào?"
+    options:
+      - "The version column instructs PostgreSQL's storage engine to automatically merge conflicting JSON edits inside body."
+      - "Reads take no lock; at save time, WHERE version = $3 succeeds atomically for one writer while stale writers observe RowsAffected() == 0."
+      - "PostgreSQL holds an exclusive row lock from the initial SELECT and releases it automatically once version increments."
+      - "Adding a version filter automatically promotes the UPDATE to Serializable isolation across every concurrent connection."
+    options_vi:
+      - "Cột version ra lệnh cho storage engine của PostgreSQL tự động hợp nhất các đoạn sửa xung đột bên trong cột body."
+      - "Đọc tự do không khóa; lúc ghi, điều kiện WHERE version = $3 chỉ cho đúng một luồng khớp phiên bản thành công, luồng cũ nhận RowsAffected() == 0."
+      - "PostgreSQL giữ khóa độc quyền ngay từ câu SELECT ban đầu và tự nhả khóa khi giá trị cột version tăng thêm 1."
+      - "Thêm điều kiện lọc version tự động nâng cấp câu UPDATE lên mức cô lập Serializable trên mọi kết nối đồng thời."
+    correct_index: 1
+    explanation: "Optimistic locking avoids holding DB row locks across user edit time. Conflict detection happens atomically at UPDATE time via the version predicate and checking RowsAffected() == 1."
+    explanation_vi: "Optimistic locking không giữ khóa DB trong lúc người dùng thao tác. Xung đột được phát hiện nguyên tử lúc ghi thông qua điều kiện WHERE version = $3 và kiểm tra RowsAffected() == 1."
+  - id: q2
+    section_anchor: 3-lock-order
+    prompt: "Two concurrent transfers run inside transactions: Tx A locks account 101 then 202 with SELECT ... FOR UPDATE, while Tx B locks account 202 then 101. What happens and how do you eliminate this failure class?"
+    prompt_vi: "Hai giao dịch chuyển tiền chạy đồng thời: Tx A khóa tài khoản 101 rồi 202 bằng SELECT ... FOR UPDATE, trong khi Tx B khóa 202 rồi 101. Điều gì xảy ra và cách triệt tiêu tận gốc là gì?"
+    options:
+      - "PostgreSQL silently executes both updates out of order and reconciles the account balances asynchronously at checkpoint."
+      - "Adding a composite B-tree index on (id, balance) removes row-level locks so both transactions update without waiting."
+      - "Replacing SELECT ... FOR UPDATE with plain SELECT inside Read Committed guarantees deadlock-free balance consistency."
+      - "A deadlock aborts one transaction as victim; prevent it by always locking rows in one consistent global order (e.g., sorted IDs ascending)."
+    options_vi:
+      - "PostgreSQL âm thầm chạy cả hai cập nhật đảo thứ tự rồi đối soát lại số dư tài khoản bất đồng bộ ở bước checkpoint."
+      - "Thêm composite B-tree index trên (id, balance) sẽ bỏ hoàn toàn row lock để cả hai transaction cập nhật không phải chờ."
+      - "Đổi SELECT ... FOR UPDATE sang SELECT thường trong Read Committed vừa hết deadlock vừa giữ toàn vẹn số dư tài khoản."
+      - "Xảy ra deadlock làm hủy một transaction nạn nhân; triệt tiêu bằng cách luôn khóa nhiều dòng theo một thứ tự toàn cục nhất quán (ví dụ ID tăng dần)."
+    correct_index: 3
+    explanation: "Opposing lock acquisition orders create circular wait deadlocks. Enforcing a deterministic global lock order (e.g., WHERE id IN ($1, $2) ORDER BY id FOR UPDATE) breaks deadlock cycles structurally."
+    explanation_vi: "Xin khóa ngược chiều tạo chu trình chờ vòng (deadlock). Áp đặt thứ tự khóa toàn cục cố định (như ORDER BY id FOR UPDATE) phá vỡ chu trình deadlock ngay từ thiết kế."
+  - id: q3
+    section_anchor: 4-lock-wait-l-latency
+    prompt: "A single-row primary-key UPDATE suddenly exhibits 3.5-second p99 latency in production. Why should you check lock waits before tuning SQL or adding indexes?"
+    prompt_vi: "Một lệnh UPDATE một dòng theo khóa chính đột nhiên có p99 latency lên 3,5 giây trên production. Vì sao cần kiểm tra lock wait trước khi tối ưu SQL hay thêm index?"
+    options:
+      - "PostgreSQL skips primary-key indexes on UPDATE statements unless a covering index includes every updated column."
+      - "Lock wait duration is excluded from Go client latency histograms, so only PostgreSQL CPU time impacts API p99."
+      - "Wall-clock latency may be time spent blocked on another transaction's row lock—not execution cost; extra indexes cannot remove lock waits and slow writes."
+      - "Pessimistic locking always outperforms optimistic locking under low contention because FOR UPDATE bypasses MVCC."
+    options_vi:
+      - "PostgreSQL bỏ qua index khóa chính trên lệnh UPDATE trừ khi có covering index bao phủ toàn bộ các cột bị sửa."
+      - "Thời gian chờ khóa không được tính vào histogram độ trễ phía Go nên chỉ CPU của PostgreSQL mới tác động p99 API."
+      - "Độ trễ có thể hoàn toàn do đứng chờ row lock từ transaction khác chứ không phải tính toán SQL; thêm index không hết chờ khóa mà còn làm chậm ghi."
+      - "Pessimistic locking luôn nhanh hơn optimistic locking khi ít tranh chấp vì FOR UPDATE bỏ qua hoàn toàn cơ chế MVCC."
+    correct_index: 2
+    explanation: "Lock wait shows up directly as slow query latency even when SQL execution itself takes < 1 ms. Inspecting pg_stat_activity (wait_event_type = 'Lock') and pg_locks distinguishes contention from missing-index execution cost."
+    explanation_vi: "Thời gian chờ khóa hiện ra như độ trễ truy vấn dù bước thực thi chỉ mất dưới 1 ms. Kiểm tra wait_event_type = 'Lock' trong pg_stat_activity và pg_locks giúp tách biệt tranh chấp khóa với thiếu index."

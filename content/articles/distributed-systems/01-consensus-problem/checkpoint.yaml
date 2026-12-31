@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-01-consensus-problem
+article_slug: articles/distributed-systems/01-consensus-problem
+title: "Consensus Problem Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "bat-bien-va-dinh-ly-flp"
+    prompt: "According to the FLP Impossibility theorem (1985), no deterministic protocol guarantees Agreement, Validity, and Termination simultaneously in a fully asynchronous network even with one crash fault. How do production systems like etcd (Raft), ZooKeeper (ZAB), and Spanner (Multi-Paxos) handle this constraint?"
+    prompt_vi: "Theo Định lý FLP Impossibility (1985), không có giao thức tất định nào đảm bảo đồng thời Agreement, Validity và Termination trong mạng hoàn toàn bất đồng bộ ngay cả khi chỉ 1 node crash. Các hệ thống production như etcd (Raft), ZooKeeper (ZAB) và Spanner (Multi-Paxos) vượt qua rào cản này bằng cách nào?"
+    options:
+      - "They use Partial Synchrony: preserving Safety via Quorum Intersection and Monotonic Terms, and reaching Termination with randomized timeouts after GST"
+      - "They relax Agreement temporarily during network partitions and reconcile conflicting committed logs once all partitioned nodes reconnect"
+      - "They replace crash-fault quorums with 3f+1 Byzantine voting rounds so stalled nodes can be deterministically distinguished from crashed nodes"
+      - "They rely on synchronized NTP wall clocks to guarantee a strict upper bound on RPC delivery latency across every voting round"
+    options_vi:
+      - "Dùng Partial Synchrony: giữ Safety bằng Quorum Intersection và Monotonic Term, rồi đạt Termination bằng randomized timeout sau GST"
+      - "Tạm nới lỏng Agreement trong lúc network partition rồi gộp các nhánh log đã commit mâu thuẫn khi mọi node nối lại mạng"
+      - "Thay quorum crash-fault bằng vòng bỏ phiếu Byzantine 3f+1 để phân biệt tất định giữa node bị nghẽn mạng và node đã chết"
+      - "Dựa vào đồng hồ vật lý NTP đồng bộ để áp đặt cận trên tuyệt đối cho độ trễ truyền tin RPC trên mọi vòng bỏ phiếu"
+    correct_index: 0
+    explanation: "Production consensus engines never compromise Safety: Quorum Intersection ensures every majority overlaps by at least one node and Monotonic Terms reject stale proposers, while randomized election timeouts restore Termination after Global Stabilization Time (GST)."
+    explanation_vi: "Các hệ thống consensus production không bao giờ hy sinh Safety: Quorum Intersection đảm bảo hai tập đa số luôn giao nhau ít nhất một node và Monotonic Term loại bỏ proposer lạc hậu, còn randomized timeout khôi phục Termination khi mạng ổn định sau thời điểm GST."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a rolling power failure in a 3-node consensus cluster, two different leaders are elected in the same term and commit conflicting values. An engineer finds that `CurrentTerm` and voting state were kept in RAM without calling disk `fsync` before replying to RPCs. Why did this break Safety?"
+    prompt_vi: "Trong sự cố mất điện luân phiên trên cụm consensus 3 node, hai leader khác nhau cùng được bầu trong một term và commit hai giá trị mâu thuẫn. Kỹ sư phát hiện `CurrentTerm` và trạng thái bỏ phiếu chỉ lưu trên RAM mà không `fsync` xuống đĩa trước khi trả lời RPC. Vì sao lỗi này phá vỡ Safety?"
+    options:
+      - "Without disk fsync, the Go `AcceptProposal` guard skipped checking `p.Term < n.CurrentTerm` on incoming RPC messages"
+      - "After rebooting from RAM loss, a node forgot its prior vote and voted a second time in the same term, enabling two majorities"
+      - "Keeping `CurrentTerm` in RAM forced the cluster to switch from 1-RTT Raft commits to blocking Two-Phase Commit"
+      - "Memory-only term state caused heartbeat messages to exceed the 2f+1 quorum size and trigger a Byzantine view change"
+    options_vi:
+      - "Thiếu disk fsync khiến hàm `AcceptProposal` trong Go bỏ qua bước kiểm tra `p.Term < n.CurrentTerm` với thông điệp RPC đến"
+      - "Sau khi restart và mất trạng thái RAM, một node quên phiếu cũ rồi bỏ phiếu lần hai trong cùng term, tạo ra hai tập đa số"
+      - "Lưu `CurrentTerm` trên RAM buộc cụm chuyển từ cơ chế commit 1 RTT của Raft sang giao thức blocking Two-Phase Commit"
+      - "Trạng thái term chỉ nằm trên RAM làm tin nhắn heartbeat vượt kích thước quorum 2f+1 và kích hoạt đổi view kiểu Byzantine"
+    correct_index: 1
+    explanation: "Quorum Intersection only guarantees one leader per term if each node votes at most once per term across crashes. Failing to persist `currentTerm` and vote state via `fsync` before answering RPCs lets a rebooted node equivocate and vote twice in the same term."
+    explanation_vi: "Quorum Intersection chỉ đảm bảo tối đa một leader mỗi term khi mỗi node chỉ bỏ phiếu một lần cho mỗi term ngay cả khi restart. Không `fsync` `currentTerm` và trạng thái bỏ phiếu xuống đĩa trước khi phản hồi RPC khiến node sau khi khởi động lại có thể bỏ phiếu hai lần trong cùng term."
+  - id: q3
+    section_anchor: "so-sanh-co-che-phoi-hop"
+    prompt: "A team plans to store high-volume user analytics payloads in their metadata cluster and consider replacing Raft with Two-Phase Commit (2PC) to simplify leader election. Which two architectural flaws make this design unsafe for production?"
+    prompt_vi: "Một nhóm dự định lưu dữ liệu analytics dung lượng lớn vào metadata cluster và cân nhắc thay Raft bằng Two-Phase Commit (2PC) để đơn giản hóa bầu cử leader. Hai sai lầm kiến trúc nào khiến thiết kế này không an toàn cho production?"
+    options:
+      - "2PC requires 3f+1 nodes with O(n^2) voting traffic, while large analytics payloads violate the Validity invariant"
+      - "2PC cannot ensure local database atomicity, while Raft requires an even node count (2 or 4) to scale write throughput"
+      - "2PC blocks participants if the coordinator crashes mid-protocol, and data-plane payloads saturate WAL I/O causing election churn"
+      - "2PC commits in 1 RTT without quorum checks, while consensus stores are designed exclusively for asynchronous read replicas"
+    options_vi:
+      - "2PC đòi hỏi 3f+1 node với lưu lượng bỏ phiếu O(n^2), còn payload analytics lớn làm vi phạm bất biến Validity"
+      - "2PC không đảm bảo atomicity cho database cục bộ, còn Raft bắt buộc dùng số node chẵn (2 hoặc 4) để mở rộng tải ghi"
+      - "2PC làm treo cứng participant nếu coordinator crash giữa chừng, còn payload data-plane bão hòa I/O đĩa gây bầu cử liên tục"
+      - "2PC commit trong 1 RTT không kiểm tra quorum, trong khi cụm consensus chỉ thiết kế cho read replica bất đồng bộ"
+    correct_index: 2
+    explanation: "2PC is a blocking protocol that stalls lock-holding participants when its coordinator crashes between Phase 1 and Phase 2, unlike Raft/Multi-Paxos which self-elect a new leader if a majority remains. Consensus clusters must stay isolated to low-volume control-plane metadata on odd node counts (3 or 5) across at least 3 AZs."
+    explanation_vi: "2PC là giao thức blocking khiến các participant đang giữ lock treo cứng khi coordinator chết giữa Phase 1 và Phase 2, khác với Raft/Multi-Paxos tự bầu leader mới nếu còn đa số. Cụm consensus phải tách riêng cho control-plane dung lượng nhỏ với số node lẻ (3 hoặc 5) trên tối thiểu 3 AZ."

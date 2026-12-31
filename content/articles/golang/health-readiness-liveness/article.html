@@ -1,1 +1,106 @@
-<p class="lead">Health endpoint không phải tất cả đều trả 200 nếu process còn sống. Readiness và liveness phục vụ quyết định khác nhau.</p><h2 id="1-liveness">1. Liveness</h2><p>Liveness trả lời process có bị kẹt đến mức cần restart không. Đừng làm liveness phụ thuộc mọi external service, nếu không outage DB có thể làm toàn bộ pod restart loop.</p><h2 id="2-readiness">2. Readiness</h2><p>Readiness trả lời instance có nên nhận traffic mới không. Startup chưa warm hoặc shutdown đang bắt đầu thì readiness nên false.</p><h2 id="3-dependency-checks">3. Dependency checks</h2><p>Check dependency phải bounded và hiểu semantics. “DB ping thất bại trong 50ms” không luôn đồng nghĩa pod phải chết.</p><h2 id="4-startup-behavior">4. Startup behavior</h2><p>Readiness giúp tránh traffic trước khi migrations/config/cache warm hoàn tất.</p><div class="callout note"><strong>Kubernetes connection</strong>Probe là control-plane signal. Hãy thiết kế nó để orchestrator ra quyết định đúng, không phải để dashboard nhìn xanh.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Liveness và readiness trả lời câu hỏi khác nhau.</li><li>Không biến dependency outage thành restart storm.</li><li>Probe phải nhanh và bounded.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế /livez và /readyz cho API dùng PostgreSQL + Kafka, giải thích khi Kafka down thì readiness có nên fail không.</div>
+<p class="lead">Không phải mọi health endpoint đều giống nhau và không phải lúc nào trả 200 cũng tốt. Trong Kubernetes hay hệ thống load balancer hiện đại, <strong>startup</strong>, <strong>liveness</strong> và <strong>readiness</strong> là ba tín hiệu điều khiển khác nhau giúp orchestrator quyết định khởi động lại pod hay chỉ tạm rút pod khỏi vòng quay traffic.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 720 220" role="img" aria-label="Phân biệt hành động của Kubelet đối với ba probe /startupz, /livez và /readyz">
+<rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Orchestrator Control-Plane Probes: Startup vs Liveness vs Readiness</text>
+<rect x="18" y="80" width="112" height="66" rx="10" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/>
+<text x="74" y="106" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Kubelet / LB</text>
+<text x="74" y="124" text-anchor="middle" fill="#475569" font-size="9">Periodic Probe</text>
+<line x1="130" y1="96" x2="178" y2="60" stroke="#334155" stroke-width="1.6"/>
+<path d="M174,56 L184,56 L179,65 Z" fill="#334155"/>
+<line x1="130" y1="113" x2="178" y2="113" stroke="#334155" stroke-width="1.6"/>
+<path d="M176,108 L186,113 L176,118 Z" fill="#334155"/>
+<line x1="130" y1="130" x2="178" y2="168" stroke="#334155" stroke-width="1.6"/>
+<path d="M179,163 L184,172 L174,171 Z" fill="#334155"/>
+<rect x="188" y="38" width="234" height="44" rx="9" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1.4"/>
+<text x="305" y="57" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">GET /startupz (One-Time Init)</text>
+<text x="305" y="72" text-anchor="middle" fill="#475569" font-size="9">Config + Cache Warm Complete?</text>
+<rect x="188" y="92" width="234" height="44" rx="9" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.4"/>
+<text x="305" y="111" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">GET /livez (Process Stuck?)</text>
+<text x="305" y="126" text-anchor="middle" fill="#475569" font-size="9">In-Process Only — NO External DB</text>
+<rect x="188" y="146" width="234" height="48" rx="9" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/>
+<text x="305" y="166" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">GET /readyz (Accept Traffic?)</text>
+<text x="305" y="182" text-anchor="middle" fill="#475569" font-size="9">Not Draining + Critical DB &lt;= 300ms</text>
+<line x1="422" y1="60" x2="458" y2="60" stroke="#334155" stroke-width="1.6"/>
+<path d="M456,55 L466,60 L456,65 Z" fill="#334155"/>
+<line x1="422" y1="114" x2="458" y2="114" stroke="#334155" stroke-width="1.6"/>
+<path d="M456,109 L466,114 L456,119 Z" fill="#334155"/>
+<line x1="422" y1="170" x2="458" y2="170" stroke="#334155" stroke-width="1.6"/>
+<path d="M456,165 L466,170 L456,175 Z" fill="#334155"/>
+<rect x="468" y="38" width="234" height="44" rx="9" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.3"/>
+<text x="585" y="57" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Pass =&gt; Enable Live &amp; Ready</text>
+<text x="585" y="72" text-anchor="middle" fill="#475569" font-size="9">Avoids early kill on slow boot</text>
+<rect x="468" y="92" width="234" height="44" rx="9" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.4"/>
+<text x="585" y="111" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Fail =&gt; Restart Container</text>
+<text x="585" y="126" text-anchor="middle" fill="#475569" font-size="9">Last resort for deadlock only</text>
+<rect x="468" y="146" width="234" height="48" rx="9" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.4"/>
+<text x="585" y="166" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Fail =&gt; Remove Pod IP from LB</text>
+<text x="585" y="182" text-anchor="middle" fill="#475569" font-size="9">Pod stays alive to recover / drain</text>
+</svg>
+<figcaption>Liveness thất bại gây restart container; readiness thất bại chỉ rút pod khỏi load balancer để phục hồi hoặc drain an toàn.</figcaption>
+</figure>
+
+<h2 id="1-liveness">1. Liveness: tiến trình có còn sống không?</h2>
+<p><code>/livez</code> trả lời câu hỏi duy nhất: “khởi động lại container có giải quyết được tình trạng hiện tại không?” (ví dụ deadlock nội bộ hoặc event loop treo cứng). Tuyệt đối <strong>không</strong> kiểm tra PostgreSQL, Redis hay API đối tác trong <code>/livez</code>. Nếu DB mất kết nối 10 giây mà liveness kiểm tra DB, Kubernetes sẽ restart đồng loạt 100% pod, gây bão cold-start ngay lúc DB vừa phục hồi.</p>
+
+<h2 id="2-readiness">2. Readiness: instance có sẵn sàng nhận traffic mới?</h2>
+<p><code>/readyz</code> báo cho load balancer biết có nên định tuyến request tới pod này không. Khi pod mới khởi động chưa nạp xong cache, khi nhận <code>SIGTERM</code> đang drain, hoặc khi kết nối DB cốt lõi thật sự đứt, <code>/readyz</code> trả <code>503 Service Unavailable</code> để Kubernetes rút Pod IP khỏi Endpoints mà không giết tiến trình.</p>
+
+<h2 id="3-dependency-checks">3. Dependency checks có giới hạn thời gian</h2>
+<p>Mọi kiểm tra dependency trong <code>/readyz</code> phải dùng <code>context.WithTimeout</code> ngắn (200–300ms) và chỉ kiểm tra dependency <em>bắt buộc trên critical path</em>. Nếu dịch vụ gửi email hay analytics Kafka tạm thời down nhưng API đọc/ghi chính vẫn chạy nhờ outbox, readiness không nên fail:</p>
+<pre><span class="code-label">go</span><code class="language-go">type Probes struct {
+	ready *atomic.Bool
+	db    interface{ PingContext(context.Context) error }
+}
+
+func (p *Probes) Livez(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"status":"alive"}`))
+}
+
+func (p *Probes) Readyz(w http.ResponseWriter, r *http.Request) {
+	if !p.ready.Load() {
+		http.Error(w, `{"status":"draining"}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := p.db.PingContext(ctx); err != nil {
+		http.Error(w, `{"status":"db_unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"status":"ready"}`))
+}</code></pre>
+
+<h2 id="4-startup-behavior">4. Startup behavior và tránh bão probe</h2>
+<p>Với service cần tải model hoặc warm cache mất 10–20 giây, hãy cấu hình <code>startupProbe</code> để tạm hoãn liveness/readiness đến khi khởi tạo xong. Ngoài ra, nếu cụm có hàng trăm pod được probe mỗi 2 giây, nên cache kết quả kiểm tra dependency nặng trong 1–2 giây bằng background check để tránh probe tự tấn công database.</p>
+
+<table>
+<thead>
+<tr><th>Probe Endpoint</th><th>Kiểm tra External DB?</th><th>Hành động khi Fail</th><th>Ngân sách Timeout</th></tr>
+</thead>
+<tbody>
+<tr><td><code>/startupz</code></td><td>Tùy (kiểm tra init/cache warm)</td><td>Tiếp tục chờ tới <code>failureThreshold</code> rồi restart</td><td>1–2 giây</td></tr>
+<tr><td><code>/livez</code></td><td><strong>Không bao giờ</strong></td><td>Kubelet kill và restart container ngay</td><td>&lt; 100ms (in-memory)</td></tr>
+<tr><td><code>/readyz</code></td><td>Chỉ critical dependency (có bound)</td><td>Gỡ Pod IP khỏi Service Endpoints, không restart</td><td>200–500ms</td></tr>
+</tbody>
+</table>
+
+<div class="callout note"><strong>Kubernetes connection</strong>Probe là tín hiệu control-plane cho máy ra quyết định tự động, không phải dashboard giám sát chi tiết mọi dịch vụ phụ.</div>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình của Health Probes</h2>
+<ul>
+<li><strong>Kiểm tra DB trong <code>/livez</code> gây Restart Storm:</strong> DB failover mất 8 giây khiến toàn bộ pod fail liveness, bị Kubernetes kill và rơi vào <code>CrashLoopBackOff</code> kéo dài sự cố từ 8 giây thành 10 phút.</li>
+<li><strong>Đặt dependency phụ (Kafka/Email/External Webhook) vào <code>/readyz</code>:</strong> Khi một dịch vụ thông báo phụ bị chậm, toàn bộ pod bị rút khỏi load balancer gây 503 diện rộng dù nghiệp vụ chính vẫn hoạt động bình thường.</li>
+<li><strong>Thiếu timeout trong <code>/readyz</code>:</strong> DB bị treo TCP khiến mỗi yêu cầu <code>/readyz</code> giữ một DB connection suốt 30 giây, biến chính hệ thống probe thành tác nhân làm cạn connection pool.</li>
+<li><strong>Bọc <code>/livez</code> và <code>/readyz</code> sau middleware Auth hoặc RateLimit:</strong> Kubelet không gửi JWT token nên liên tục nhận 401/429 và khởi động lại pod theo vòng lặp vô tận.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li><code>/livez</code> chỉ kiểm tra tiến trình có kẹt hay không; tuyệt đối không gọi external dependency.</li><li><code>/readyz</code> phản ánh trạng thái drain khi shutdown và sức khỏe của critical dependency.</li><li>Mọi check trong probe phải ngắn, có <code>context.WithTimeout</code> và tách khỏi middleware auth/rate-limit.</li><li>Dùng <code>/startupz</code> cho dịch vụ cần warm-up để tránh bị liveness giết nhầm lúc khởi động.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế <code>/livez</code> và <code>/readyz</code> cho API dùng PostgreSQL (critical) + Kafka (gửi event qua bảng outbox), đồng thời giải thích vì sao Kafka down không nên làm <code>/readyz</code> trả 503.</div>

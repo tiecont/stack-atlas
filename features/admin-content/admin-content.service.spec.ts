@@ -231,3 +231,82 @@ test('malformed API content data fails closed', async () => {
     /Content status is not supported/,
   );
 });
+
+test('admin content service eliminates N+1 lookups when inline title and revision number are present', async () => {
+  const calls: string[] = [];
+  const client: ApiTransport = {
+    async get(path) {
+      calls.push(path);
+      if (path === 'admin/content/metrics') {
+        return { total: 42, published: 30, inReview: 4, draft: 5, archived: 3 };
+      }
+      return {
+        items: [{ ...item, title: 'Inline Title', latestRevisionNumber: 7 }],
+        nextCursor: null,
+      };
+    },
+    async post() {
+      return item;
+    },
+  };
+
+  const service = createAdminContentService(client);
+  const page = await service.listContent({ q: 'inline' });
+  const metrics = await service.getMetrics();
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], 'admin/content?limit=25&q=inline');
+  assert.equal(page.items[0]?.title, 'Inline Title');
+  assert.equal(page.items[0]?.latestRevisionNumber, 7);
+  assert.deepEqual(metrics, { total: 42, published: 30, inReview: 4, draft: 5, archived: 3 });
+});
+
+test('admin content service supports all lifecycle transitions and revision block diff', async () => {
+  const calls: string[] = [];
+  const client: ApiTransport = {
+    async get(path) {
+      calls.push(`GET ${path}`);
+      if (path.includes('/diff?')) {
+        return {
+          contentId: 'content-1',
+          fromRevisionId: 'rev-1',
+          toRevisionId: 'rev-2',
+          titleChanged: true,
+          changes: [
+            { blockId: 'intro', kind: 'modified', beforeType: 'rich_text', afterType: 'rich_text' },
+          ],
+        };
+      }
+      return revision;
+    },
+    async post(path) {
+      calls.push(`POST ${path}`);
+      if (path.endsWith('/submit-for-review')) return { ...item, status: 'IN_REVIEW' };
+      if (path.endsWith('/return-to-draft')) return { ...item, status: 'DRAFT' };
+      if (path.endsWith('/reopen-draft')) return { ...item, status: 'DRAFT' };
+      if (path.endsWith('/restore')) return { ...item, status: 'DRAFT' };
+      return item;
+    },
+  };
+
+  const service = createAdminContentService(client);
+  assert.equal((await service.submitForReview('content-1')).status, 'IN_REVIEW');
+  assert.equal((await service.returnToDraft('content-1')).status, 'DRAFT');
+  assert.equal((await service.reopenDraft('content-1')).status, 'DRAFT');
+  assert.equal((await service.restoreContent('content-1')).status, 'DRAFT');
+  const diff = await service.diffRevisions('content-1', 'rev-1', 'rev-2');
+  assert.equal(diff.titleChanged, true);
+  assert.equal(diff.changes[0]?.kind, 'modified');
+  assert.ok(calls.includes('POST admin/content/content-1/submit-for-review'));
+  assert.ok(calls.includes('POST admin/content/content-1/return-to-draft'));
+  assert.ok(calls.includes('POST admin/content/content-1/reopen-draft'));
+  assert.ok(calls.includes('POST admin/content/content-1/restore'));
+
+  const moved = await service.changeRoute(
+    'content-1',
+    'engineering/systems-guide',
+    'articles/architecture/systems-guide-v2',
+  );
+  assert.equal(moved.contentId, 'content-1');
+  assert.ok(calls.includes('POST admin/content/content-1/change-route'));
+});

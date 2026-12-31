@@ -1,32 +1,60 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { LearningProgressProvider } from '@/features/progress/components/learning-progress';
+import { OrgContextProvider } from '@/components/org-context';
 import { SiteHeader } from '@/components/site-header';
-import { sitePath } from '@/lib/site-path';
+import { LearningProgressProvider } from '@/features/progress/components/learning-progress';
 
 export function SiteShell({ children }: { children: ReactNode }) {
   return (
-    <LearningProgressProvider>
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-      <SiteHeader />
-      {children}
-      <footer className="site-footer">
-        <div>
-          <Link className="footer-brand" href={sitePath('/')}>
-            Stack Atlas
-          </Link>
-          <span>Engineering knowledge, from code to infrastructure.</span>
-        </div>
-        <nav aria-label="Footer navigation">
-          <Link href={sitePath('/topics/')}>Topics</Link>
-          <Link href={sitePath('/paths/')}>Learning Paths</Link>
-          <Link href={sitePath('/articles/')}>Articles</Link>
-          <Link href={sitePath('/about/')}>About</Link>
-        </nav>
-        <small>Open engineering knowledge for curious builders.</small>
-      </footer>
-    </LearningProgressProvider>
+    <OrgContextProvider>
+      <LearningProgressProvider>
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+        <SiteHeader />
+        {children}
+        <footer className="site-footer">
+          <div>
+            <Link className="footer-brand" href="/">
+              Stack Atlas
+            </Link>
+            <span>Engineering knowledge, from code to infrastructure.</span>
+          </div>
+          <nav aria-label="Footer navigation">
+            <Link href="/dashboard/" prefetch={false}>
+              Dashboard
+            </Link>
+            <Link href="/topics/" prefetch={false}>
+              Topics
+            </Link>
+            <Link href="/paths/" prefetch={false}>
+              Learning Paths
+            </Link>
+            <Link href="/articles/" prefetch={false}>
+              Articles
+            </Link>
+            <Link href="/labs/" prefetch={false}>
+              Labs
+            </Link>
+            <Link href="/examples/" prefetch={false}>
+              Examples
+            </Link>
+            <Link href="/practice/" prefetch={false}>
+              Practice
+            </Link>
+            <Link href="/enterprise/" prefetch={false}>
+              Enterprise
+            </Link>
+            <Link href="/settings/" prefetch={false}>
+              Settings
+            </Link>
+            <Link href="/about/" prefetch={false}>
+              About
+            </Link>
+          </nav>
+          <small>Open engineering knowledge for curious builders.</small>
+        </footer>
+      </LearningProgressProvider>
+    </OrgContextProvider>
   );
 }

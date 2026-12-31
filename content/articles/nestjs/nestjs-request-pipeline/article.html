@@ -1,0 +1,260 @@
+<p class="lead">Mọi HTTP request đi vào NestJS đều đi qua một <strong>pipeline thực thi có thứ tự nghiêm ngặt</strong> gồm Middleware, Guards, Interceptors (pre-controller), Pipes, Route Handler, Interceptors (post-controller) và Exception Filters. Đặt sai logic vào sai tầng — chẳng hạn kiểm tra phân quyền trong Middleware hoặc bắt lỗi bằng Interceptor mà bỏ qua Filter — sẽ tạo ra lỗ hổng bảo mật, mất ngữ cảnh <code>ExecutionContext</code> và làm phản hồi lỗi không nhất quán trên production.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Biểu đồ thứ tự thực thi NestJS Request Lifecycle từ Middleware qua Guards, Interceptors, Pipes, Handler và Exception Filter">
+    <defs>
+      <marker id="arr-nestjs-request-pipeline-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-nestjs-request-pipeline-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-request-pipeline-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="23" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">NestJS Request Lifecycle Pipeline (Inbound -&gt; Handler -&gt; Outbound / Error)</text>
+
+    <rect x="16" y="42" width="96" height="52" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="64" y="63" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">1. Middleware</text>
+    <text x="64" y="79" text-anchor="middle" fill="#334155" font-size="8.5">ALS · Request ID</text>
+
+    <rect x="132" y="42" width="92" height="52" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="178" y="63" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">2. Guards</text>
+    <text x="178" y="79" text-anchor="middle" fill="#334155" font-size="8.5">AuthN · RBAC</text>
+
+    <rect x="244" y="42" width="106" height="52" rx="7" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="297" y="63" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">3. Interceptor</text>
+    <text x="297" y="79" text-anchor="middle" fill="#334155" font-size="8.5">Pre · Timeout</text>
+
+    <rect x="370" y="42" width="92" height="52" rx="7" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="416" y="63" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">4. Pipes</text>
+    <text x="416" y="79" text-anchor="middle" fill="#334155" font-size="8.5">DTO · Validate</text>
+
+    <rect x="482" y="42" width="104" height="52" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.8"/>
+    <text x="534" y="63" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">5. Handler</text>
+    <text x="534" y="79" text-anchor="middle" fill="#334155" font-size="8.5">Controller/Svc</text>
+
+    <rect x="606" y="42" width="98" height="52" rx="7" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="655" y="63" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">6. Post-Int</text>
+    <text x="655" y="79" text-anchor="middle" fill="#334155" font-size="8.5">RxJS · Map</text>
+
+    <line x1="112" y1="68" x2="130" y2="68" stroke="#0284c7" stroke-width="1.6" marker-end="url(#arr-nestjs-request-pipeline-blue)"/>
+    <line x1="224" y1="68" x2="242" y2="68" stroke="#0284c7" stroke-width="1.6" marker-end="url(#arr-nestjs-request-pipeline-blue)"/>
+    <line x1="350" y1="68" x2="368" y2="68" stroke="#0284c7" stroke-width="1.6" marker-end="url(#arr-nestjs-request-pipeline-blue)"/>
+    <line x1="462" y1="68" x2="480" y2="68" stroke="#0284c7" stroke-width="1.6" marker-end="url(#arr-nestjs-request-pipeline-blue)"/>
+    <line x1="586" y1="68" x2="604" y2="68" stroke="#0d9488" stroke-width="1.6" marker-end="url(#arr-nestjs-request-pipeline-teal)"/>
+
+    <rect x="132" y="138" width="454" height="58" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="359" y="160" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">7. Exception Filters (Route -&gt; Controller -&gt; Global Catch-All)</text>
+    <text x="359" y="179" text-anchor="middle" fill="#7f1d1d" font-size="9">Chuẩn hóa mọi lỗi từ Guards/Interceptors/Pipes/Handler thành RFC 9457 application/problem+json</text>
+
+    <line x1="178" y1="94" x2="178" y2="136" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-request-pipeline-red)"/>
+    <line x1="297" y1="94" x2="297" y2="136" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-request-pipeline-red)"/>
+    <line x1="416" y1="94" x2="416" y2="136" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-request-pipeline-red)"/>
+    <line x1="534" y1="94" x2="534" y2="136" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-request-pipeline-red)"/>
+  </svg>
+  <figcaption>Mỗi tầng nhìn thấy một phạm vi thông tin khác nhau: Middleware chỉ biết raw HTTP, còn Guards, Interceptors, Pipes và Filters truy cập được ExecutionContext và metadata của handler.</figcaption>
+</figure>
+
+<section id="lifecycle-ordering">
+  <h2>1. Thứ tự thực thi chính xác và quy tắc Global -&gt; Controller -&gt; Route</h2>
+  <p>Trong NestJS, thứ tự gọi không chỉ đi theo trục ngang qua từng loại thành phần mà còn có quy tắc lồng nhau theo phạm vi đăng ký (Global, Controller và Route/Param). Khi một HTTP request đi vào adapter (Express hoặc Fastify), trình tự thực thi đầy đủ như sau:</p>
+  <ol>
+    <li><strong>Incoming Middleware:</strong> Global middleware đăng ký qua <code>app.use()</code> chạy trước, kế đến là module-bound middleware khai báo trong <code>MiddlewareConsumer.apply()</code>. Ở tầng này, NestJS chưa ánh xạ tới controller handler nên middleware không có <code>ExecutionContext</code> và không đọc được decorator metadata bằng <code>Reflector</code>.</li>
+    <li><strong>Guards:</strong> Chạy theo thứ tự Global -&gt; Controller -&gt; Route. Guard chỉ trả về <code>boolean</code> (hoặc <code>Promise&lt;boolean&gt;</code>) hoặc ném <code>UnauthorizedException</code>/<code>ForbiddenException</code>. Vì chạy sau Middleware nhưng trước Interceptor và Pipe, Guard chặn đứng truy cập trái phép trước khi hệ thống tốn CPU parse DTO hay thực thi nghiệp vụ.</li>
+    <li><strong>Interceptors (Pre-controller):</strong> Chạy theo mô hình hành tây (onion model): Global -&gt; Controller -&gt; Route cho nhánh vào trước khi gọi <code>next.handle()</code>.</li>
+    <li><strong>Pipes:</strong> Chạy theo thứ tự Global -&gt; Controller -&gt; Route -&gt; Route parameter (<code>@Body()</code>, <code>@Query()</code>, <code>@Param()</code>). Pipe thực hiện biến đổi kiểu (transformation) và xác thực cấu trúc (validation) trước khi dữ liệu chạm tới method controller.</li>
+    <li><strong>Controller Handler &amp; Service:</strong> Thực thi logic nghiệp vụ chính và trả về kết quả (giá trị thường, Promise hoặc RxJS Observable).</li>
+    <li><strong>Interceptors (Post-controller):</strong> Chạy theo chiều ngược lại (Route -&gt; Controller -&gt; Global) thông qua các toán tử RxJS (<code>pipe(map, tap, timeout, catchError)</code>) gắn vào Observable trả về từ <code>next.handle()</code>.</li>
+    <li><strong>Exception Filters:</strong> Nếu bất kỳ bước nào từ Guard đến Post-Interceptor ném lỗi, NestJS bỏ qua phần còn lại của nhánh thành công và đi tìm Exception Filter phù hợp theo chiều ngược: Route -&gt; Controller -&gt; Global.</li>
+  </ol>
+  <p>Một chi tiết tinh tế rất hay bị bỏ sót là cách đăng ký thành phần Global. Nếu bạn gọi <code>app.useGlobalGuards(new AuthGuard(...))</code> hoặc <code>app.useGlobalFilters(new ProblemDetailsFilter())</code> trong <code>main.ts</code>, đối tượng đó được tạo <strong>bên ngoài DI container</strong>, không thể tự inject <code>Reflector</code>, <code>StructuredLoggerService</code> hay <code>MetricsService</code>. Ngược lại, khi đăng ký bằng token chuẩn của NestJS (<code>APP_GUARD</code>, <code>APP_INTERCEPTOR</code>, <code>APP_PIPE</code>, <code>APP_FILTER</code>) trong mảng <code>providers</code> của một module, toàn bộ cơ chế Dependency Injection hoạt động đầy đủ.</p>
+</section>
+
+<section id="layer-responsibilities">
+  <h2>2. Phân tách trách nhiệm giữa các tầng trong Pipeline</h2>
+  <p>Đặt đúng trách nhiệm vào đúng tầng giúp kiến trúc dễ lý luận, dễ test đơn vị và tránh trùng lặp mã. Bảng dưới đây tóm tắt năng lực truy cập và vai trò chuẩn của từng thành phần trong hệ thống production:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Thành phần</th>
+        <th>Truy cập ExecutionContext</th>
+        <th>Khả năng sửa Request / Response</th>
+        <th>Trách nhiệm chuẩn Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Middleware</strong></td>
+        <td>Không (chỉ raw req/res)</td>
+        <td>Đọc/ghi header, tạo ALS context, parse rawBody</td>
+        <td><code>requestId</code>, <code>traceparent</code>, <code>AsyncLocalStorage</code>, security headers, access log ở sự kiện <code>res.once('finish')</code></td>
+      </tr>
+      <tr>
+        <td><strong>Guard</strong></td>
+        <td>Có (đọc được <code>Reflector</code>)</td>
+        <td>Gắn <code>req.principal</code> sau xác thực; quyết định allow/deny</td>
+        <td>Session/JWT authentication, RBAC permission check, tenant membership guard, rate limit theo principal</td>
+      </tr>
+      <tr>
+        <td><strong>Interceptor</strong></td>
+        <td>Có + RxJS Observable stream</td>
+        <td>Bọc trước/sau handler, chuyển đổi response, áp timeout</td>
+        <td>Response envelope/redaction, timeout ngắn hạn, cache read-through, idempotency replay</td>
+      </tr>
+      <tr>
+        <td><strong>Pipe</strong></td>
+        <td>Không (chỉ nhận <code>ArgumentMetadata</code>)</td>
+        <td>Transform và validate từng tham số handler</td>
+        <td><code>ValidationPipe</code>, parse UUID/Enum, chuẩn hóa pagination query</td>
+      </tr>
+      <tr>
+        <td><strong>Exception Filter</strong></td>
+        <td>Có (<code>ArgumentsHost</code>)</td>
+        <td>Ghi toàn bộ HTTP status, header và error payload</td>
+        <td>Ánh xạ lỗi domain &amp; lỗi HTTP sang RFC 9457 (<code>application/problem+json</code>), ghi log 5xx có redaction</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Lưu ý sự khác biệt giữa <code>ExecutionContext</code> (mở rộng từ <code>ArgumentsHost</code>) và raw Express middleware: với <code>ExecutionContext</code>, một <code>Guard</code> hay <code>Interceptor</code> có thể kiểm tra <code>context.getType()</code> (<code>http</code>, <code>rpc</code>, <code>ws</code>) và đọc metadata gắn bằng custom decorator (ví dụ <code>@RequirePermissions('content:publish')</code> hoặc <code>@Public()</code>) qua <code>reflector.getAllAndOverride()</code>, giúp cùng một cơ chế bảo vệ vận hành đồng nhất trên cả REST lẫn microservices.</p>
+</section>
+
+<section id="production-pipeline-code">
+  <h2>3. Triển khai Pipeline chuẩn Production: ALS Context, Timeout Interceptor và ProblemDetails Filter</h2>
+  <p>Ba thành phần cốt lõi tạo nên xương sống vận hành của một NestJS API là: (1) Middleware khởi tạo <code>AsyncLocalStorage</code> cho <code>requestId</code> và <code>traceparent</code>, (2) Global Exception Filter chuẩn hóa mọi lỗi thành RFC 9457 (<code>application/problem+json</code>) và (3) Interceptor giới hạn thời gian xử lý để bảo vệ event loop khỏi downstream treo.</p>
+  <pre><code class="language-typescript">import {
+  ArgumentsHost,
+  CallHandler,
+  Catch,
+  ExceptionFilter,
+  ExecutionContext,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  NestInterceptor,
+  RequestTimeoutException,
+} from '@nestjs/common';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import type { NextFunction, Request, Response } from 'express';
+import { Observable, TimeoutError, catchError, throwError, timeout } from 'rxjs';
+
+export interface RequestContext {
+  requestId: string;
+  correlationId: string;
+  accountId?: string;
+}
+
+export const requestContextStorage = new AsyncLocalStorage&lt;RequestContext&gt;();
+
+export function requestContextMiddleware(
+  req: Request &amp; { requestId?: string },
+  res: Response,
+  next: NextFunction,
+): void {
+  const requestId =
+    typeof req.headers['x-request-id'] === 'string'
+      ? req.headers['x-request-id'].trim()
+      : randomUUID();
+  const correlationId =
+    typeof req.headers['x-correlation-id'] === 'string'
+      ? req.headers['x-correlation-id'].trim()
+      : requestId;
+
+  req.requestId = requestId;
+  res.setHeader('X-Request-Id', requestId);
+  res.setHeader('X-Correlation-Id', correlationId);
+
+  requestContextStorage.run({ requestId, correlationId }, () =&gt; next());
+}
+
+@Injectable()
+export class RequestTimeoutInterceptor implements NestInterceptor {
+  constructor(private readonly timeoutMs = 15_000) {}
+
+  intercept(_ctx: ExecutionContext, next: CallHandler): Observable&lt;unknown&gt; {
+    return next.handle().pipe(
+      timeout(this.timeoutMs),
+      catchError((err: unknown) =&gt; {
+        if (err instanceof TimeoutError) {
+          return throwError(() =&gt; new RequestTimeoutException('Upstream request timed out'));
+        }
+        return throwError(() =&gt; err);
+      }),
+    );
+  }
+}
+
+@Catch()
+export class ProblemDetailsFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const http = host.switchToHttp();
+    const req = http.getRequest&lt;Request &amp; { requestId?: string }&gt;();
+    const res = http.getResponse&lt;Response&gt;();
+    if (res.headersSent || res.writableEnded) return;
+
+    const status =
+      exception instanceof HttpException
+        ? exception.getStatus()
+        : HttpStatus.INTERNAL_SERVER_ERROR;
+
+    const isServerError = status &gt;= 500;
+    const detail = isServerError
+      ? 'An unexpected internal error occurred.'
+      : exception instanceof HttpException
+        ? exception.message
+        : 'Request could not be processed.';
+
+    res
+      .status(status)
+      .setHeader('Cache-Control', 'no-store')
+      .type('application/problem+json')
+      .json({
+        type: `https://api.example.com/problems/http-${status}`,
+        title: HttpStatus[status] ?? 'ERROR',
+        status,
+        detail,
+        instance: req.path || '/',
+        requestId: req.requestId ?? requestContextStorage.getStore()?.requestId,
+      });
+  }
+}</code></pre>
+  <p>Chú ý hai chốt chặn an toàn trong <code>ProblemDetailsFilter</code>: thứ nhất, kiểm tra <code>res.headersSent || res.writableEnded</code> trước khi ghi để tránh lỗi <code>ERR_HTTP_HEADERS_SENT</code> khi stream hoặc SSE bị ngắt giữa chừng; thứ hai, luôn che giấu thông điệp gốc của lỗi <code>5xx</code> khỏi response body gửi về client (tránh lộ SQL query, tên bảng hay stack trace) nhưng vẫn gắn <code>requestId</code> để kỹ sư tra cứu log nội bộ tức thì.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes nguy hiểm trong Request Pipeline</h2>
+  <ul>
+    <li><strong>Bỏ qua Express/Fastify response trực tiếp bằng <code>@Res()</code> mà quên <code>passthrough: true</code>:</strong> Khi inject <code>@Res() res: Response</code> không kèm <code>{ passthrough: true }</code>, NestJS chuyển controller sang chế độ library-specific. Toàn bộ post-controller Interceptors, <code>ClassSerializerInterceptor</code> và cơ chế trả về tự động đều bị vô hiệu hóa; nếu quên gọi <code>res.json()</code>, kết nối HTTP sẽ treo vĩnh viễn cho tới khi load balancer cắt timeout.</li>
+    <li><strong>Lỗi ném ra trong Express Middleware không đi qua NestJS Exception Filter theo kỳ vọng hoặc làm mất ALS context:</strong> Nếu middleware bất đồng bộ ném lỗi không truyền vào <code>next(err)</code> hoặc chạy ở Express layer trước khi <code>requestContextMiddleware</code> thiết lập store, log lỗi sẽ mất <code>requestId</code> và định dạng trả về rơi về trang HTML lỗi mặc định của Express thay vì <code>application/problem+json</code>.</li>
+    <li><strong>Nhầm thứ tự nhiều <code>APP_FILTER</code> đăng ký trong cùng module:</strong> NestJS duyệt các global filters theo thứ tự ngược lại với mảng đăng ký (last-registered runs first). Nếu bạn đăng ký một filter cụ thể (<code>@Catch(DomainError)</code>) trước rồi mới đăng ký catch-all filter (<code>@Catch()</code>), catch-all filter sẽ nuốt toàn bộ <code>DomainError</code> trước khi filter chuyên biệt kịp chạy.</li>
+    <li><strong>Đặt RxJS <code>timeout()</code> trong Interceptor mà không hủy tác vụ nền (AbortController / DB statement_timeout):</strong> Toán tử <code>timeout()</code> của RxJS chỉ gửi <code>408</code> về cho client; Promise của PostgreSQL query hay HTTP call bên dưới vẫn tiếp tục chạy âm thầm cho tới khi hoàn tất, dễ gây cạn connection pool khi gặp lưu lượng tăng vọt (retry storm).</li>
+  </ul>
+</section>
+
+<div class="callout good"><strong>Quy tắc đăng ký Global Filter</strong>Luôn đăng ký catch-all <code>@Catch()</code> (<code>ProblemDetailsFilter</code>) đầu tiên và các filter chuyên biệt (như <code>@Catch(DomainValidationError)</code>) phía sau trong mảng providers của <code>AppModule</code>, hoặc xử lý ánh xạ lỗi tập trung trong một hàm <code>toProblemDetails(exception)</code> duy nhất để tránh phụ thuộc ngầm vào thứ tự đăng ký.</div>
+
+<section id="checklist">
+  <h2>5. Checklist vận hành Request Pipeline</h2>
+  <ul class="checklist">
+    <li>Gắn <code>requestContextMiddleware</code> đầu tiên trong chuỗi middleware để mọi tầng phía sau (Guard, Service, Filter, Logger) đều có <code>requestId</code> và <code>correlationId</code> từ <code>AsyncLocalStorage</code>.</li>
+    <li>Đăng ký Global Guards, Interceptors, Pipes và Filters thông qua token <code>APP_*</code> khi chúng cần inject provider từ DI container.</li>
+    <li>Luôn dùng <code>@Res({ passthrough: true })</code> khi chỉ cần set cookie/header mà vẫn giữ trọn vòng đời Interceptor và Serialization của NestJS.</li>
+    <li>Chuẩn hóa toàn bộ phản hồi lỗi sang RFC 9457 (<code>application/problem+json</code>), đặt <code>Cache-Control: no-store</code> và tuyệt đối không rò rỉ stack trace cho mã lỗi 5xx.</li>
+    <li>Kết hợp timeout ở Interceptor với <code>statement_timeout</code> ở PostgreSQL và <code>AbortSignal.timeout()</code> ở outbound HTTP client để dừng thực sự công việc quá hạn.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/faq/request-lifecycle">NestJS Documentation — Request Lifecycle</a></li>
+    <li><a href="https://docs.nestjs.com/middleware">NestJS Documentation — Middleware</a></li>
+    <li><a href="https://docs.nestjs.com/guards">NestJS Documentation — Guards</a></li>
+    <li><a href="https://docs.nestjs.com/interceptors">NestJS Documentation — Interceptors</a></li>
+    <li><a href="https://docs.nestjs.com/exception-filters">NestJS Documentation — Exception Filters</a></li>
+    <li><a href="https://www.rfc-editor.org/rfc/rfc9457">RFC 9457 — Problem Details for HTTP APIs</a></li>
+  </ul>
+</section>

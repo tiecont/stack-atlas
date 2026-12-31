@@ -1,4 +1,78 @@
-<p class="lead">Trong distributed systems, timeout không nói rằng operation thất bại. Server có thể đã commit nhưng response bị mất. Idempotency là cách biến retry thành hành vi có kiểm soát.</p><h2 id="1-ambiguous-timeout">1. Ambiguous timeout</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Timeout không cho biết commit state"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Timeout không cho biết commit state</text><path d="M190.0 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB</text></svg><figcaption>Response có thể mất sau khi DB đã commit.</figcaption></figure><p>Client retry một payment/order create có thể tạo duplicate nếu server không có idempotency strategy.</p><h2 id="2-idempotency-key">2. Idempotency key</h2><pre><span class="code-label">http</span><code>POST /payments
-Idempotency-Key: 9b703f0c-...
+<p class="lead">Trong hệ thống phân tán, timeout không đồng nghĩa giao dịch đã thất bại. Server có thể đã commit xong vào database nhưng gói tin response bị rơi trên đường về. Idempotency là hợp đồng giúp client retry <code>POST</code> an toàn mà không tạo trùng đơn hàng hay trừ tiền hai lần.</p>
 
-{ "order_id": "ord_123", "amount": 50000 }</code></pre><h2 id="3-store-result-atomically">3. Store result atomically</h2><p>Key phải được ràng buộc với request identity/payload và result trong transaction phù hợp. Chỉ cache response trong memory không đủ khi nhiều instance xử lý.</p><h2 id="4-unique-constraint-l-ng-minh">4. Unique constraint là đồng minh</h2><p>Business identifier có unique constraint ở DB giúp biến race thành conflict có thể xử lý thay vì duplicate im lặng.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Timeout có thể xảy ra sau commit.</li><li>Idempotency key cần storage semantics.</li><li>Unique constraint bảo vệ invariant cuối cùng.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế POST /orders có Idempotency-Key và mô tả behavior khi cùng key nhưng payload khác nhau.</div>
+<h2 id="1-ambiguous-timeout">1. Ambiguous timeout</h2>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Timeout không cho biết commit state"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Timeout không cho biết commit state</text><path d="M190.0 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Client</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB</text></svg><figcaption>Response có thể mất sau khi DB đã commit.</figcaption></figure>
+<p>Khi mạng di động chập chờn hoặc load balancer ngắt kết nối ở giây thứ 5, client chỉ thấy lỗi timeout và không thể phân biệt request chưa tới API hay đã commit xong trong DB. Nếu không có cơ chế idempotency, việc client tự động retry một lời gọi tạo thanh toán hay đặt hàng sẽ sinh ra bản ghi trùng lặp rất khó hoàn tác.</p>
+
+<h2 id="2-idempotency-key">2. Idempotency key và đối chiếu Request Fingerprint</h2>
+<p>Client tạo một <code>Idempotency-Key</code> duy nhất (UUIDv4/ULID) cho mỗi ý định nghiệp vụ và giữ nguyên key đó qua mọi lần retry. Phía server gắn scope của key với <code>user_id</code> và băm SHA-256 của request payload: nếu nhận lại đúng key nhưng payload khác (ví dụ đổi <code>amount</code> từ 50.000 sang 80.000), server phải từ chối bằng <code>422 Unprocessable Content</code> hoặc <code>409 Conflict</code> thay vì âm thầm trả kết quả cũ.</p>
+
+<h2 id="3-store-result-atomically">3. Lưu kết quả nguyên tử trong cùng Transaction</h2>
+<p>Chỉ lưu key trong bộ nhớ RAM cục bộ sẽ thất bại khi load balancer chuyển lần retry sang pod khác. Cách triển khai bền vững là ghi trạng thái <code>idempotency_keys</code> trong cùng database transaction với thao tác nghiệp vụ, dùng unique constraint để khóa race đồng thời:</p>
+<pre><span class="code-label">go</span><code class="language-go">func (s *PaymentService) Charge(ctx context.Context, userID, idemKey string, body []byte, cmd ChargeCmd) (SavedResp, error) {
+	reqHash := sha256Hex(body)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return SavedResp{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Khóa nguyên tử bằng UNIQUE(user_id, idem_key).
+	inserted, err := s.idemRepo.TryInsertPending(ctx, tx, userID, idemKey, reqHash)
+	if err != nil {
+		return SavedResp{}, err
+	}
+	if !inserted {
+		rec, err := s.idemRepo.GetForUpdate(ctx, tx, userID, idemKey)
+		if err != nil {
+			return SavedResp{}, err
+		}
+		if rec.RequestHash != reqHash {
+			return SavedResp{}, domain.ErrIdempotencyPayloadMismatch // 422
+		}
+		if rec.Status == "pending" {
+			return SavedResp{}, domain.ErrRequestInProgress // 409
+		}
+		return rec.Response, nil // phát lại nguyên vẹn response cũ
+	}
+
+	payment, err := s.payRepo.Create(ctx, tx, userID, cmd)
+	if err != nil {
+		return SavedResp{}, err
+	}
+	resp := SavedResp{StatusCode: http.StatusCreated, Body: mustJSON(payment)}
+	if err := s.idemRepo.MarkCompleted(ctx, tx, userID, idemKey, resp); err != nil {
+		return SavedResp{}, err
+	}
+	return resp, tx.Commit(ctx)
+}</code></pre>
+
+<h2 id="4-unique-constraint-l-ng-minh">4. Unique constraint là lưới bảo vệ cuối cùng</h2>
+<p>Ngay cả khi có bảng <code>idempotency_keys</code>, các bất biến nghiệp vụ cốt lõi như “mỗi đơn hàng chỉ có một hóa đơn thành công” vẫn nên được bảo vệ bằng unique index tự nhiên ở database (ví dụ <code>UNIQUE (order_id) WHERE status = 'paid'</code>). Nhờ vậy, kể cả khi client sinh nhầm hai key khác nhau cho cùng một đơn hàng, database vẫn chặn trùng lặp tuyệt đối.</p>
+
+<table>
+<thead>
+<tr><th>Chiến lược lưu Key</th><th>Đa instance</th><th>Nguyên tử với DB Write</th><th>Xử lý Race đồng thời</th><th>Đánh đổi vận hành</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>In-memory map</strong></td><td>Không</td><td>Không</td><td>Chỉ trong 1 pod</td><td>Mất trạng thái khi restart hoặc scale ngang</td></tr>
+<tr><td><strong>Redis SET NX</strong></td><td>Có</td><td>Không (2 hệ thống)</td><td>Tốt nếu quản lý TTL</td><td>Cần xử lý trường hợp DB commit nhưng Redis lỗi</td></tr>
+<tr><td><strong>DB Idempotency Table</strong></td><td>Có</td><td>Có (cùng ACID Tx)</td><td>Chặt bằng unique key</td><td>Tăng tải ghi DB; cần cron dọn key hết hạn (24h–7 ngày)</td></tr>
+<tr><td><strong>Natural Unique Index</strong></td><td>Có</td><td>Có</td><td>Tuyệt đối ở tầng DB</td><td>Không lưu sẵn response body nếu cần replay y nguyên</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure Modes điển hình của Idempotency</h2>
+<ul>
+<li><strong>Lưu kết quả ngoài transaction nghiệp vụ:</strong> Ghi đơn hàng commit xong nhưng tiến trình crash trước khi lưu response vào Redis; lần retry tiếp theo không thấy key nên tạo đơn hàng thứ hai.</li>
+<li><strong>Bỏ qua so sánh payload hash:</strong> Bug ở client tái sử dụng cùng <code>Idempotency-Key</code> cho hai giao dịch số tiền khác nhau; server trả 201 cũ làm người dùng tưởng giao dịch mới đã thành công.</li>
+<li><strong>Double-click đồng thời gây lỗi 500:</strong> Hai request cùng key tới song song trong cùng 5ms; nếu không dùng <code>ON CONFLICT DO NOTHING</code> + trả <code>409</code> cho bản ghi đang <code>pending</code>, request thứ hai sẽ vỡ với lỗi unique violation 500.</li>
+<li><strong>Lưu vĩnh viễn không có TTL:</strong> Bảng <code>idempotency_keys</code> phình tới hàng trăm gigabyte vì chứa toàn bộ JSON response body mà không có job dọn dẹp theo phân vùng thời gian.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist"><li>Timeout có thể xảy ra sau khi server đã commit thành công.</li><li>Gắn <code>Idempotency-Key</code> với <code>user_id</code> và đối chiếu SHA-256 payload hash.</li><li>Lưu trạng thái idempotency nguyên tử trong cùng DB transaction và có cơ chế dọn TTL.</li><li>Kết hợp unique constraint nghiệp vụ ở database làm lớp bảo vệ cuối cùng.</li></ul>
+
+<div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế endpoint <code>POST /orders</code> hỗ trợ <code>Idempotency-Key</code>, xử lý đủ 4 kịch bản: gọi lần đầu, retry đúng payload, retry sai payload (422) và hai request song song cùng lúc (409).</div>

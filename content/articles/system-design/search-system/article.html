@@ -1,2 +1,151 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Source DB -&gt; CDC/Kafka -&gt; Indexer -&gt; Elasticsearch
-Client -&gt; Search API -----------------&gt; Elasticsearch</pre></div></section><section id="decisions"><h2>Decisions</h2><ul><li>mapping/analyzer</li><li>ranking</li><li>filtering</li><li>pagination</li><li>reindex</li><li>freshness SLO</li></ul></section><section id="failure"><h2>Failure</h2><p>Search có thể lag source of truth; product cần định nghĩa freshness chấp nhận được.</p></section>
+<p class="lead">Search System cho phép tìm kiếm toàn văn, lọc đa tiêu chí (faceted filter) và xếp hạng mức độ liên quan trên 100 triệu tài liệu ở mức 20k QPS với p99 &lt; 120ms. Nguyên tắc cốt lõi là không bao giờ dùng search engine làm Source of Truth và không dual-write trực tiếp từ API: dữ liệu phải đi qua CDC/Outbox bất đồng bộ với freshness SLO được định nghĩa minh bạch.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Search system architecture with CDC indexing pipeline and query service on Elasticsearch">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Search Architecture: Async Index Pipeline &amp; Query Path</text>
+    <rect x="14" y="40" width="106" height="46" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="67" y="59" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Source DB</text>
+    <text x="67" y="74" text-anchor="middle" fill="#334155" font-size="8">Postgres + Outbox</text>
+    <line x1="120" y1="63" x2="148" y2="63" stroke="#d97706" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="150" y="40" width="110" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="205" y="59" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">CDC -&gt; Kafka</text>
+    <text x="205" y="74" text-anchor="middle" fill="#334155" font-size="8">Ordered by doc_id</text>
+    <line x1="260" y1="63" x2="290" y2="63" stroke="#d97706" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="292" y="40" width="128" height="46" rx="8" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="356" y="59" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Bulk Indexer</text>
+    <text x="356" y="74" text-anchor="middle" fill="#334155" font-size="8">Batch 5MB + ext ver</text>
+    <line x1="420" y1="63" x2="452" y2="76" stroke="#d97706" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <rect x="14" y="114" width="106" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="67" y="134" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Client Search</text>
+    <text x="67" y="149" text-anchor="middle" fill="#334155" font-size="8">20k QPS, p99&lt;120ms</text>
+    <line x1="120" y1="138" x2="178" y2="138" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="180" y="112" width="152" height="52" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="256" y="132" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Search Query API</text>
+    <text x="256" y="147" text-anchor="middle" fill="#334155" font-size="8">Rewrite, Filter, Cache</text>
+    <line x1="332" y1="138" x2="452" y2="122" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="454" y="48" width="170" height="106" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="539" y="70" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Elasticsearch Cluster</text>
+    <text x="539" y="88" text-anchor="middle" fill="#334155" font-size="8">Alias: items_read -&gt; v2</text>
+    <text x="539" y="105" text-anchor="middle" fill="#334155" font-size="8">10 Primary Shards (30GB)</text>
+    <text x="539" y="122" text-anchor="middle" fill="#334155" font-size="8">x2 Replicas for QPS</text>
+    <text x="539" y="139" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">Freshness SLO: &lt; 5s</text>
+    <text x="320" y="184" text-anchor="middle" fill="#475569" font-size="9">Avoid app dual-write: CDC + external_gte versioning prevents stale overwrites</text>
+  </svg>
+  <figcaption>Tách luồng cập nhật bất đồng bộ (CDC → Kafka → Bulk Indexer) khỏi luồng truy vấn; dùng Index Alias để reindex không gián đoạn.</figcaption>
+</figure>
+
+<section id="sec-architecture-capacity">
+  <h2 id="kien-truc-index-pipeline-va-dinh-co-shard">Kiến trúc index pipeline và định cỡ shard</h2>
+  <p>Với 100 triệu sản phẩm/tài liệu (trung bình 2 KB/doc cộng overhead inverted index khoảng 1.5x), tổng kích thước primary index vào khoảng <strong>300 GB</strong>. Áp dụng nguyên tắc thực tế của Lucene/Elasticsearch (mỗi shard tối ưu trong dải <strong>20–50 GB</strong>), ta chia thành <strong>10 primary shards</strong> (~30 GB/shard) để cân bằng song song hóa và chi phí gom kết quả trên coordinating node. Để gánh 20k QPS đọc, nhân bản thêm 2 replica sets (tổng 30 shards) phân bổ đều trên các data node có OS page cache đủ chứa tập chỉ mục nóng.</p>
+  <p>Trên đường ghi, thay vì để app ghi đồng thời Postgres và Elasticsearch (rất dễ lệch dữ liệu khi một bên timeout), ta đẩy thay đổi từ WAL (Debezium CDC) hoặc bảng Outbox vào Kafka phân vùng theo <code>doc_id</code>. Bulk Indexer gom mỗi lô 500–1,000 bản ghi (hoặc 5 MB) gửi qua <code>_bulk</code> API kèm <code>version_type=external_gte</code> theo <code>updated_at_ms</code> để bản ghi cũ đi trễ không bao giờ ghi đè bản ghi mới. Khi đổi analyzer tiếng Việt, từ đồng nghĩa hay mapping trường mới, ta tạo index mới <code>items_v2</code>, chạy dual-consume/backfill rồi chuyển nguyên tử (atomic swap) alias <code>items_read</code> trong 1 mili-giây.</p>
+</section>
+
+<section id="sec-search-tradeoffs">
+  <h2 id="so-sanh-chien-luoc-phan-trang-va-freshness">So sánh chiến lược phân trang và freshness</h2>
+  <p>Hai quyết định hay gây sập cluster tìm kiếm nhất là chọn sai kiểu phân trang sâu và đặt chu kỳ refresh quá ngắn.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Lựa chọn thiết kế</th>
+        <th>Độ trễ &amp; RAM</th>
+        <th>Độ ổn định kết quả</th>
+        <th>Khi nào sử dụng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong><code>from / size</code> pagination</strong></td>
+        <td>Bùng nổ <code>O((from+size) * shards)</code></td>
+        <td>Dễ nhảy dòng khi index thay đổi</td>
+        <td>Chỉ dùng cho trang 1–10 (chặn <code>from &lt;= 1,000</code>)</td>
+      </tr>
+      <tr>
+        <td><strong><code>search_after</code> + PIT</strong></td>
+        <td>Ổn định <code>O(size)</code> theo cursor</td>
+        <td>Nhất quán nhờ Point-in-Time snapshot</td>
+        <td>Infinite scroll, feed kết quả tìm kiếm sâu</td>
+      </tr>
+      <tr>
+        <td><strong><code>refresh_interval = 1s</code></strong></td>
+        <td>Tốn IOPS merge segment nhỏ</td>
+        <td>Độ tươi gần tức thì (1–2s)</td>
+        <td>Index cập nhật nhẹ, cần thấy ngay sau khi đăng</td>
+      </tr>
+      <tr>
+        <td><strong><code>refresh_interval = 15s-30s</code></strong></td>
+        <td>Tăng 3–5x throughput bulk index</td>
+        <td>Trễ hiển thị 15–30s</td>
+        <td>Catalog ghi dày đặc hoặc khi chạy reindex hàng loạt</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-indexer-go">
+  <h2 id="bulk-indexer-chong-ghi-de-ban-cu-bang-go">Bulk Indexer chống ghi đè bản cũ bằng Go</h2>
+  <p>Gắn <code>version</code> và <code>version_type=external_gte</code> vào từng lệnh <code>_bulk</code> giúp hệ thống chịu được việc replay Kafka hoặc sự kiện đến sai thứ tự.</p>
+  <pre><code class="language-go">type IndexEvent struct {
+	DocID       string         `json:"doc_id"`
+	UpdatedAtMs int64          `json:"updated_at_ms"`
+	Deleted     bool           `json:"deleted"`
+	Fields      map[string]any `json:"fields"`
+}
+
+func buildBulkPayload(alias string, batch []IndexEvent) ([]byte, error) {
+	var buf bytes.Buffer
+	for _, ev := range batch {
+		action := "index"
+		if ev.Deleted {
+			action = "delete"
+		}
+		meta := map[string]any{action: map[string]any{
+			"_index": alias, "_id": ev.DocID,
+			"version": ev.UpdatedAtMs, "version_type": "external_gte",
+		}}
+		if err := json.NewEncoder(&amp;buf).Encode(meta); err != nil {
+			return nil, err
+		}
+		if !ev.Deleted {
+			if err := json.NewEncoder(&amp;buf).Encode(ev.Fields); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return buf.Bytes(), nil
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="su-co-san-xuat-va-diem-nghen-tim-kiem">Sự cố sản xuất và điểm nghẽn tìm kiếm</h2>
+  <ul>
+    <li><strong>Deep pagination OOM trên coordinating node:</strong> Crawler gửi <code>from=50000&amp;size=50</code> buộc mỗi shard trả 50,050 tài liệu để node điều phối sắp xếp lại; bắt buộc giới hạn <code>max_result_window</code> và chuyển sang <code>search_after</code>.</li>
+    <li><strong>Mapping explosion từ dữ liệu JSON tự do:</strong> Cho phép <code>dynamic: true</code> khi user gửi key thuộc tính tùy ý sẽ sinh hàng chục nghìn trường mới làm tràn cluster state; luôn khóa <code>dynamic: strict</code> và tách metadata tùy biến vào trường <code>flattened</code>.</li>
+    <li><strong>Lệch dữ liệu âm thầm giữa DB và Search:</strong> Do mất event hoặc bug chuyển đổi sau nhiều tháng, một số sản phẩm hết hàng vẫn xuất hiện trên kết quả tìm; thiết lập job đối soát định kỳ (checksum theo ngày) và pipeline reindex không downtime qua alias.</li>
+    <li><strong>Truy vấn wildcard đầu chuỗi (<code>*phone</code>) hoặc regex không kiểm soát:</strong> Quét toàn bộ từ điển inverted index làm CPU nhảy 100%; thay bằng trường <code>edge_ngram</code> hoặc autocomplete index tách riêng kèm timeout truy vấn cứng 500ms.</li>
+  </ul>
+</section>
+
+<div class="callout warn">
+  <strong>Giới hạn Eventual Consistency của Search</strong>
+  Chỉ mục tìm kiếm luôn có độ trễ nhất định so với Source of Truth; product phải chốt rõ freshness SLO (ví dụ &lt; 5 giây) và luôn đọc giá bán, tồn kho cuối cùng trực tiếp từ database giao dịch khi bước vào trang thanh toán.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Loại bỏ hoàn toàn dual-write từ app; mọi cập nhật đi qua CDC/Outbox → Kafka → Bulk Indexer với <code>external_gte</code> versioning.</li>
+    <li>Đã tính kích thước shard trong dải tối ưu 20–50 GB và dự phòng OS page cache đủ cho working set của inverted index.</li>
+    <li>Mapping đặt <code>dynamic: strict</code>, tách filter context (cacheable) khỏi query context (BM25 scoring) và chặn deep <code>from/size</code>.</li>
+    <li>Mọi thao tác đổi schema hoặc analyzer đều thực hiện qua blue-green reindex và atomic alias swap không downtime.</li>
+    <li>Đã theo dõi chỉ số <em>indexing lag</em> (từ lúc DB commit đến khi tìm thấy) song song với độ trễ p99 của Search API.</li>
+  </ul>
+</section>

@@ -1,4 +1,145 @@
-<section id="flow"><h2>Flow</h2><div class="diagram"><pre>API -&gt; Notification DB -&gt; Queue
-                         |-&gt; Email worker
-                         |-&gt; Push worker
-                         |-&gt; SMS worker</pre></div></section><section id="concerns"><h2>Concerns</h2><ul><li>user preferences</li><li>template versioning</li><li>provider retry</li><li>deduplication</li><li>DLQ</li><li>rate limits</li></ul></section><section id="reliability"><h2>Reliability</h2><p>Notification thường async và at-least-once, nên idempotency và provider result tracking quan trọng.</p></section>
+<p class="lead">Notification Service phục vụ đa kênh (Push APNs/FCM, Email SES/SendGrid, SMS Twilio) với lưu lượng 50 triệu thông báo/ngày (~600 avg, đỉnh 15k msg/s khi bắn chiến dịch hoặc sự kiện flash sale). Thách thức cốt lõi không nằm ở việc gọi SDK nhà cung cấp, mà ở cách cô lập làn ưu tiên để 5 triệu email quảng cáo không làm trễ mã OTP 5 giây, chống gửi trùng và tự động chuyển hướng khi provider gặp lỗi.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Notification service pipeline with preference check, priority queues, channel workers, providers, and DLQ">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Multi-Channel Notification Pipeline</text>
+    <rect x="14" y="68" width="90" height="52" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="59" y="90" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Producers</text>
+    <text x="59" y="105" text-anchor="middle" fill="#334155" font-size="9">Auth, Order</text>
+    <line x1="104" y1="94" x2="128" y2="94" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="130" y="54" width="128" height="80" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="194" y="75" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Notification API</text>
+    <text x="194" y="92" text-anchor="middle" fill="#334155" font-size="9">Dedup + Prefs DB</text>
+    <text x="194" y="108" text-anchor="middle" fill="#334155" font-size="9">Template Version</text>
+    <text x="194" y="124" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">202 Accepted</text>
+    <line x1="258" y1="74" x2="290" y2="56" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <line x1="258" y1="94" x2="290" y2="94" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <line x1="258" y1="114" x2="290" y2="132" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="292" y="38" width="114" height="32" rx="7" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="349" y="58" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">P0: OTP Queue</text>
+    <rect x="292" y="78" width="114" height="32" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="349" y="98" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">P1: Transactional</text>
+    <rect x="292" y="118" width="114" height="32" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="349" y="138" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">P2: Marketing</text>
+    <line x1="406" y1="54" x2="436" y2="54" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <line x1="406" y1="94" x2="436" y2="94" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <line x1="406" y1="134" x2="436" y2="134" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <rect x="438" y="38" width="90" height="112" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="483" y="64" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Workers</text>
+    <text x="483" y="84" text-anchor="middle" fill="#334155" font-size="9">SMS / OTP</text>
+    <text x="483" y="102" text-anchor="middle" fill="#334155" font-size="9">Push APNs</text>
+    <text x="483" y="120" text-anchor="middle" fill="#334155" font-size="9">Email SES</text>
+    <text x="483" y="138" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Retry -&gt; DLQ</text>
+    <line x1="528" y1="78" x2="550" y2="78" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="552" y="48" width="74" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="589" y="72" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Providers</text>
+    <text x="589" y="88" text-anchor="middle" fill="#334155" font-size="8">Failover +</text>
+    <text x="589" y="99" text-anchor="middle" fill="#334155" font-size="8">Webhooks</text>
+    <path d="M589 106 L589 162 L194 162 L194 136" fill="none" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#svg-arrow-warn)"/>
+    <text x="392" y="176" text-anchor="middle" fill="#475569" font-size="9">Delivery receipts, bounces &amp; opt-out webhooks feed back to status &amp; preferences</text>
+  </svg>
+  <figcaption>Tách topic và worker pool theo độ ưu tiên (OTP, Transactional, Marketing) cùng vòng phản hồi webhook để cập nhật trạng thái và lọc thiết bị hỏng.</figcaption>
+</figure>
+
+<section id="sec-architecture-flow">
+  <h2 id="kien-truc-phan-lan-uu-tien-va-luong-xu-ly">Kiến trúc phân làn ưu tiên và luồng xử lý</h2>
+  <p>Service nguồn gọi <code>POST /v1/notifications</code> kèm <code>dedup_key</code> (ví dụ <code>order:7812:paid:email</code>), <code>template_id</code>, <code>template_version</code> và tham số dữ liệu. Notification API thực hiện kiểm tra chống trùng, đọc <strong>User Preferences</strong> (kênh đã bật/tắt, quiet hours, giới hạn tần suất theo ngày), lưu bản ghi trạng thái <code>QUEUED</code> trong DB và trả ngay <code>202 Accepted</code> trong &lt; 30ms. Việc render template theo phiên bản cố định giúp rollback nhanh và đảm bảo retry sau 10 phút vẫn giữ đúng nội dung đã cam kết.</p>
+  <p>Tầng hàng đợi tách thành các topic Kafka độc lập theo <strong>(priority, channel)</strong> để tránh hiệu ứng hàng xóm ồn ào. Các Channel Worker đọc batch, áp rate limit theo quota từng provider (ví dụ SES 200 email/s, FCM 500 multicast/request), gửi đi kèm provider idempotency key và cập nhật trạng thái sang <code>SENT</code>. Kết quả giao thành công (<code>DELIVERED</code>) hay địa chỉ hỏng (<code>BOUNCED</code>) được cập nhật bất đồng bộ qua webhook từ nhà cung cấp.</p>
+</section>
+
+<section id="sec-priority-tradeoffs">
+  <h2 id="phan-lop-slo-va-chinh-sach-retry-theo-lan">Phân lớp SLO và chính sách retry theo làn</h2>
+  <p>Không thể dùng chung một chiến lược retry hay failover cho mã xác thực OTP và bản tin khuyến mãi hàng tuần.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Làn ưu tiên</th>
+        <th>Độ trễ mục tiêu</th>
+        <th>Cửa sổ retry &amp; TTL</th>
+        <th>Chiến lược provider failover</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>P0: Auth / OTP</strong></td>
+        <td>p99 &lt; 5 giây</td>
+        <td>Tối đa 2 lần trong 60 giây, quá hạn bỏ qua</td>
+        <td>Active-active 2 nhà cung cấp SMS, chuyển sau 2s timeout</td>
+      </tr>
+      <tr>
+        <td><strong>P1: Transactional</strong></td>
+        <td>p99 &lt; 30 giây</td>
+        <td>Exponential backoff tối đa 6 giờ rồi đẩy DLQ</td>
+        <td>Circuit breaker chuyển sang provider dự phòng theo tỉ lệ lỗi</td>
+      </tr>
+      <tr>
+        <td><strong>P2: Promotional</strong></td>
+        <td>Vài phút đến 1 giờ</td>
+        <td>Retry nhẹ, drop nếu hết chiến dịch, áp rate cap</td>
+        <td>1 provider chi phí thấp, tạm dừng khi vượt ngân sách</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-schema">
+  <h2 id="schema-deduplication-va-theo-doi-delivery">Schema deduplication và theo dõi delivery</h2>
+  <p>Tách bảng lệnh gửi <code>notifications</code> (bảo vệ bằng khóa unique <code>dedup_key</code>) khỏi bảng lịch sử thử gửi <code>delivery_attempts</code> để audit rõ từng lần gọi provider.</p>
+  <pre><code class="language-sql">CREATE TABLE notifications (
+    id               UUID PRIMARY KEY,
+    user_id          BIGINT NOT NULL,
+    dedup_key        VARCHAR(128) NOT NULL UNIQUE,
+    channel          VARCHAR(16) NOT NULL, -- 'push' | 'email' | 'sms'
+    priority         SMALLINT NOT NULL,    -- 0=otp, 1=tx, 2=promo
+    template_id      VARCHAR(64) NOT NULL,
+    template_version INT NOT NULL,
+    status           VARCHAR(24) NOT NULL DEFAULT 'QUEUED',
+    expires_at       TIMESTAMPTZ NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE delivery_attempts (
+    id                  BIGSERIAL PRIMARY KEY,
+    notification_id     UUID NOT NULL REFERENCES notifications(id),
+    provider            VARCHAR(32) NOT NULL,
+    provider_message_id VARCHAR(128),
+    http_status         INT,
+    error_code          VARCHAR(64),
+    attempted_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="su-co-thuc-te-va-cach-phong-thu">Sự cố thực tế và cách phòng thủ</h2>
+  <ul>
+    <li><strong>Marketing blast làm tắc OTP đăng nhập:</strong> Dùng chung một queue hay một worker pool sẽ khiến 2 triệu thông báo khuyến mãi đẩy độ trễ OTP lên 15 phút; luôn tách hẳn Kafka topic, consumer group và kết nối provider cho P0.</li>
+    <li><strong>Gửi lặp nhiều lần khi worker crash sau lúc gọi API provider:</strong> Trước khi ghi trạng thái <code>SENT</code>, worker bị OOM kill nên message được deliver lại; giảm rủi ro bằng kiểm tra trạng thái trước khi gửi, <code>dedup_key</code> có TTL và cơ chế frequency cap theo <code>(user_id, template_id)</code>.</li>
+    <li><strong>Stale device token và hard bounce làm tụt uy tín domain:</strong> Tiếp tục gửi email vào địa chỉ không tồn tại hoặc push token hết hạn sẽ khiến nhà mạng khóa IP; bắt buộc xử lý webhook bounce/uninstalled để đánh dấu <code>suppressed</code> ngay lập tức.</li>
+    <li><strong>Provider throttle <code>429</code> đồng loạt:</strong> Worker không chia sẻ giới hạn toàn cục sẽ liên tục spam provider; áp distributed token bucket theo từng provider và tôn trọng header <code>Retry-After</code>.</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Bản chất At-Least-Once của Notification</strong>
+  Hệ thống thông báo gần như luôn là bất đồng bộ và <code>at-least-once</code>; hãy kết hợp <code>dedup_key</code> bắt buộc từ producer, kiểm tra <code>expires_at</code> trước khi gửi và webhook đối chiếu trạng thái để tránh spam khách hàng.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Các làn ưu tiên (OTP, Transactional, Marketing) được cô lập hoàn toàn về queue, worker pool và quota provider.</li>
+    <li>Producer bắt buộc truyền <code>dedup_key</code> mang tính nghiệp vụ và TTL hết hạn để không gửi OTP hay cảnh báo quá cũ.</li>
+    <li>Kiểm tra user preferences, quiet hours và suppression list (bounce/unsubscribe) diễn ra trước khi tiêu tốn quota gửi.</li>
+    <li>Đã tích hợp circuit breaker + provider dự phòng cho kênh critical (SMS OTP, Email giao dịch) và có DLQ cho message lỗi vĩnh viễn.</li>
+    <li>Template có versioning và schema validation để lỗi thiếu biến không làm gãy cả lô gửi hàng loạt.</li>
+  </ul>
+</section>

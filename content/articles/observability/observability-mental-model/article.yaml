@@ -6,16 +6,24 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: beginner
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-observability-telemetry
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-19-kubernetes-for-go-backend-01-kubernetes-mental-model
+related:
+- season-15-observability-02-structured-logging
+- season-15-observability-03-request-correlation
+checkpoint_id: articles/observability/observability-mental-model
 status: published
 url: /articles/observability/observability-mental-model/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/01-observability-mental-model.html
+created_at: '2026-04-30'
+updated_at: '2026-11-23'
 schema_version: 1

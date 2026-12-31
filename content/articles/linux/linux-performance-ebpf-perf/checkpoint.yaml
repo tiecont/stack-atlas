@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-performance-ebpf-perf
+article_slug: articles/linux/linux-performance-ebpf-perf
+title: "Phân tích Hiệu năng Linux với perf, FlameGraph và eBPF Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: use-method-and-perf
+    prompt: "Running 'perf stat' on a CPU-saturated service reports an IPC (Instructions Per Cycle) of 0.32 alongside a high LLC-load-misses rate. What does this tell you about the bottleneck?"
+    prompt_vi: "Chạy 'perf stat' trên một dịch vụ đang bão hòa CPU cho thấy IPC (Instructions Per Cycle) chỉ đạt 0.32 kèm tỷ lệ LLC-load-misses rất cao. Số liệu này cho biết điều gì về nút thắt hiệu năng?"
+    options:
+      - "The process is blocked in Off-CPU futex sleep waiting for database locks"
+      - "The CPU is executing instructions at peak arithmetic throughput and needs SIMD vectorization only"
+      - "The CPU is primarily stalled waiting on memory/cache fetches (memory-bound), so improving data locality or fixing false sharing will yield far larger gains than micro-optimizing ALU math"
+      - "The Linux kernel scheduler is dropping packets in NET_RX SoftIRQ"
+    options_vi:
+      - "Tiến trình đang bị chặn ở trạng thái ngủ Off-CPU trên futex chờ khóa cơ sở dữ liệu"
+      - "CPU đang thực thi lệnh ở thông lượng tính toán cực đại và chỉ cần tối ưu vector hóa SIMD"
+      - "CPU chủ yếu ngồi chờ nạp dữ liệu từ RAM/cache (memory-bound), vì vậy tối ưu data locality hoặc sửa false sharing sẽ đem lại cải thiện lớn hơn nhiều so với tối ưu phép toán ALU"
+      - "Bộ lập lịch kernel Linux đang đánh rơi gói tin ở tầng NET_RX SoftIRQ"
+    correct_index: 2
+    explanation: "Low IPC (< 0.5) paired with high last-level cache misses indicates CPU pipeline stalls waiting on DRAM latency (memory-bound), whereas high IPC (> 1.0) points to compute-bound instruction execution."
+    explanation_vi: "IPC thấp (< 0.5) đi kèm LLC miss cao chứng tỏ đường ống CPU bị đình trệ chờ dữ liệu từ RAM (memory-bound), trong khi IPC cao (> 1.0) cho thấy nút thắt nằm ở cường độ tính toán."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "Why should you NEVER attach 'strace -f' directly to a hot production API server handling thousands of requests per second?"
+    prompt_vi: "Vì sao bạn KHÔNG BAO GIỜ nên gắn trực tiếp 'strace -f' vào một máy chủ API production đang xử lý hàng nghìn request mỗi giây?"
+    options:
+      - "strace relies on ptrace(), stopping the target process twice per syscall and imposing 10x-100x overhead that can trigger cascading production timeouts; use eBPF/bpftrace or perf trace instead"
+      - "strace requires rebooting the Linux kernel to load an unsigned LKM module"
+      - "strace automatically sends SIGKILL to worker threads when it encounters EAGAIN"
+      - "strace only works on 32-bit x86 binaries and corrupts 64-bit ELF stacks"
+    options_vi:
+      - "strace dựa trên ptrace(), dừng tiến trình mục tiêu hai lần trên mỗi syscall gây chi phí chậm gấp 10-100 lần có thể kích hoạt timeout dây chuyền; hãy thay bằng eBPF/bpftrace hoặc perf trace"
+      - "strace yêu cầu khởi động lại nhân Linux để nạp một kernel module không ký số"
+      - "strace tự động gửi SIGKILL tới các luồng worker khi gặp mã lỗi EAGAIN"
+      - "strace chỉ chạy trên binary x86 32-bit và làm hỏng stack của binary 64-bit"
+    correct_index: 0
+    explanation: "ptrace() intercepts every syscall entry and exit with heavyweight context switches into the tracer process, severely degrading hot production workloads compared to in-kernel eBPF aggregation."
+    explanation_vi: "ptrace() chặn mọi điểm vào và ra của từng syscall kèm các lần chuyển ngữ cảnh nặng nề sang tiến trình tracer, làm suy sụp dịch vụ nóng so với tổng hợp tại chỗ trong kernel bằng eBPF."
+  - id: q3
+    section_anchor: use-method-and-perf
+    prompt: "A service exhibits severe P99 latency spikes (800ms) while average CPU utilization stays under 20% and On-CPU FlameGraphs show nothing unusual. Which diagnostic approach directly reveals the hidden delay?"
+    prompt_vi: "Một dịch vụ gặp spike độ trễ P99 nặng (800ms) trong khi mức dùng CPU trung bình dưới 20% và On-CPU FlameGraph không thấy điểm nóng bất thường. Hướng chẩn đoán nào bóc tách trực tiếp phần thời gian bị ẩn này?"
+    options:
+      - "Increasing perf record sampling frequency from 99 Hz to 100 Hz"
+      - "Disabling frame pointers to reduce binary instruction cache footprint"
+      - "Checking only MemFree in /proc/meminfo without inspecting PSI"
+      - "Capturing an Off-CPU FlameGraph and scheduler runqueue latency (runqlat) via eBPF tracepoints (sched_switch) to measure time spent blocked on locks, I/O, or CPU throttling"
+    options_vi:
+      - "Tăng tần suất lấy mẫu của perf record từ 99 Hz lên đúng 100 Hz"
+      - "Tắt frame pointer để thu nhỏ kích thước instruction cache của binary"
+      - "Chỉ kiểm tra giá trị MemFree trong /proc/meminfo mà không xem PSI"
+      - "Thu thập Off-CPU FlameGraph và độ trễ hàng đợi lập lịch (runqlat) bằng eBPF tracepoints (sched_switch) để đo thời gian bị chặn chờ khóa, I/O hoặc CPU throttling"
+    correct_index: 3
+    explanation: "On-CPU profiling only samples threads actively running on a CPU core; Off-CPU tracing and runqlat expose why threads were descheduled or queued off-CPU during latency spikes."
+    explanation_vi: "On-CPU profiling chỉ lấy mẫu các luồng đang thực sự chạy trên lõi CPU; truy vết Off-CPU và runqlat bóc tách chính xác lý do luồng bị đẩy ra khỏi CPU hoặc kẹt hàng đợi trong cơn spike độ trễ."

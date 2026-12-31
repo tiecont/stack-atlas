@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-06-idempotent-producer
+article_slug: articles/kafka/idempotent-producer
+title: "Idempotent Producer và duplicate do retry Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: idempotence
+    prompt: "How does Kafka's Idempotent Producer (KIP-98) prevent both duplicate writes and batch reordering while still allowing max.in.flight.requests.per.connection up to 5?"
+    prompt_vi: "Cơ chế Idempotent Producer (KIP-98) trong Kafka vừa chống ghi trùng vừa giữ nguyên thứ tự batch như thế nào trong khi vẫn cho phép max.in.flight.requests.per.connection lên tới 5?"
+    options:
+      - "By locking the topic globally and blocking each ProduceRequest until downstream consumers commit the prior batch"
+      - "By hashing every record payload on the broker and rejecting any identical value bytes seen within retention.ms"
+      - "By tagging batches with PID, Epoch, and per-partition Sequence Number while brokers validate a 5-batch window per PID"
+      - "By forcing the producer client to disable all network retries whenever a ProduceRequest exceeds delivery timeout"
+    options_vi:
+      - "Bằng cách khóa toàn cục topic và chặn ProduceRequest kế tiếp cho tới khi consumer commit xong batch trước"
+      - "Bằng cách băm nội dung payload trên broker và từ chối mọi chuỗi byte giống hệt đã xuất hiện trong retention.ms"
+      - "Bằng cách gắn PID, Epoch và Sequence Number theo partition để broker đối chiếu cửa sổ 5 batch gần nhất của mỗi PID"
+      - "Bằng cách ép producer client tắt hoàn toàn network retry mỗi khi một ProduceRequest bị vượt quá delivery timeout"
+    correct_index: 2
+    explanation: "The broker maintains the last 5 batch metadata entries per (PID, Partition) in RAM and .snapshot files. If seq matches a previously recorded batch it returns DUPLICATE_SEQUENCE_NUMBER without appending; if seq > expected it rejects with OUT_OF_ORDER_SEQUENCE_NUMBER, preserving strict order up to 5 in-flight requests."
+    explanation_vi: "Broker lưu cửa sổ 5 batch gần nhất cho mỗi cặp (PID, Partition) trong RAM và tệp .snapshot. Nếu seq khớp batch đã ghi, broker trả DUPLICATE_SEQUENCE_NUMBER mà không append lại; nếu seq > expected, broker từ chối bằng OUT_OF_ORDER_SEQUENCE_NUMBER, nhờ đó giữ nguyên thứ tự với tối đa 5 request đang bay."
+  - id: q2
+    section_anchor: application-resend-van-la-chuyen-khac
+    prompt: "A payment service enables enable.idempotence=true and acks=all, yet a customer is charged twice after an API timeout. Pod A was OOMKilled right after Kafka persisted the record and before HTTP 200 returned, so the caller retried to Pod B. Why wasn't it deduplicated?"
+    prompt_vi: "Dịch vụ thanh toán bật enable.idempotence=true và acks=all nhưng khách hàng vẫn bị trừ tiền hai lần sau timeout API. Pod A bị OOMKill ngay sau khi Kafka ghi xong nhưng trước lúc trả HTTP 200 nên client retry sang Pod B. Vì sao không chống trùng được?"
+    options:
+      - "Because enable.idempotence=true is ignored by Kafka brokers whenever batch compression is set to lz4 or zstd"
+      - "Because broker-side sequence deduplication only operates when max.in.flight.requests.per.connection equals 1"
+      - "Because Kafka brokers evict every producer's PID sequence tracking table after 100 milliseconds of inactivity"
+      - "Because PID is scoped to one producer session; Pod B holds a new PID and sequence space, so the resend appends again"
+    options_vi:
+      - "Vì enable.idempotence=true bị broker Kafka bỏ qua mỗi khi bật nén batch bằng codec lz4 hoặc zstd"
+      - "Vì cơ chế đối chiếu sequence trên broker chỉ hoạt động khi max.in.flight.requests.per.connection bằng 1"
+      - "Vì Kafka broker tự động xóa bảng theo dõi sequence của mỗi PID chỉ sau 100 mili-giây không hoạt động"
+      - "Vì PID chỉ thuộc phạm vi một phiên producer; Pod B có PID và sequence mới nên bản resend vẫn được append lần hai"
+    correct_index: 3
+    explanation: "Idempotent Producer eliminates protocol-level retry duplicates within one PID session, not application-level resends across pod restarts or retries. End-to-end protection requires carrying a stable business idempotency-key header and enforcing UNIQUE deduplication at the consumer DB (or Transactional Outbox)."
+    explanation_vi: "Idempotent Producer chỉ xử lý trùng lặp do retry mạng trong cùng một phiên PID, không chặn được resend từ tầng ứng dụng sau khi pod restart hoặc retry sang pod khác. Cần gắn idempotency-key nghiệp vụ vào header/payload và chống trùng bằng ràng buộc UNIQUE tại DB consumer (hoặc Transactional Outbox)."
+  - id: q3
+    section_anchor: go-client
+    prompt: "Why should teams avoid calling kgo.DisableIdempotentWrite() in franz-go to 'micro-optimize' throughput on stateful event streams?"
+    prompt_vi: "Vì sao không nên gọi kgo.DisableIdempotentWrite() trong franz-go để 'tối ưu' thông lượng trên các luồng sự kiện có trạng thái?"
+    options:
+      - "Disabling idempotence forces Kafka brokers to truncate closed segments immediately after the first consumer fetch"
+      - "Idempotence adds negligible overhead (~1-2%), whereas disabling it with inflight > 1 permits retry duplicates and reordering"
+      - "Calling DisableIdempotentWrite() switches franz-go off Murmur2 partitioning and breaks Java cross-client compatibility"
+      - "Kafka 4.x brokers reject every ProduceRequest that arrives without an active transactional.id and producer epoch"
+    options_vi:
+      - "Tắt idempotence buộc Kafka broker cắt bỏ các segment đã đóng ngay sau lần fetch đầu tiên của consumer"
+      - "Idempotence chỉ tốn chi phí rất nhỏ (~1-2%), còn tắt nó với inflight > 1 mở ra nguy cơ ghi trùng và đảo thứ tự khi retry"
+      - "Gọi DisableIdempotentWrite() khiến franz-go bỏ hàm băm Murmur2 và phá tương thích partition với Java client"
+      - "Broker Kafka 4.x từ chối mọi ProduceRequest gửi lên mà không đính kèm transactional.id và producer epoch"
+    correct_index: 1
+    explanation: "Idempotent producer adds minimal (~1-2%) overhead while guaranteeing broker-side retry deduplication and strict in-partition ordering with up to 5 in-flight batches. Turning it off risks reversing state transitions like ORDER_CREATED and ORDER_CANCELLED during transient network retries."
+    explanation_vi: "Idempotent producer chỉ tốn chi phí rất nhỏ (~1-2%) nhưng đảm bảo chống trùng khi retry mạng và bảo toàn thứ tự trong partition với tối đa 5 in-flight request. Tắt đi sẽ dễ làm đảo ngược trạng thái như ORDER_CREATED và ORDER_CANCELLED khi gặp lỗi mạng tạm thời."

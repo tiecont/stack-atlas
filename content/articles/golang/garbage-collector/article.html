@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Toolchain Go chuẩn có garbage collector tracing: runtime tìm object reachable từ roots, đánh dấu object sống và tái sử dụng/reclaim memory không còn reachable. GC giúp developer không manual free memory, nhưng CPU và memory trade-off vẫn tồn tại.</p><p>Go GC implementation tiếp tục tiến hóa; hãy xem GC Guide hiện hành khi tuning, không dựa vào một con số pause/algorithm từ bài viết cũ.</p></div><div class="note callout"><strong>Runtime note</strong>Nội dung runtime được viết theo Go 1.27 hiện hành. Các chi tiết implementation có thể thay đổi; language/spec behavior mới là contract ổn định.</div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go dùng <strong>tricolor concurrent mark-and-sweep GC</strong>: từ roots, runtime phân object thành <strong>White</strong> (chưa thăm), <strong>Grey</strong> (cần quét con) và <strong>Black</strong> (đã quét xong). Để mutator chạy song song với pha mark mà không bỏ sót object sống, runtime bật <strong>hybrid write barrier</strong> và chỉ cần hai khoảng <strong>Stop-The-World (STW)</strong> rất ngắn (thường dưới 1 ms) lúc bật/tắt barrier.</p><p>Chi phí chính của Go GC nằm ở CPU cho background mark worker và <strong>mark assist</strong> (khi goroutine alloc quá nhanh buộc phải phụ mark). Tuning GC luôn là đánh đổi trực tiếp giữa CPU và RAM.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,12 +6,55 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Roots</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Reachable graph</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Mark / reclaim</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>GODEBUG=gctrace=1 ./app
-# observe GC cycles; do not tune from one sample</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Hai signal quan trọng là live heap và allocation rate. `GOGC` ảnh hưởng mục tiêu growth của heap giữa cycle; soft memory limit (`GOMEMLIMIT`/runtime API) giúp runtime cân bằng dưới budget memory. Tuning có trade-off CPU ↔ memory.</p><p>GC không thể reclaim object vẫn reachable, nên “memory leak” trong Go thường là retention bug hoặc resource leak chứ không phải thiếu `free`.</p><pre><span class="code-label">Example</span><code>import &quot;runtime/debug&quot;
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">bash</span><code class="language-bash"># Quan sát STW1 + mark + STW2, heap trước-&gt;sau-&gt;live và mục tiêu
+GODEBUG=gctrace=1 ./api-server
 
-old := debug.SetMemoryLimit(2 &lt;&lt; 30) // example: 2 GiB soft limit
-_ = old</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong container, memory limit thực tế rất quan trọng. Đặt budget cần chừa non-heap memory, stacks, binary mappings và overhead khác; đừng đặt runtime soft limit bằng đúng pod hard limit rồi mong không OOM.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Tăng GOGC để giảm CPU mà không quan sát memory headroom.</li><li>Giảm GOGC để giảm memory rồi làm CPU GC tăng mạnh.</li><li>Nhìn một GC pause rồi kết luận toàn bộ latency đến từ GC.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>GC cost phụ thuộc live heap và allocation behavior.</li><li>Tuning là CPU-memory trade-off, phải đo dưới workload thật.</li><li>Reachability bugs không được GC “tự hiểu” là không cần nữa.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>
+# gc 18 @42.1s 4%: 0.03+1.8+0.02 ms clock, 96-&gt;98-&gt;48 MB, 96 MB goal, 4 P</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Go pacer điều khiển chu kỳ qua <code>GOGC</code> và <code>GOMEMLIMIT</code>. Mặc định <code>GOGC=100</code> kích GC khi heap mới tăng thêm 100% so với <code>live heap</code> (tổng ~2x). Tăng <code>GOGC</code> giảm CPU cho GC nhưng dễ OOM khi traffic burst.</p><p><code>GOMEMLIMIT</code> (<code>debug.SetMemoryLimit</code>) đặt trần mềm cho tổng bộ nhớ Go runtime quản lý (heap, stacks, metadata), giúp chống OOM trong container. Tuy nhiên, nếu live heap thực tế tiến sát <code>GOMEMLIMIT</code>, hệ thống rơi vào <strong>GC death spiral</strong> (thrashing): GC chạy liên tục mà không giải phóng thêm RAM, dù runtime có trần mềm ~50% GC CPU để tránh treo cứng.</p><pre><span class="code-label">go</span><code class="language-go">// Đặt soft limit ~80% cgroup limit (pod 2 GiB -&gt; ~1.6 GiB)
+debug.SetMemoryLimit(1600 &lt;&lt; 20)
+
+s := []metrics.Sample{
+    {Name: &quot;/memory/classes/heap/live:bytes&quot;},
+    {Name: &quot;/cpu/classes/gc/total:cpu-seconds&quot;},
+}
+metrics.Read(s)</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Cấu hình GC</th>
+      <th>CPU cho GC</th>
+      <th>Mức dùng RAM</th>
+      <th>Rủi ro &amp; Workload phù hợp</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>GOGC=100</code> (mặc định)</td>
+      <td>Cân bằng</td>
+      <td>~2x live heap</td>
+      <td>Dễ OOM lúc spike nếu thiếu <code>GOMEMLIMIT</code></td>
+    </tr>
+    <tr>
+      <td><code>GOGC=200–400</code> + <code>GOMEMLIMIT</code></td>
+      <td>Thấp lúc tải thường</td>
+      <td>Tận dụng RAM, chặn đỉnh</td>
+      <td>Tối ưu phổ biến nhất trên Kubernetes</td>
+    </tr>
+    <tr>
+      <td><code>GOGC=off</code> + <code>GOMEMLIMIT</code></td>
+      <td>Rất thấp tới sát trần</td>
+      <td>Luôn tiến gần limit</td>
+      <td>Rủi ro death spiral nếu có retention leak</td>
+    </tr>
+    <tr>
+      <td><code>GOGC=25–50</code></td>
+      <td>Rất cao</td>
+      <td>Thấp nhất</td>
+      <td>Chỉ dùng khi RAM rất chật và dư CPU</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong container, không bao giờ đặt <code>GOMEMLIMIT</code> bằng đúng 100% <code>limits.memory</code> vì RAM pod còn gồm binary, cgo, non-Go stacks và kernel buffers. Chừa 15–25% headroom là bắt buộc. Trước khi chỉnh <code>GOGC</code>, hãy cắt allocation rate và mật độ pointer — cách duy nhất giảm cả CPU lẫn RAM cùng lúc.</p><div class="callout"><strong>Production note:</strong> Khi kết hợp <code>GOGC</code> cao với <code>GOMEMLIMIT</code>, hãy gắn alert khi <code>live_heap / GOMEMLIMIT &gt; 0.75</code> hoặc <code>/cpu/classes/gc/total:cpu-seconds</code> tăng đột ngột để chặn death spiral từ sớm.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Đặt <code>GOMEMLIMIT</code> bằng đúng cgroup hard limit rồi bị OOMKiller bắn (Exit 137).</li><li>Tăng <code>GOGC</code> mà không có <code>GOMEMLIMIT</code> khiến pod chết ngay đợt burst đầu tiên.</li><li>Chỉ nhìn STW vài trăm microsecond mà bỏ qua <strong>mark assist</strong> làm tăng p99 latency.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>GC đánh đổi CPU lấy RAM dựa trên live heap, allocation rate, <code>GOGC</code> và <code>GOMEMLIMIT</code>.</li><li>GC không thể thu hồi object còn reachable; retention bug sẽ bóp chết headroom.</li><li>Luôn kiểm chứng tuning dưới tải thật bằng <code>gctrace</code> và <code>runtime/metrics</code>.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>GC death spiral (thrashing):</strong> Live heap tiến sát 92% <code>GOMEMLIMIT</code> làm GC chạy hàng chục lần/giây, CPU chạm trần và p99 tăng gấp 10 lần. <em>Chẩn đoán:</em> <code>GODEBUG=gctrace=1</code> thấy <code>live</code> sát <code>goal</code> và <code>/cpu/classes/gc/total:cpu-seconds</code> tăng vọt. <em>Khắc phục:</em> giảm live heap bằng <code>pprof -inuse_space</code> và nới headroom.</li><li><strong>Container OOMKill (Exit 137) dù đã đặt <code>GOMEMLIMIT</code>:</strong> Đặt <code>GOMEMLIMIT</code> bằng đúng pod limit trong khi cgo và OS mappings ăn thêm 200 MiB. <em>Chẩn đoán:</em> so sánh cgroup RSS với <code>/memory/classes/total:bytes</code>. <em>Khắc phục:</em> giữ <code>GOMEMLIMIT</code> ở mức 75–85% cgroup limit.</li><li><strong>Tail-latency spike do Mark Assist:</strong> Burst allocation buộc goroutine HTTP dừng việc để phụ mark dù STW dưới 0.2 ms. <em>Chẩn đoán:</em> <code>go tool trace</code> hiện nhiều đoạn <code>GC (assist)</code> trên handler goroutine. <em>Khắc phục:</em> giảm allocation rate trên hot path bằng preallocation và <code>sync.Pool</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">Go Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Diagnostics: <a href="https://go.dev/doc/diagnostics" target="_blank" rel="noreferrer">go.dev/doc/diagnostics</a> · GC Guide: <a href="https://go.dev/doc/gc-guide" target="_blank" rel="noreferrer">go.dev/doc/gc-guide</a></p>

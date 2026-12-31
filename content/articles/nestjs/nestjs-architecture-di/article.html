@@ -1,0 +1,214 @@
+<p class="lead"><strong>NestJS</strong> không chỉ là lớp bọc hướng đối tượng lên Express hay Fastify, mà là một runtime có <strong>Module Graph</strong> và <strong>Dependency Injection (DI) Container</strong> riêng biệt. Hiểu chính xác cách NestJS phân giải token, cô lập phạm vi module, quản lý vòng đời provider và truyền lan <code>REQUEST</code> scope là điều kiện tiên quyết để tránh rò rỉ bộ nhớ, khởi động chậm và phụ thuộc vòng trên production.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ Module Graph và DI Container của NestJS với AppModule, Global ConfigModule, Feature Modules và Provider Scopes">
+    <defs>
+      <marker id="arr-nestjs-architecture-di-slate" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#475569"/>
+      </marker>
+      <marker id="arr-nestjs-architecture-di-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-architecture-di-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">NestJS Module Graph &amp; DI Container Resolution</text>
+
+    <rect x="24" y="42" width="154" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="101" y="64" text-anchor="middle" fill="#0369a1" font-size="11" font-weight="700">AppModule (Root)</text>
+    <text x="101" y="81" text-anchor="middle" fill="#334155" font-size="9">Composition Root</text>
+
+    <rect x="24" y="132" width="154" height="64" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="101" y="154" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">@Global() Core</text>
+    <text x="101" y="170" text-anchor="middle" fill="#334155" font-size="9">ConfigService</text>
+    <text x="101" y="184" text-anchor="middle" fill="#64748b" font-size="8.5">Singleton · Shared</text>
+
+    <rect x="228" y="38" width="218" height="74" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="337" y="57" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">DatabaseModule (Dynamic)</text>
+    <text x="337" y="74" text-anchor="middle" fill="#334155" font-size="9">Symbol(DATABASE_POOL) -&gt; pg.Pool</text>
+    <text x="337" y="90" text-anchor="middle" fill="#0f766e" font-size="9">exports: [DatabaseService]</text>
+    <text x="337" y="104" text-anchor="middle" fill="#64748b" font-size="8.5">DEFAULT Scope (1 instance/container)</text>
+
+    <rect x="228" y="130" width="218" height="72" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="337" y="149" text-anchor="middle" fill="#7e22ce" font-size="11" font-weight="700">OrdersModule (Feature)</text>
+    <text x="337" y="166" text-anchor="middle" fill="#334155" font-size="9">OrdersController -&gt; OrdersService</text>
+    <text x="337" y="181" text-anchor="middle" fill="#334155" font-size="9">Private: OrdersRepository</text>
+    <text x="337" y="195" text-anchor="middle" fill="#7e22ce" font-size="8.5">imports: [DatabaseModule]</text>
+
+    <rect x="494" y="42" width="202" height="156" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+    <text x="595" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">DI Scope Bubbling</text>
+    <rect x="510" y="74" width="170" height="32" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1"/>
+    <text x="595" y="94" text-anchor="middle" fill="#166534" font-size="9.5" font-weight="700">DEFAULT: Reuse Singleton</text>
+    <rect x="510" y="114" width="170" height="32" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1"/>
+    <text x="595" y="134" text-anchor="middle" fill="#991b1b" font-size="9.5" font-weight="700">REQUEST: New Sub-tree/Req</text>
+    <rect x="510" y="154" width="170" height="32" rx="6" fill="#e0e7ff" stroke="#4f46e5" stroke-width="1"/>
+    <text x="595" y="174" text-anchor="middle" fill="#3730a3" font-size="9.5" font-weight="700">TRANSIENT: Per Consumer</text>
+
+    <line x1="178" y1="68" x2="226" y2="68" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-nestjs-architecture-di-slate)"/>
+    <line x1="178" y1="84" x2="226" y2="152" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-nestjs-architecture-di-slate)"/>
+    <line x1="337" y1="130" x2="337" y2="114" stroke="#0d9488" stroke-width="1.6" marker-end="url(#arr-nestjs-architecture-di-teal)"/>
+    <line x1="178" y1="164" x2="226" y2="164" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-architecture-di-amber)"/>
+    <line x1="446" y1="164" x2="492" y2="130" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 2" marker-end="url(#arr-nestjs-architecture-di-slate)"/>
+  </svg>
+  <figcaption>AppModule kết nối các Dynamic và Feature Modules; mỗi module đóng gói private providers và chỉ chia sẻ qua exports. Một provider REQUEST scope sẽ kéo toàn bộ chuỗi phụ thuộc phía trên thành request-scoped.</figcaption>
+</figure>
+
+<section id="module-graph-ioc">
+  <h2>1. Bản chất của Module Graph và IoC Container</h2>
+  <p>Trong một ứng dụng Node.js viết thuần Express, các file thường <code>import</code> trực tiếp singleton đã khởi tạo sẵn (ví dụ <code>import { pool } from './db'</code>). Cách làm đó tiện ở giai đoạn prototype nhưng phá vỡ khả năng kiểm thử cô lập, tạo ra hiệu ứng phụ ngầm khi khởi động và làm rối rắm thứ tự tắt ứng dụng (graceful shutdown). NestJS giải quyết triệt để bằng mô hình <strong>Inversion of Control (IoC)</strong> xoay quanh hai khái niệm cốt lõi: <strong>Module</strong> là đơn vị đóng gói ranh giới phụ thuộc, còn <strong>IoC Container</strong> chịu trách nhiệm khởi tạo, lưu trữ và tiêm (inject) mọi <strong>Provider</strong>.</p>
+  <p>Khi <code>NestFactory.create(AppModule)</code> chạy, NestJS trải qua hai pha tách biệt rõ ràng. Ở pha <strong>DependenciesScanner</strong>, framework duyệt đệ quy cây <code>@Module({ imports })</code> từ <code>AppModule</code> để dựng đồ thị module (Module Graph), thu thập metadata từ decorator (thông qua <code>reflect-metadata</code> của TypeScript) và gán cho mỗi module một bảng ánh xạ <em>injection token -&gt; InstanceWrapper</em>. Ở pha <strong>InstanceLoader</strong>, container mới thực sự phân giải constructor dependencies, chạy các <code>useFactory</code> bất đồng bộ, khởi tạo singleton và kích hoạt lifecycle hooks theo đúng thứ tự topo: <code>onModuleInit</code>, <code>onApplicationBootstrap</code>, và khi nhận <code>SIGTERM</code> sẽ gọi ngược chiều <code>onModuleDestroy</code>, <code>beforeApplicationShutdown</code> và <code>onApplicationShutdown</code>.</p>
+  <p>Điểm quan trọng nhất mà nhiều kỹ sư mới chuyển từ Spring hoặc Express hay nhầm lẫn là <strong>tính đóng gói mặc định (encapsulation) của Module</strong>. Một provider khai báo trong mảng <code>providers</code> của <code>BillingModule</code> là hoàn toàn <em>private</em> đối với <code>BillingModule</code>. Nếu <code>OrdersModule</code> muốn inject <code>BillingService</code>, hai điều kiện bắt buộc phải đồng thời thỏa mãn: <code>BillingModule</code> phải liệt kê <code>BillingService</code> trong <code>exports</code>, và <code>OrdersModule</code> phải khai báo <code>BillingModule</code> trong <code>imports</code>. Nếu bạn lại khai báo thẳng <code>BillingService</code> vào <code>providers</code> của <code>OrdersModule</code>, NestJS sẽ tạo ra <strong>hai instance tách biệt</strong> — một cái bẫy cực kỳ nguy hiểm khi provider giữ connection pool, cache nội bộ hoặc circuit breaker state.</p>
+</section>
+
+<section id="provider-scopes-tradeoffs">
+  <h2>2. Đánh đổi giữa Provider Scopes và Injection Tokens</h2>
+  <p>Mặc định mọi provider trong NestJS có scope <code>Scope.DEFAULT</code> (singleton dùng chung trên toàn bộ ứng dụng, ngoại trừ trường hợp bị đăng ký lặp ở nhiều module). NestJS còn hỗ trợ <code>Scope.REQUEST</code> (tạo instance mới cho mỗi HTTP request/RPC message và thu gom sau khi kết thúc) và <code>Scope.TRANSIENT</code> (tạo instance riêng cho mỗi consumer inject nó). Tuy nhiên, <code>Scope.REQUEST</code> có cơ chế <strong>scope bubbling</strong>: nếu một <code>Repository</code> ở tầng đáy dùng <code>Scope.REQUEST</code>, mọi <code>Service</code> và <code>Controller</code> inject trực tiếp hoặc gián tiếp repository đó đều bị ép trở thành request-scoped.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Provider Scope</th>
+        <th>Vòng đời Instance</th>
+        <th>Chi phí CPU &amp; GC</th>
+        <th>Trường hợp nên dùng trên Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Scope.DEFAULT</strong></td>
+        <td>1 instance duy nhất cho toàn vòng đời container</td>
+        <td>Rất thấp (khởi tạo 1 lần lúc boot)</td>
+        <td>99% services, repositories, DB pools, HTTP clients, guards, interceptors</td>
+      </tr>
+      <tr>
+        <td><strong>Scope.REQUEST</strong></td>
+        <td>Khởi tạo mới cho mỗi request đến, giải phóng sau response</td>
+        <td>Cao (phân giải đồ thị con + áp lực V8 GC)</td>
+        <td>Hiếm dùng; chỉ khi bắt buộc cô lập state mutable theo request mà không dùng được ALS</td>
+      </tr>
+      <tr>
+        <td><strong>Scope.TRANSIENT</strong></td>
+        <td>Mỗi consumer nhận một instance độc lập lúc boot</td>
+        <td>Thấp (tăng nhẹ RAM lúc khởi động)</td>
+        <td>Logger gắn cứng tên context hoặc stateful helper riêng cho từng module</td>
+      </tr>
+      <tr>
+        <td><strong>DEFAULT + AsyncLocalStorage</strong></td>
+        <td>Singleton service + context map gắn với async execution</td>
+        <td>Thấp (không cấp phát lại DI tree)</td>
+        <td>Truyền <code>requestId</code>, <code>traceparent</code>, <code>tenantId</code> xuyên suốt mọi tầng</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Trên hệ thống có lưu lượng cao (hàng nghìn RPS mỗi pod), benchmark thực tế cho thấy việc để <code>Scope.REQUEST</code> lan lên controller có thể làm giảm throughput từ 5% đến 25% và tăng đột biến p99 latency do garbage collection trên V8 phải dọn hàng loạt object service ngắn hạn. Hơn nữa, các tính năng phụ thuộc vào singleton như <code>@Cron()</code> scheduler, WebSocket gateway hoặc background worker sẽ khó tương tác với request-scoped provider nếu không gọi <code>ModuleRef.resolve()</code> kèm <code>ContextIdFactory</code>. Vì vậy, mẫu thiết kế chuẩn production của NestJS là giữ toàn bộ tầng nghiệp vụ ở <code>Scope.DEFAULT</code>, đồng thời truyền metadata theo từng request qua <code>AsyncLocalStorage</code> (từ <code>node:async_hooks</code>) hoặc truyền tham số tường minh (explicit context object) vào method.</p>
+</section>
+
+<section id="custom-providers-dynamic-modules">
+  <h2>3. Custom Providers, Symbol Tokens và Dynamic Modules</h2>
+  <p>TypeScript interface bị xóa hoàn toàn sau bước biên dịch sang JavaScript, nên DI container của NestJS không thể dựa vào tên interface để tìm dependency tại runtime. Thay vì phụ thuộc trực tiếp vào class cụ thể từ thư viện ngoài (như <code>pg.Pool</code> hoặc <code>ioredis</code>), hệ thống production nên định nghĩa <strong>Symbol Token</strong> kết hợp với custom provider (<code>useFactory</code>, <code>useClass</code>, <code>useValue</code>) và đóng gói cấu hình bằng <strong>Dynamic Module</strong> (<code>forRoot</code> / <code>forRootAsync</code> hoặc <code>ConfigurableModuleBuilder</code>).</p>
+  <p>Đoạn mã dưới đây minh họa cách xây dựng <code>DatabaseModule</code> chuẩn production với <code>Symbol</code> token, <code>useFactory</code> bất đồng bộ tiêm <code>ConfigService</code>, và lifecycle hook <code>OnApplicationShutdown</code> để đóng connection pool an toàn khi Kubernetes gửi tín hiệu <code>SIGTERM</code>:</p>
+  <pre><code class="language-typescript">import {
+  DynamicModule,
+  Inject,
+  Injectable,
+  Logger,
+  Module,
+  OnApplicationShutdown,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Pool, QueryResult, QueryResultRow } from 'pg';
+
+export const DATABASE_POOL = Symbol('DATABASE_POOL');
+
+export interface DatabaseModuleOptions {
+  connectionString: string;
+  poolMax: number;
+  applicationName: string;
+}
+
+@Injectable()
+export class DatabaseService implements OnApplicationShutdown {
+  private readonly logger = new Logger(DatabaseService.name);
+
+  constructor(@Inject(DATABASE_POOL) private readonly pool: Pool) {}
+
+  query&lt;Row extends QueryResultRow = QueryResultRow&gt;(
+    sql: string,
+    params: ReadonlyArray&lt;unknown&gt; = [],
+  ): Promise&lt;QueryResult&lt;Row&gt;&gt; {
+    return this.pool.query&lt;Row&gt;(sql, [...params]);
+  }
+
+  async onApplicationShutdown(signal?: string): Promise&lt;void&gt; {
+    this.logger.log(`Draining PostgreSQL pool on shutdown (${signal ?? 'unknown'})`);
+    await this.pool.end();
+  }
+}
+
+@Module({})
+export class DatabaseModule {
+  static forRootAsync(): DynamicModule {
+    return {
+      module: DatabaseModule,
+      providers: [
+        {
+          provide: DATABASE_POOL,
+          inject: [ConfigService],
+          useFactory: (config: ConfigService): Pool =&gt; {
+            const pool = new Pool({
+              connectionString: config.getOrThrow&lt;string&gt;('DATABASE_URL'),
+              max: config.get&lt;number&gt;('DATABASE_POOL_MAX', 20),
+              connectionTimeoutMillis: 3_000,
+              idleTimeoutMillis: 30_000,
+              application_name: config.get&lt;string&gt;('APP_NAME', 'orders-api'),
+            });
+            pool.on('error', (err) =&gt; {
+              new Logger('DatabasePool').error(`Idle PG client error: ${err.message}`);
+            });
+            return pool;
+          },
+        },
+        DatabaseService,
+      },
+      exports: [DATABASE_POOL, DatabaseService],
+    };
+  }
+}</code></pre>
+  <p>Để các lifecycle hook như <code>onApplicationShutdown</code> thực sự chạy trên production, bạn bắt buộc phải gọi <code>app.enableShutdownHooks()</code> trong <code>main.ts</code>. Nếu bỏ quên dòng này, tiến trình Node.js sẽ thoát ngay khi nhận <code>SIGTERM</code> mà không xả sạch các câu truy vấn đang dở dang và không gọi <code>pool.end()</code>, dẫn tới kết nối treo trên PostgreSQL hoặc PgBouncer.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes phổ biến của DI Container trên Production</h2>
+  <ul>
+    <li><strong>Duplicate Provider Registration tạo ra nhiều Pool hoặc Cache ẩn:</strong> Khi <code>OrdersModule</code> liệt kê trực tiếp <code>DatabaseService</code> trong mảng <code>providers</code> thay vì import <code>DatabaseModule</code>, NestJS khởi tạo bản sao thứ hai của provider. Hậu quả là mỗi module tự mở thêm connection pool, làm cạn <code>max_connections</code> của PostgreSQL khi scale ngang hoặc gây lệch dữ liệu giữa hai bản sao in-memory cache.</li>
+    <li><strong>Circular Dependency (<code>forwardRef</code>) che giấu thiết kế hỏng:</strong> Khi <code>BillingModule</code> phụ thuộc <code>OrdersModule</code> và ngược lại, lập trình viên thường vội vã bọc <code>forwardRef(() =&gt; ...)</code>. Giải pháp tình thế này làm chậm quá trình phân giải metadata, dễ gây lỗi <code>undefined</code> ở constructor khi refactor import order và phá vỡ đồ thị DAG của hệ thống. Cách xử lý chuẩn là rút trích một module trung gian nhỏ hơn hoặc giao tiếp lệch chiều bằng Domain Events.</li>
+    <li><strong>Lạm dụng <code>@Global()</code> cho mọi Feature Module:</strong> Gắn <code>@Global()</code> lên <code>UsersModule</code> hay <code>BillingModule</code> giúp bớt vài dòng <code>imports</code> nhưng xóa sổ tính tường minh của Module Graph. Khi viết integration test với <code>Test.createTestingModule()</code>, bạn sẽ gặp hàng loạt lỗi <code>Nest can't resolve dependencies</code> vì không còn nhìn thấy danh sách dependency thực sự của từng module. Chỉ dùng <code>@Global()</code> cho hạ tầng nền tảng thật sự phổ quát như <code>ConfigModule</code> hoặc <code>ObservabilityModule</code>.</li>
+    <li><strong>Scope Bubbling ngoài ý muốn từ thư viện bên thứ ba:</strong> Chỉ cần một helper audit nhỏ được gắn <code>{ scope: Scope.REQUEST }</code> rồi inject vào <code>DatabaseService</code>, toàn bộ ứng dụng bị biến thành request-scoped. Mọi request lúc này phải khởi tạo lại cây dependency, còn kết nối pool nếu nằm trong provider request-scoped sẽ rò rỉ socket tới mức sập pod chỉ sau vài phút.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Cảnh báo về Scope.REQUEST và Shutdown Hooks</strong>Luôn kiểm tra biểu đồ khởi tạo bằng NestJS Devtools hoặc unit test kiểm tra singleton identity (<code>app.get(ServiceA) === app.get(ServiceA)</code>). Tuyệt đối không đặt connection pool, Redis client hay HTTP agent trong provider có <code>Scope.REQUEST</code>, và luôn bật <code>app.enableShutdownHooks()</code> trong <code>main.ts</code> để mọi tài nguyên I/O được đóng tuần tự.</div>
+
+<section id="checklist">
+  <h2>5. Checklist thiết kế Module Graph và DI chuẩn Production</h2>
+  <ul class="checklist">
+    <li>Giữ toàn bộ services, repositories và controllers ở <code>Scope.DEFAULT</code>; dùng <code>AsyncLocalStorage</code> hoặc explicit context cho dữ liệu theo từng request.</li>
+    <li>Dùng <code>Symbol</code> injection tokens cho external clients và abstraction interfaces thay vì hardcode string dễ trùng tên.</li>
+    <li>Tuyệt đối không khai báo lại provider thuộc module khác trong mảng <code>providers</code>; luôn tiêu thụ thông qua <code>imports</code> và <code>exports</code> tường minh.</li>
+    <li>Giới hạn <code>@Global()</code> chỉ cho hạ tầng xuyên suốt (Config, Logger, Metrics); mọi domain module phải khai báo dependency rõ ràng thành một đồ thị DAG không vòng lặp.</li>
+    <li>Gọi <code>app.enableShutdownHooks()</code> và triển khai <code>OnApplicationShutdown</code> cho toàn bộ tài nguyên giữ socket (PostgreSQL, Redis, Kafka consumer).</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/modules">NestJS Documentation — Modules</a></li>
+    <li><a href="https://docs.nestjs.com/fundamentals/custom-providers">NestJS Documentation — Custom Providers</a></li>
+    <li><a href="https://docs.nestjs.com/fundamentals/injection-scopes">NestJS Documentation — Injection Scopes</a></li>
+    <li><a href="https://docs.nestjs.com/fundamentals/dynamic-modules">NestJS Documentation — Dynamic Modules</a></li>
+    <li><a href="https://docs.nestjs.com/fundamentals/lifecycle-events">NestJS Documentation — Lifecycle Events</a></li>
+    <li><a href="https://nodejs.org/api/async_context.html">Node.js Documentation — AsyncLocalStorage and Async Context Tracking</a></li>
+  </ul>
+</section>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-10-io-network-performance
+article_slug: articles/performance/io-network-performance
+title: "I/O và Network Performance Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "A Go microservice calls one internal HTTPS dependency at 200 concurrent goroutines using http.DefaultTransport. Why does this immediately trigger a storm of repeated TCP/TLS handshakes and TIME_WAIT / ephemeral port exhaustion?"
+    prompt_vi: "Một microservice Go gọi tới một dịch vụ HTTPS nội bộ duy nhất ở mức 200 goroutine đồng thời bằng http.DefaultTransport. Vì sao cấu hình này lập tức gây bão bắt tay TCP/TLS lặp lại và cạn kiệt cổng tạm (ephemeral ports) cùng bảng socket TIME_WAIT?"
+    options:
+      - "Because http.DefaultTransport forces DisableKeepAlives: true whenever HTTPS is used"
+      - "Because Go's http.DefaultTransport caps total concurrent requests to 2 via MaxConnsPerHost = 2"
+      - "Because http.DefaultTransport automatically turns off TLS session caching after 200 calls"
+      - "Because http.DefaultTransport defaults MaxIdleConnsPerHost to only 2, so after 200 concurrent calls finish, 198 connections are immediately closed instead of pooled and must be re-handshaked on the next wave"
+    options_vi:
+      - "Vì http.DefaultTransport mặc định ép bật DisableKeepAlives: true bất cứ khi nào gọi qua HTTPS"
+      - "Vì http.DefaultTransport của Go giới hạn tổng số request đồng thời ở mức 2 qua MaxConnsPerHost = 2"
+      - "Vì http.DefaultTransport tự động tắt bộ nhớ đệm phiên TLS sau 200 lời gọi"
+      - "Vì http.DefaultTransport có giá trị mặc định MaxIdleConnsPerHost chỉ bằng 2, nên sau khi 200 lời gọi đồng thời hoàn tất, 198 kết nối bị đóng ngay thay vì giữ lại trong pool và phải bắt tay TCP/TLS lại ở lượt tiếp theo"
+    correct_index: 3
+    explanation: "http.DefaultTransport sets MaxIdleConnsPerHost = 2 (via DefaultMaxIdleConnsPerHost). Under 200 concurrent requests to a single host, 198 connections cannot be cached as idle, causing continuous TCP/TLS re-handshaking, CPU waste, and TIME_WAIT buildup."
+    explanation_vi: "http.DefaultTransport đặt MaxIdleConnsPerHost mặc định chỉ bằng 2. Với 200 goroutine gọi cùng một host, 198 kết nối vừa xong bị đóng lập tức thay vì trả về pool, gây lặp lại bắt tay TCP/TLS, đốt CPU mã hóa và làm đầy bảng socket TIME_WAIT."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "Using httptrace.ClientTrace's GotConn callback, you discover info.Reused == true is only 40% on steady internal traffic, and one bad upstream error response of 500 MB recently OOMKilled a pod. Which pair of fixes solves both production issues cleanly?"
+    prompt_vi: "Khi gắn callback GotConn của httptrace.ClientTrace, bạn phát hiện tỷ lệ info.Reused == true chỉ đạt 40% trên lưu lượng nội bộ ổn định, đồng thời một lần upstream lỗi trả về payload 500 MB vừa làm pod bị OOMKill. Cặp giải pháp nào xử lý triệt để cả hai vấn đề này?"
+    options:
+      - "Create a fresh &http.Client{} per request and switch to io.ReadAll(resp.Body) with DisableKeepAlives: true"
+      - "Remove defer resp.Body.Close() on 4xx/5xx error paths and disable TLSHandshakeTimeout so responses finish completely"
+      - "Share one configured *http.Client with sized MaxIdleConnsPerHost, drain remaining resp.Body with io.Copy(io.Discard, io.LimitReader(...)) before Close() even on 4xx/5xx paths, and always wrap io.ReadAll(io.LimitReader(resp.Body, maxBytes)) to cap memory"
+      - "Compress all upstream error payloads with gzip level 9 before reading them into RAM"
+    options_vi:
+      - "Tạo mới &http.Client{} trong từng request và chuyển sang gọi io.ReadAll(resp.Body) kèm DisableKeepAlives: true"
+      - "Bỏ defer resp.Body.Close() trên các nhánh lỗi 4xx/5xx và tắt TLSHandshakeTimeout để phản hồi chạy xong hoàn toàn"
+      - "Dùng chung một *http.Client có cấu hình MaxIdleConnsPerHost phù hợp, luôn đọc cạn phần thừa của resp.Body qua io.Copy(io.Discard, io.LimitReader(...)) trước khi Close() kể cả nhánh lỗi 4xx/5xx, và luôn bọc io.ReadAll(io.LimitReader(resp.Body, maxBytes)) để chặn OOM"
+      - "Nén toàn bộ payload lỗi từ upstream bằng gzip mức 9 trước khi đọc vào RAM"
+    correct_index: 2
+    explanation: "Low info.Reused (<95% on steady internal traffic) stems from under-sized MaxIdleConnsPerHost, server IdleConnTimeout mismatch, or returning early on 4xx/5xx without draining resp.Body. Wrapping both read and discard with io.LimitReader prevents runaway OOM from rogue payloads."
+    explanation_vi: "Tỷ lệ info.Reused thấp (<95% trên traffic nội bộ ổn định) thường do MaxIdleConnsPerHost quá nhỏ, lệch IdleConnTimeout hoặc quên đọc cạn resp.Body ở nhánh lỗi 4xx/5xx. Bọc io.LimitReader cho cả bước đọc lẫn bước drain giúp chặn hoàn toàn OOM từ payload khổng lồ."
+  - id: q3
+    section_anchor: "tradeoffs"
+    prompt: "Why do buffered writers (bufio.NewWriterSize), Redis pipelining / batch APIs, and selective compression deliver far bigger network wins than micro-optimizing local CPU code—and what trade-off must you watch with compression?"
+    prompt_vi: "Vì sao bọc bộ đệm bufio.NewWriterSize, dùng Redis pipelining/Batch API và nén dữ liệu chọn lọc thường mang lại cải thiện hiệu năng mạng lớn hơn nhiều so với micro-optimization CPU cục bộ—và cần kiểm soát đánh đổi nào khi bật nén?"
+    options:
+      - "Raw net.Conn/os.File writes trigger unbuffered kernel syscalls and sequential calls multiply network RTTs; batching/pipelining collapses N RTTs into 1 and bufio coalesces syscalls, while compression (gzip.BestSpeed/zstd) saves 60–80% bandwidth on >2 KB text/JSON but wastes CPU/allocs if applied to already-compressed images/video or tiny <1 KB payloads"
+      - "Because bufio.NewWriterSize automatically enables HTTP/2 multiplexing and Redis pipelining removes the need for batch size limits"
+      - "Because compressing every 200-byte JSON response and JPEG image with maximum gzip compression reduces both CPU and network latency"
+      - "Because Go's os.File and net.Conn already include a built-in 1 MB application buffer by default"
+    options_vi:
+      - "Ghi trực tiếp lên net.Conn/os.File sinh syscall không đệm ở mỗi lần gọi còn gọi tuần tự làm nhân bội network RTT; batching/pipelining gộp N RTT thành 1 và bufio gom nhiều lệnh ghi vào ít syscall, còn nén (gzip.BestSpeed/zstd) tiết kiệm 60–80% băng thông cho text/JSON > 2 KB nhưng tốn CPU/allocation vô ích nếu nén ảnh/video hoặc payload nhỏ < 1 KB"
+      - "Vì bufio.NewWriterSize tự động bật ghép kênh HTTP/2 và Redis pipelining giúp không cần giới hạn kích thước batch nữa"
+      - "Vì nén mọi phản hồi JSON 200 byte và file ảnh JPEG ở mức gzip cao nhất sẽ giảm đồng thời cả CPU lẫn độ trễ mạng"
+      - "Vì os.File và net.Conn trong Go vốn đã tích hợp sẵn bộ đệm ứng dụng 1 MB theo mặc định"
+    correct_index: 0
+    explanation: "Cutting 5 sequential RTTs to 1 batch or coalescing thousands of raw syscalls via bufio eliminates kernel/network latency far exceeding local CPU micro-tweaks. Compression pays off on large compressible payloads (>2–4 KB) with fast codecs, but hurts on tiny or pre-compressed data."
+    explanation_vi: "Gộp 5 round-trip tuần tự xuống 1 lần batch hay gom hàng nghìn syscall nhỏ qua bufio giảm mạnh độ trễ mạng và chuyển ngữ cảnh kernel. Nén payload hiệu quả trên văn bản/JSON lớn (>2–4 KB) với mức nén nhanh, nhưng gây hại CPU và allocation nếu nén ảnh/video hoặc gói nhỏ < 1 KB."

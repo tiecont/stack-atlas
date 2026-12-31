@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-08-interfaces
+article_slug: articles/golang/interfaces
+title: "Interfaces và Composition Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "How does Go's implicit interface satisfaction change where interfaces should be declared in a backend architecture?"
+    prompt_vi: "Cơ chế implement interface ngầm định (implicit) trong Go thay đổi vị trí nên khai báo interface trong kiến trúc backend như thế nào?"
+    options:
+      - "Consumer packages can declare tiny behavior-only interfaces without forcing concrete implementations to import the consumer"
+      - "Implementation packages must export a full mirror interface covering every exported method before any caller can inject test fakes"
+      - "Every package must register its concrete structs inside an init() table so the compiler can resolve implicit interfaces at link time"
+      - "Implicit interfaces require both the consumer and the concrete implementation to reside in the same Go module to compile"
+    options_vi:
+      - "Package consumer có thể khai báo interface nhỏ đúng hành vi cần dùng mà không buộc concrete implementation phải import consumer"
+      - "Package chứa implementation bắt buộc phải export một interface phản chiếu đầy đủ mọi method trước khi caller có thể dùng fake test"
+      - "Mỗi package phải đăng ký concrete struct trong bảng ở hàm init() để trình biên dịch ghép nối interface ngầm ở bước link"
+      - "Interface ngầm đòi hỏi cả package consumer lẫn concrete implementation phải nằm trong cùng một Go module mới biên dịch được"
+    correct_index: 0
+    explanation: "Implicit satisfaction flips traditional OOP dependency inversion: a service package can declare a 1-method 'type UserFinder interface { FindByID(...) }' right where it is consumed, and any DB repo or test fake implementing that signature satisfies it automatically."
+    explanation_vi: "Implicit implementation đảo ngược thiết kế OOP truyền thống: package service tự định nghĩa interface 1 method như 'UserFinder' ngay tại nơi sử dụng, và bất kỳ DB repo hay fake test nào có chữ ký khớp đều tự thỏa mãn mà không cần import chéo."
+  - id: q2
+    section_anchor: s5
+    prompt: "A team declares a single 20-method 'UserRepository' interface inside the Postgres storage package and injects it into 12 services. Whenever one query method is added, unit test fakes across all 12 packages break. What is the design flaw?"
+    prompt_vi: "Một nhóm khai báo duy nhất interface 'UserRepository' gồm 20 method ngay trong package Postgres rồi inject vào 12 service. Mỗi lần thêm 1 method truy vấn, toàn bộ fake test ở cả 12 package đều vỡ. Lỗi thiết kế ở đây là gì?"
+    options:
+      - "Go interfaces incur exponential virtual-table dispatch latency as soon as an interface exceeds 8 exported methods"
+      - "A producer-side 'God object' interface couples every caller and fake to 19 unused methods instead of narrow caller-owned interfaces"
+      - "A concrete Postgres struct in Go can satisfy at most one interface across the entire module due to static itable limits"
+      - "Injecting an interface imported from another package prevents the Go compiler from verifying method signatures statically"
+    options_vi:
+      - "Interface trong Go bị tăng độ trễ tra cứu vtable theo hàm mũ ngay khi vượt quá ngưỡng 8 exported method"
+      - "Interface 'God object' đặt phía implementation buộc mọi caller và fake phụ thuộc 19 method thừa thay vì interface nhỏ của từng caller"
+      - "Một concrete struct Postgres trong Go chỉ có thể thỏa mãn tối đa một interface trong cả module do giới hạn tĩnh của itable"
+      - "Inject một interface import từ package khác khiến trình biên dịch Go không thể kiểm tra chữ ký method ở thời điểm biên dịch"
+    correct_index: 1
+    explanation: "Large producer-owned interfaces recreate tight coupling and painful test maintenance. Small consumer-defined interfaces (modeled after io.Reader's 1-method design) make fakes trivial and isolate changes to the callers that actually use a method."
+    explanation_vi: "Interface phình to đặt ở phía implementation gây phụ thuộc chéo chặt và làm test rất khó bảo trì. Các interface nhỏ định nghĩa theo nhu cầu caller (như triết lý 1 method của io.Reader) giúp viết fake gọn nhẹ và cô lập thay đổi."
+  - id: q3
+    section_anchor: s4
+    prompt: "Following the Go guideline 'accept interfaces, return concrete types', when is it better NOT to introduce an interface for a backend component?"
+    prompt_vi: "Theo nguyên tắc 'accept interfaces, return concrete types' trong Go, khi nào tốt hơn là KHÔNG tạo interface cho một component backend?"
+    options:
+      - "Whenever a constructor might return an error, because Go functions cannot return both an interface value and an error"
+      - "Whenever the component is accessed concurrently, because Go interfaces cannot wrap pointer structs holding sync.Mutex fields"
+      - "Whenever the component resides inside an internal/ directory, because Go prohibits exported interfaces under internal/"
+      - "When there is only one concrete usage and no real polymorphism or I/O test seam yet—concrete types stay simpler and clearer"
+    options_vi:
+      - "Bất cứ khi nào constructor có thể trả lỗi, vì hàm trong Go không cho phép trả về đồng thời interface và error"
+      - "Bất cứ khi nào component được gọi đồng thời, vì interface trong Go không thể bọc con trỏ struct chứa field sync.Mutex"
+      - "Bất cứ khi nào component nằm trong thư mục internal/, vì Go cấm khai báo interface exported bên dưới internal/"
+      - "Khi chỉ có một concrete implementation và chưa cần đa hình hay test seam I/O—concrete struct giúp code gọn và rõ hơn"
+    correct_index: 3
+    explanation: "Premature interfaces created purely 'for best practice' add indirection without behavioral abstraction and hinder navigation ('go to definition'). Return concrete types from constructors and let callers define small interfaces only at genuine seams."
+    explanation_vi: "Tạo interface sớm chỉ theo quán tính 'best practice' làm tăng tầng gián tiếp mà không có abstraction thực, gây khó lần dấu code. Hãy trả về concrete type từ constructor và chỉ để caller tạo interface nhỏ ở những ranh giới thực sự cần."

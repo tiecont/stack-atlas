@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-08-backpressure-consumer-lag
+article_slug: articles/messaging/backpressure-consumer-lag
+title: "Backpressure và Consumer Lag Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-lag-l-work-debt
+    prompt: "A producer bursts at 20,000 msg/s for 10 minutes while the consumer group sustains 15,000 msg/s. Then the producer drops to 5,000 msg/s. How big is the backlog and how long does catch-up take?"
+    prompt_vi: "Một producer đẩy burst 20.000 msg/s trong 10 phút trong khi consumer group xử lý ổn định 15.000 msg/s, sau đó producer giảm về 5.000 msg/s. Backlog tích tụ bao nhiêu và mất bao lâu để đuổi kịp?"
+    options:
+      - "500,000 messages accumulated; catch-up completes in 10 minutes at a steady 50,000 msg/min drain rate"
+      - "9,000,000 messages accumulated; catch-up takes 30 minutes because consumers only absorb 5,000 msg/s of backlog"
+      - "3,000,000 messages accumulated (+5k/s × 600s); catch-up takes 5 minutes at a 10k/s net drain rate (15k - 5k)"
+      - "3,000,000 messages accumulated; catch-up takes 20 minutes because consumer speed drops to match 5,000 msg/s"
+    options_vi:
+      - "Tích tụ 500.000 message; mất 10 phút để xả sạch với tốc độ xử lý đều 50.000 message/phút"
+      - "Tích tụ 9.000.000 message; mất 30 phút để đuổi kịp vì consumer chỉ hút thêm được 5.000 msg/s"
+      - "Tích tụ 3.000.000 message (+5k/s × 600s); mất 5 phút để xả hết với tốc độ hút ròng 10k/s (15k - 5k)"
+      - "Tích tụ 3.000.000 message; mất 20 phút vì consumer tự giảm tốc về ngang mức 5.000 msg/s của producer"
+    correct_index: 2
+    explanation: "Raw lag counts mean little without consume rate. During the 600s burst, net backlog grows by (20k - 15k) × 600 = 3,000,000 messages. Once produce drops to 5k/s, net drain is (15k - 5k) = 10k/s, clearing 3,000,000 messages in 300 seconds (5 minutes)."
+    explanation_vi: "Con số lag thô chưa đủ nghĩa nếu không quy đổi sang thời gian phục hồi. Trong 600 giây burst, backlog tăng (20k - 15k) × 600 = 3.000.000 message; khi producer giảm về 5k/s, tốc độ xả ròng là (15k - 5k) = 10k/s nên mất 300 giây (5 phút) để catch-up."
+  - id: q2
+    section_anchor: 3-downstream-bottleneck
+    prompt: "Consumer lag is climbing, so on-call quadruples consumer pods and raises per-pod concurrency from 10 to 80. Instead of draining, lag accelerates and p99 latency jumps 10x. What is the root cause?"
+    prompt_vi: "Consumer lag tăng dần nên trực ca nhân 4 số consumer pod và tăng concurrency mỗi pod từ 10 lên 80. Thay vì giảm, lag tăng nhanh hơn và p99 latency vọt gấp 10 lần. Nguyên nhân gốc là gì?"
+    options:
+      - "The downstream DB/API is the bottleneck; unbounded concurrency saturated it instead of staying bounded to downstream limits"
+      - "Adding consumer pods automatically triggers producers to scale publish rates up proportionally"
+      - "Brokers reject fetch requests once aggregate worker goroutines across a consumer group exceed 100"
+      - "Horizontal consumer scaling only clears backlog when lag is tracked in bytes rather than message count"
+    options_vi:
+      - "DB/API downstream mới là điểm nghẽn; tăng concurrency không giới hạn làm sập downstream thay vì giới hạn theo sức chịu tải của nó"
+      - "Tăng thêm consumer pod tự động kích hoạt producer tăng tốc độ gửi tin theo tỷ lệ tương ứng"
+      - "Broker từ chối mọi yêu cầu fetch khi tổng số worker goroutine của cả consumer group vượt quá 100"
+      - "Scale ngang consumer chỉ xả được backlog khi lag được đo bằng dung lượng byte thay vì số lượng message"
+    correct_index: 0
+    explanation: "Scaling consumers only adds effective throughput if both partition parallelism AND downstream capacity have headroom. Worker concurrency must be bounded to protect downstream databases and external APIs from cascading collapse."
+    explanation_vi: "Thêm consumer chỉ giúp xả lag khi cả số partition lẫn sức chịu tải downstream đều còn dư. Phải đặt giới hạn (bounded concurrency) cho worker theo năng lực thật của database/API phía sau để tránh hiệu ứng đổ vỡ dây chuyền."
+  - id: q3
+    section_anchor: 4-load-shedding-priority
+    prompt: "A shared pipeline carries both critical checkout confirmations and bulk clickstream telemetry. Under sustained overload where produce rate exceeds consume rate, what protects critical SLAs?"
+    prompt_vi: "Một pipeline dùng chung chở cả xác nhận thanh toán quan trọng lẫn clickstream telemetry lưu lượng lớn. Khi quá tải kéo dài mà produce > consume, chiến lược nào bảo vệ SLA luồng lõi?"
+    options:
+      - "Keep both streams in one FIFO queue and keep expanding broker disk volumes until traffic subsides"
+      - "Disable consumer timeouts so workers never drop or skip a single telemetry event under heavy load"
+      - "Throttle checkout producers for 5 minutes so telemetry consumers can finish clearing the shared backlog"
+      - "Isolate critical traffic on priority queues/topics and load-shed or coalesce non-critical telemetry under overload"
+    options_vi:
+      - "Giữ chung hai luồng trong một hàng đợi FIFO duy nhất và cứ mở rộng ổ đĩa broker chờ tới khi hết tải"
+      - "Tắt toàn bộ timeout trên consumer để worker không bao giờ bỏ qua dù chỉ một sự kiện telemetry lúc quá tải"
+      - "Bóp băng thông producer của checkout trong 5 phút để nhường cho telemetry xả sạch backlog dùng chung"
+      - "Tách luồng quan trọng sang hàng đợi ưu tiên riêng và áp dụng load shedding hoặc coalesce telemetry khi quá tải"
+    correct_index: 3
+    explanation: "Queues cannot conjure capacity out of thin air. Under prolonged overload, isolate high-priority business work from bulk telemetry and intentionally shed or coalesce expendable traffic before recovery time violates business SLAs."
+    explanation_vi: "Queue không tạo ra capacity từ không khí. Khi quá tải kéo dài, cần tách hàng đợi ưu tiên cho tác vụ lõi và chủ động load shedding hoặc coalesce dữ liệu telemetry ít quan trọng để bảo vệ thời gian phục hồi cho nghiệp vụ chính."

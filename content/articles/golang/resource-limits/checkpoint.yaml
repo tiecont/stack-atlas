@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-07-resource-limits
+article_slug: articles/golang/resource-limits
+title: "CPU, Memory và Runtime trong Container Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: go-runtime-va-cgroups
+    prompt: "Why does a Go service (prior to Go 1.25 cgroup-aware defaults and without automaxprocs) running with limits.cpu: 2 on a 64-core Kubernetes node suffer severe p99 tail latency spikes even when average CPU utilization looks low?"
+    prompt_vi: "Vì sao một Go service (trước mặc định cgroup-aware của Go 1.25 và không dùng automaxprocs) đặt limits.cpu: 2 trên node Kubernetes 64 core lại bị tăng vọt độ trễ đuôi p99 dù mức dùng CPU trung bình trông rất thấp?"
+    options:
+      - "Linux cgroups v2 divides the container's memory limit evenly by GOMAXPROCS, forcing Stop-The-World GC pauses every 10ms"
+      - "Kubernetes HPA scales pods based on limits.cpu rather than requests.cpu, preventing new replicas from spinning up under load"
+      - "GOMAXPROCS defaults to 64, letting threads burn the 200ms CFS quota in milliseconds and stalling the process for the rest of 100ms"
+      - "The Go scheduler refuses to schedule network pollers on logical processors above P=2 inside Linux container cgroups"
+    options_vi:
+      - "Linux cgroups v2 chia đều giới hạn RAM của container cho GOMAXPROCS nên ép GC chạy Stop-The-World mỗi 10ms"
+      - "Kubernetes HPA tính tỷ lệ scale dựa trên limits.cpu thay vì requests.cpu nên ngăn không cho tạo thêm replica mới khi tải tăng"
+      - "GOMAXPROCS mặc định bằng 64 khiến các thread đốt sạch 200ms quota CFS trong vài mili-giây rồi bị treo suốt phần còn lại của chu kỳ 100ms"
+      - "Go scheduler từ chối lập lịch cho bộ network poller trên các bộ xử lý logic có chỉ số lớn hơn P=2 bên trong cgroup container"
+    correct_index: 2
+    explanation: "Linux CFS enforces CPU limits per 100ms quota window (2 CPU = 200ms of CPU time per 100ms). Running 64 threads consumes that quota in ~3ms and stalls every goroutine for the remaining ~97ms, severely inflating p99 latency. Matching GOMAXPROCS to the CPU quota prevents excessive throttling."
+    explanation_vi: "Linux CFS áp giới hạn CPU theo từng chu kỳ 100ms (2 CPU = 200ms thời gian CPU mỗi 100ms). Chạy 64 thread sẽ tiêu sạch hạn mức chỉ sau vài mili-giây rồi bị treo suốt phần còn lại của chu kỳ, làm p99 tăng vọt. Khớp GOMAXPROCS theo CPU quota sẽ giảm mạnh CFS throttling."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go pod with limits.memory: 1Gi sets GOMEMLIMIT=1024MiB (100%) and still gets OOMKilled with exit code 137; another pod lowers GOMEMLIMIT to 860MiB but has an unbounded in-memory cache filling live heap to 850MiB, causing latency to skyrocket without immediate OOMKill. What explains both incidents?"
+    prompt_vi: "Một pod Go đặt limits.memory: 1Gi và cấu hình GOMEMLIMIT=1024MiB (100%) nhưng vẫn bị OOMKill với mã thoát 137; một pod khác hạ GOMEMLIMIT xuống 860MiB nhưng có in-memory cache không giới hạn làm live heap chạm 850MiB khiến độ trễ tăng vọt dù chưa bị OOMKill ngay. Nguyên nhân của cả hai sự cố là gì?"
+    options:
+      - "GOMEMLIMIT is a hard kernel cgroup ceiling that kills the Go runtime with exit 137 whenever GOGC remains at its default of 100"
+      - "Setting GOMEMLIMIT to 860MiB disables heap eviction for Go maps and automatically pins cached objects into Linux swap space"
+      - "Exit code 137 indicates CFS CPU throttling exceeded 100% of limits.cpu rather than a container memory limit violation"
+      - "100% leaves zero headroom for off-heap/CGO/stacks (causing OOMKill 137), while live heap near GOMEMLIMIT triggers a GC thrashing spiral"
+    options_vi:
+      - "GOMEMLIMIT là trần cứng của Linux cgroup tự giết tiến trình với mã 137 bất cứ khi nào GOGC giữ ở mức mặc định 100"
+      - "Đặt GOMEMLIMIT ở 860MiB sẽ vô hiệu hóa thu gom rác cho kiểu map trong Go và tự đẩy đối tượng cache sang phân vùng swap Linux"
+      - "Mã thoát 137 báo hiệu tình trạng CFS CPU throttling vượt quá 100% limits.cpu chứ không phải vi phạm giới hạn bộ nhớ container"
+      - "Đặt 100% không chừa đệm cho off-heap/CGO/stack (gây OOMKill 137), còn live heap sát GOMEMLIMIT kích hoạt vòng xoáy GC thrashing đốt CPU"
+    correct_index: 3
+    explanation: "GOMEMLIMIT is a soft cap covering only Go-managed memory (~80-85% of limits.memory leaves headroom for CGO, mmap, OS stacks, and page cache to avoid exit code 137). Because GC cannot free reachable live objects in an unbounded cache, keeping live heap pinned at the cap causes continuous GC thrashing."
+    explanation_vi: "GOMEMLIMIT là trần mềm chỉ tính bộ nhớ Go quản lý (nên đặt 80-85% để chừa khoảng đệm cho CGO, mmap, OS stack tránh mã 137). Vì GC không giải phóng được dữ liệu còn tham chiếu trong cache không giới hạn, live heap chạm trần sẽ khiến GC chạy liên tục ngốn CPU."
+  - id: q3
+    section_anchor: k8s-resource-config
+    prompt: "Which combination of Kubernetes resource settings and application pool sizing protects both the Go service and PostgreSQL during an HPA scale-out?"
+    prompt_vi: "Sự kết hợp nào giữa cấu hình tài nguyên Kubernetes và kích thước connection pool giúp bảo vệ cả Go service lẫn PostgreSQL khi HPA scale-out?"
+    options:
+      - "Set requests.memory == limits.memory, GOMEMLIMIT at 80-85%, match GOMAXPROCS, and ensure maxReplicas * MaxOpenConns fits DB capacity"
+      - "Set requests.memory to 256MiB and limits.memory to 2GiB with GOMEMLIMIT=2GiB so pods pack densely and never face node eviction"
+      - "Set limits.cpu to 200m on latency-sensitive APIs and configure MaxOpenConns=50 per pod regardless of HPA maxReplicas"
+      - "Set GOGC=off without any GOMEMLIMIT so garbage collection stops competing with request handlers for container CPU quota"
+    options_vi:
+      - "Đặt requests.memory == limits.memory, GOMEMLIMIT 80-85%, khớp GOMAXPROCS và đảm bảo maxReplicas * MaxOpenConns dưới ngưỡng chịu tải DB"
+      - "Đặt requests.memory bằng 256MiB và limits.memory bằng 2GiB kèm GOMEMLIMIT=2GiB để đóng gói dày đặc mà không bao giờ bị evict"
+      - "Đặt limits.cpu thật chặt 200m cho API nhạy độ trễ và cấu hình MaxOpenConns=50 mỗi pod bất kể maxReplicas của HPA"
+      - "Đặt GOGC=off và bỏ hoàn toàn GOMEMLIMIT để garbage collector không cạnh tranh hạn mức CPU container với request handler"
+    correct_index: 0
+    explanation: "Matching requests.memory == limits.memory lowers eviction risk, ~85% GOMEMLIMIT gives off-heap headroom, avoiding ultra-tight CPU limits (like 200m) prevents 80-90ms CFS stalls, and budgeting maxReplicas * MaxOpenConns prevents HPA scale-outs (e.g., 25 pods x 50 conns = 1,250) from overwhelming PostgreSQL (note HPA also scales on requests.cpu, not limits.cpu)."
+    explanation_vi: "Đặt requests.memory == limits.memory giảm rủi ro bị evict, GOMEMLIMIT ~85% giữ headroom cho off-heap, tránh limits.cpu quá chật (như 200m) gây throttle 80-90ms, và tính maxReplicas * MaxOpenConns ngăn HPA mở hàng nghìn kết nối đánh sập PostgreSQL (HPA tính % CPU dựa trên requests.cpu)."

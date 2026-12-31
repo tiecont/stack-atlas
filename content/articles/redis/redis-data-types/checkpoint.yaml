@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-03-redis-data-types
+article_slug: articles/redis/redis-data-types
+title: "Redis Data Types cho Backend Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-hashes
+    prompt: "Why is storing a 15-field user session in a Redis Hash (within listpack thresholds) structurally better than storing a 20 KB JSON blob in a String when updating a single field like wins or last_seen?"
+    prompt_vi: "Vì sao lưu session người dùng 15 trường trong Redis Hash (dưới ngưỡng listpack) vượt trội hơn lưu blob JSON 20 KB trong String khi chỉ cần cập nhật một trường như wins hoặc last_seen?"
+    options:
+      - "Hash supports atomic O(1) per-field HINCRBY/HSET and HMGET without 20 KB read-modify-write races, while listpack encoding saves 3–5× RAM."
+      - "Redis String values are capped at 4 KB for serialized JSON, whereas Hash fields have no binary size limit."
+      - "Hash keys automatically replicate every HSET field update synchronously into PostgreSQL tables without app code."
+      - "Calling HGETALL on a 100,000-field Hash executes in O(1) constant time regardless of the number of stored fields."
+    options_vi:
+      - "Hash hỗ trợ HINCRBY/HSET và HMGET nguyên tử O(1) theo từng trường không phải đọc-sửa-ghi 20 KB gây race, đồng thời nén listpack tiết kiệm 3–5× RAM."
+      - "Giá trị Redis String bị giới hạn tối đa 4 KB cho JSON tuần tự hóa, còn các trường Hash không giới hạn kích thước nhị phân."
+      - "Khóa Hash tự động đồng bộ từng lệnh HSET xuống bảng PostgreSQL tương ứng mà không cần mã nguồn tầng ứng dụng."
+      - "Gọi HGETALL trên một Hash có 100.000 trường luôn chạy trong thời gian hằng số O(1) bất kể số lượng trường lưu trữ."
+    correct_index: 0
+    explanation: "JSON-in-String turns every single-field update into a racy GET -> unmarshal -> mutate -> marshal -> SET cycle. Hashes perform atomic O(1) per-field mutations on the server and pack small hashes compactly in contiguous listpack memory."
+    explanation_vi: "JSON-in-String biến mỗi lần sửa một trường thành vòng đọc-giải-sửa-ghi dễ race và tốn băng thông. Redis Hash chạy HINCRBY/HSET nguyên tử O(1) trên server và nén gọn 3–5× trong bộ nhớ listpack."
+  - id: q2
+    section_anchor: 3-sets-v-sorted-sets
+    prompt: "A service stores 2 million online user IDs in one Redis Set and executes DEL online_users (or SMEMBERS) during peak traffic. Every unrelated client on that instance immediately times out for 500 ms. What happened and how do you fix it?"
+    prompt_vi: "Một service lưu 2 triệu ID người dùng online vào một Redis Set duy nhất rồi gọi DEL online_users (hoặc SMEMBERS) giờ cao điểm. Mọi client không liên quan trên instance đó lập tức timeout 500 ms. Chuyện gì xảy ra và cách sửa là gì?"
+    options:
+      - "Sets exceeding 1 million members automatically spill onto disk-backed B-trees, causing synchronous fsync pauses."
+      - "Redis runs DEL across 16 parallel CPU threads by default, starving the Go service's network stack on the same host."
+      - "Big Key single-thread stall: sync DEL/SMEMBERS blocks Redis's main event loop; delete asynchronously with UNLINK, shard/bucket large sets, and use SCAN."
+      - "Converting the 2-million-item Set into a single Sorted Set makes DEL and ZRANGE 0 -1 execute in O(1) time."
+    options_vi:
+      - "Các Set vượt 1 triệu phần tử tự động tràn sang B-tree trên đĩa gây ra các khoảng dừng fsync đồng bộ."
+      - "Redis mặc định chạy DEL song song trên 16 luồng CPU làm nghẽn ngăn xếp mạng của Go service trên cùng máy chủ."
+      - "Nghẽn đơn luồng do Big Key: DEL/SMEMBERS đồng bộ đóng băng event loop chính của Redis; đổi sang UNLINK bất đồng bộ, chia nhỏ (bucket) tập lớn và dùng SCAN."
+      - "Chuyển Set 2 triệu phần tử sang một Sorted Set duy nhất sẽ làm DEL và ZRANGE 0 -1 chạy với độ phức tạp O(1)."
+    correct_index: 2
+    explanation: "Redis runs commands sequentially on its main event loop. Synchronous DEL or O(N) SMEMBERS on a huge Big Key freezes all other clients; use UNLINK for background freeing, bucket/cap collections, and audit with SLOWLOG and --bigkeys."
+    explanation_vi: "Redis xử lý lệnh tuần tự trên một event loop đơn luồng. Lệnh DEL đồng bộ hay SMEMBERS O(N) trên Big Key sẽ treo toàn bộ server; dùng UNLINK giải phóng nền, phân mảnh tập lớn và theo dõi bằng SLOWLOG cùng --bigkeys."
+  - id: q3
+    section_anchor: 4-v-d-go-pseudo-client
+    prompt: "When building a sliding-window rate limiter or time-ordered feed with a Redis Sorted Set (ZSET, scored by timestamp), what operational omission causes RAM to grow endlessly under steady traffic?"
+    prompt_vi: "Khi xây sliding-window rate limiter hoặc dòng sự kiện theo thời gian bằng Redis Sorted Set (ZSET, dùng timestamp làm score), thiếu sót vận hành nào khiến RAM phình to mãi dù traffic ổn định?"
+    options:
+      - "Batching ZADD commands inside a Go Pipeline disables internal ZSET skiplist compaction on the Redis server."
+      - "Omitting ZREMRANGEBYSCORE (or ZREMRANGEBYRANK) to prune old members inside the same Pipeline/Lua script and omitting a key-level EXPIRE TTL."
+      - "Using 64-bit float timestamps as ZSET scores prevents Redis from maintaining its companion hash dictionary."
+      - "Sorted Sets ignore all maxmemory eviction policies unless periodically converted back into Hash keys."
+    options_vi:
+      - "Gom lệnh ZADD vào một Go Pipeline sẽ tắt cơ chế nén skiplist nội bộ của ZSET trên server Redis."
+      - "Quên gọi ZREMRANGEBYSCORE (hoặc ZREMRANGEBYRANK) để cắt tỉa phần tử cũ trong cùng Pipeline/Lua và quên đặt EXPIRE TTL tổng cho khóa ZSET."
+      - "Dùng timestamp số thực 64-bit làm score của ZSET ngăn Redis duy trì bảng băm song hành bên trong."
+      - "Sorted Set bỏ qua toàn bộ chính sách eviction maxmemory trừ khi được chuyển đổi định kỳ về kiểu Hash."
+    correct_index: 1
+    explanation: "A ZSET maintains both a skiplist and a dictionary (~2× Set RAM) and never auto-prunes members by score. Always pair ZADD with ZREMRANGEBYSCORE in the same pipeline/Lua script plus a key-level EXPIRE."
+    explanation_vi: "ZSET duy trì song song skiplist và dict (~2× RAM của Set) và không tự xóa phần tử theo score. Luôn kèm ZREMRANGEBYSCORE trong cùng pipeline/Lua để tỉa bản ghi cũ kết hợp EXPIRE tổng cho khóa."

@@ -2,14 +2,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import HomePage from '../../app/page.tsx';
-import TopicPage, { generateMetadata as topicMetadata } from '../../app/topics/[topic]/page.tsx';
-import PathPage, { generateMetadata as pathMetadata } from '../../app/paths/[path]/page.tsx';
+import '../support/css-module-hook.mjs';
 import sitemap from '../../app/sitemap.ts';
 import robots from '../../app/robots.ts';
 import { loadCatalog } from '../../lib/content/loader.ts';
 import { examples } from '../../lib/examples/registry.ts';
 import { labs } from '../../lib/labs/registry.ts';
+
+const [
+  { default: HomePage },
+  { default: TopicPage, generateMetadata: topicMetadata },
+  { default: PathPage, generateMetadata: pathMetadata },
+] = await Promise.all([
+  import('../../app/page.tsx'),
+  import('../../app/topics/[topic]/page.tsx'),
+  import('../../app/paths/[path]/page.tsx'),
+]);
 
 const unwrap = (value) => {
   while (value && typeof value === 'object' && 'default' in value) value = value.default;
@@ -50,7 +58,7 @@ test('sitemap and robots derive public URLs from the typed catalog', () => {
   const entries = unwrap(sitemap)();
   assert.equal(
     entries.length,
-    5 +
+    9 +
       catalog.topics.length +
       catalog.paths.length +
       catalog.articles.length +
@@ -58,6 +66,8 @@ test('sitemap and robots derive public URLs from the typed catalog', () => {
       examples.length,
   );
   assert.ok(entries.every((item) => /^https:\/\//.test(item.url)));
+  assert.ok(entries.some((item) => item.url.endsWith('/labs/')));
+  assert.ok(entries.some((item) => item.url.endsWith('/examples/')));
   assert.ok(entries.some((item) => item.url.endsWith('/articles/golang/types-zero-values/')));
   assert.deepEqual(unwrap(robots)().rules, { userAgent: '*', allow: '/' });
   assert.match(unwrap(robots)().sitemap, /\/sitemap\.xml$/);

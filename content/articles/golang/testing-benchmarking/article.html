@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go tích hợp testing vào toolchain: file `_test.go`, package `testing`, benchmark và fuzzing. Điều đáng học không phải chỉ cú pháp assertion, mà là cách thiết kế code có dependency nhỏ để test không cần boot cả application.</p><p>Table-driven tests là pattern phổ biến vì Go khuyến khích data + loop thay vì DSL test phức tạp.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go tích hợp sẵn kiểm thử ngay trong toolchain: file <code>_test.go</code>, subtest song song, race detector, benchmark đo allocation và fuzzing. Trọng tâm không phải DSL assertion cầu kỳ mà là thiết kế dependency gọn để test behavior trực tiếp không cần boot cả ứng dụng.</p><p><strong>Table-driven tests</strong> cùng <code>t.Run</code> là idiom chuẩn: biểu diễn từng case trong slice struct để thêm ca hồi quy mới chỉ bằng một dòng và chạy lọc nhanh qua cờ <code>-run</code>.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,20 +6,72 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Test case</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">go test</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Confidence</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>func TestNormalize(t *testing.T) {
-    tests := []struct{
-        in, want string
-    }{{&quot; Go &quot;, &quot;go&quot;}, {&quot;API&quot;, &quot;api&quot;}}
-
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">func TestNormalizeSlug(t *testing.T) {
+    t.Parallel()
+    tests := []struct{ name, in, want string }{
+        {"trim_lower", "  Go API  ", "go-api"},
+        {"empty", "   ", ""},
+    }
     for _, tt := range tests {
-        if got := Normalize(tt.in); got != tt.want {
-            t.Fatalf(&quot;got %q want %q&quot;, got, tt.want)
-        }
+        t.Run(tt.name, func(t *testing.T) {
+            t.Parallel()
+            if got := NormalizeSlug(tt.in); got != tt.want {
+                t.Fatalf("got %q want %q", got, tt.want)
+            }
+        })
+    }
+}
+
+var sink string
+
+func BenchmarkNormalizeSlug(b *testing.B) {
+    b.ReportAllocs()
+    b.ResetTimer()
+    for b.Loop() {
+        sink = NormalizeSlug("  Go Production  ")
     }
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Benchmark dùng `go test -bench=.` và nên tránh đo setup không liên quan. Với allocation, `-benchmem` cho bạn thêm signal. Race detector và fuzzing mở rộng feedback loop cho concurrency/input edge cases.</p><p>Không phải test nào cũng cần mock. Fake/in-memory implementation nhỏ thường dễ hiểu hơn framework mock nặng.</p><pre><span class="code-label">Example</span><code>go test ./...
-go test -race ./...
-go test -bench=. -benchmem ./...</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Backend nên có nhiều tầng test: unit cho logic; integration cho PostgreSQL/Redis contract; HTTP test bằng `httptest`; benchmark cho hot path đã chứng minh cần tối ưu. Test theo risk, không theo mục tiêu coverage 100%.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Benchmark micro-code nhưng bỏ qua network/DB bottleneck thật.</li><li>Test implementation detail khiến refactor nhỏ cũng vỡ hàng loạt test.</li><li>Mock mọi dependency và cuối cùng test chỉ chứng minh mock hoạt động.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Testing là feedback loop, không phải ceremony.</li><li>Benchmark trước khi tối ưu.</li><li>Test behavior và contract quan trọng hơn internal call sequence.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Không bao giờ kết luận hiệu năng từ một lần benchmark đơn lẻ. Hãy bật <code>b.ReportAllocs()</code> (hoặc <code>-benchmem</code>), chạy <code>-count=10</code> rồi so sánh trước/sau bằng <code>benchstat</code> để có độ tin cậy thống kê. Luôn ghi kết quả vào biến <code>sink</code> để tránh compiler xóa lời gọi hàm (dead-code elimination).</p><p>Với parser hoặc decoder nhận input ngoài mạng, <code>Fuzz*</code> test (<code>testing.F</code>) tự sinh đầu vào theo coverage để bắt panic và edge case; khi tìm thấy lỗi, Go lưu seed vào <code>testdata/fuzz/</code> để tự động chạy hồi quy về sau.</p><pre><span class="code-label">bash</span><code class="language-bash">go test -race -shuffle=on ./...
+go test -run=^$ -bench=BenchmarkNormalize -benchmem -count=10 &gt; new.txt
+benchstat old.txt new.txt
+go test -fuzz=FuzzParse -fuzztime=30s ./internal/parser</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Loại test</th>
+      <th>Tín hiệu chính</th>
+      <th>Tốc độ</th>
+      <th>Vị trí trong CI</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Table unit + <code>t.Parallel()</code></td>
+      <td>Logic đúng, contract ổn định</td>
+      <td>Rất nhanh</td>
+      <td>Mọi commit kèm <code>-race</code></td>
+    </tr>
+    <tr>
+      <td>Integration (<code>httptest</code>/DB)</td>
+      <td>SQL, HTTP status, JSON thật</td>
+      <td>Vài giây</td>
+      <td>PR check với <code>-count=1</code></td>
+    </tr>
+    <tr>
+      <td>Benchmark + <code>benchstat</code></td>
+      <td><code>ns/op</code>, <code>B/op</code>, <code>allocs/op</code></td>
+      <td>10–30 giây</td>
+      <td>Trước/sau tối ưu hot path</td>
+    </tr>
+    <tr>
+      <td>Fuzzing (<code>testing.F</code>)</td>
+      <td>Panic, OOM, input dị biệt</td>
+      <td>Nightly / thủ công</td>
+      <td>Seed corpus chạy mặc định</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Ưu tiên fake in-memory nhỏ gọn hoặc <code>httptest.NewServer</code> thay vì mock framework khóa cứng thứ tự gọi nội bộ. Dùng <code>t.Cleanup()</code>, <code>t.TempDir()</code> để cô lập tài nguyên giữa các subtest và gắn <code>t.Helper()</code> cho hàm assert phụ để báo đúng dòng lỗi.</p><div class="callout"><strong>Production note:</strong> Go tự cache kết quả <code>go test</code> khi mã nguồn không đổi. Với integration test gọi PostgreSQL/Redis, luôn truyền <code>-count=1</code> để tắt test cache và chạy lại toàn bộ bộ kiểm thử.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Tối ưu micro-benchmark 20 ns trong khi bottleneck thật là query DB 40 ms.</li><li>Dùng <code>time.Sleep</code> chờ goroutine khiến test flaky trên CI.</li><li>Mock mọi dependency làm refactor nhỏ cũng vỡ hàng loạt test.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Test theo risk và hành vi ở boundary, không đuổi theo coverage hình thức.</li><li>Bật <code>-race</code> và <code>-shuffle=on</code> để phơi bày phụ thuộc trạng thái ẩn.</li><li>Luôn dùng <code>-benchmem</code> và <code>benchstat</code> trước khi khẳng định tối ưu có ích.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Flaky CI và data race ẩn khi bật <code>t.Parallel()</code>:</strong> Các subtest dùng chung biến global, port cố định hoặc dữ liệu DB làm test pass/fail ngẫu nhiên. <em>Chẩn đoán:</em> <code>go test -race -shuffle=on -count=20 ./...</code>. <em>Khắc phục:</em> cô lập state bằng <code>t.TempDir()</code>, port <code>127.0.0.1:0</code> và <code>t.Cleanup()</code>.</li><li><strong>Benchmark sai lệch do dead-code elimination hoặc setup nhiễu:</strong> Hàm không gán kết quả vào <code>sink</code> cho 0.3 ns/op ảo, hoặc quên <code>b.ResetTimer()</code> sau khởi tạo nặng. <em>Chẩn đoán:</em> kiểm tra <code>ns/op</code> bất thường và đối chiếu <code>benchstat</code> trên 10 mẫu. <em>Khắc phục:</em> dùng <code>b.Loop()</code>, <code>b.ReportAllocs()</code> và package-level sink.</li><li><strong>Crash parser trên input lạ dù đạt 95% coverage:</strong> Chuỗi UTF-8 lỗi hoặc payload rỗng lọt qua bộ test thủ công. <em>Chẩn đoán:</em> stack trace crash từ traffic thật. <em>Khắc phục:</em> viết <code>Fuzz*</code> test cho parser biên ngoài và commit seed vào <code>testdata/fuzz/</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

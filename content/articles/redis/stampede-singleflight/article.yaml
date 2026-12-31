@@ -8,16 +8,29 @@ category: caching
 tags:
 - redis
 - caching
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: redis-caching
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: redis-caching-patterns
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-redis-caching
+prerequisites:
+- season-07-redis-caching-07-cache-invalidation
+related:
+- season-07-redis-caching-09-penetration-avalanche-hotkeys
+- season-07-redis-caching-10-redis-concurrency-atomicity
+labs:
+- redis-stampede-eviction
+exercises:
+- go-cache-lru
+- js-async-pool
+checkpoint_id: articles/redis/stampede-singleflight
 status: published
 url: /articles/redis/stampede-singleflight/
 authors:
 - tiecont
 legacy_urls:
 - /season-07-redis-caching/08-stampede-singleflight.html
+created_at: '2025-07-10'
+updated_at: '2026-12-15'
 schema_version: 1

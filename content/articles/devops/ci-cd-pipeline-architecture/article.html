@@ -1,0 +1,228 @@
+<p class="lead">Một sai lầm kiến trúc kinh điển trong các hệ thống CI/CD tự phát là biên dịch lại mã nguồn (rebuild) ở mỗi môi trường Dev, Staging và Production. Khi bạn rebuild lại cho production, chỉ một bản cập nhật nhỏ ở thư viện transitive hay base image cũng đủ khiến artifact chạy trên production khác hoàn toàn với thứ vừa vượt qua bài kiểm thử ở staging. Kiến trúc CI/CD hiện đại đứng vững trên một bất biến duy nhất: <strong>Build một lần, định danh bằng digest mật mã học, và promote chính artifact bất biến đó qua mọi môi trường</strong>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Sơ đồ kiến trúc CI/CD build một lần tạo OCI artifact theo SHA-256 digest rồi promote tuần tự qua Dev, Staging và Production">
+    <defs>
+      <marker id="arr-ci-cd-pipeline-architecture" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Kiến trúc CI/CD: Build Một lần -&gt; Promote Bất biến theo SHA-256 Digest</text>
+
+    <rect x="16" y="46" width="110" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="71" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Git Main / Tag</text>
+    <text x="71" y="88" text-anchor="middle" fill="#334155" font-size="9">v1.14.2 · SemVer</text>
+
+    <rect x="150" y="46" width="132" height="58" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="216" y="70" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">CI Build Once</text>
+    <text x="216" y="88" text-anchor="middle" fill="#5b21b6" font-size="9">Lint · Test · Build · OIDC</text>
+
+    <rect x="306" y="42" width="142" height="66" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+    <text x="377" y="64" text-anchor="middle" fill="#14532d" font-size="11" font-weight="700">OCI Registry</text>
+    <text x="377" y="81" text-anchor="middle" fill="#166534" font-size="9">api@sha256:9f3a8c</text>
+    <text x="377" y="96" text-anchor="middle" fill="#334155" font-size="8">Artifact bất biến + Sig</text>
+
+    <rect x="480" y="38" width="224" height="44" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.4"/>
+    <text x="592" y="57" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1. Dev Environment</text>
+    <text x="592" y="72" text-anchor="middle" fill="#0369a1" font-size="9">Deploy @sha256:9f3a8c + Dev Config</text>
+
+    <rect x="480" y="96" width="224" height="44" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="592" y="115" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2. Staging Gate</text>
+    <text x="592" y="130" text-anchor="middle" fill="#92400e" font-size="9">Promote @sha256:9f3a8c + Integration</text>
+
+    <rect x="480" y="154" width="224" height="46" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+    <text x="592" y="173" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">3. Production Release</text>
+    <text x="592" y="189" text-anchor="middle" fill="#166534" font-size="9">Promote @sha256:9f3a8c + Prod Config</text>
+
+    <line x1="126" y1="75" x2="148" y2="75" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-ci-cd-pipeline-architecture)"/>
+    <line x1="282" y1="75" x2="304" y2="75" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-ci-cd-pipeline-architecture)"/>
+    <line x1="448" y1="62" x2="478" y2="60" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-ci-cd-pipeline-architecture)"/>
+    <line x1="592" y1="82" x2="592" y2="94" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-ci-cd-pipeline-architecture)"/>
+    <line x1="592" y1="140" x2="592" y2="152" stroke="#16a34a" stroke-width="1.8" marker-end="url(#arr-ci-cd-pipeline-architecture)"/>
+
+    <rect x="16" y="132" width="432" height="68" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+    <text x="232" y="154" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Nguyên tắc bất biến: Cấm rebuild giữa các môi trường</text>
+    <text x="232" y="172" text-anchor="middle" fill="#334155" font-size="9">Mọi khác biệt giữa Dev / Staging / Prod chỉ được nạp qua biến môi trường,</text>
+    <text x="232" y="187" text-anchor="middle" fill="#334155" font-size="9">ConfigMap hoặc Secrets Manager tại runtime — giữ nguyên 100% byte của binary.</text>
+  </svg>
+  <figcaption>Pipeline CI chỉ biên dịch, chạy kiểm thử và đóng gói một lần duy nhất; pha CD chỉ di chuyển tham chiếu SHA-256 digest sang từng môi trường sau khi vượt qua cổng kiểm chứng.</figcaption>
+</figure>
+
+<section id="build-once-promote">
+  <h2>1. Nguyên lý Build Một lần và Promote Bất biến</h2>
+  <p>Bất kỳ hệ thống CI/CD nào cũng chia làm hai miền trách nhiệm tách bạch: <strong>Continuous Integration (CI)</strong> biến đổi mã nguồn tại một commit xác định thành một artifact bất biến đã được kiểm chứng, và <strong>Continuous Delivery (CD)</strong> đưa chính artifact đó qua các môi trường tăng dần mức độ khắt khe trước khi tới tay người dùng cuối.</p>
+  <p>Tại sao việc biên dịch lại mã nguồn cho từng môi trường (ví dụ build nhánh <code>staging</code> riêng, rồi merge sang nhánh <code>prod</code> và chạy lại <code>docker build</code>) lại nguy hiểm? Bởi vì hầu hết các hệ sinh thái phần mềm không hoàn toàn xác định (deterministic) giữa hai thời điểm chạy khác nhau: một gói npm không ghim lockfile chặt chẽ, một bản vá bảo mật vừa đẩy lên base image <code>debian:bookworm-slim</code>, hoặc một cờ biên dịch khác biệt giữa workflow staging và production đều có thể âm thầm tạo ra binary khác biệt. Hậu quả là toàn bộ kết quả kiểm thử tích hợp và hiệu năng ở staging trở nên vô giá trị.</p>
+  <p>Với mô hình <strong>Build Once, Promote Everywhere</strong>, CI đóng gói artifact đúng một lần và đẩy lên registry kèm theo tag ngữ nghĩa (như <code>v1.14.2</code> hoặc <code>sha-4a9d81f</code>), đồng thời <strong>trích xuất SHA-256 digest bất biến</strong> (<code>ghcr.io/org/api@sha256:9f3a8c...</code>). Mọi bước promote sau đó chỉ cập nhật giá trị digest trong manifest triển khai của Staging rồi Production. Nếu ứng dụng Frontend (như Next.js hoặc SPA) cần URL API khác nhau giữa các môi trường, hãy đọc cấu hình lúc khởi động container (runtime configuration) thay vì nướng cứng vào bundle lúc build.</p>
+</section>
+
+<section id="pipeline-topology-comparison">
+  <h2>2. So sánh các chiến lược tổ chức CI/CD Pipeline</h2>
+  <p>Tùy theo quy mô nhóm, mức độ tuân thủ bảo mật và kiến trúc repo (monorepo vs polyrepo), đội platform cần chọn mô hình pipeline và chiến lược đánh phiên bản phù hợp.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí thiết kế</th>
+        <th>Rebuild theo nhánh môi trường (Anti-pattern)</th>
+        <th>Build Once + Promote theo Digest (Khuyến nghị)</th>
+        <th>Monorepo Affected-Graph Pipeline</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Tính nhất quán Artifact</strong></td>
+        <td>Thấp — binary giữa Staging và Prod có thể khác nhau</td>
+        <td>Tuyệt đối — cùng một SHA-256 digest xuyên suốt</td>
+        <td>Tuyệt đối — chỉ build lại service có hash đầu vào đổi</td>
+      </tr>
+      <tr>
+        <td><strong>Thời gian phản hồi CI</strong></td>
+        <td>Chậm — lặp lại toàn bộ bước biên dịch và tải gói</td>
+        <td>Nhanh — chỉ biên dịch 1 lần, promote mất vài giây</td>
+        <td>Rất nhanh nhờ remote build cache (Bazel/Turbo/Buildx)</td>
+      </tr>
+      <tr>
+        <td><strong>Khả năng kiểm toán &amp; Rollback</strong></td>
+        <td>Khó đối chiếu chính xác mã nào đang chạy</td>
+        <td>Rõ ràng — biết chính xác commit, SemVer và chữ ký</td>
+        <td>Rõ ràng nếu gắn provenance cho từng target artifact</td>
+      </tr>
+      <tr>
+        <td><strong>Độ phức tạp vận hành</strong></td>
+        <td>Thấp lúc đầu, rất cao khi hệ thống lớn lên</td>
+        <td>Trung bình — yêu cầu tách sạch runtime config</td>
+        <td>Cao — cần đội platform duy trì dependency graph</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="semver-and-workflow">
+  <h2>3. Thiết kế Pipeline thực chiến: Fail-Fast, SemVer, Concurrency và OIDC</h2>
+  <p>Một CI/CD workflow sản xuất tốt phải giải quyết đồng thời bốn vấn đề kỹ thuật: <strong>fail-fast</strong> (chạy kiểm tra rẻ và nhanh như lint, typecheck, unit test trước khi build image nặng), <strong>quản lý phiên bản theo Semantic Versioning (SemVer)</strong> để sắp xếp và phân biệt bản pre-release (<code>v2.1.0-rc.1</code>) với bản ổn định (<code>v2.1.0</code>), <strong>khóa đồng thời (concurrency control)</strong> nhằm ngăn hai lần chạy deploy đè lên nhau trên cùng môi trường, và <strong>xác thực ngắn hạn qua OIDC</strong> thay cho AWS Access Key hay service account key tĩnh.</p>
+  <p>Đoạn workflow GitHub Actions dưới đây minh họa cấu trúc chuẩn gồm ba stage độc lập truyền duy nhất <code>image_digest</code> qua output, sử dụng OIDC và environment protection gate:</p>
+  <pre><code class="language-yaml">name: Build Once &amp; Promote
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Lint &amp; Race Tests
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+  build-artifact:
+    needs: verify
+    runs-on: ubuntu-24.04
+    outputs:
+      image_digest: ${{ steps.push.outputs.digest }}
+      release_version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - id: meta
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            VERSION="0.0.0-sha.${GITHUB_SHA::7}"
+          fi
+          echo "version=${VERSION}" &gt;&gt; "$GITHUB_OUTPUT"
+      - uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@48aba3b46d1b1fec4febb7c5d0c644b249a11355
+        with:
+          push: true
+          tags: ghcr.io/org/order-api:${{ steps.meta.outputs.version }}
+          cache-from: type=registry,ref=ghcr.io/org/order-api:buildcache
+          cache-to: type=registry,ref=ghcr.io/org/order-api:buildcache,mode=max
+
+  promote-staging:
+    needs: build-artifact
+    runs-on: ubuntu-24.04
+    environment: staging
+    concurrency:
+      group: deploy-staging-order-api
+      cancel-in-progress: false
+    steps:
+      - name: Assume Cloud Role via OIDC (no static key)
+        uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/ci-promote-staging
+          aws-region: ap-southeast-1
+      - name: Promote Immutable Digest
+        run: |
+          ./scripts/promote-manifest.sh staging \
+            "ghcr.io/org/order-api@${{ needs.build-artifact.outputs.image_digest }}"
+
+  promote-production:
+    needs: [build-artifact, promote-staging]
+    if: startsWith(github.ref, 'refs/tags/v') &amp;&amp; !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: deploy-production-order-api
+      cancel-in-progress: false
+    steps:
+      - name: Promote Verified Digest to Production
+        run: |
+          ./scripts/promote-manifest.sh production \
+            "ghcr.io/org/order-api@${{ needs.build-artifact.outputs.image_digest }}"</code></pre>
+  <p>Lưu ý hai chi tiết quan trọng trong workflow trên: thứ nhất, mọi third-party action đều được <strong>ghim theo full commit SHA</strong> (thay vì tag di động như <code>@v4</code> có thể bị chiếm đoạt trong chuỗi cung ứng); thứ hai, <code>cancel-in-progress: false</code> cho job triển khai đảm bảo pipeline không bao giờ cắt ngang một đợt rollout đang chạy dở dang, mà xếp hàng đợi lần lượt để bảo toàn trạng thái nhất quán.</p>
+</section>
+
+<section id="pipeline-speed-and-flakiness">
+  <h2>4. Kiểm soát tốc độ Pipeline và bệnh Flaky Test</h2>
+  <p>Theo kinh nghiệm vận hành ở quy mô lớn, khi thời gian phản hồi CI vượt quá 10–12 phút, kỹ sư sẽ bắt đầu chuyển ngữ cảnh sang tác vụ khác và gộp nhiều sửa đổi vào một PR lớn hơn để "đỡ mất công chờ CI", vô tình phá vỡ nhịp độ delivery. Giữ CI nhanh đòi hỏi phân tầng rõ ràng: PR checks chạy song song (matrix/sharding) hoàn thành dưới 8 phút; các bộ kiểm thử tải nặng hoặc soak test chạy bất đồng bộ sau merge hoặc theo lịch hàng đêm.</p>
+  <p>Kẻ thù lớn thứ hai của CI/CD là <strong>flaky tests</strong> — những test lúc xanh lúc đỏ mà không có thay đổi mã nguồn (thường do phụ thuộc đồng hồ hệ thống, thứ tự map ngẫu nhiên, port xung đột hoặc mạng ngoài). Nếu đội ngũ quen với phản xạ bấm nút "Re-run failed jobs" cho đến khi xanh, độ tin cậy của toàn bộ cổng chất lượng sụp đổ và lỗi thật sẽ lọt qua. Quy chuẩn vận hành là theo dõi tỷ lệ flake trên từng test case: bất kỳ test nào flake vượt quá 1% số lần chạy phải bị cách ly (quarantine) ngay lập tức và mở ticket sửa trong vòng 48 giờ.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi thực tế thường gặp trong kiến trúc CI/CD</h2>
+  <ul>
+    <li><strong>Trộn lẫn biến môi trường lúc build (Build-time Env Coupling):</strong> Nướng cứng <code>NEXT_PUBLIC_API_URL</code> hoặc endpoint nội bộ của staging vào gói artifact khiến phải rebuild lại toàn bộ khi lên production. <em>Khắc phục:</em> Tách cấu hình sang runtime injection (ConfigMap, API endpoint trả config khởi động hoặc biến môi trường server-side).</li>
+    <li><strong>Dùng <code>cancel-in-progress: true</code> cho job Deploy:</strong> Hai commit đẩy liên tiếp khiến job deploy đầu tiên bị hủy đột ngột giữa chừng khi đang chạy Helm upgrade hoặc DB migration, để lại release ở trạng thái <code>pending-upgrade</code> bị khóa cứng. <em>Khắc phục:</em> Chỉ bật <code>cancel-in-progress: true</code> cho PR validation; luôn đặt <code>false</code> (xếp hàng tuần tự) cho mọi job thay đổi trạng thái môi trường.</li>
+    <li><strong>Phân quyền quá rộng (Over-privileged CI Tokens) và khóa tĩnh lâu dài:</strong> Lưu AWS IAM Access Key hoặc kubeconfig cluster-admin cố định trong CI secrets khiến chỉ một PR độc hại hoặc dependency bị nhiễm mã độc trong bước test có thể đánh cắp quyền điều khiển toàn bộ production. <em>Khắc phục:</em> Cô lập job test khỏi job deploy, dùng OIDC token ngắn hạn có điều kiện <code>sub</code> (chỉ cho phép nhánh <code>main</code> hoặc tag chính thức đảm nhận role production).</li>
+    <li><strong>So sánh phiên bản SemVer bằng chuỗi ký tự thuần túy:</strong> Sắp xếp phiên bản theo thứ tự từ điển khiến <code>v1.9.0</code> bị coi là mới hơn <code>v1.10.0</code>, hoặc đẩy nhầm bản pre-release <code>v2.0.0-alpha.1</code> lên production. <em>Khắc phục:</em> Luôn phân tích và so sánh phiên bản bằng bộ parser chuẩn SemVer 2.0 và kiểm tra rõ phần pre-release trước khi promote production.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc Least Privilege cho Runner</strong>Không bao giờ cấp quyền ghi vào registry production hay truy cập secrets triển khai trong cùng một job chạy mã nguồn chưa được duyệt từ Pull Request bên ngoài (fork PR). Hãy tách cứng ranh giới giữa pha <code>verify</code> không đặc quyền và pha <code>build-artifact</code> / <code>promote</code> chỉ chạy trên nhánh được bảo vệ.</div>
+
+<section id="checklist">
+  <h2>6. Checklist kiến trúc CI/CD chuẩn Production</h2>
+  <ul class="checklist">
+    <li>Artifact chỉ được biên dịch một lần duy nhất; mọi môi trường triển khai cùng một SHA-256 digest bất biến.</li>
+    <li>Pipeline áp dụng <code>concurrency</code> với <code>cancel-in-progress: false</code> cho các job deploy nhằm loại bỏ race condition.</li>
+    <li>Xác thực cloud và registry sử dụng OIDC token ngắn hạn thay vì khóa tĩnh dài hạn.</li>
+    <li>Tất cả third-party CI actions/plugins được ghim chặt theo full commit SHA và quét định kỳ.</li>
+    <li>Quy tắc SemVer 2.0 tách bạch rõ bản pre-release (<code>-rc</code>, <code>-alpha</code>) và chặn tự động promote bản thử nghiệm lên production.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://semver.org/">Semantic Versioning 2.0.0 Specification</a></li>
+    <li><a href="https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/about-security-hardening-with-openid-connect">GitHub Docs — Security Hardening with OpenID Connect (OIDC)</a></li>
+    <li><a href="https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs">GitHub Docs — Control the Concurrency of Workflows and Jobs</a></li>
+    <li><a href="https://martinfowler.com/bliki/DeploymentPipeline.html">Martin Fowler — Deployment Pipeline</a></li>
+  </ul>
+</section>

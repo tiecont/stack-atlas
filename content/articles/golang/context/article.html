@@ -1,17 +1,70 @@
-<h2 id="s1">1. Context giải quyết gì?</h2><p class="lead">Context truyền deadline, cancellation signal và request-scoped metadata xuyên qua call graph.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Context đi xuyên call graph">
+<h2 id="s1">1. Context giải quyết bài toán gì?</h2>
+<p class="lead"><code>context.Context</code> là hợp đồng chuẩn của hệ sinh thái Go để truyền deadline, tín hiệu cancellation và metadata gắn với phạm vi request đi xuyên suốt call graph từ HTTP/gRPC handler xuống tới database và outbound client.</p>
+<p><code>Context</code> là bất biến và an toàn đọc đồng thời. <code>WithCancel</code>/<code>WithTimeout</code> tạo cây phân cấp: hủy nút cha tự động lan xuống mọi nhánh con mà không ảnh hưởng tới cha hay nhánh anh em.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Context đi xuyên call graph">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Context đi xuyên call graph</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">HTTP handler</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Service</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">DB / API</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Một request bị hủy có thể dừng cả chuỗi công việc.</text></svg><figcaption>Một request bị hủy có thể dừng cả chuỗi công việc.</figcaption></figure><pre><span class="code-label">Go</span><code>func Handle(ctx context.Context) error {
-    return service.Do(ctx)
-}</code></pre><h2 id="s2">2. Deadline và timeout</h2><pre><span class="code-label">Go</span><code>ctx, cancel := context.WithTimeout(parent, 2*time.Second)
-defer cancel()
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Một request bị hủy có thể dừng cả chuỗi công việc.</text></svg><figcaption>Một request bị hủy có thể dừng cả chuỗi công việc.</figcaption></figure>
 
-err := client.Call(ctx)</code></pre><h2 id="s3">3. Cancellation</h2><p>Khi client disconnect hoặc upstream không còn cần kết quả, context có thể báo cho downstream dừng sớm.</p><pre><span class="code-label">Go</span><code>select {
-case &lt;-ctx.Done():
-    return ctx.Err()
-case job := &lt;-jobs:
-    return process(job)
-}</code></pre><h2 id="s4">4. Context Values</h2><p>Value dành cho request-scoped metadata như trace ID, không phải nơi nhét dependency, config hay optional parameters.</p><h2 id="s5">5. Một vài rule quan trọng</h2><div class="callout"><strong>Convention</strong>Context thường là parameter đầu tiên, tên <code>ctx</code>; đừng lưu Context vào struct lâu dài; và luôn gọi cancel function khi bạn tạo child context có cancel/timeout.</div>
+<h2 id="s2">2. Deadline, Cause và <code>WithoutCancel</code> trong Go hiện đại</h2>
+<p>Từ Go 1.20–1.21, <code>WithCancelCause</code> / <code>WithTimeoutCause</code> cho phép gắn lỗi nghiệp vụ gốc (đọc qua <code>context.Cause(ctx)</code>), còn <code>context.WithoutCancel(ctx)</code> giữ nguyên trace values nhưng tách khỏi tín hiệu hủy HTTP để chạy tác vụ hậu kỳ ngắn có timeout riêng.</p>
+<pre><span class="code-label">go</span><code class="language-go">func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
+    // Gắn timeout và nguyên nhân rõ ràng cho lời gọi downstream
+    ctx, cancel := context.WithTimeoutCause(
+        r.Context(),
+        1500*time.Millisecond,
+        errors.New("payment gateway budget exceeded"),
+    )
+    defer cancel()
+
+    orderID, err := h.svc.Create(ctx, r.Body)
+    if err != nil {
+        http.Error(w, context.Cause(ctx).Error(), http.StatusGatewayTimeout)
+        return
+    }
+
+    // Audit bất đồng bộ: giữ trace value nhưng không bị cancel khi HTTP trả xong
+    auditCtx, auditCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+    go func() {
+        defer auditCancel()
+        _ = h.audit.Record(auditCtx, orderID)
+    }()
+
+    w.WriteHeader(http.StatusCreated)
+}</code></pre>
+
+<h2 id="s3">3. Tích hợp <code>ctx.Done()</code> và <code>context.AfterFunc</code></h2>
+<p>Khi goroutine đang chờ channel, dùng <code>select</code> với <code>&lt;-ctx.Done()</code>. Nếu cần gắn callback dọn dẹp lên tài nguyên không hỗ trợ context (như hủy một lock hoặc đóng kết nối mạng), <code>context.AfterFunc(ctx, fn)</code> cho phép đăng ký hàm chạy đúng một lần khi context hủy mà không cần tự spawn một watcher goroutine thừa.</p>
+<pre><span class="code-label">go</span><code class="language-go">stop := context.AfterFunc(ctx, func() {
+    _ = conn.SetDeadline(time.Now())
+})
+defer stop() // gỡ callback ngay khi thao tác xong bình thường</code></pre>
+
+<h2 id="s4">4. Context Values: chỉ dùng cho dữ liệu xuyên tầng</h2>
+<p><code>context.WithValue</code> lưu dữ liệu theo danh sách liên kết bất biến và tra cứu tuyến tính O(n). Chỉ đặt metadata xuyên biên giới tiến trình như trace ID, request ID hoặc auth principal; luôn khai báo kiểu khóa riêng không export (<code>type traceKey struct{}</code>) để hai package không bao giờ ghi đè khóa của nhau. Không bao giờ giấu dependency (logger, DB pool) hay tham số nghiệp vụ bắt buộc vào context.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Hàm tạo Context</th><th>Kế thừa cancel cha</th><th>Bắt buộc gọi <code>cancel()</code></th><th>Mục đích sử dụng</th></tr></thead>
+<tbody>
+<tr><td><code>WithCancel</code> / <code>WithCancelCause</code></td><td>Có</td><td>Có (<code>defer cancel()</code>)</td><td>Hủy chủ động nhóm goroutine kèm lý do</td></tr>
+<tr><td><code>WithTimeout</code> / <code>WithDeadline</code></td><td>Có (lấy mốc sớm hơn)</td><td>Có (dừng timer sớm)</td><td>Áp ngân sách thời gian cho RPC/DB</td></tr>
+<tr><td><code>WithoutCancel</code></td><td>Không (giữ nguyên Value)</td><td>Không (nên bọc thêm timeout)</td><td>Cleanup, audit, metric hậu HTTP response</td></tr>
+<tr><td><code>WithValue</code></td><td>Có</td><td>Không</td><td>Request-scoped metadata (trace/auth ID)</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Quy tắc kỷ luật với Context</h2>
+<div class="callout"><strong>Convention</strong>Luôn truyền <code>ctx context.Context</code> làm tham số đầu tiên của hàm; không bao giờ lưu <code>ctx</code> vào trường của struct sống lâu; không truyền <code>nil</code> context (dùng <code>context.TODO()</code> khi chưa rõ); và luôn gọi <code>defer cancel()</code> ngay dưới lệnh tạo child context.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Rò rỉ bộ nhớ do quên gọi <code>defer cancel()</code>:</strong> Khi tạo child context từ một parent context sống lâu (ví dụ root context của background daemon), nút con được ghim trong map <code>children</code> của nút cha cùng một timer nội bộ cho tới khi hết hạn hoặc cha bị hủy. Quên <code>cancel()</code> khiến map phình dần tới OOM. Bật <code>go vet ./...</code> (bộ kiểm tra <code>lostcancel</code>) để bắt lỗi lúc biên dịch.</li>
+<li><strong>Lưu <code>ctx</code> trong struct gây hỏng các request sau:</strong> Một client hoặc repository lưu nhầm <code>ctx</code> của request đầu tiên vào trường struct sẽ khiến mọi lời gọi tiếp theo thất bại ngay với <code>context.Canceled</code> ngay khi request đầu hoàn tất.</li>
+<li><strong>Gắn <code>WithValue</code> bằng chuỗi trần <code>"userID"</code>:</strong> Hai middleware độc lập cùng dùng key kiểu <code>string</code> dễ âm thầm ghi đè giá trị của nhau, tạo bug phân quyền cực kỳ khó lần. Luôn định nghĩa kiểu unexported <code>type ctxKey int</code> và viết hàm getter/setter tường minh.</li>
+</ul>
+</section>

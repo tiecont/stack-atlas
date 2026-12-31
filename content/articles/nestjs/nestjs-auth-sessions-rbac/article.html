@@ -1,0 +1,252 @@
+<p class="lead">Rất nhiều hệ thống NestJS sao chép mẫu JWT không có thu hồi tức thì từ tutorial, dẫn tới không thể khóa phiên khi người dùng đổi mật khẩu hay lộ token. Bài viết này phân tích kiến trúc <strong>Authentication &amp; Authorization chuẩn production</strong>: khi nào dùng <strong>Opaque Session Cookie</strong> băm SHA-256, cách cài đặt <strong>JWT Refresh Token Rotation kèm Reuse Detection</strong>, và chuỗi <strong>NestJS Guards</strong> thực thi RBAC + tenant scoping theo nguyên tắc fail-closed.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Chuỗi xác thực và phân quyền trong NestJS gồm SessionAuthGuard hoặc JWT Guard, PermissionGuard dùng Reflector và TenantScopeGuard">
+    <defs>
+      <marker id="arr-nestjs-auth-sessions-rbac-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-nestjs-auth-sessions-rbac-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-auth-sessions-rbac-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="23" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">NestJS AuthN + AuthZ Defense Chain (Fail-Closed Guards)</text>
+
+    <rect x="16" y="46" width="128" height="74" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="80" y="67" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Client Request</text>
+    <text x="80" y="84" text-anchor="middle" fill="#334155" font-size="8.5">HttpOnly Cookie</text>
+    <text x="80" y="99" text-anchor="middle" fill="#334155" font-size="8.5">or Bearer JWT</text>
+    <text x="80" y="113" text-anchor="middle" fill="#0369a1" font-size="8">+ CSRF / Origin</text>
+
+    <rect x="168" y="46" width="160" height="74" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="248" y="67" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">1. AuthN Guard</text>
+    <text x="248" y="84" text-anchor="middle" fill="#78350f" font-size="8.5">SHA-256 lookup / Verify</text>
+    <text x="248" y="99" text-anchor="middle" fill="#78350f" font-size="8.5">Check status === ACTIVE</text>
+    <text x="248" y="113" text-anchor="middle" fill="#92400e" font-size="8">Bind req.principal + ALS</text>
+
+    <rect x="352" y="46" width="166" height="74" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+    <text x="435" y="67" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">2. PermissionGuard</text>
+    <text x="435" y="84" text-anchor="middle" fill="#334155" font-size="8.5">Reflector metadata</text>
+    <text x="435" y="99" text-anchor="middle" fill="#334155" font-size="8.5">@RequirePermissions()</text>
+    <text x="435" y="113" text-anchor="middle" fill="#7e22ce" font-size="8">Empty/missing =&gt; 403</text>
+
+    <rect x="542" y="46" width="162" height="74" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="623" y="67" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">3. Tenant &amp; Handler</text>
+    <text x="623" y="84" text-anchor="middle" fill="#334155" font-size="8.5">Verify org membership</text>
+    <text x="623" y="99" text-anchor="middle" fill="#334155" font-size="8.5">Run in FORCE RLS Tx</text>
+    <text x="623" y="113" text-anchor="middle" fill="#0f766e" font-size="8">Emit Audit Log</text>
+
+    <line x1="144" y1="83" x2="166" y2="83" stroke="#0284c7" stroke-width="1.7" marker-end="url(#arr-nestjs-auth-sessions-rbac-blue)"/>
+    <line x1="328" y1="83" x2="350" y2="83" stroke="#0284c7" stroke-width="1.7" marker-end="url(#arr-nestjs-auth-sessions-rbac-blue)"/>
+    <line x1="518" y1="83" x2="540" y2="83" stroke="#0d9488" stroke-width="1.7" marker-end="url(#arr-nestjs-auth-sessions-rbac-teal)"/>
+
+    <rect x="168" y="148" width="536" height="50" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="436" y="169" text-anchor="middle" fill="#991b1b" font-size="10.5" font-weight="700">Token Lifecycle &amp; Compromise Containment</text>
+    <text x="436" y="187" text-anchor="middle" fill="#7f1d1d" font-size="8.5">Session: lưu SHA-256 hash trong DB/Redis (thu hồi tức thì) · JWT: Access 5–15p + Refresh Rotation &amp; Family Revocation</text>
+
+    <line x1="248" y1="120" x2="248" y2="146" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-nestjs-auth-sessions-rbac-red)"/>
+  </svg>
+  <figcaption>Xác thực (AuthN) chỉ xác nhận danh tính và gắn principal vào request/ALS; phân quyền (AuthZ) tách riêng bằng PermissionGuard đọc metadata fail-closed rồi đi vào phạm vi tenant được bảo vệ bởi RLS.</figcaption>
+</figure>
+
+<section id="session-vs-jwt-architecture">
+  <h2>1. Chọn đúng mô hình xác thực: Opaque Session Cookie hay JWT Refresh Rotation</h2>
+  <p>Câu hỏi kiến trúc đầu tiên khi xây dựng module <code>identity</code> trên NestJS là nên dùng <strong>Stateful Opaque Session Cookie</strong> hay <strong>Stateless JWT + Refresh Token</strong>. Rất nhiều đội ngũ chọn JWT theo thói quen ngay cả khi toàn bộ web app và API đứng chung một domain (first-party SaaS), rồi sau đó lại phải chắp vá thêm bảng blacklist trong Redis để giải quyết bài toán đăng xuất và khóa tài khoản khẩn cấp — vô tình đánh mất tính stateless mà vẫn gánh trọn độ phức tạp của JWT.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>Opaque Session Cookie (Hashed)</th>
+        <th>Short-lived JWT + Refresh Rotation</th>
+        <th>Khuyến nghị Production</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Thu hồi phiên tức thì (Revocation)</strong></td>
+        <td>Tức thì 100% (xóa/đánh dấu revoked trong DB/Redis)</td>
+        <td>Access token vẫn hợp lệ tới khi hết hạn (5–15 phút) trừ khi có denylist</td>
+        <td>Ưu tiên <strong>Opaque Session</strong> cho Web SaaS &amp; BFF đòi hỏi khóa phiên ngay lập tức</td>
+      </tr>
+      <tr>
+        <td><strong>Rủi ro rò rỉ trên trình duyệt</strong></td>
+        <td>Thấp khi đặt <code>HttpOnly; Secure; SameSite=Lax</code> (chống XSS đọc token)</td>
+        <td>Rất cao nếu lưu trong <code>localStorage</code>; an toàn hơn khi giữ trong memory + HttpOnly refresh cookie</td>
+        <td>Không bao giờ lưu access/refresh token vào <code>localStorage</code></td>
+      </tr>
+      <tr>
+        <td><strong>Bảo vệ CSRF</strong></td>
+        <td>Bắt buộc (<code>SameSite=Lax/Strict</code> + kiểm tra <code>Origin</code>/CSRF token cho mutation)</td>
+        <td>Không cần cho header <code>Authorization: Bearer</code>, nhưng vẫn cần cho endpoint <code>/refresh</code> dùng cookie</td>
+        <td>Luôn xác thực <code>Origin</code>/<code>Fetch-Metadata</code> cho mọi cookie-auth mutation</td>
+      </tr>
+      <tr>
+        <td><strong>Đa dịch vụ / Mobile / Third-party API</strong></td>
+        <td>Cần BFF hoặc introspection nội bộ</td>
+        <td>Tự xác minh bằng chữ ký bất đối xứng (<code>EdDSA</code> / <code>RS256</code> qua JWKS)</td>
+        <td>Dùng JWT ngắn hạn cho Mobile app, CLI và machine-to-machine OAuth2</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Với mô hình <strong>Opaque Session</strong> chuẩn bảo mật, máy chủ sinh token ngẫu nhiên mật mã tối thiểu 256-bit (<code>randomBytes(32).toString('base64url')</code>), chỉ trả raw token một lần duy nhất qua <code>Set-Cookie</code>, còn trong PostgreSQL/Redis chỉ lưu <strong>băm SHA-256</strong> (<code>token_hash</code>). Ngay cả khi kẻ tấn công đánh cắp được bản sao lưu database, chúng cũng không thể tái tạo cookie phiên đang hoạt động.</p>
+</section>
+
+<section id="jwt-rotation-reuse-detection">
+  <h2>2. Cơ chế Refresh Token Rotation và Reuse Detection chống đánh cắp phiên</h2>
+  <p>Nếu hệ thống của bạn bắt buộc dùng JWT (ví dụ ứng dụng di động hoặc hệ sinh thái đa dịch vụ), quy tắc tối thiểu trên production là giữ <strong>Access Token cực ngắn (5–15 phút)</strong> ký bằng khóa bất đối xứng (<code>RS256</code> hoặc <code>EdDSA</code>) có trường <code>kid</code> hỗ trợ xoay khóa qua JWKS, kết hợp với <strong>Refresh Token dùng một lần (Rotation)</strong> gắn theo <code>family_id</code>.</p>
+  <p>Mỗi lần client gọi <code>POST /auth/refresh</code> với Refresh Token R1, máy chủ kiểm tra trong giao dịch database (<code>SELECT ... FOR UPDATE</code>): nếu R1 đang ở trạng thái <code>ACTIVE</code>, máy chủ đánh dấu R1 là <code>ROTATED</code> và cấp phát cặp Access Token mới cùng Refresh Token R2 thuộc chung <code>family_id</code>. Điểm mấu chốt nằm ở <strong>Reuse Detection</strong>: giả sử kẻ tấn công đánh cắp được R1 trước đó và đem đổi sau khi người dùng hợp pháp đã xoay sang R2 (hoặc ngược lại). Khi máy chủ thấy một token mang trạng thái <code>ROTATED</code> bị gửi lại, đó là bằng chứng chắc chắn token đã bị rò rỉ; hệ thống lập tức <strong>thu hồi toàn bộ chuỗi <code>family_id</code> đó</strong>, ghi sự kiện cảnh báo bảo mật (<code>auth_refresh_reuse_detected</code>) và buộc người dùng đăng nhập lại.</p>
+  <p>Để tránh tình huống oan uổng khi hai tab trình duyệt hoặc kết nối mạng di động chập chờn cùng gọi refresh cách nhau vài trăm mili-giây, nhiều hệ thống áp dụng cửa sổ ân hạn (leeway) ngắn 5–10 giây kèm khóa <code>SELECT ... FOR UPDATE</code> chỉ cho phép trả về token mới nếu trùng thiết bị/fingerprint, nhưng tuyệt đối không mở rộng cửa sổ này quá vài giây.</p>
+</section>
+
+<section id="guards-rbac-implementation">
+  <h2>3. Triển khai SessionAuthGuard và Fail-Closed PermissionGuard trong NestJS</h2>
+  <p>Mẫu thiết kế chuẩn là tách bạch hoàn toàn hai lớp Guard: <code>SessionAuthGuard</code> chịu trách nhiệm xác thực danh tính (AuthN), kiểm tra trạng thái tài khoản (<code>ACTIVE</code>), gắn <code>req.principal</code> và đẩy <code>accountId</code> vào <code>AsyncLocalStorage</code>; còn <code>PermissionGuard</code> chịu trách nhiệm phân quyền (AuthZ) bằng <code>Reflector</code> theo cơ chế <strong>fail-closed</strong> (nếu developer quên gắn decorator quyền hoặc danh sách quyền rỗng, mặc định trả <code>403 Forbidden</code> thay vì cho qua):</p>
+  <pre><code class="language-typescript">import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  SetMetadata,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { createHash } from 'node:crypto';
+import type { Request } from 'express';
+
+export const REQUIRED_PERMISSIONS_KEY = 'required_permissions';
+export const IS_PUBLIC_ROUTE_KEY = 'is_public_route';
+
+export const RequirePermissions = (...permissions: string[]) =&gt;
+  SetMetadata(REQUIRED_PERMISSIONS_KEY, permissions);
+
+export const PublicRoute = () =&gt; SetMetadata(IS_PUBLIC_ROUTE_KEY, true);
+
+export interface AuthenticatedPrincipal {
+  readonly accountId: string;
+  readonly sessionId: string;
+  readonly orgId: string | null;
+  readonly permissions: ReadonlySet&lt;string&gt;;
+}
+
+export interface AuthenticatedRequest extends Request {
+  principal?: AuthenticatedPrincipal;
+}
+
+export function hashOpaqueToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken, 'utf8').digest('hex');
+}
+
+@Injectable()
+export class SessionAuthGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly sessionLookup: {
+      findActiveByHash(hash: string): Promise&lt;{
+        sessionId: string;
+        accountId: string;
+        accountStatus: string;
+        orgId: string | null;
+        permissions: string[];
+      } | null&gt;;
+    },
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise&lt;boolean&gt; {
+    const isPublic = this.reflector.getAllAndOverride&lt;boolean&gt;(
+      IS_PUBLIC_ROUTE_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isPublic) return true;
+
+    const req = context.switchToHttp().getRequest&lt;AuthenticatedRequest&gt;();
+    const rawCookie = this.extractCookie(req.headers.cookie, '__Host-session');
+    if (!rawCookie) throw new UnauthorizedException();
+
+    const session = await this.sessionLookup.findActiveByHash(
+      hashOpaqueToken(rawCookie),
+    );
+    if (!session || session.accountStatus !== 'ACTIVE') {
+      throw new UnauthorizedException();
+    }
+
+    req.principal = {
+      accountId: session.accountId,
+      sessionId: session.sessionId,
+      orgId: session.orgId,
+      permissions: new Set(session.permissions),
+    };
+    return true;
+  }
+
+  private extractCookie(header: string | undefined, name: string): string | null {
+    if (!header) return null;
+    for (const part of header.split(';')) {
+      const [key, ...rest] = part.trim().split('=');
+      if (key === name) return decodeURIComponent(rest.join('='));
+    }
+    return null;
+  }
+}
+
+@Injectable()
+export class PermissionGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const req = context.switchToHttp().getRequest&lt;AuthenticatedRequest&gt;();
+    if (!req.principal) throw new UnauthorizedException();
+
+    const required = this.reflector.getAllAndOverride&lt;string[]&gt;(
+      REQUIRED_PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    // Fail-closed: missing or empty metadata rejects with 403
+    if (!Array.isArray(required) || required.length === 0) {
+      throw new ForbiddenException();
+    }
+
+    const granted = required.every((perm) =&gt; req.principal!.permissions.has(perm));
+    if (!granted) throw new ForbiddenException();
+    return true;
+  }
+}</code></pre>
+  <p>Lưu ý tiền tố tên cookie <code>__Host-session</code>: trình duyệt hiện đại chỉ chấp nhận cookie mang tiền tố <code>__Host-</code> nếu nó có đồng thời cờ <code>Secure</code>, <code>Path=/</code> và không đặt thuộc tính <code>Domain</code>, giúp chống tấn công cookie tossing từ các subdomain kém tin cậy hơn.</p>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes bảo mật phổ biến trong NestJS Auth/RBAC</h2>
+  <ul>
+    <li><strong>BOLA / IDOR vì chỉ kiểm tra Role toàn cục mà bỏ quên quyền sở hữu theo Tenant:</strong> Một tài khoản có quyền <code>invoice:read</code> ở Tổ chức A gửi request <code>GET /v1/orgs/org-B/invoices/123</code>. Nếu <code>PermissionGuard</code> chỉ kiểm tra danh sách quyền phẳng mà không đối chiếu <code>orgId</code> trong ngữ cảnh membership (và không áp PostgreSQL FORCE RLS), người dùng đọc được toàn bộ hóa đơn của Tổ chức B.</li>
+    <li><strong>Quên gắn <code>@UseGuards(SessionAuthGuard)</code> trên một route mới tạo:</strong> Khi chọn chiến lược opt-in (gắn Guard thủ công trên từng controller), chỉ một developer quên decorator ở endpoint mới là tạo ra lỗ hổng truy cập ẩn danh. Giải pháp chuẩn là đăng ký <code>SessionAuthGuard</code> thành <strong>Global Guard</strong> qua <code>APP_GUARD</code> (default-deny), và chỉ mở ngoại lệ tường minh bằng <code>@PublicRoute()</code> cho <code>/health</code>, <code>/login</code>, <code>/webhook</code>.</li>
+    <li><strong>Nhồi toàn bộ quyền (permissions) vào JWT có TTL dài hàng ngày:</strong> Khi admin hạ quyền một nhân viên vừa nghỉ việc, chiếc JWT vẫn chứa mảng <code>permissions: ["admin:delete"]</code> và tiếp tục hợp lệ cho tới khi hết hạn. Hãy giữ Access Token ngắn hạn (5–10 phút) hoặc tra cứu bảng quyền/phiên được cache ngắn hạn có xóa chủ động (invalidation) theo sự kiện thay đổi vai trò.</li>
+    <li><strong>Chấp nhận thuật toán JWT linh hoạt hoặc bí mật yếu:</strong> Không ghim tường minh danh sách <code>algorithms: ['EdDSA']</code> hoặc <code>['RS256']</code> khi gọi <code>jwt.verify()</code> mở đường cho tấn công nhầm lẫn thuật toán (algorithm confusion). Đồng thời, mật khẩu người dùng phải băm bằng <code>Argon2id</code> (hoặc <code>scrypt</code> với salt ngẫu nhiên từng tài khoản) chứ không bao giờ dùng SHA-256 thuần.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng trả thông báo lỗi Auth quá chi tiết</strong>Với các lỗi đăng nhập (sai email vs sai mật khẩu vs tài khoản bị khóa) hoặc lỗi phiên hết hạn, luôn trả về mã và thông điệp chung nhất quán (ví dụ <code>401 Unauthorized</code>) cùng thời gian xử lý tương đương để ngăn tấn công dò tài khoản (user enumeration) và timing attack. Ghi chi tiết lý do thật (<code>invalid_credentials</code>, <code>session_revoked</code>, <code>account_suspended</code>) vào metric và structured log nội bộ.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Xác thực và Phân quyền chuẩn Production</h2>
+  <ul class="checklist">
+    <li>Áp dụng Global <code>APP_GUARD</code> mặc định từ chối (default-deny) và chỉ mở đường công khai có chủ đích bằng <code>@PublicRoute()</code>.</li>
+    <li>Chỉ lưu <strong>SHA-256 hash</strong> của opaque session token hoặc refresh token trong database; cookie dùng tiền tố <code>__Host-</code> với <code>HttpOnly; Secure; SameSite=Lax</code>.</li>
+    <li>Nếu dùng JWT: giữ Access Token 5–15 phút, ghim thuật toán bất đối xứng (<code>EdDSA</code>/<code>RS256</code>), xoay Refresh Token một lần kèm Reuse Detection thu hồi cả family.</li>
+    <li>Thiết kế <code>PermissionGuard</code> theo nguyên tắc fail-closed (thiếu metadata quyền =&gt; <code>403</code>) và luôn ràng buộc quyền với <code>orgId</code>/resource ownership.</li>
+    <li>Chống CSRF cho mọi mutation dựa trên cookie (xác thực <code>Origin</code>/<code>Sec-Fetch-Site</code>), áp rate limit riêng cho <code>/login</code>, <code>/refresh</code>, <code>/mfa</code> và ghi immutable audit log cho mọi thay đổi vai trò/phiên.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.nestjs.com/security/authentication">NestJS Documentation — Authentication</a></li>
+    <li><a href="https://docs.nestjs.com/security/authorization">NestJS Documentation — Authorization</a></li>
+    <li><a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">OWASP Cheat Sheet Series — Session Management</a></li>
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc9700">RFC 9700 — Best Current Practice for OAuth 2.0 Security</a></li>
+    <li><a href="https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/">OWASP API Security Top 10 — Broken Object Level Authorization (BOLA)</a></li>
+  </ul>
+</section>

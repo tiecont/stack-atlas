@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-04-delivery-semantics
+article_slug: articles/messaging/delivery-semantics
+title: "At-most-once, At-least-once và “Exactly-once” Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 4-timeline-failure
+    prompt: "Even with auto-ack disabled and msg.Ack() placed on the very next line after db.Commit(), why is duplicate delivery still an unavoidable normal condition in at-least-once systems?"
+    prompt_vi: "Ngay cả khi đã tắt auto-ack và gọi msg.Ack() ngay ở dòng tiếp theo sau db.Commit(), vì sao duplicate delivery vẫn là tình huống bình thường không thể tránh khỏi trong hệ thống at-least-once?"
+    options:
+      - "Relational databases automatically re-publish committed transaction rows back to the broker on WAL checkpoints"
+      - "A crash, GC pause, or TCP drop in the gap between DB commit and broker ACK prevents ACK delivery, forcing redelivery"
+      - "Message brokers transmit every message twice deliberately whenever producer publisher confirms are enabled"
+      - "Turning off auto-ack disables sequence deduplication headers inside the broker's wire protocol"
+    options_vi:
+      - "Cơ sở dữ liệu quan hệ tự động phát ngược các dòng vừa commit trở lại broker mỗi kỳ WAL checkpoint"
+      - "Crash, GC pause hoặc đứt TCP trong khe hở giữa DB commit và lúc broker nhận ACK khiến broker buộc phải giao lại bản ghi"
+      - "Message broker mặc định chủ động truyền mỗi bản ghi hai lần mỗi khi producer bật publisher confirms"
+      - "Tắt auto-ack đồng thời vô hiệu hóa các header chống trùng theo sequence bên trong giao thức broker"
+    correct_index: 1
+    explanation: "Database commit and broker acknowledgement happen over two independent systems separated in time. Any failure between them triggers redelivery, so consumers must treat duplicate deliveries as valid expected input."
+    explanation_vi: "Lệnh commit database và lệnh gửi ACK về broker là hai bước tách biệt qua mạng. Bất kỳ sự cố nào rơi vào khoảng giữa hai dòng code đó đều buộc broker giao lại message, nên consumer bắt buộc phải thiết kế sẵn cho duplicate."
+  - id: q2
+    section_anchor: 2-at-least-once
+    prompt: "A report worker takes 45 seconds per job while broker AckWait is 30 seconds. Metrics show broker_redelivered_messages_total surging and heavy PostgreSQL lock contention. What is happening and what is the fix?"
+    prompt_vi: "Một worker tạo báo cáo mất 45 giây mỗi job trong khi AckWait của broker chỉ đặt 30 giây. Metric cho thấy broker_redelivered_messages_total tăng vọt kèm lock DB nặng. Chuyện gì xảy ra và cách sửa?"
+    options:
+      - "The worker is running in at-most-once mode, causing PostgreSQL triggers to replay dropped messages automatically"
+      - "Producer publisher confirms expired on the write path, causing the producer to double incoming queue volume"
+      - "Work exceeds AckWait so the broker redelivers to a second worker concurrently; set handler timeout < AckWait or send InProgress"
+      - "The broker froze all acknowledgements globally until every report worker replica finished its active batch"
+    options_vi:
+      - "Worker đang chạy chế độ at-most-once khiến trigger PostgreSQL tự động phát lại các bản ghi bị mất"
+      - "Publisher confirms hết hạn ở phía producer làm tốc độ đẩy bản ghi vào hàng đợi tăng lên gấp đôi"
+      - "Xử lý vượt AckWait nên broker giao bản sao cho worker thứ hai chạy chồng chéo; đặt handler timeout < AckWait hoặc gửi InProgress"
+      - "Broker đóng băng toàn bộ lệnh ACK cho tới khi mọi worker replica hoàn thành xong batch đang chạy"
+    correct_index: 2
+    explanation: "If handler duration outlives AckWait (or consumer_timeout), two workers process the exact same job concurrently, amplifying DB locks and load. Enforce a handler deadline strictly below AckWait, or extend leases via InProgress signals for long-running work."
+    explanation_vi: "Khi thời gian chạy handler vượt AckWait, hai worker sẽ xử lý song song cùng một message gây lock DB và khuếch đại tải. Luôn đặt context.WithTimeout trong code nhỏ hơn AckWait hoặc gửi tín hiệu InProgress gia hạn với tác vụ dài."
+  - id: q3
+    section_anchor: 3-exactly-once-scope
+    prompt: "A vendor advertises 'built-in exactly-once delivery'. Your consumer reads payment events from that broker, calls an external HTTP payment gateway, and writes PostgreSQL. How do you actually achieve end-to-end effectively-once?"
+    prompt_vi: "Một nhà cung cấp quảng cáo broker có sẵn 'exactly-once'. Consumer của bạn đọc sự kiện thanh toán từ đó, gọi cổng thanh toán HTTP ngoài và ghi PostgreSQL. Cách nào mới thực sự đạt effectively-once end-to-end?"
+    options:
+      - "Enable autoAck=true on the consumer so each payment event is removed once before calling the external gateway"
+      - "Rely on the broker's transaction coordinator to roll back the external HTTP charge automatically upon timeout"
+      - "Disable producer retries completely so network timeouts can never create duplicate events inside the broker"
+      - "Pair at-least-once delivery (confirms + manual ACK) with atomic DB idempotency and a stable gateway Idempotency-Key"
+    options_vi:
+      - "Bật autoAck=true trên consumer để mỗi sự kiện thanh toán bị lấy ra khỏi broker đúng một lần trước khi gọi cổng thanh toán"
+      - "Dựa vào transaction coordinator của broker để tự động rollback giao dịch HTTP bên ngoài khi gặp timeout"
+      - "Tắt hoàn toàn retry ở phía producer để lỗi timeout mạng không bao giờ sinh bản trùng trên broker"
+      - "Kết hợp at-least-once (confirms + manual ACK) với idempotency nguyên tử trong DB và Idempotency-Key cố định gửi sang cổng thanh toán"
+    correct_index: 3
+    explanation: "Broker-level EOS only applies inside the broker boundary (e.g., topic-to-topic). External databases and third-party APIs cannot join the broker's transaction, so real-world effectively-once is built from at-least-once delivery + idempotent state transitions + external idempotency keys."
+    explanation_vi: "Broker EOS chỉ có hiệu lực trong phạm vi nội bộ cụm broker (topic-to-topic). Database ngoài và third-party API không thể tham gia 2PC cùng broker, vì vậy thực chiến luôn xây effectively-once bằng công thức at-least-once + idempotent consumer + Idempotency-Key phía đối tác."

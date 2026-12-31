@@ -30,9 +30,9 @@
   gap: 8px;
   padding: 0 14px;
   border: 1px solid var(--brand-strong);
-  border-radius: 5px;
-  background: var(--brand-strong);
-  color: white;
+  border-radius: 6px;
+  background: var(--brand);
+  color: var(--ink-on-brand);
   font-size: 12px;
   font-weight: 750;
   text-decoration: none;
@@ -41,7 +41,7 @@
 
 .primaryLink:hover,
 .primaryButton:hover:not(:disabled) {
-  background: #04584f;
+  background: var(--brand-strong);
 }
 
 .primaryButton:disabled {
@@ -70,8 +70,8 @@
 .textarea {
   width: 100%;
   min-width: 0;
-  border: 1px solid #cbd6da;
-  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -93,7 +93,8 @@
 .input:focus,
 .select:focus,
 .textarea:focus {
-  outline: 2px solid color-mix(in srgb, var(--brand) 30%, white);
+  outline: none;
+  box-shadow: var(--focus-ring);
   border-color: var(--brand);
 }
 
@@ -116,16 +117,16 @@
 .table th {
   padding: 11px 13px;
   border-bottom: 1px solid var(--line);
-  background: #f6f8f9;
+  background: var(--surface-soft);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-xs, 12px);
   font-weight: 750;
   white-space: nowrap;
 }
 
 .table td {
   padding: 13px;
-  border-bottom: 1px solid #e8edef;
+  border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 
@@ -135,9 +136,9 @@
 
 .table code,
 .revisionCode {
-  color: #43535b;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 12px);
   overflow-wrap: anywhere;
 }
 
@@ -161,39 +162,39 @@
 
 .status {
   display: inline-flex;
-  min-height: 23px;
+  min-height: 24px;
   align-items: center;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 1px solid transparent;
-  border-radius: 3px;
-  font-size: 9px;
-  font-weight: 800;
+  border-radius: 999px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 750;
   line-height: 1.2;
   white-space: nowrap;
 }
 
 .statusDraft {
-  border-color: #d4dfe4;
-  background: #edf2f5;
-  color: #52616a;
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink);
 }
 
 .statusReview {
-  border-color: #e9d8a6;
-  background: #fff7de;
-  color: #775900;
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
 }
 
 .statusPublished {
-  border-color: #a6d7c3;
-  background: #e8f7ef;
-  color: #176248;
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
 }
 
 .statusArchived {
-  border-color: #d5dadd;
-  background: #f0f2f3;
-  color: #657078;
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
 }
 
 .tableFooter {
@@ -209,12 +210,12 @@
 .secondaryButton {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid #cbd6da;
-  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-xs, 12px);
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -253,7 +254,7 @@
 }
 
 .errorState {
-  border-left: 3px solid #b94b47;
+  border-left: 3px solid var(--danger-border);
 }
 
 .errorActions {
@@ -318,7 +319,7 @@
 .detailCell {
   min-width: 0;
   padding: 14px 16px 14px 0;
-  border-bottom: 1px solid #e8edef;
+  border-bottom: 1px solid var(--line);
 }
 
 .detailCell:nth-last-child(-n + 3) {
@@ -369,7 +370,7 @@
   gap: 12px;
   min-height: 52px;
   padding: 9px 0;
-  border-bottom: 1px solid #e8edef;
+  border-bottom: 1px solid var(--line);
   font-size: 11px;
 }
 
@@ -378,17 +379,17 @@
 }
 
 .publishedMark {
-  color: #176248;
+  color: var(--success-fg);
   font-weight: 750;
 }
 
 .notice {
   margin: 16px 0 0;
   padding: 11px 13px;
-  border-left: 3px solid #b98116;
-  background: #fff7e4;
-  color: #59430e;
-  font-size: 11px;
+  border-left: 3px solid var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  font-size: var(--text-xs, 12px);
 }
 
 .workflowSection {
@@ -441,10 +442,10 @@
 .workflowWarning {
   margin: 15px 0 0;
   padding: 11px 13px;
-  border-left: 3px solid #21805b;
-  background: #eaf6ef;
-  color: #14583f;
-  font-size: 12px;
+  border-left: 3px solid var(--success-border);
+  background: var(--success-bg);
+  color: var(--success-fg);
+  font-size: var(--text-xs, 12px);
 }
 
 .workflowSuccess h3 {
@@ -457,19 +458,19 @@
 }
 
 .workflowWarning {
-  border-left-color: #a66a13;
-  background: #fff7e4;
-  color: #60450e;
+  border-left-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
 }
 
 .workflowDialog {
   width: min(100% - 32px, 430px);
   padding: 22px;
-  border: 1px solid #cbd6da;
-  border-radius: 5px;
-  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
   color: var(--text);
-  box-shadow: 0 16px 50px rgb(19 42 45 / 24%);
+  box-shadow: var(--shadow-overlay);
 }
 
 .workflowDialog::backdrop {
@@ -508,7 +509,7 @@
   }
 
   .detailCell:nth-last-child(-n + 3) {
-    border-bottom: 1px solid #e8edef;
+    border-bottom: 1px solid var(--line);
   }
 
   .detailCell:nth-last-child(-n + 2) {
@@ -537,7 +538,7 @@
   .detailCell,
   .detailCell:nth-last-child(-n + 2),
   .detailCell:nth-last-child(-n + 3) {
-    border-bottom: 1px solid #e8edef;
+    border-bottom: 1px solid var(--line);
   }
 
   .detailCell:last-child {
@@ -657,8 +658,8 @@
 
 .outlineItem:hover,
 .outlineItemSelected {
-  border-color: #bddbd3;
-  background: #eff8f4;
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
 }
 
 .outlineItem:focus-visible,
@@ -695,12 +696,12 @@
 }
 
 .editorBlockSelected {
-  border-color: #7aa99d;
-  box-shadow: inset 3px 0 0 #2f7969;
+  border-color: var(--brand);
+  box-shadow: inset 3px 0 0 var(--brand);
 }
 
 .editorBlock[data-invalid='true'] {
-  border-color: #c76b62;
+  border-color: var(--danger-border);
 }
 
 .editorBlockHeader {
@@ -710,7 +711,7 @@
   gap: 14px;
   padding-bottom: 12px;
   margin-bottom: 13px;
-  border-bottom: 1px solid #e8edef;
+  border-bottom: 1px solid var(--line);
 }
 
 .editorBlockHeader h3 {
@@ -756,16 +757,16 @@
 }
 
 .editorTextButton:hover:not(:disabled) {
-  background: #eff8f4;
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
   text-decoration: underline;
 }
 
 .editorTextButtonDanger {
-  color: #a33a35;
+  color: var(--danger-fg);
 }
 
 .editorTextButtonDanger:hover:not(:disabled) {
-  background: #fff0ee;
+  background: var(--danger-bg);
   text-decoration: underline;
 }
 
@@ -784,15 +785,15 @@
 .blockIssue,
 .fieldError {
   margin: 0 0 12px;
-  color: #9b302b;
-  font-size: 11px;
+  color: var(--danger-fg);
+  font-size: var(--text-xs, 12px);
 }
 
 .editorValidation {
   padding: 12px 14px;
-  border-left: 3px solid #b44c45;
-  background: #fff3f1;
-  color: #6e2824;
+  border-left: 3px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
 .editorValidation h2 {
@@ -881,7 +882,7 @@
   gap: 10px;
   min-width: 0;
   padding: 10px 0;
-  border-top: 1px solid #e0e7e9;
+  border-top: 1px solid var(--line);
 }
 
 .richNode > .collectionHeader {
@@ -919,8 +920,8 @@
   align-items: start;
   gap: 8px;
   padding: 8px;
-  border-left: 2px solid #b8cbc6;
-  background: #f5f8f7;
+  border-left: 2px solid var(--line-strong);
+  background: var(--surface-soft);
 }
 
 .inlineNodeFields {
@@ -962,7 +963,7 @@
 .tableEditor td {
   min-width: 130px;
   padding: 7px;
-  border: 1px solid #dce4e6;
+  border: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -981,8 +982,8 @@
 .editorSuccess,
 .editorPreserved {
   margin: 9px 0;
-  color: #176248;
-  font-size: 12px;
+  color: var(--success-fg);
+  font-size: var(--text-xs, 12px);
   font-weight: 700;
 }
 
@@ -996,9 +997,9 @@
   justify-items: start;
   gap: 8px;
   padding: 13px;
-  border-left: 3px solid #a66a13;
-  background: #fff7e4;
-  color: #60450e;
+  border-left: 3px solid var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
 }
 
 .editorConflict h2 {
@@ -1019,11 +1020,11 @@
 .editorDialog {
   width: min(100% - 32px, 430px);
   padding: 22px;
-  border: 1px solid #cbd6da;
+  border: 1px solid var(--line-strong);
   border-radius: 5px;
-  background: var(--surface);
+  background: var(--surface-raised);
   color: var(--text);
-  box-shadow: 0 16px 50px rgb(19 42 45 / 24%);
+  box-shadow: var(--shadow-overlay);
 }
 
 .editorDialog::backdrop {
@@ -1046,21 +1047,21 @@
 .dangerButton {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid #a33a35;
-  border-radius: 4px;
-  background: #a33a35;
-  color: white;
-  font-size: 11px;
+  border: 1px solid var(--danger-border);
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: var(--text-xs, 12px);
   font-weight: 750;
   cursor: pointer;
 }
 
 .dangerButton:hover {
-  background: #852e2a;
+  border-color: var(--danger-fg);
 }
 
 .dangerButton:focus-visible {
-  outline: 2px solid #a33a35;
+  outline: 2px solid var(--danger-fg);
   outline-offset: 2px;
 }
 

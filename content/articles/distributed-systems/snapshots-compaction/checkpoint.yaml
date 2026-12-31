@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-09-snapshots-compaction
+article_slug: articles/distributed-systems/snapshots-compaction
+title: "Snapshots và Log Compaction Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cau-truc-snapshot-va-install-snapshot"
+    prompt: "When a Raft node compacts its committed WAL prefix into a snapshot, what three metadata fields MUST be stored inside the snapshot, and why does a leader still retain a trailing window like `snapshot-catchup-entries = 5000`?"
+    prompt_vi: "Khi một node Raft nén tiền tố WAL đã commit thành snapshot, ba trường siêu dữ liệu (metadata) nào BẮT BUỘC phải lưu kèm trong snapshot, và vì sao leader vẫn giữ lại một cửa sổ đuôi như `snapshot-catchup-entries = 5000`?"
+    options:
+      - "`commitIndex`, `votedFor`, and `electionTimeout`; the trailing window exists only to speed up `fsync` during leader election"
+      - "`currentTerm`, `ClientID`, and `SeqNum`; the trailing window lets followers bypass `InstallSnapshot` checksum verification"
+      - "`lastLogIndex`, `CRC32`, and `bbolt` freelist size; the trailing window is required before Copy-on-Write can run"
+      - "`lastIncludedIndex`, `lastIncludedTerm` (anchoring `prevLogIndex`/`prevLogTerm` Log Matching after old WAL entries are deleted), and `clusterConfig` (membership at that point); keeping a trailing catchup window lets mildly lagging followers catch up cheaply via `AppendEntries` instead of streaming a multi-gigabyte `InstallSnapshot`"
+    options_vi:
+      - "`commitIndex`, `votedFor` và `electionTimeout`; cửa sổ đuôi chỉ nhằm tăng tốc `fsync` trong lúc bầu cử leader"
+      - "`currentTerm`, `ClientID` và `SeqNum`; cửa sổ đuôi giúp follower bỏ qua bước xác thực checksum của `InstallSnapshot`"
+      - "`lastLogIndex`, `CRC32` và kích thước freelist của `bbolt`; cửa sổ đuôi là điều kiện bắt buộc để Copy-on-Write chạy được"
+      - "`lastIncludedIndex`, `lastIncludedTerm` (làm mỏ neo kiểm tra `prevLogIndex`/`prevLogTerm` cho Log Matching sau khi cắt WAL cũ) và `clusterConfig` (danh sách membership tại mốc đó); giữ cửa sổ catchup giúp các follower lag nhẹ bắt kịp nhanh qua `AppendEntries` thay vì phải tải lại ảnh `InstallSnapshot` hàng gigabyte"
+    correct_index: 3
+    explanation: "Retaining `(lastIncludedIndex, lastIncludedTerm, clusterConfig)` preserves Log Matching and membership safety after truncating compacted WAL segments. Meanwhile, keeping a small trailing buffer (`snapshot-catchup-entries`) prevents transient follower blips from triggering expensive full-snapshot streaming."
+    explanation_vi: "Lưu bộ ba `(lastIncludedIndex, lastIncludedTerm, clusterConfig)` giữ nguyên tính đúng đắn của Log Matching và membership sau khi xóa các đoạn WAL cũ. Giữ thêm một cửa sổ đuôi (`snapshot-catchup-entries`) giúp follower chỉ lag nhẹ bắt kịp bằng `AppendEntries` gọn nhẹ thay vì stream cả gigabyte snapshot."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A production etcd cluster suddenly flips into read-only `NOSPACE` alarm even though Raft WAL snapshots and WAL compaction are running normally; separately, a custom Go Raft store corrupts its state after a power cut during compaction. What caused each failure?"
+    prompt_vi: "Một cụm etcd production đột ngột chuyển sang chế độ chỉ đọc với cảnh báo `NOSPACE` dù snapshot và nén Raft WAL vẫn chạy bình thường; ở hệ thống khác, một Raft store viết bằng Go bị hỏng dữ liệu sau sự cố mất điện giữa lúc compaction. Nguyên nhân của từng sự cố là gì?"
+    options:
+      - "etcd hit `snapshot-catchup-entries` overflow, and the Go store used Copy-on-Write MVCC read transactions"
+      - "etcd ran `etcdctl defrag` too frequently on followers, and the Go store called `os.Rename` after `d.Sync()`"
+      - "Raft WAL compaction does NOT reclaim old key revisions in etcd's `bbolt` backend—missing MVCC `--auto-compaction-retention` and `defrag` hit `--quota-backend-bytes` (default 2GB) triggering `NOSPACE`; and the Go store truncated old WAL segments BEFORE completing `write tmp -> f.Sync() -> os.Rename -> dir.Sync()`"
+      - "etcd's `InstallSnapshot` chunks lacked CRC32 checksums, and the Go store took snapshots from `lastApplied` instead of `lastLogIndex`"
+    options_vi:
+      - "etcd bị tràn bộ đệm `snapshot-catchup-entries`, còn store Go đã dùng read transaction MVCC dạng Copy-on-Write"
+      - "etcd chạy `etcdctl defrag` quá thường xuyên trên follower, còn store Go gọi `os.Rename` sau bước `d.Sync()`"
+      - "Raft WAL compaction KHÔNG thu hồi các phiên bản khóa lịch sử trong backend `bbolt` của etcd — bỏ quên MVCC `--auto-compaction-retention` và `defrag` làm chạm trần `--quota-backend-bytes` (mặc định 2GB) gây `NOSPACE`; còn store Go đã cắt các segment WAL cũ TRƯỚC khi hoàn tất chu trình `write tmp -> f.Sync() -> os.Rename -> dir.Sync()`"
+      - "Các chunk `InstallSnapshot` của etcd thiếu checksum CRC32, còn store Go chụp snapshot từ `lastApplied` thay vì `lastLogIndex`"
+    correct_index: 2
+    explanation: "Raft log compaction only trims WAL files; etcd's MVCC key history inside `bbolt` grows until hitting `--quota-backend-bytes` (2GB default) unless MVCC compaction and `defrag` run. For crash-safe snapshots, old WAL segments can only be deleted AFTER writing to a temp file, fsyncing the file, atomically renaming it, and fsyncing the parent directory."
+    explanation_vi: "Raft log compaction chỉ cắt bớt file WAL; lịch sử phiên bản khóa MVCC trong `bbolt` vẫn tiếp tục phình chạm `--quota-backend-bytes` (mặc định 2GB) nếu không bật MVCC compaction và chạy `defrag`. Để chống mất điện, chỉ được xóa WAL cũ SAU khi ghi file tạm, fsync file, đổi tên nguyên tử `os.Rename` và fsync thư mục cha."
+  - id: q3
+    section_anchor: "so-sanh-tan-suat-compaction"
+    prompt: "What operational safeguards prevent snapshotting, `InstallSnapshot` streaming, and `etcdctl defrag` from disrupting production commit latency or triggering false leader elections?"
+    prompt_vi: "Những biện pháp vận hành nào ngăn quá trình lập snapshot, truyền `InstallSnapshot` và chạy `etcdctl defrag` làm gián đoạn độ trễ commit hay kích hoạt bầu cử giả trên production?"
+    options:
+      - "Use Copy-on-Write snapshots so `Apply()` is never blocked by an exclusive lock, rate-limit `InstallSnapshot` bandwidth (avoiding simultaneous cold-follower storms), tune sparse snapshots (e.g., 100k+ entries on NVMe) with catchup entries, and run `etcdctl defrag` sequentially one follower at a time before transferring leadership to defrag the former leader last"
+      - "Hold an exclusive mutex across the entire `Apply()` loop while serializing multi-GB snapshots so state stays frozen, and run `etcdctl defrag --cluster` on all nodes simultaneously"
+      - "Set snapshot frequency to every 500 entries and restart all cold followers at the same time to parallelize `InstallSnapshot` reads on the leader"
+      - "Disable MVCC auto-compaction on etcd and rely exclusively on raising `--quota-backend-bytes` indefinitely"
+    options_vi:
+      - "Dùng Copy-on-Write khi tạo snapshot để không khóa độc quyền luồng `Apply()`, giới hạn băng thông stream `InstallSnapshot` (tránh khởi động nhiều follower trắng đồng thời), chọn tần suất snapshot thưa hợp lý (như 100k+ entries trên NVMe) kèm cửa sổ catchup, và chạy `etcdctl defrag` tuần tự từng follower trước rồi mới chuyển leader để defrag leader cũ sau cùng"
+      - "Giữ khóa độc quyền trên toàn luồng `Apply()` trong suốt quá trình serialize snapshot nhiều GB để đóng băng trạng thái, và chạy `etcdctl defrag --cluster` đồng loạt trên mọi node cùng lúc"
+      - "Đặt tần suất snapshot mỗi 500 entry và khởi động lại đồng thời mọi follower trắng dữ liệu để tận dụng đọc song song `InstallSnapshot` trên leader"
+      - "Tắt MVCC auto-compaction trên etcd và chỉ cần tăng vô hạn tham số `--quota-backend-bytes`"
+    correct_index: 0
+    explanation: "Blocking `Apply()` during large snapshot serialization starves heartbeats and sparks false elections, so engines use Copy-on-Write (`bbolt` MVCC read tx or immutable structures). Because `etcdctl defrag` blocks local writes for hundreds of milliseconds, defragging followers one-by-one and transferring leadership before defragging the last node preserves cluster availability."
+    explanation_vi: "Khóa độc quyền `Apply()` khi serialize snapshot lớn khiến leader lỡ heartbeat và gây bầu cử giả, nên cần dùng Copy-on-Write (`bbolt` MVCC read tx hoặc cấu trúc bất biến). Vì `etcdctl defrag` khóa ghi cục bộ vài trăm mili-giây, phải defrag tuần tự từng follower rồi chuyển quyền leader để defrag node cuối cùng mới giữ được tính sẵn sàng."

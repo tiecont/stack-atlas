@@ -6,16 +6,26 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: architecture-patterns
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-architecture-patterns
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-architecture-ddd
+prerequisites:
+- season-23-architecture-patterns-04-ddd-bounded-context
+related:
+- season-23-architecture-patterns-06-cqrs
+- season-23-architecture-patterns-07-event-sourcing
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/aggregate-invariants
 status: published
 url: /articles/architecture/aggregate-invariants/
 authors:
 - tiecont
 legacy_urls:
 - /season-23-architecture-patterns/05-aggregate-invariants.html
+created_at: '2026-04-09'
+updated_at: '2026-10-19'
 schema_version: 1

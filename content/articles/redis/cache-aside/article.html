@@ -1,9 +1,94 @@
-<p class="lead">Cache-aside đơn giản vì database vẫn độc lập với cache. Nhưng chính application phải chịu trách nhiệm cho miss path và invalidation.</p><h2 id="1-read-path">1. Read path</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Cache-aside read"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Cache-aside read</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">GET</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Redis</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">MISS</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Postgres</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">SET cache</text></svg><figcaption>Miss đi xuống database rồi populate cache cho request sau.</figcaption></figure><h2 id="2-code-skeleton">2. Code skeleton</h2><pre><span class="code-label">go</span><code>func (s *Service) GetUser(ctx context.Context, id int64) (User, error) {
-    if u, ok := s.cache.Get(ctx, id); ok {
-        return u, nil
-    }
-    u, err := s.repo.Get(ctx, id)
-    if err != nil { return User{}, err }
-    _ = s.cache.Set(ctx, u, 5*time.Minute)
-    return u, nil
-}</code></pre><h2 id="3-write-path">3. Write path</h2><p>Common strategy là update DB trước rồi delete cache. Delete thường an toàn hơn cố update cache vì cache representation có thể khác source.</p><h2 id="4-cache-failure">4. Cache failure</h2><p>Nếu Redis unavailable, nhiều hệ thống chọn fallback DB. Nhưng fallback phải bounded; nếu toàn bộ traffic cache miss cùng lúc, database có thể overload.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Cache-aside giữ DB là source of truth.</li><li>Miss path phải chịu được concurrency.</li><li>Cache outage có thể biến thành DB outage.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Implement GetJob cache-aside với timeout riêng cho Redis và database.</div>
+<p class="lead"><strong>Cache-Aside</strong> (còn gọi là Lazy Loading) là mô hình cache phổ biến nhất trong backend Go vì database vẫn hoàn toàn độc lập với Redis: bạn có thể tắt, xóa trắng hoặc nâng cấp cache mà không thay đổi đường lưu trữ gốc. Tuy nhiên, đổi lại sự giản đơn ở hạ tầng, chính mã ứng dụng phải chịu trách nhiệm đầy đủ cho đường miss, tính đồng thời, invalidation và chính sách fallback khi Redis gặp sự cố.</p>
+
+<h2 id="1-read-path">1. Đường đọc (Read path) và nguyên tắc Lazy Loading</h2>
+<p>Trong Cache-Aside, Redis chỉ chứa những khóa thực sự được truy cập gần đây. Khi có yêu cầu đọc, ứng dụng hỏi Redis trước. Nếu <strong>Hit</strong>, dữ liệu được trả ngay mà không chạm PostgreSQL. Nếu <strong>Miss</strong>, ứng dụng truy vấn PostgreSQL, tuần tự hóa kết quả rồi ghi lại vào Redis kèm TTL có jitter cho các request kế tiếp. Lợi điểm lớn nhất của cơ chế lazy là bộ nhớ RAM không bị lãng phí cho những bản ghi ít dùng (cold data), khác với việc đẩy toàn bộ bảng lên RAM.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Cache-aside read"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Cache-aside read</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">GET</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Redis</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">MISS</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Postgres</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">SET cache</text></svg><figcaption>Miss đi xuống database rồi populate cache cho request sau.</figcaption></figure>
+
+<h2 id="2-code-skeleton">2. Triển khai Go chuẩn production với timeout và negative caching</h2>
+<p>Đoạn mã dưới đây cho thấy một hàm <code>GetUser</code> hoàn chỉnh: tách biệt timeout Redis (25 ms) khỏi DB timeout, bảo vệ miss đồng thời bằng <code>singleflight</code>, hỗ trợ lưu dấu <em>Not Found</em> ngắn hạn để chặn penetration, và không làm hỏng đường đọc nếu lệnh <code>SET</code> ngược lên Redis gặp lỗi tạm thời:</p>
+<pre><code class="language-go">const notFoundSentinel = "__NF__"
+
+func (s *UserService) GetUser(ctx context.Context, id int64) (User, error) {
+	key := fmt.Sprintf("user:v2:%d", id)
+
+	rCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	raw, err := s.rdb.Get(rCtx, key).Result()
+	cancel()
+
+	if err == nil {
+		if raw == notFoundSentinel {
+			return User{}, ErrUserNotFound
+		}
+		var u User
+		if json.Unmarshal([]byte(raw), &amp;u) == nil {
+			return u, nil
+		}
+	}
+
+	v, err, _ := s.sf.Do(key, func() (any, error) {
+		dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 400*time.Millisecond)
+		defer dbCancel()
+
+		u, dbErr := s.repo.GetByID(dbCtx, id)
+		if errors.Is(dbErr, ErrUserNotFound) {
+			wCtx, wCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			_ = s.rdb.Set(wCtx, key, notFoundSentinel, 30*time.Second).Err()
+			wCancel()
+			return User{}, ErrUserNotFound
+		}
+		if dbErr != nil {
+			return User{}, dbErr
+		}
+		if b, mErr := json.Marshal(u); mErr == nil {
+			wCtx, wCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			ttl := 5*time.Minute + time.Duration(rand.IntN(60))*time.Second
+			_ = s.rdb.Set(wCtx, key, b, ttl).Err()
+			wCancel()
+		}
+		return u, nil
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return v.(User), nil
+}</code></pre>
+
+<h2 id="3-write-path">3. Đường ghi (Write path): vì sao Update DB rồi Delete Cache?</h2>
+<p>Khi cập nhật bản ghi, trình tự được khuyến nghị rộng rãi nhất là <strong>Commit PostgreSQL trước → Delete khóa Redis sau</strong>. Việc xóa khóa (<code>DEL</code>) ưu việt hơn việc ghi giá trị mới (<code>SET</code>) vì hai lý do: thứ nhất, dữ liệu cache thường là kết quả tổng hợp từ nhiều bảng nên tính lại ở đường ghi rất tốn kém và dễ sai lệch khi ít người đọc; thứ hai, nếu hai luồng ghi đồng thời chạy xen kẽ (Writer A cập nhật DB trước Writer B nhưng <code>SET</code> vào Redis sau Writer B), cách <code>SET</code> sẽ để lại dữ liệu cũ tồn tại cho đến hết TTL.</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Chiến lược Write Path</th><th>Rủi ro dữ liệu cũ khi concurrent</th><th>Độ phức tạp</th><th>Đánh giá cho Cache-Aside</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>1. Update DB → Delete Cache</strong></td><td>Thấp (chỉ dính race cực hiếm khi reader đọc chậm hơn writer commit)</td><td>Thấp</td><td>Mặc định khuyến nghị cho hầu hết CRUD Go</td></tr>
+<tr><td><strong>2. Delete Cache → Update DB</strong></td><td>Cao: reader miss ngay giữa hai bước sẽ nạp lại giá trị cũ từ DB</td><td>Thấp</td><td>Tránh dùng trừ khi có delayed double-delete</td></tr>
+<tr><td><strong>3. Update DB → Update Cache</strong></td><td>Cao: hai writer đảo thứ tự lệnh <code>SET</code> làm kẹt giá trị cũ</td><td>Trung bình</td><td>Tránh dùng nếu có cập nhật đồng thời cùng khóa</td></tr>
+<tr><td><strong>4. Outbox / CDC → Delete Cache</strong></td><td>Rất thấp; có retry bảo đảm xóa kể cả khi app crash sau commit</td><td>Cao</td><td>Dùng cho dữ liệu quan trọng hoặc đa service</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="4-cache-failure">4. Chính sách khi Redis gặp sự cố (Bounded Fallback)</h2>
+<p>Khi Redis không phản hồi, bản năng ban đầu là cho mọi request bỏ qua cache và chạy thẳng xuống PostgreSQL (<em>fail-open</em>). Nhưng nếu bình thường Redis gánh 95% lưu lượng đọc, việc mở toang fallback sẽ nhân tải PostgreSQL lên 20 lần trong tích tắc và kéo chết cả database lẫn các endpoint ghi không liên quan. Do đó, fallback phải luôn <strong>có giới hạn (bounded)</strong>: đặt circuit breaker để ngừng chờ Redis timeout, đồng thời kẹp semaphore hoặc adaptive concurrency limiter trước tầng truy vấn DB để bảo vệ connection pool.</p>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Cache outage biến thành Database outage (Fallback Flood):</strong> Redis failover kéo dài 15 giây; toàn bộ 12 pod Go vẫn thử <code>rdb.Get</code> với timeout 1 giây rồi đổ đồng loạt xuống PostgreSQL, làm cạn <code>max_connections</code> và làm lỗi luôn các giao dịch thanh toán. <em>Khắc phục:</em> giảm Redis read timeout xuống 20–50 ms, mở circuit breaker khi tỷ lệ lỗi Redis vượt ngưỡng, và áp bulkhead giới hạn số truy vấn fallback đồng thời vào DB.</li>
+<li><strong>Xóa cache nằm bên trong DB Transaction chưa commit:</strong> App gọi <code>rdb.Del(key)</code> trước khi <code>tx.Commit()</code> kết thúc. Ngay mili-giây đó một reader khác chạy vào, thấy miss, đọc giá trị cũ chưa commit từ PostgreSQL và ghi ngược giá trị cũ vào lại Redis; rồi transaction mới commit xong. <em>Khắc phục:</em> luôn gọi <code>DEL</code> <strong>sau khi</strong> <code>tx.Commit()</code> trả về <code>nil</code>.</li>
+<li><strong>Bỏ quên xử lý lỗi xóa cache sau commit:</strong> PostgreSQL commit thành công nhưng mạng tới Redis đứt đúng lúc gọi <code>DEL</code>; ứng dụng bỏ qua lỗi khiến dữ liệu sai lệch suốt 30 phút TTL dài. <em>Khắc phục:</em> rút ngắn TTL theo độ chịu lỗi nghiệp vụ, ghi log/metric <code>cache_invalidate_error_total</code>, và với dữ liệu tài chính/nhạy cảm thì đẩy tác vụ xóa vào bảng Outbox để worker retry.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>cache_hit_ratio</code> theo từng endpoint, độ trễ nhánh hit so với nhánh miss, số lần kích hoạt <code>cache_fallback_db_total</code>, trạng thái circuit breaker, và tỷ lệ <code>cache_invalidate_error_total</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Kỷ luật Cache-Aside:</strong> Không bao giờ gọi <code>DEL</code> trước khi <code>tx.Commit()</code> thành công, và không bao giờ để nhánh fallback khi Redis lỗi chạy không giới hạn xuống PostgreSQL.</div>
+<ul class="checklist">
+<li>Giữ PostgreSQL là source of truth và dùng <code>Update DB → Commit → Delete Cache</code> làm đường ghi chuẩn.</li>
+<li>Tách timeout riêng cho Redis (20–50 ms) và DB, không để một lệnh cache chậm ngốn hết HTTP deadline.</li>
+<li>Kết hợp <code>singleflight</code> (với <code>context.WithoutCancel</code> có timeout riêng) và jitter TTL ở nhánh miss.</li>
+<li>Áp dụng bounded fallback (circuit breaker + semaphore) để sự cố Redis không đánh sập database.</li>
+</ul>

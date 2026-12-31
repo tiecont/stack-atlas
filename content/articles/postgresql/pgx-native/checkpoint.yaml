@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-03-pgx-native
+article_slug: articles/postgresql/pgx-native
+title: "pgx: Native PostgreSQL Driver Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-postgresql-specific-features
+    prompt: "When building a PostgreSQL-only Go backend, what is the primary technical advantage of using pgxpool directly instead of database/sql with the pgx/v5/stdlib adapter?"
+    prompt_vi: "Khi xây dựng backend Go thuần PostgreSQL, lợi thế kỹ thuật chính của việc dùng pgxpool trực tiếp so với database/sql kết hợp adapter pgx/v5/stdlib là gì?"
+    options:
+      - "pgxpool multiplexes unlimited Go goroutines onto a single PostgreSQL backend process, eliminating connection pool sizing altogether."
+      - "Direct binary wire encoding without driver.Value boxing, plus native CopyFrom, single-RTT pgx.Batch pipelining, LISTEN/NOTIFY, and pgtype."
+      - "pgxpool automatically upgrades every SQL statement to Serializable isolation with built-in distributed consensus across replicas."
+      - "database/sql lacks support for context.Context cancellation and connection lifetimes, which are available exclusively in pgxpool."
+    options_vi:
+      - "pgxpool dồn kênh vô hạn goroutine Go lên duy nhất một backend process PostgreSQL, loại bỏ hoàn toàn bài toán sizing pool."
+      - "Giao tiếp nhị phân trực tiếp không box driver.Value, mở khóa native CopyFrom, pgx.Batch gộp 1 RTT, LISTEN/NOTIFY và pgtype."
+      - "pgxpool tự động nâng mọi câu lệnh SQL lên mức cô lập Serializable kèm cơ chế đồng thuận phân tán trên các replica."
+      - "database/sql không hỗ trợ hủy truy vấn theo context.Context hay giới hạn tuổi thọ kết nối mà chỉ riêng pgxpool có."
+    correct_index: 1
+    explanation: "The native pgx/v5 API speaks PostgreSQL's binary protocol directly (reducing allocations) and unlocks Postgres-specific capabilities like binary CopyFrom, pgx.Batch pipelining, LISTEN/NOTIFY, and native pgtype decoding."
+    explanation_vi: "API native của pgx/v5 dùng trực tiếp giao thức nhị phân PostgreSQL (giảm allocation) và tận dụng trọn vẹn CopyFrom nhị phân, pgx.Batch gộp 1 RTT, LISTEN/NOTIFY và giải mã pgtype."
+  - id: q2
+    section_anchor: 1-pgxpool
+    prompt: "Right after placing PgBouncer (transaction pooling mode, version < 1.21) in front of PostgreSQL, a Go service with default pgx/v5 config fails with SQLSTATE 42P05 and 26000. What caused this and how do you fix it?"
+    prompt_vi: "Ngay sau khi đặt PgBouncer (transaction pooling, bản < 1.21) phía trước PostgreSQL, Go service dùng cấu hình pgx/v5 mặc định gặp lỗi SQLSTATE 42P05 và 26000. Nguyên nhân và cách sửa là gì?"
+    options:
+      - "Default QueryExecModeCacheStatement breaks when PgBouncer swaps backends; use QueryExecModeCacheDescribe or PgBouncer >= 1.21 prepared statements."
+      - "PgBouncer cannot forward PostgreSQL binary wire frames from pgx; you must migrate back to database/sql with the legacy lib/pq driver."
+      - "pgxpool HealthCheckPeriod collides with PgBouncer's server idle timer; raise HealthCheckPeriod to 24 hours to clear statement errors."
+      - "pgxpool.ParseConfig implicitly enables nested subtransactions per query; set MinConns = 0 to prevent duplicate statement identifiers."
+    options_vi:
+      - "Mặc định QueryExecModeCacheStatement bị vỡ khi PgBouncer tráo backend; đổi sang QueryExecModeCacheDescribe hoặc bật prepared statements trên PgBouncer >= 1.21."
+      - "PgBouncer không chuyển tiếp được khung nhị phân PostgreSQL của pgx; bắt buộc quay về database/sql cùng driver cũ lib/pq."
+      - "HealthCheckPeriod của pgxpool xung đột với bộ đếm rảnh của PgBouncer; tăng HealthCheckPeriod lên 24 giờ để hết lỗi statement."
+      - "pgxpool.ParseConfig tự bật subtransaction lồng nhau ở mỗi câu lệnh; đặt MinConns = 0 để chặn trùng định danh statement."
+    correct_index: 0
+    explanation: "Prepared statements belong to a specific PostgreSQL backend session. Under PgBouncer transaction pooling, consecutive transactions can route to different backends, causing 42P05 (duplicate prepared statement) or 26000 (invalid statement name) unless using QueryExecModeCacheDescribe or PgBouncer >= 1.21 with max_prepared_statements."
+    explanation_vi: "Prepared statement gắn theo từng phiên backend PostgreSQL cụ thể. Khi PgBouncer đổi backend giữa các transaction, QueryExecModeCacheStatement gây lỗi 42P05/26000; đổi sang QueryExecModeCacheDescribe hoặc bật max_prepared_statements trên PgBouncer >= 1.21 sẽ xử lý dứt điểm."
+  - id: q3
+    section_anchor: 4-pool-v-n-c-n-sizing
+    prompt: "Why is it risky to leave pgxpool's MaxConns and MaxConnLifetimeJitter at their defaults when running a Go microservice in Kubernetes?"
+    prompt_vi: "Vì sao giữ mặc định MaxConns và bỏ qua MaxConnLifetimeJitter của pgxpool lại rủi ro khi chạy microservice Go trên Kubernetes?"
+    options:
+      - "Default MaxConns is 0 (unlimited) in pgxpool, and omitting MaxConnLifetimeJitter completely disables idle connection reclamation."
+      - "Default MaxConns locks every pod to a single serial connection, while jitter randomizes query ordering across database shards."
+      - "Default MaxConns uses max(4, runtime.NumCPU()) (which can read host cores, not container limits), and no jitter makes boot-time connections expire together."
+      - "Kubernetes cgroups automatically override pgxpool's MaxConns from pod memory limits, making HealthCheckPeriod the only needed knob."
+    options_vi:
+      - "Mặc định MaxConns của pgxpool là 0 (không giới hạn), còn bỏ qua MaxConnLifetimeJitter sẽ tắt hẳn cơ chế thu hồi kết nối rảnh."
+      - "Mặc định MaxConns khóa mỗi pod ở đúng 1 kết nối tuần tự, còn jitter dùng để đảo ngẫu nhiên thứ tự truy vấn giữa các shard."
+      - "Mặc định MaxConns lấy max(4, runtime.NumCPU()) (dễ đọc nhầm số core host thay vì CPU limit), còn thiếu jitter làm kết nối lúc boot hết hạn đồng loạt."
+      - "Kubernetes cgroups tự động ghi đè MaxConns của pgxpool theo giới hạn RAM pod nên chỉ cần cấu hình HealthCheckPeriod."
+    correct_index: 2
+    explanation: "pgxpool defaults MaxConns to max(4, runtime.NumCPU()), which on shared K8s nodes can far exceed a pod's CPU quota and cluster DB connection budget. Setting explicit MaxConns plus 10–20% MaxConnLifetimeJitter avoids both oversizing and periodic reconnect spikes."
+    explanation_vi: "pgxpool mặc định MaxConns = max(4, runtime.NumCPU()), dễ vượt xa CPU limit của container và ngân sách kết nối của cụm DB. Đặt MaxConns tường minh kèm MaxConnLifetimeJitter (10–20%) tránh phình kết nối lẫn bão mở lại đồng loạt."

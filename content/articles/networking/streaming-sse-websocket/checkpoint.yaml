@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-13-streaming-sse-websocket
+article_slug: articles/networking/streaming-sse-websocket
+title: "Streaming, SSE và WebSocket Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sse"
+    prompt: "In a Go net/http handler implementing Server-Sent Events (SSE), what headers, wire formatting, and interface call are required so incremental events actually reach the browser immediately instead of sitting buffered?"
+    prompt_vi: "Trong một handler net/http Go triển khai Server-Sent Events (SSE), cần những header, định dạng wire và lời gọi interface nào để từng sự kiện đẩy xuống trình duyệt ngay lập tức thay vì bị giữ trong bộ đệm?"
+    options:
+      - "Set Content-Type: text/event-stream and Cache-Control: no-cache, write event/data lines terminated by a blank line (\\n\\n), and assert w.(http.Flusher) to call flusher.Flush() after each event"
+      - "Set Content-Type: application/octet-stream, call w.WriteHeader(101), and wait for the handler to return before flushing"
+      - "Use net.ListenUDP alongside Content-Type: text/plain because HTTP/1.1 ResponseWriter cannot flush partial responses"
+      - "Write a single JSON array and close the TCP connection after every event so the browser parses chunks automatically"
+    options_vi:
+      - "Đặt Content-Type: text/event-stream và Cache-Control: no-cache, ghi các dòng event/data kết thúc bằng dòng trống (\\n\\n), rồi ép kiểu w.(http.Flusher) và gọi flusher.Flush() sau mỗi sự kiện"
+      - "Đặt Content-Type: application/octet-stream, gọi w.WriteHeader(101) và chờ handler kết thúc mới đẩy dữ liệu ra mạng"
+      - "Dùng net.ListenUDP kèm Content-Type: text/plain vì http.ResponseWriter của HTTP/1.1 không thể flush từng phần"
+      - "Ghi một mảng JSON duy nhất rồi đóng kết nối TCP sau mỗi sự kiện để trình duyệt tự tách từng phần"
+    correct_index: 0
+    explanation: "SSE streams text events over a long-lived HTTP response using Content-Type: text/event-stream, Cache-Control: no-cache, double-newline event framing, and explicit http.Flusher.Flush() calls so buffered bytes are pushed to the client immediately."
+    explanation_vi: "SSE đẩy sự kiện văn bản qua một HTTP response kéo dài bằng Content-Type: text/event-stream, Cache-Control: no-cache, khung sự kiện kết thúc bằng hai dấu xuống dòng và lời gọi tường minh http.Flusher.Flush() để đẩy ngay dữ liệu khỏi buffer."
+  - id: q2
+    section_anchor: "lifecycle"
+    prompt: "A Go SSE/WebSocket hub passes a smoke test with 10,000 idle connected clients, but collapses with runaway memory growth and hung shutdowns once live traffic pushes 100 messages/second to slow mobile clients. What lifecycle controls are missing?"
+    prompt_vi: "Một hub SSE/WebSocket viết bằng Go vượt qua bài test 10.000 kết nối nhàn rỗi, nhưng lại sụp đổ vì RAM phình không kiểm soát và không thể tắt êm khi lưu lượng thật đẩy 100 thông điệp/giây tới các client di động đọc chậm. Những cơ chế vòng đời nào đang bị thiếu?"
+    options:
+      - "Removing http.Flusher checks so the server buffers every message forever in kernel memory"
+      - "Increasing the server ReadHeaderTimeout to 24 hours so slow clients stay connected during deploys"
+      - "Switching from JSON payloads to XML payloads without changing per-connection queues"
+      - "Backpressure handling for slow readers, heartbeat/idle policies, cancellation on client disconnect (r.Context()), per-connection memory/count limits, and graceful shutdown"
+    options_vi:
+      - "Bỏ bước kiểm tra http.Flusher để máy chủ giữ vô thời hạn mọi thông điệp trong bộ nhớ kernel"
+      - "Tăng ReadHeaderTimeout của máy chủ lên 24 giờ để các client chậm không bị ngắt lúc deploy"
+      - "Đổi định dạng payload từ JSON sang XML mà không thay đổi hàng đợi trên từng kết nối"
+      - "Xử lý backpressure cho client đọc chậm, chính sách heartbeat/idle, hủy khi client ngắt kết nối (r.Context()), giới hạn số kết nối/RAM mỗi kết nối và cơ chế graceful shutdown"
+    correct_index: 3
+    explanation: "10,000 idle connections and 10,000 active connections pushing 100 msg/s are completely different workloads. Long-lived realtime servers require explicit backpressure, disconnect cancellation, heartbeats, connection/memory caps, and graceful shutdown."
+    explanation_vi: "10.000 kết nối nhàn rỗi và 10.000 kết nối đẩy 100 thông điệp/giây là hai bài toán tải hoàn toàn khác nhau. Dịch vụ realtime kết nối dài cần kiểm soát backpressure, hủy theo r.Context(), heartbeat/idle, trần số kết nối/RAM và tắt êm."
+  - id: q3
+    section_anchor: "ws"
+    prompt: "When choosing between SSE and WebSocket in a Go backend, what trade-off best guides the decision?"
+    prompt_vi: "Khi lựa chọn giữa SSE và WebSocket cho một backend Go, sự đánh đổi nào định hướng quyết định đúng đắn nhất?"
+    options:
+      - "Always implement a custom WebSocket binary frame parser from scratch using Go's net.Conn to avoid external dependencies"
+      - "Choose SSE for simpler HTTP semantics when updates flow primarily server-to-browser, and use a dedicated WebSocket library when you truly need bidirectional framing—evaluating message rate, intermediaries, reconnect semantics, and operational complexity"
+      - "Choose WebSocket for every HTTP endpoint including static file downloads because SSE is not supported over HTTPS"
+      - "Choose SSE whenever bidirectional low-latency client-to-server binary frames are required because SSE supports full-duplex framing natively"
+    options_vi:
+      - "Luôn tự viết bộ phân tích frame nhị phân WebSocket từ đầu trên net.Conn để tránh dùng thư viện ngoài"
+      - "Chọn SSE vì ngữ nghĩa HTTP đơn giản hơn khi dữ liệu chủ yếu đi một chiều server sang trình duyệt, và dùng thư viện WebSocket chuyên dụng khi thật sự cần kênh hai chiều—cân nhắc tốc độ thông điệp, proxy trung gian, cơ chế reconnect và độ phức tạp vận hành"
+      - "Chọn WebSocket cho mọi HTTP endpoint kể cả tải file tĩnh vì SSE không chạy được trên HTTPS"
+      - "Chọn SSE bất cứ khi nào cần gửi frame nhị phân hai chiều độ trễ thấp từ client lên server vì SSE hỗ trợ song công gốc"
+    correct_index: 1
+    explanation: "SSE runs cleanly over standard HTTP for unidirectional server-to-client feeds. WebSocket adds full bidirectional framing and is best adopted via a battle-tested library only when traffic direction, message rate, intermediaries, and reconnect requirements justify its extra operational complexity."
+    explanation_vi: "SSE tận dụng ngữ nghĩa HTTP chuẩn nên gọn nhẹ cho luồng một chiều từ server xuống client. WebSocket tạo kênh hai chiều với framing riêng và nên dùng qua thư viện chuyên dụng khi chiều dữ liệu, tần suất thông điệp, proxy trung gian và bài toán vận hành thực sự cần tới."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-09-cors-csrf-cookies
+article_slug: articles/security/cors-csrf-cookies
+title: "CORS, CSRF và Cookie Security Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why does restricting Access-Control-Allow-Origin to a single trusted frontend NOT eliminate CSRF on cookie-authenticated endpoints?"
+    prompt_vi: "Vì sao giới hạn Access-Control-Allow-Origin cho đúng một frontend tin cậy KHÔNG loại bỏ được tấn công CSRF trên endpoint dùng cookie?"
+    options:
+      - "Browsers only enforce Access-Control-Allow-Origin on HTTP GET requests and completely bypass Same-Origin Policy on POST calls"
+      - "Setting HttpOnly on a session cookie disables CORS enforcement and lets cross-origin JavaScript inspect response bodies directly"
+      - "CORS only controls whether cross-origin JS can read responses; a hostile page can still fire simple form POSTs with auto-attached cookies that run the handler"
+      - "CORS headers apply exclusively to cookies lacking the __Host- prefix and are ignored by browsers on HTTPS connections"
+    options_vi:
+      - "Trình duyệt chỉ thực thi Access-Control-Allow-Origin cho request GET và bỏ qua hoàn toàn Same-Origin Policy đối với request POST"
+      - "Gắn cờ HttpOnly trên cookie phiên sẽ tắt kiểm tra CORS và cho phép JavaScript khác origin đọc trực tiếp nội dung response"
+      - "CORS chỉ kiểm soát quyền đọc response từ JS trình duyệt; trang độc hại vẫn bắn được HTML form POST đơn giản tự đính kèm cookie phiên để thực thi handler"
+      - "Header CORS chỉ áp dụng cho cookie không có tiền tố __Host- và bị trình duyệt bỏ qua khi chạy qua kết nối HTTPS"
+    correct_index: 2
+    explanation: "CORS governs cross-origin response reads under SOP, not write authorization. Without server-side Sec-Fetch-Site/Origin verification or a synchronized CSRF token, simple HTML forms (including text/plain POSTs) still send cookies and trigger mutations."
+    explanation_vi: "CORS chỉ quản lý quyền đọc response từ JavaScript theo SOP chứ không chặn request ghi. Nếu backend không kiểm tra Sec-Fetch-Site/Origin hoặc CSRF token, HTML form POST đơn giản vẫn tự đính kèm cookie và thực thi thay đổi trạng thái."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go API echoes r.Header.Get(\"Origin\") into Access-Control-Allow-Origin with Allow-Credentials: true, omits Vary: Origin, and deletes accounts via GET /account/delete under SameSite=Lax. What fails?"
+    prompt_vi: "Một API Go phản chiếu nguyên r.Header.Get(\"Origin\") vào Access-Control-Allow-Origin kèm Allow-Credentials: true, thiếu Vary: Origin và xóa tài khoản qua GET /account/delete với SameSite=Lax. Chuyện gì xảy ra?"
+    options:
+      - "Any website can read authenticated responses, CDNs can cache-poison CORS headers across origins, and top-level GET navigations still carry SameSite=Lax cookies for CSRF"
+      - "Browsers reject echoed Origin headers whenever SameSite=Lax is present, breaking legitimate logins while fully blocking CSRF on GET routes"
+      - "Omitting Vary: Origin disables the HttpOnly cookie attribute against XSS, while Allow-Credentials: true automatically enforces CSRF tokens on the server"
+      - "Echoing Origin only affects non-browser curl clients, while SameSite=Lax blocks every cross-site GET navigation including top-level page links"
+    options_vi:
+      - "Mọi trang web đọc được dữ liệu xác thực, CDN có thể cache nhầm CORS header sang origin khác, và điều hướng top-level GET vẫn gửi cookie SameSite=Lax gây CSRF"
+      - "Trình duyệt tự chặn Origin phản chiếu mỗi khi có SameSite=Lax nên làm hỏng luồng đăng nhập nhưng chặn triệt để CSRF ở route GET"
+      - "Thiếu Vary: Origin làm mất hiệu lực cờ HttpOnly chống XSS, còn Allow-Credentials: true tự động ép server kiểm tra CSRF token"
+      - "Phản chiếu Origin chỉ tác động tới client ngoài trình duyệt như curl, còn SameSite=Lax chặn mọi điều hướng GET khác site kể cả liên kết top-level"
+    correct_index: 0
+    explanation: "Reflecting Origin with Allow-Credentials: true exposes authenticated data to any origin. Missing Vary: Origin causes CDN/proxy CORS cache mix-ups, and SameSite=Lax still attaches cookies on top-level GET navigations—so state-changing GET routes remain CSRF-vulnerable."
+    explanation_vi: "Chép mù quáng Origin kèm Allow-Credentials: true mở toang dữ liệu cho mọi trang web. Thiếu Vary: Origin làm CDN/proxy phát nhầm response giữa các origin, và SameSite=Lax vẫn gửi cookie theo điều hướng top-level GET nên GET /account/delete vẫn dính CSRF."
+  - id: q3
+    section_anchor: "go-cookie-csrf"
+    prompt: "Which cookie configuration and Origin validation rule properly defend against XSS theft, subdomain cookie tossing, and allow-list bypasses?"
+    prompt_vi: "Cấu hình cookie và quy tắc kiểm tra Origin nào phòng thủ chuẩn trước đánh cắp cookie qua XSS, cookie tossing từ subdomain và vượt qua allow-list?"
+    options:
+      - "Set Domain: \".example.com\" with SameSite=None so subdomains share sessions, and match origins via strings.HasPrefix(origin, \"https://app.example.com\")"
+      - "Use the __Host- cookie prefix (Path: \"/\", no Domain), HttpOnly, Secure, SameSite=Lax/Strict, and exact string match against a normalized Origin allow-list map"
+      - "Omit Secure behind TLS-terminating proxies, return Access-Control-Allow-Origin: * with Allow-Credentials: true, and skip Sec-Fetch-Site checks on POST"
+      - "Store session tokens in localStorage instead of cookies so Vary: Origin, HttpOnly, and SameSite attributes are no longer required"
+    options_vi:
+      - "Đặt Domain: \".example.com\" kèm SameSite=None để chia sẻ phiên cho mọi subdomain và kiểm tra bằng strings.HasPrefix(origin, \"https://app.example.com\")"
+      - "Gắn tiền tố __Host- (Path: \"/\", không đặt Domain), HttpOnly, Secure, SameSite=Lax/Strict và đối chiếu Origin bằng so khớp tuyệt đối với map allow-list đã chuẩn hóa"
+      - "Bỏ cờ Secure sau reverse proxy giải mã TLS, trả Access-Control-Allow-Origin: * kèm Allow-Credentials: true và bỏ kiểm tra Sec-Fetch-Site trên POST"
+      - "Lưu token phiên vào localStorage thay cho cookie để không cần cấu hình Vary: Origin, HttpOnly hay SameSite nữa"
+    correct_index: 1
+    explanation: "The __Host- prefix binds the cookie strictly to the current host (Path=/, Secure, no Domain) stopping subdomain cookie tossing, HttpOnly blocks XSS reads, and exact-match lookup defeats prefix spoofing like https://app.example.com.attacker.net."
+    explanation_vi: "Tiền tố __Host- khóa chặt cookie vào đúng host hiện tại (Path=/, Secure, không có Domain) chặn subdomain ghi đè, HttpOnly ngăn JS đọc qua XSS, và so khớp tuyệt đối chặn domain giả dạng kiểu https://app.example.com.attacker.net."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-05-api-gateway-bff
+article_slug: articles/architecture/api-gateway-bff
+title: "API Gateway và Backend for Frontend Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "vai-tro-gateway-bff"
+    prompt: "In a multi-channel system with Mobile apps and Web SPAs, how should responsibilities be divided among the API Gateway, BFFs, and backend domain services?"
+    prompt_vi: "Trong hệ thống đa kênh gồm ứng dụng Mobile và Web SPA, trách nhiệm nên được phân chia như thế nào giữa API Gateway, các BFF và backend domain service?"
+    options:
+      - "API Gateway executes domain invariants and writes to PostgreSQL, while BFFs only terminate TLS and enforce IP rate limits"
+      - "A single Fat Gateway aggregates payloads for both Mobile and Web while performing inventory checks to reduce network hops"
+      - "API Gateway handles cross-cutting edge policies (TLS, routing, JWT auth handoff, rate limiting, protocol translation), each client-owned BFF handles thin response aggregation/shaping, and domain services keep all business invariants and writes"
+      - "Mobile and Web clients connect directly to internal gRPC services while BFFs act strictly as passive Prometheus metric collectors"
+    options_vi:
+      - "API Gateway thực thi invariant nghiệp vụ và ghi xuống PostgreSQL, còn BFF chỉ xử lý TLS và giới hạn lưu lượng theo IP"
+      - "Một Fat Gateway duy nhất ghép payload cho cả Mobile lẫn Web đồng thời kiểm tra tồn kho để giảm số hop mạng"
+      - "API Gateway xử lý policy hạ tầng biên (TLS, routing, xác thực JWT, rate limiting, dịch giao thức), mỗi BFF do team client sở hữu chỉ tổng hợp/định dạng DTO mỏng, còn domain service giữ toàn bộ invariant và quyền ghi"
+      - "Client Mobile và Web kết nối thẳng tới các service gRPC nội bộ còn BFF chỉ làm nhiệm vụ thu thập metric Prometheus thụ động"
+    correct_index: 2
+    explanation: "Keeping the API Gateway focused on edge infrastructure and giving each client team a thin BFF for payload composition prevents release bottlenecks while keeping authoritative domain rules inside backend services."
+    explanation_vi: "Giữ API Gateway tập trung vào hạ tầng biên và trao cho mỗi team client một BFF mỏng để ghép payload giúp tránh nút thắt cổ chai release mà vẫn bảo toàn quy tắc nghiệp vụ tại backend domain service."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An external caller spoofs another user's identity by injecting X-Authenticated-User on a misconfigured route, and a slowdown in Shipping ETA brings down the entire Mobile Order view with HTTP 502. What are the two root causes?"
+    prompt_vi: "Một client bên ngoài giả mạo danh tính người dùng khác bằng cách chèn header X-Authenticated-User qua route cấu hình sai, đồng thời dịch vụ Shipping ETA chạy chậm làm toàn bộ màn hình đơn hàng Mobile lỗi 502. Hai nguyên nhân gốc là gì?"
+    options:
+      - "The API Gateway failed to strip inbound internal identity headers before attaching verified headers, and the Mobile BFF lacked per-downstream timeouts with graceful degradation for optional data"
+      - "The Mobile BFF verified JWT signatures locally instead of reading X-Authenticated-User, and used errgroup to run downstream calls concurrently"
+      - "Shipping ETA returned a nil pointer in EtaMinutes, which caused encoding/json to emit HTTP 502 at the API Gateway"
+      - "The API Gateway enforced body size limits too strictly and dropped the ShippingNotice field during JSON-to-gRPC translation"
+    options_vi:
+      - "API Gateway không xóa sạch internal identity header gửi từ bên ngoài trước khi gắn header xác thực mới, và Mobile BFF thiếu timeout riêng cùng cơ chế graceful degradation cho dữ liệu phụ"
+      - "Mobile BFF tự kiểm tra chữ ký JWT thay vì đọc X-Authenticated-User và dùng errgroup để gọi song song các downstream"
+      - "Shipping ETA trả về con trỏ nil cho trường EtaMinutes khiến encoding/json tự sinh mã lỗi HTTP 502 tại API Gateway"
+      - "API Gateway đặt giới hạn kích thước body quá chặt nên đã cắt mất trường ShippingNotice khi dịch từ JSON sang gRPC"
+    correct_index: 0
+    explanation: "Edge gateways must unconditionally strip external `X-Authenticated-User` headers prior to auth handoff, and BFF fan-out must distinguish mandatory data (Order) from optional data (Shipping ETA with a short 120ms timeout that degrades gracefully)."
+    explanation_vi: "API Gateway bắt buộc phải strip sạch mọi header `X-Authenticated-User` từ bên ngoài trước khi gắn danh tính đã xác thực, và BFF cần tách bạch dữ liệu cốt lõi (Order) với dữ liệu phụ (Shipping ETA có timeout 120ms và degrade nhẹ nhàng)."
+  - id: q3
+    section_anchor: "so-sanh-mo-hinh-edge"
+    prompt: "Both Mobile BFF and Web BFF end up duplicating identical multi-step discount calculations and checkout validation rules. What is the right architectural response?"
+    prompt_vi: "Cả Mobile BFF lẫn Web BFF đều đang sao chép cùng một quy trình tính khuyến mãi và kiểm tra chốt đơn phức tạp. Hướng xử lý kiến trúc đúng đắn là gì?"
+    options:
+      - "Merge Mobile BFF and Web BFF back into the API Gateway so all discount logic runs in one Fat Gateway binary"
+      - "Push the shared business workflow down into a backend domain service so each BFF stays a thin client-specific composition layer"
+      - "Keep duplicating the rules in both BFFs so Mobile and Web teams never have to depend on any backend domain API"
+      - "Move the discount calculation into client-side JavaScript and Swift code while removing both BFFs completely"
+    options_vi:
+      - "Gộp cả Mobile BFF và Web BFF ngược lại vào API Gateway để mọi logic khuyến mãi chạy trong một Fat Gateway duy nhất"
+      - "Đẩy quy trình nghiệp vụ dùng chung xuống một domain service ở tầng dưới để mỗi BFF giữ vai trò lớp tổng hợp dữ liệu mỏng riêng cho từng giao diện"
+      - "Tiếp tục sao chép quy tắc ở cả hai BFF để team Mobile và team Web không phải phụ thuộc vào bất kỳ API domain nào"
+      - "Đưa toàn bộ logic tính khuyến mãi lên mã nguồn JavaScript và Swift ở phía client rồi xóa bỏ hoàn toàn hai BFF"
+    correct_index: 1
+    explanation: "Duplicated complex logic across BFFs signals misplaced domain responsibility; moving it to a backend domain service avoids both drift between channels and the Fat Gateway anti-pattern."
+    explanation_vi: "Logic phức tạp bị lặp lại giữa các BFF là dấu hiệu nghiệp vụ đang đặt sai chỗ; đưa nó xuống domain service vừa tránh sai lệch giữa các kênh vừa tránh rơi vào anti-pattern Fat Gateway."

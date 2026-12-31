@@ -416,10 +416,12 @@ test('stale revision conflict preserves local editor changes', async ({ page }) 
   expect(appendCalls).toBe(1);
 });
 
-test('admin saves, previews, publishes, and verifies the public revision', async ({ page }) => {
+test('admin saves, previews, submits for review, publishes, and verifies the public revision', async ({
+  page,
+}) => {
   let latestRevisionId = 'revision-1';
   let publishedRevisionId: string | null = null;
-  let currentStatus: 'DRAFT' | 'PUBLISHED' = 'DRAFT';
+  let currentStatus: 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED' = 'DRAFT';
   let currentDocument: ContentDocumentV1 = {
     schema_version: 1,
     title: 'Draft Systems Guide',
@@ -499,6 +501,10 @@ test('admin saves, previews, publishes, and verifies the public revision', async
       }
       return { status: 201, body: currentRevision('revision-2') };
     }
+    if (method === 'POST' && path === 'admin/content/content-draft/submit-for-review') {
+      currentStatus = 'IN_REVIEW';
+      return { status: 200, body: currentItem() };
+    }
     if (method === 'POST' && path === 'admin/content/content-draft/publish') {
       publishBody = body;
       publishedRevisionId =
@@ -559,6 +565,15 @@ test('admin saves, previews, publishes, and verifies the public revision', async
     page.getByRole('heading', { name: 'Systems Guide for Publication', level: 1 }),
   ).toBeVisible();
   await expect(page.getByText('Published learner copy.', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Submit for review' }).click();
+  const reviewDialog = page.getByRole('dialog');
+  await expect(
+    reviewDialog.getByRole('heading', { name: 'Submit draft for review?' }),
+  ).toBeVisible();
+  await reviewDialog.getByRole('button', { name: 'Submit for review', exact: true }).click();
+  await expect(page.getByText('Submitted for editorial review')).toBeVisible();
+
   await page.getByRole('button', { name: 'Publish selected revision' }).click();
   const publishDialog = page.getByRole('dialog');
   await expect(publishDialog.getByRole('heading', { name: 'Publish revision 2?' })).toBeVisible();
@@ -647,8 +662,9 @@ function corsHeaders(origin: string): Record<string, string> {
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-credentials': 'true',
-    'access-control-allow-headers': 'content-type, accept',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers':
+      'content-type, accept, x-request-id, traceparent, idempotency-key',
+    'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   };
 }
 
@@ -656,7 +672,7 @@ function makeItem(
   contentId: string,
   latestRevisionId: string,
   publishedRevisionId: string | null,
-  status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED',
+  status: 'DRAFT' | 'IN_REVIEW' | 'PUBLISHED' | 'ARCHIVED',
 ) {
   return {
     contentId,

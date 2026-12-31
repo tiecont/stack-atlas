@@ -1,1 +1,67 @@
-<p class="lead">“Chỉ xóa cache sau khi update DB” nghe đơn giản, nhưng concurrency có thể tạo stale repopulation. Invalidation tốt cần hiểu timeline.</p><h2 id="1-delete-after-db-commit">1. Delete after DB commit</h2><p>Pattern phổ biến: commit database trước, sau đó delete key. Nếu delete fail, TTL là safety net.</p><h2 id="2-stale-repopulation-race">2. Stale repopulation race</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Race đọc/ghi"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Race đọc/ghi</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Reader MISS</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB old value</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Writer commits</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Delete cache</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Reader SET old</text></svg><figcaption>Reader bắt đầu trước write nhưng populate cache sau invalidation có thể đưa stale value trở lại.</figcaption></figure><h2 id="3-versioned-keys">3. Versioned keys</h2><p>Một số hệ thống encode version/generation vào key để tránh overwrite generation mới bằng result cũ.</p><h2 id="4-event-invalidation">4. Event invalidation</h2><p>Trong hệ thống nhiều service, CDC/event có thể invalidate derived caches. Nhưng lúc đó invalidation cũng trở thành distributed messaging problem.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Invalidation có concurrency races.</li><li>TTL là safety net, không thay correctness strategy.</li><li>Event invalidation thêm eventual consistency.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Vẽ timeline hai request concurrent gây stale cache và đề xuất một cách giảm rủi ro.</div>
+<p class="lead">Câu nói kinh điển “chỉ có hai bài toán khó trong khoa học máy tính: cache invalidation và đặt tên” hoàn toàn đúng trong hệ thống production. “Xóa cache sau khi cập nhật DB” nghe có vẻ hiển nhiên trên giấy, nhưng dưới tải đồng thời từ hàng chục pod Go và kết nối mạng bất định, một thứ tự đan xen lệch vài mili-giây có thể khóa cứng dữ liệu cũ trong Redis suốt nhiều giờ.</p>
+
+<h2 id="1-delete-after-db-commit">1. Delete after DB commit: vì sao thứ tự là sống còn?</h2>
+<p>Chiến lược cơ bản nhất là hoàn tất <code>UPDATE</code> và <code>tx.Commit()</code> trên PostgreSQL rồi mới gọi <code>rdb.Del(ctx, key)</code>. Việc đặt lệnh xóa <strong>sau</strong> commit đảm bảo hai điều: nếu giao dịch DB rollback, cache không bị xóa oan; và khi lệnh xóa chạy, dữ liệu mới đã chắc chắn hiển thị (visible) với mọi transaction PostgreSQL khác ở mức Read Committed. Nếu lệnh <code>DEL</code> thất bại vì mạng chập chờn, TTL đóng vai trò lưới an toàn cuối cùng.</p>
+<p>Tuy vậy, với PostgreSQL chạy mô hình <strong>Primary + Read Replica</strong>, ngay cả khi bạn xóa cache đúng sau commit trên Primary, một reader đọc từ Read Replica bị trễ replication lag 150 ms vẫn có thể đọc nhầm bản ghi cũ từ Replica rồi ghi lại bản cũ đó vào Redis!</p>
+
+<h2 id="2-stale-repopulation-race">2. Race Condition “Stale Repopulation” giữa Reader và Writer</h2>
+<p>Hãy theo dõi dòng thời gian sau: Reader R1 gặp cache miss nên đọc bản ghi cũ <code>V1</code> từ PostgreSQL. Đúng lúc R1 đang serialize hoặc bị Go scheduler tạm dừng, Writer W1 cập nhật DB thành <code>V2</code>, commit xong và xóa sạch khóa trên Redis. Mili-giây tiếp theo, R1 tiếp tục chạy và gọi <code>SET key V1</code> vào Redis. Kết quả: giá trị cũ <code>V1</code> quay trở lại và ở lì trong cache cho đến khi hết TTL dù mọi thao tác đều diễn ra "đúng thứ tự" trong từng luồng riêng lẻ.</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Race đọc/ghi"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Race đọc/ghi</text><path d="M190.0 137 L199.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M357.5 137 L367.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M525.0 137 L534.5 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M692.5 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Reader MISS</text><rect x="207.5" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="282.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB old value</text><rect x="375.0" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="450.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Writer commits</text><rect x="542.5" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="617.5" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Delete cache</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fee2e2" stroke="#fca5a5"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Reader SET old</text></svg><figcaption>Reader bắt đầu trước write nhưng populate cache sau invalidation có thể đưa stale value trở lại.</figcaption></figure>
+
+<h2 id="3-versioned-keys">3. Chặn ghi đè dữ liệu cũ bằng Lease / Versioned Cache</h2>
+<p>Có hai kỹ thuật thực chiến để triệt tiêu gần như hoàn toàn race repopulation. Cách thứ nhất là <strong>Versioned Key / Generation Pointer</strong>: lưu thêm một cột <code>version BIGINT</code> (tăng dần mỗi lần <code>UPDATE</code> trên PostgreSQL) hoặc dùng khóa con trỏ phiên bản <code>user:ver:42</code>; mọi dữ liệu thực tế lưu dưới <code>user:data:42:v&lt;ver&gt;</code> (immutable), nhờ đó reader mang phiên bản cũ không bao giờ ghi đè được vào khóa của phiên bản mới. Cách thứ hai là <strong>Fencing / Compare-and-Set bằng Lua script</strong>, như mẫu mã Go + Lua dưới đây:</p>
+<pre><code class="language-go">// Lua script chỉ cho phép SET khi version mới lớn hơn version đang lưu trong Hash
+var setIfNewerScript = redis.NewScript(`
+local cur = tonumber(redis.call("HGET", KEYS[1], "ver") or "0")
+local incoming = tonumber(ARGV[1])
+if incoming &gt;= cur then
+    redis.call("HSET", KEYS[1], "ver", ARGV[1], "payload", ARGV[2])
+    redis.call("EXPIRE", KEYS[1], tonumber(ARGV[3]))
+    return 1
+end
+return 0
+`)
+
+func (c *ProfileCache) PutVersioned(ctx context.Context, id int64, ver int64, payload []byte) error {
+	key := fmt.Sprintf("user:profile:v3:%d", id)
+	ttlSec := 300 + rand.IntN(60)
+	return setIfNewerScript.Run(ctx, c.rdb, []string{key}, ver, payload, ttlSec).Err()
+}</code></pre>
+<p>Khi writer cập nhật DB lên <code>ver = 8</code>, writer chỉ cần nâng trường <code>ver</code> lên <code>8</code> kèm đánh dấu <em>tombstone</em> ngắn hoặc xóa khóa và để reader luôn mang <code>ver</code> đi kèm từ DB. Mọi reader cũ đang cầm <code>ver = 7</code> sẽ bị Lua từ chối ghi đè.</p>
+
+<h2 id="4-event-invalidation">4. Event-Driven / CDC Invalidation cho hệ thống nhiều service</h2>
+<p>Khi nhiều microservice cùng cache dữ liệu dẫn xuất từ một bảng PostgreSQL trung tâm (ví dụ dịch vụ Search và Billing đều cache thông tin gói cước của Tenant), ứng dụng ghi gốc không nên gọi trực tiếp lệnh <code>DEL</code> sang Redis của từng team khác. Thay vào đó, hãy phát sự kiện thay đổi qua <strong>Transactional Outbox</strong> hoặc <strong>Debezium CDC</strong> (đọc trực tiếp PostgreSQL WAL) đẩy vào Kafka; mỗi service tự chạy consumer lắng nghe để xóa khóa cache của chính mình. Cách này đảm bảo ngay cả khi service ghi crash sau khi DB commit, sự kiện xóa vẫn được gửi lại nhờ tính bền vững của WAL/Outbox.</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Kỹ thuật Invalidation</th><th>Độ mạnh nhất quán</th><th>Xử lý lỗi xóa / crash</th><th>Độ phức tạp vận hành</th><th>Phù hợp nhất</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Delete sau Commit + TTL</strong></td><td>Eventual (rủi ro race nhỏ)</td><td>Phụ thuộc TTL safety net</td><td>Rất thấp</td><td>Đa số CRUD đọc nhiều, ít ghi đồng thời</td></tr>
+<tr><td><strong>Versioned Key / Lua CAS</strong></td><td>Chặn triệt để stale overwrite</td><td>Phụ thuộc TTL hoặc retry</td><td>Trung bình</td><td>Thực thể bị đọc/ghi đồng thời cao</td></tr>
+<tr><td><strong>Delayed Double-Delete</strong></td><td>Giảm mạnh cửa sổ race replica</td><td>Vẫn có thể trượt nếu lag dài</td><td>Trung bình</td><td>Hệ thống dùng Read Replica có lag &lt; 200 ms</td></tr>
+<tr><td><strong>CDC (WAL) / Outbox → Worker</strong></td><td>Bền vững; đảm bảo xóa được</td><td>Tự động retry từ Kafka/Outbox</td><td>Cao</td><td>Multi-service cache dẫn xuất, dữ liệu quan trọng</td></tr>
+</tbody>
+</table>
+</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">5. Failure Modes &amp; Bẫy Production thường gặp</h2>
+<ul>
+<li><strong>Nạp dữ liệu cũ từ Read Replica vào Cache sau khi ghi:</strong> Writer cập nhật bảng trên PostgreSQL Primary rồi xóa khóa Redis; 30 ms sau, một HTTP GET khác định tuyến vào PostgreSQL Read Replica (đang bị lag 400 ms), đọc trúng hàng cũ và ghi ngược vào Redis với TTL 15 phút. <em>Khắc phục:</em> trên nhánh cache-miss repopulation, đọc từ Primary (hoặc kiểm tra LSN replication lag trước khi cho phép ghi cache), hoặc rút ngắn TTL cho các khóa nạp từ Replica.</li>
+<li><strong>Xóa nhầm diện rộng bằng <code>KEYS prefix:*</code> gây treo Redis:</strong> Khi cần invalidate toàn bộ trang danh sách tìm kiếm (ví dụ <code>search:jobs:*</code>), lập trình viên chạy vòng lặp <code>KEYS</code> rồi <code>DEL</code> ngay trong request HTTP ghi, làm đóng băng Redis nhiều giây. <em>Khắc phục:</em> dùng mô hình <strong>Generation / Epoch Key</strong> (tăng số nguyên <code>INCR search:jobs:gen</code> và nhúng giá trị đó vào khóa <code>search:jobs:g42:...</code>); các khóa cũ tự trôi theo TTL mà không tốn lệnh quét nào.</li>
+<li><strong>Vòng lặp phản hồi CDC Invalidation làm rỗng sạch cache:</strong> Một batch job chạy <code>UPDATE users SET last_synced_at = NOW()</code> trên toàn bộ 5 triệu dòng làm Debezium bắn 5 triệu sự kiện xóa cache trong 1 phút, đánh tụt hit ratio từ 96% về 0% và làm sập database. <em>Khắc phục:</em> lọc cột (column allowlist) trong CDC để chỉ phát lệnh invalidate khi các trường thực sự nằm trong payload cache thay đổi.</li>
+</ul>
+<p><strong>Tín hiệu observability cần theo dõi:</strong> <code>cache_invalidate_total</code> và <code>cache_invalidate_error_total</code>, độ trễ từ lúc DB commit tới lúc consumer CDC xóa xong khóa (<code>invalidation_e2e_lag_seconds</code>), số lần Lua CAS từ chối ghi đè cũ (<code>cache_stale_write_rejected_total</code>) và độ trễ replication lag của Read Replica.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Nguyên tắc vàng Invalidation:</strong> Đừng bao giờ dùng <code>KEYS</code> để xóa nhóm khóa động trên production; hãy dùng generation/version key hoặc cơ chế CDC có lọc cột, và luôn đặt TTL hợp lý làm tuyến phòng thủ cuối cùng.</div>
+<ul class="checklist">
+<li>Luôn thực hiện <code>DEL</code> sau khi giao dịch PostgreSQL đã <code>Commit()</code> thành công, tuyệt đối không xóa trước commit.</li>
+<li>Cân nhắc dùng version check bằng Lua script hoặc immutable versioned keys cho các khóa nóng có đọc/ghi đan xen mạnh.</li>
+<li>Khi kiến trúc có PostgreSQL Read Replica, tránh nạp cache dài hạn từ dữ liệu đọc ở Replica đang bị lag.</li>
+<li>Với các thực thể phân tán qua nhiều microservice, tách invalidation qua Transactional Outbox hoặc Debezium CDC có cơ chế retry và giám sát lag.</li>
+</ul>

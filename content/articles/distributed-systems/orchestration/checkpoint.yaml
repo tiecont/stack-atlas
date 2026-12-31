@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-06-orchestration
+article_slug: articles/distributed-systems/orchestration
+title: "Saga Orchestration Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "orchestration-mechanics"
+    prompt: "In Saga Orchestration (such as an Order -> Inventory -> Payment -> Shipping workflow), how do participant services interact with the workflow and why does Orchestration scale better than Choreography once flows exceed 3–4 steps?"
+    prompt_vi: "Trong Saga Orchestration (như quy trình Tạo đơn -> Giữ kho -> Thu tiền -> Vận chuyển), các participant service tương tác với workflow như thế nào và vì sao Orchestration dễ quản lý hơn Choreography khi quy trình vượt quá 3–4 bước?"
+    options:
+      - "Participants subscribe directly to each other's domain events in a mesh, and the Orchestrator only logs metrics passively"
+      - "The Orchestrator locks all participant databases via 2PC before issuing commands in parallel"
+      - "Only the Orchestrator owns the workflow map, issuing explicit idempotent Commands and tracking Replies centrally so you can inspect stuck steps, enforce timeouts, and trigger reverse compensations from one place without cyclic participant dependencies"
+      - "Participants push their tax, inventory, and card-validation rules into the Orchestrator so it executes the entire workflow in a single SQL transaction"
+    options_vi:
+      - "Các participant đăng ký trực tiếp sự kiện domain của nhau thành mạng lưới, còn Orchestrator chỉ ghi log metric thụ động"
+      - "Orchestrator khóa toàn bộ database của các participant qua giao thức 2PC trước khi phát lệnh song song"
+      - "Chỉ duy nhất Orchestrator nắm bản đồ quy trình, gửi Command tường minh idempotent và theo dõi Reply tập trung để biết chính xác bước đang kẹt, áp timeout và chạy bù trừ ngược mà các participant không phụ thuộc chéo nhau"
+      - "Các participant đẩy toàn bộ quy tắc tính thuế, kiểm kho và đối soát thẻ vào Orchestrator để nó chạy cả quy trình trong một giao dịch SQL duy nhất"
+    correct_index: 2
+    explanation: "In Orchestration, participants do not need to know about each other—they only execute explicit commands and return replies. Centralizing workflow state gives clear visibility into step progress, retries, timeouts (e.g., releasing inventory after 15 minutes), and deterministic reverse compensation."
+    explanation_vi: "Trong Orchestration, các participant không cần biết nhau tồn tại mà chỉ thực thi Command tường minh và trả Reply. Tập trung trạng thái điều phối giúp theo dõi rõ bước đang kẹt, số lần retry, hạn timeout (ví dụ hủy giữ kho sau 15 phút) và chạy bù trừ ngược chính xác."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After a Payment Service crash silently drops reply events, thousands of order sagas remain stuck forever in `WAITING_PAYMENT` holding inventory reservations; meanwhile, deploying a new 4-step workflow v2 breaks 5,000 in-flight 3-step v1 sagas. Which two Orchestrator safeguards were missing?"
+    prompt_vi: "Sau khi Payment Service bị crash làm rơi các sự kiện phản hồi, hàng nghìn saga đơn hàng kẹt vĩnh viễn ở trạng thái `WAITING_PAYMENT` và khóa tồn kho; đồng thời việc deploy quy trình v2 (4 bước) làm hỏng 5.000 saga v1 (3 bước) đang chạy dở. Hai cơ chế bảo vệ nào của Orchestrator đã bị thiếu?"
+    options:
+      - "Moving inventory reservation logic inside the Orchestrator and replacing PostgreSQL with an in-memory map"
+      - "Persisting `step_deadline_at` with a timeout sweeper worker to clear zombie sagas, and storing `workflow_version` per `saga_instances` row so in-flight v1 and new v2 flows coexist safely"
+      - "Switching from Transactional Outbox to fire-and-forget Kafka producer sends without `SELECT ... FOR UPDATE`"
+      - "Running only a single Orchestrator pod so rolling updates never overlap two workflow versions"
+    options_vi:
+      - "Chuyển toàn bộ logic giữ kho vào bên trong Orchestrator và thay PostgreSQL bằng bản đồ lưu trong RAM"
+      - "Lưu mốc `step_deadline_at` kèm sweeper worker xử lý timeout để tránh zombie sagas, và lưu cột `workflow_version` trên từng dòng `saga_instances` để các luồng v1 đang chạy và v2 mới cùng hoàn tất an toàn"
+      - "Chuyển từ Transactional Outbox sang gửi Kafka fire-and-forget và bỏ khóa `SELECT ... FOR UPDATE`"
+      - "Chỉ chạy đúng một pod Orchestrator duy nhất để quá trình rolling update không bao giờ chạy song song hai phiên bản workflow"
+    correct_index: 1
+    explanation: "Every waiting state needs a `step_deadline_at` checked by a sweeper (or Durable Execution timer) to prevent zombie sagas from leaking reservations forever, and persisting `workflow_version` on each saga instance lets v1 flights finish cleanly during rolling upgrades to v2."
+    explanation_vi: "Mọi trạng thái chờ phải có `step_deadline_at` kèm sweeper worker (hoặc timer của Durable Execution) để không phát sinh zombie saga giữ tồn kho vĩnh viễn, và lưu `workflow_version` trên từng saga instance để các luồng v1 hoàn tất mượt mà khi nâng cấp lên v2."
+  - id: q3
+    section_anchor: "go-orchestrator-code"
+    prompt: "How should a custom Go Saga Orchestrator guarantee that it is neither a Single Point of Failure nor prone to losing the next command when a pod crashes right after handling an `InventoryReply`?"
+    prompt_vi: "Một Saga Orchestrator tự viết bằng Go nên được thiết kế như thế nào để vừa không trở thành Single Point of Failure vừa không làm mất lệnh tiếp theo khi một pod bị kill ngay lúc xử lý `InventoryReply`?"
+    options:
+      - "Execute all RPC calls sequentially in memory inside one HTTP handler so no database locks are needed"
+      - "Commit the saga state transition in PostgreSQL first, then publish `ChargePaymentCmd` to Kafka in a separate post-commit step"
+      - "Keep all orchestration state inside a single leader pod's RAM and embed tax/inventory business rules inside the Orchestrator"
+      - "Deploy multiple stateless Orchestrator replicas that lock the saga row (`SELECT ... FOR UPDATE`), verify expected state idempotently, and persist the state transition plus next command atomically via Transactional Outbox in one DB transaction"
+    options_vi:
+      - "Gọi tuần tự toàn bộ RPC trong bộ nhớ của một HTTP handler duy nhất để không cần khóa cơ sở dữ liệu"
+      - "Commit trạng thái saga mới xuống PostgreSQL trước, rồi mới gửi `ChargePaymentCmd` sang Kafka ở một bước riêng sau commit"
+      - "Giữ toàn bộ trạng thái điều phối trong RAM của một pod leader duy nhất và gộp luôn logic tính thuế, kiểm kho vào Orchestrator"
+      - "Chạy nhiều replica Orchestrator stateless, khóa dòng saga bằng `SELECT ... FOR UPDATE`, kiểm tra trạng thái idempotent và ghi nguyên tử trạng thái mới cùng lệnh kế tiếp qua Transactional Outbox trong cùng một transaction DB"
+    correct_index: 3
+    explanation: "Stateless Orchestrator replicas avoid SPOF because durable state lives in PostgreSQL (or Temporal). Locking the saga row (`SELECT ... FOR UPDATE`), guarding on `saga.Status == \"WAITING_INVENTORY\"`, and enqueuing the next command in `outbox_events` inside the same `sql.Tx` ensures crash-safe, exactly-once state transitions."
+    explanation_vi: "Chạy nhiều replica Orchestrator stateless tránh được SPOF vì trạng thái bền vững nằm trong PostgreSQL (hoặc Temporal). Khóa dòng bằng `SELECT ... FOR UPDATE`, kiểm tra đúng trạng thái `WAITING_INVENTORY` và ghi lệnh kế tiếp vào `outbox_events` trong cùng một `sql.Tx` đảm bảo chuyển trạng thái an toàn trước sự cố crash."

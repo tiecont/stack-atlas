@@ -1,5 +1,114 @@
-<section id="v-d"><h2>Ví dụ</h2><div class="diagram"><pre>p50 = 20ms
-p95 = 80ms
-p99 = 900ms
+<p class="lead">Một báo cáo ghi “độ trễ trung bình API là 35ms” nghe có vẻ xuất sắc, nhưng trên thực tế hoàn toàn có thể che giấu hàng chục nghìn người dùng phải chờ 2–5 giây mới tải xong trang thanh toán. Hiểu rõ <strong>p50, p95, p99</strong> và cơ chế khuếch đại <strong>tail latency</strong> trong kiến trúc microservice là chìa khóa để bảo vệ trải nghiệm người dùng thật.</p>
 
-1% của 1M req = 10,000 request chậm</pre></div></section><section id="tail-amplification"><h2>Tail amplification</h2><p>Một request fan-out tới nhiều downstream có xác suất gặp một slow tail cao hơn.</p></section><section id="action"><h2>Action</h2><p>Theo dõi percentile theo endpoint, dependency và status thay vì chỉ average toàn service.</p></section>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Biểu đồ phân bố độ trễ lệch phải với p50, p95, p99 và hiệu ứng khuếch đại Tail Amplification khi fan-out nhiều dịch vụ">
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <text x="20" y="24" fill="#0f172a" font-size="11" font-weight="700">Right-Skewed Latency Distribution (1M req)</text>
+    <line x1="28" y1="146" x2="364" y2="146" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="28" y1="36" x2="28" y2="146" stroke="#64748b" stroke-width="1.5"/>
+    <path d="M 32 145 Q 66 36 104 92 T 214 136 Q 290 142 356 144 L 356 146 L 32 146 Z" fill="#ccfbf1" stroke="#0f766e" stroke-width="2"/>
+    <line x1="82" y1="42" x2="82" y2="146" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="82" y="162" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">p50: 20ms</text>
+    <line x1="168" y1="68" x2="168" y2="146" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="168" y="162" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">p95: 80ms</text>
+    <line x1="308" y1="90" x2="308" y2="146" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3"/>
+    <text x="308" y="162" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">p99: 900ms</text>
+    <text x="308" y="84" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">10,000 slow reqs</text>
+    <rect x="388" y="20" width="236" height="162" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="506" y="42" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Tail Amplification (Fan-Out)</text>
+    <text x="506" y="64" text-anchor="middle" fill="#78350f" font-size="10">1 downstream có 1% chậm (p99)</text>
+    <rect x="404" y="76" width="204" height="26" rx="4" fill="#ffffff" stroke="#d97706" stroke-width="1"/>
+    <text x="506" y="93" text-anchor="middle" fill="#0f172a" font-size="10">1 call → 1.0% chậm</text>
+    <rect x="404" y="108" width="204" height="26" rx="4" fill="#ffffff" stroke="#d97706" stroke-width="1"/>
+    <text x="506" y="125" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">10 calls → 9.6% chậm (1 - 0.99¹⁰)</text>
+    <rect x="404" y="140" width="204" height="26" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1"/>
+    <text x="506" y="157" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">50 calls → 39.5% chậm (1 - 0.99⁵⁰)</text>
+  </svg>
+  <figcaption>Độ trễ thực tế luôn lệch phải; khi một trang hoặc API gọi song song nhiều downstream, xác suất dính ít nhất một nhánh đuôi chậm tăng theo hàm mũ.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Tại sao Average đánh lừa và Tail Amplification xảy ra</h2>
+  <p>Độ trễ mạng và cơ sở dữ liệu không bao giờ tuân theo phân phối chuẩn (hình chuông); nó luôn <strong>lệch phải mạnh (long-tailed)</strong> và thường đa đỉnh (ví dụ cache hit mất 3ms, cache miss xuống DB mất 85ms, gặp lock contention hoặc GC pause mất 900ms). Số trung bình cộng (mean) bị làm phẳng bởi số lượng lớn request nhanh, khiến tình trạng 1% request bị treo 1–3 giây hoàn toàn tàng hình trên biểu đồ average.</p>
+  <p>Trong hệ thống microservice, hiệu ứng <strong>Tail Amplification</strong> biến “chỉ 1% chậm” thành thảm họa diện rộng. Nếu một trang checkout cần gọi 10 cuộc gọi downstream độc lập (hoặc 10 shard) để lắp ghép kết quả, và mỗi nhánh có xác suất 1% rơi vào đuôi chậm (p99 = 900ms), thì xác suất toàn bộ request của người dùng bị chậm theo nhánh chậm nhất là <code>1 - 0.99^10 ≈ 9.6%</code> — gần 1/10 người dùng bị ảnh hưởng. Hơn nữa, những người dùng quan trọng nhất (nhiều đơn hàng, giỏ hàng lớn, nhiều dữ liệu) thường chính là nhóm hay rơi vào p99 nhất.</p>
+</section>
+
+<section id="sec-comparison">
+  <h2 id="percentile-guide">So sánh ý nghĩa vận hành của Mean, p50, p95 và p99</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Chỉ số</th>
+        <th>Định nghĩa thực tế</th>
+        <th>Tín hiệu mang lại</th>
+        <th>Hạn chế cần tránh</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Mean (Average)</strong></td>
+        <td><code>_sum / _count</code></td>
+        <td>Phản ánh tổng thời gian CPU/worker tiêu thụ</td>
+        <td>Che giấu outlier và biến động đa đỉnh (cache hit/miss)</td>
+      </tr>
+      <tr>
+        <td><strong>p50 (Median)</strong></td>
+        <td>50% request nhanh hơn ngưỡng này</td>
+        <td>Trải nghiệm điển hình; phát hiện chậm diện rộng</td>
+        <td>Mù hoàn toàn trước sự cố chỉ xảy ra ở 5–10% traffic</td>
+      </tr>
+      <tr>
+        <td><strong>p95</strong></td>
+        <td>95% request nhanh hơn ngưỡng này</td>
+        <td>Cân bằng tốt cho SLO trên endpoint lưu lượng vừa</td>
+        <td>Vẫn bỏ sót lỗi định kỳ mỗi phút (GC, lock, cold start)</td>
+      </tr>
+      <tr>
+        <td><strong>p99 / p99.9</strong></td>
+        <td>99% hoặc 99.9% request nhanh hơn ngưỡng</td>
+        <td>Phát hiện tail latency, fan-out amplification, khách hàng lớn</td>
+        <td>Dễ nhiễu nếu route có lưu lượng quá thấp (&lt; 10 req/phút)</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-promql">
+  <h2 id="promql-percentiles">Tính p50/p95/p99 chính xác theo Route và kiểm tra Tail</h2>
+  <p>Luôn lọc và gom nhóm phân vị theo <code>route</code> (và tách biệt các endpoint đồng bộ nhanh với endpoint nặng như export), đồng thời kiểm tra tỷ lệ request vượt ngưỡng SLO trực tiếp từ bucket để không bị sai số nội suy:</p>
+  <pre><code class="language-promql"># p99 độ trễ theo từng route trên toàn bộ replica (cửa sổ 5 phút)
+histogram_quantile(0.99,
+  sum by (le, route) (
+    rate(http_request_duration_seconds_bucket{route!="/metrics"}[5m])
+  )
+)
+
+# Chính xác hơn nội suy quantile: tỷ lệ request vượt ngưỡng SLO 300ms (le="0.3")
+1 - (
+  sum by (route) (rate(http_request_duration_seconds_bucket{le="0.3"}[5m]))
+  / clamp_min(sum by (route) (rate(http_request_duration_seconds_count[5m])), 1e-9)
+)</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Những cái bẫy thống kê khi đọc Percentile</h2>
+  <ul>
+    <li><strong>Lấy trung bình của các p99 theo thời gian hoặc theo pod:</strong> “p99 trung bình của 12 pod” hay “trung bình p99 của 24 giờ” không phải là p99 thật của toàn hệ thống; chỉ cộng gộp các <code>_bucket</code> trước rồi mới gọi <code>histogram_quantile</code>.</li>
+    <li><strong>Gộp chung mọi endpoint vào một biểu đồ p99 duy nhất:</strong> endpoint <code>GET /healthz</code> (1ms, 500 req/s) sẽ áp đảo hoàn toàn <code>POST /checkout</code> (400ms, 5 req/s), khiến checkout chậm gấp 5 lần vẫn không hề làm dịch chuyển p99 tổng.</li>
+    <li><strong>Tính chung request lỗi nhanh (401/500 fail-fast) vào đường độ trễ thành công:</strong> khi DB mất kết nối và toàn bộ API trả lỗi 500 trong 2ms, biểu đồ p99 chung bỗng nhiên “đẹp chưa từng thấy” nếu không tách riêng hoặc gắn kèm tỷ lệ lỗi.</li>
+    <li><strong>Bỏ quên Coordinated Omission khi load test:</strong> công cụ benchmark chờ request cũ xong mới bắn request tiếp theo sẽ đo thấp hơn thực tế rất nhiều khi server bị pause.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đừng tối ưu nhầm khi chưa phân tách theo Endpoint và Dependency</strong>Khi thấy p99 tăng vọt, đừng vội đoán do Go GC hay nâng cấp CPU. Hãy lọc p99 theo từng <code>route</code>, từng mã trạng thái và mở trace mẫu (exemplar) ngay tại điểm đỉnh p99 để xác nhận liệu nguyên nhân là DB lock, retry storm, cold cache hay một tenant dữ liệu quá lớn.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist theo dõi và tối ưu Tail Latency</h2>
+  <ul class="checklist">
+    <li>Luôn vẽ đồng thời p50, p95 và p99 tách biệt theo từng <code>route</code> quan trọng thay vì gộp chung toàn service.</li>
+    <li>Thiết kế bucket Histogram có đúng ranh giới bằng ngưỡng SLO (ví dụ <code>0.2</code>, <code>0.3</code>, <code>0.5</code>) để tính tỷ lệ vượt ngưỡng chính xác không cần nội suy.</li>
+    <li>Bật <strong>Prometheus Exemplars</strong> gắn <code>trace_id</code> vào các điểm vượt p99 để nhảy một chạm từ biểu đồ độ trễ sang trace chi tiết.</li>
+    <li>Đặt timeout chặt, giới hạn retry (có jitter + retry budget) và tránh fan-out tuần tự quá sâu nhằm cắt Tail Amplification.</li>
+    <li>Kiểm tra riêng độ trễ của các request thành công (<code>2xx</code>) song song với tỷ lệ lỗi để tránh ảo giác “lỗi nhanh làm đẹp latency”.</li>
+  </ul>
+</section>

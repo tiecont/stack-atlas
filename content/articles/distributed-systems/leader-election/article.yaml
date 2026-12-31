@@ -7,16 +7,22 @@ category: consensus
 tags:
 - distributed-systems
 - consensus
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: consensus
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-consensus-coordination
+prerequisites:
+- season-21-consensus-coordination-03-quorum-majority
+related:
+- season-21-consensus-coordination-05-replicated-log
+- season-21-consensus-coordination-06-raft-mental-model
+checkpoint_id: articles/distributed-systems/leader-election
 status: published
 url: /articles/distributed-systems/leader-election/
 authors:
 - tiecont
 legacy_urls:
 - /season-21-consensus-coordination/04-leader-election.html
+created_at: '2026-01-09'
+updated_at: '2026-11-14'
 schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-11-ordering-guarantees
+article_slug: articles/kafka/ordering-guarantees
+title: "Ordering: Kafka đảm bảo cái gì và không đảm bảo cái gì Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: parallel-processing-co-the-pha-order
+    prompt: "A consumer needs higher throughput than one goroutine per partition without breaking per-order state transitions. How does a key-sharded worker pool (idx := fnv32a(rec.Key) % shardCount) achieve this safely?"
+    prompt_vi: "Một consumer cần thông lượng cao hơn 1 goroutine mỗi partition mà không làm hỏng thứ tự chuyển trạng thái theo đơn hàng. Key-sharded worker pool (idx := fnv32a(rec.Key) % shardCount) làm điều này an toàn ra sao?"
+    options:
+      - "It dispatches each record to the first idle goroutine and relies on PostgreSQL MVCC to reorder writes later"
+      - "It spawns a separate Kafka consumer group per goroutine so brokers coordinate per-key locking across threads"
+      - "It lets every worker shard commit its own partition offset asynchronously without waiting for sibling shards"
+      - "It hashes same-key records into one sequential shard in offset order and waits on a wg.Wait() barrier before commit"
+    options_vi:
+      - "Nó đẩy từng bản ghi cho bất kỳ goroutine nào rảnh trước rồi dựa vào MVCC của PostgreSQL sắp xếp lại sau"
+      - "Nó tạo một consumer group Kafka riêng cho từng goroutine để broker điều phối khóa theo key giữa các thread"
+      - "Nó cho phép từng worker shard tự commit offset partition bất đồng bộ mà không cần chờ các shard còn lại"
+      - "Nó băm mọi bản ghi cùng key vào một shard chạy tuần tự theo offset và chờ barrier wg.Wait() rồi mới commit"
+    correct_index: 3
+    explanation: "Deterministic key sharding guarantees that all events for the same key run sequentially in their fetched offset order, while distinct keys execute in parallel across shards. A barrier (wg.Wait()) ensures no offset is committed until every shard finishes the batch."
+    explanation_vi: "Sharding cố định theo hash(key) đảm bảo mọi sự kiện cùng key chạy tuần tự đúng thứ tự offset, trong khi các key khác nhau chạy song song trên nhiều shard. Barrier wg.Wait() đảm bảo chỉ commit offset sau khi toàn bộ shard hoàn tất batch."
+  - id: q2
+    section_anchor: retry-cung-co-the-dao-completion
+    prompt: "With non-blocking retry topics, event N (OrderPaid, version=2) fails transiently and moves to retry while event N+1 (OrderRefunded, version=3) succeeds immediately. Later, retried OrderPaid overwrites the order back to PAID. What stops this state regression?"
+    prompt_vi: "Với non-blocking retry topic, sự kiện N (OrderPaid, version=2) lỗi tạm thời sang retry còn N+1 (OrderRefunded, version=3) chạy thành công ngay. Sau đó OrderPaid retry lại và ghi đè trạng thái về PAID. Cách nào chặn state regression này?"
+    options:
+      - "Enabling idempotent producer on the retry topic so Kafka brokers reject version=2 records automatically"
+      - "Producing retry records with Key: nil so retried events spread evenly across all retry topic partitions"
+      - "Guarding DB updates with a monotonic aggregate_version (WHERE version < $event_version), or pausing the partition"
+      - "Expanding the main topic's partition count so OrderPaid and OrderRefunded always route to separate partitions"
+    options_vi:
+      - "Bật idempotent producer trên retry topic để broker Kafka tự động từ chối bản ghi có version=2"
+      - "Gửi bản ghi sang retry topic với Key: nil để các bản ghi retry được phân bổ đều trên mọi partition"
+      - "Chặn cập nhật DB bằng điều kiện aggregate_version tăng đơn điệu (WHERE version < $event_version), hoặc pause partition"
+      - "Tăng số partition của topic chính để OrderPaid và OrderRefunded luôn được định tuyến vào hai partition khác nhau"
+    correct_index: 2
+    explanation: "Non-blocking retry topics deliberately trade away strict completion order to avoid head-of-line blocking: offset N+1 completes before retried offset N. Enforcing monotonic version guards (optimistic locking) rejects stale events safely; alternatively, pause the partition if strict blocking is required."
+    explanation_vi: "Non-blocking retry topic chủ động đánh đổi thứ tự hoàn tất để tránh nghẽn partition: offset N+1 chạy vượt trước offset N đang retry. Do đó phải bảo vệ DB bằng aggregate_version tăng đơn điệu để từ chối sự kiện cũ, hoặc dùng PauseFetchPartitions khi bắt buộc chặn tuần tự."
+  - id: q3
+    section_anchor: order-trong-partition
+    prompt: "Why should teams size a keyed topic's partition count 12-18 months ahead instead of casually doubling partitions during a peak traffic incident?"
+    prompt_vi: "Vì sao nên hoạch định số partition của một topic có key trước 12-18 tháng thay vì tùy tiện tăng gấp đôi partition giữa giờ cao điểm?"
+    options:
+      - "Changing N alters hash(key) % N, sending new events to new partitions before backlog on old partitions drains"
+      - "Doubling partitions forces Kafka to delete all messages stored inside closed log segments immediately"
+      - "Kafka disables keyed partitioning whenever a live topic grows past 16 partitions without a full restart"
+      - "Consumers must manually wipe and recreate __consumer_offsets every time a topic's partition count increases"
+    options_vi:
+      - "Đổi N làm thay đổi hash(key) % N, đẩy sự kiện mới sang partition mới trước khi lag trên partition cũ kịp xả hết"
+      - "Tăng gấp đôi partition buộc Kafka xóa ngay toàn bộ bản ghi đang lưu trong các log segment đã đóng"
+      - "Kafka vô hiệu hóa chia partition theo key mỗi khi một topic đang chạy vượt quá 16 partition mà không restart"
+      - "Consumer bắt buộc phải xóa và tạo lại thủ công __consumer_offsets mỗi khi số partition của topic tăng lên"
+    correct_index: 0
+    explanation: "In-place partition expansion changes modulo routing for most keys, splitting an entity's live stream across old and new partitions simultaneously. When growth is unavoidable on strictly ordered topics, migrate via a versioned topic (v2) with controlled draining."
+    explanation_vi: "Tăng partition trực tiếp làm đổi ánh xạ modulo cho đa số key, xé đôi dòng sự kiện của cùng một thực thể sang cả partition cũ lẫn mới và phá thứ tự xử lý. Nếu bắt buộc mở rộng, cần migrate sang topic v2 có kiểm soát drain."

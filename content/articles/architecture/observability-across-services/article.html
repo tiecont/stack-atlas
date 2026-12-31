@@ -1,6 +1,119 @@
-<section id="ba-tr"><h2>Ba trụ</h2><ul><li>structured logs</li><li>metrics</li><li>distributed tracing</li></ul></section><section id="trace-context"><h2>Trace context</h2><div class="diagram"><pre>Client
-  |
-trace-id=abc
-  v
-Gateway -&gt; Order -&gt; Payment -&gt; Kafka -&gt; Worker
-          same causal trace/context where applicable</pre></div></section><section id="m-c-ti-u"><h2>Mục tiêu</h2><p>Bạn cần biết request chậm ở hop nào, retry ở đâu và dependency nào tạo lỗi.</p></section>
+<p class="lead">Khi một request đi qua 8 microservice và một hàng đợi bất đồng bộ, đọc log rời rạc từng container gần như vô ích. <strong>Observability xuyên service</strong> gắn kết structured logs, RED metrics và distributed tracing bằng chung một trace context để khoanh vùng đúng hop gây chậm hoặc lỗi.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Lan truyền W3C traceparent xuyên qua Gateway, Order, Payment, Kafka và Worker về hệ thống Telemetry">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Distributed Trace Context Propagation (trace_id=abc)</text>
+<rect x="14" y="42" width="84" height="44" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="56" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Gateway</text>
+<text x="56" y="75" text-anchor="middle" fill="#0369a1" font-size="8">span-1 (root)</text>
+<line x1="98" y1="64" x2="132" y2="64" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="138" y="42" width="96" height="44" rx="7" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="186" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Order Svc</text>
+<text x="186" y="75" text-anchor="middle" fill="#0f766e" font-size="8">span-2 (18ms)</text>
+<line x1="234" y1="64" x2="268" y2="64" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="274" y="42" width="104" height="44" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="326" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment Svc</text>
+<text x="326" y="75" text-anchor="middle" fill="#b45309" font-size="8">span-3 (240ms!)</text>
+<line x1="378" y1="64" x2="412" y2="64" stroke="#9333ea" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-purple)"/>
+<rect x="418" y="42" width="84" height="44" rx="7" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="460" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kafka</text>
+<text x="460" y="75" text-anchor="middle" fill="#7e22ce" font-size="8">header inject</text>
+<line x1="502" y1="64" x2="532" y2="64" stroke="#9333ea" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-purple)"/>
+<rect x="538" y="42" width="86" height="44" rx="7" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="581" y="61" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Worker</text>
+<text x="581" y="75" text-anchor="middle" fill="#0f766e" font-size="8">span-4 (async)</text>
+<rect x="16" y="106" width="608" height="76" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+<text x="320" y="124" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Correlation qua chung trace_id và span_id (OpenTelemetry)</text>
+<rect x="34" y="134" width="176" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="122" y="150" text-anchor="middle" fill="#0369a1" font-size="9" font-weight="700">Metrics (RED)</text>
+<text x="122" y="163" text-anchor="middle" fill="#475569" font-size="8">Rate, Errors, p99 Duration</text>
+<rect x="232" y="134" width="176" height="36" rx="6" fill="#d1fae5" stroke="#0d9488" stroke-width="1"/>
+<text x="320" y="150" text-anchor="middle" fill="#0f766e" font-size="9" font-weight="700">Distributed Traces</text>
+<text x="320" y="163" text-anchor="middle" fill="#475569" font-size="8">Waterfall hop &amp; retry count</text>
+<rect x="430" y="134" width="176" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="518" y="150" text-anchor="middle" fill="#b45309" font-size="9" font-weight="700">Structured Logs</text>
+<text x="518" y="163" text-anchor="middle" fill="#475569" font-size="8">JSON + trace_id + order_id</text>
+</svg>
+<figcaption>Một trace_id duy nhất nối liền HTTP, gRPC và Kafka headers giúp đi thẳng từ alert metrics sang trace chậm và đúng dòng log lỗi.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="ba-tru-cot-va-trace-context">Ba trụ cột phối hợp qua Trace Context</h2>
+<p>Trong hệ thống phân tán, mỗi trụ cột trả lời một câu hỏi khác nhau: <strong>Metrics</strong> (theo phương pháp RED: Rate, Errors, Duration) cho biết <em>hệ thống có đang bất thường không</em> và kích hoạt cảnh báo SLO; <strong>Distributed Tracing</strong> trả lời <em>request chậm ở hop nào, có bị retry nhiều lần hay kẹt lock DB không</em>; còn <strong>Structured Logs</strong> giải thích <em>chính xác ngữ cảnh nghiệp vụ nào đã thất bại</em>.</p>
+<p>Để ba tín hiệu này không bị rời rạc, mọi hop phải truyền chuẩn <strong>W3C Trace Context</strong> (header <code>traceparent</code>) qua cả lời gọi đồng bộ (HTTP/gRPC) lẫn bất đồng bộ (Kafka message header hoặc cột metadata của bảng outbox). Đồng thời, mọi log JSON bắt buộc đính kèm <code>trace_id</code> và <code>span_id</code> lấy từ <code>context.Context</code>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-ba-tin-hieu">Vai trò và đánh đổi chi phí giữa Logs, Metrics và Traces</h2>
+<table>
+<thead>
+<tr><th>Tín hiệu</th><th>Điểm mạnh điều tra</th><th>Giới hạn &amp; Rủi ro chi phí</th><th>Chiến lược tối ưu</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Metrics</strong></td><td>Rẻ, tổng hợp nhanh, đặt alert SLO chuẩn</td><td>Nổ cardinality nếu gắn <code>user_id</code> làm label</td><td>Chỉ dùng label hữu hạn (service, route, status)</td></tr>
+<tr><td><strong>Traces</strong></td><td>Nhìn trọn chuỗi nhân quả qua nhiều service</td><td>Tốn băng thông và storage nếu lưu 100%</td><td>Tail-based sampling: giữ 100% lỗi &amp; chậm</td></tr>
+<tr><td><strong>Structured Logs</strong></td><td>Chi tiết giàu ngữ cảnh nghiệp vụ cụ thể</td><td>Chi phí ingest cao khi log thừa mức <code>INFO</code></td><td>Log JSON kèm <code>trace_id</code>, lọc PII nhạy cảm</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-trace-log-go">Gắn Trace Context vào Structured Log và Outbound Call trong Go</h2>
+<p>Sử dụng chuẩn <code>log/slog</code> cùng <code>trace.SpanContextFromContext</code> để tự động đồng bộ trace và log trên từng hop:</p>
+<pre><code class="language-go">package telemetry
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+)
+
+func LoggerFromContext(ctx context.Context, base *slog.Logger) *slog.Logger {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return base
+	}
+	return base.With(
+		slog.String("trace_id", sc.TraceID().String()),
+		slog.String("span_id", sc.SpanID().String()),
+	)
+}
+
+// InjectOutbound truyền header traceparent cho lời gọi HTTP sang service tiếp theo.
+func InjectOutbound(ctx context.Context, req *http.Request) *http.Request {
+	req = req.WithContext(ctx)
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
+	return req
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes phổ biến về Observability</h2>
+<ul>
+<li><strong>Đứt chuỗi trace qua hàng đợi async:</strong> Truyền <code>traceparent</code> qua HTTP rất tốt nhưng quên inject vào Kafka header hoặc Outbox row khiến toàn bộ worker bị tách thành trace mồ côi.</li>
+<li><strong>High-cardinality metric explosion:</strong> Đặt <code>order_id</code> hoặc <code>customer_id</code> vào Prometheus label làm OOM hệ thống monitoring ngay trong giờ cao điểm.</li>
+<li><strong>Head-based sampling thấp làm mất trace lỗi hiếm:</strong> Lấy mẫu ngẫu nhiên 1% ngay tại Gateway khiến sự cố 0.2% lỗi thanh toán không có nổi một trace nào để điều tra.</li>
+<li><strong>Log text tự do thiếu <code>trace_id</code>:</strong> Ghi chuỗi <code>fmt.Printf</code> không cấu trúc khiến on-call không thể lọc log theo request khi hàng chục nghìn goroutine chạy đồng thời.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Mục tiêu tối thượng:</strong> Trong vòng 5 phút từ lúc nhận cảnh báo p99 tăng cao, kỹ sư trực on-call phải xác định được chính xác hop nào chậm, retry diễn ra ở tầng nào và dependency nào đang phát sinh lỗi.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist Observability xuyên Service</h2>
+<ul class="checklist">
+<li>Chuẩn hóa W3C <code>traceparent</code> trên mọi HTTP/gRPC client, server, bảng outbox và Kafka header.</li>
+<li>Đính kèm tự động <code>trace_id</code> và <code>span_id</code> vào mọi bản ghi structured JSON log qua <code>context.Context</code>.</li>
+<li>Thiết lập dashboard RED metrics thống nhất cho từng service và tuyệt đối cấm label high-cardinality.</li>
+<li>Dùng tail-based sampling tại OpenTelemetry Collector để giữ 100% trace lỗi (5xx) và trace vượt ngưỡng latency SLO.</li>
+</ul>
+</section>

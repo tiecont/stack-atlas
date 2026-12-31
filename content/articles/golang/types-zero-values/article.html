@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go là ngôn ngữ statically typed, nhưng phần lớn code không cần viết type ở mọi nơi vì compiler có thể suy luận từ biểu thức khởi tạo. Điều đáng học hơn cú pháp khai báo là khái niệm zero value: biến luôn có một giá trị hợp lệ của type ngay cả khi bạn chưa gán thủ công.</p><p>Zero value giảm số trạng thái “chưa khởi tạo” mà developer phải quản lý, nhưng không có nghĩa zero value luôn có semantics đúng với domain của bạn.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Go là ngôn ngữ statically typed có type inference gọn nhẹ. Khái niệm cốt lõi hơn cú pháp khai báo là zero value: mọi biến mới luôn được runtime khởi tạo sạch về zero bit (<code>0</code>, <code>false</code>, <code>&quot;&quot;</code>, <code>nil</code>), loại bỏ rác bộ nhớ chưa khởi tạo.</p><p>Nguyên lý “make the zero value useful” giúp <code>sync.Mutex</code> hay <code>bytes.Buffer</code> chạy ngay không cần constructor. Tuy nhiên, bạn vẫn phải xác định rõ quyền ownership của bước validate để tách biệt “giá trị bằng 0” với “chưa cung cấp”.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,19 +6,59 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Type</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Value</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Zero value</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>var count int       // 0
-var enabled bool   // false
-var name string    // &quot;&quot;
-var items []string // nil
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">var count int          // 0
+var items []string     // nil (JSON -&gt; null)
+empty := []string{}    // non-nil (JSON -&gt; [])
 
-age := 25
-const maxRetries = 3</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Các type cơ bản như integer, floating point, boolean và string có zero value dễ đoán. Với pointer, slice, map, channel, function và interface, zero value thường là `nil`. Một số nil value vẫn dùng được cho một số operation, một số thì không.</p><p>`:=` chỉ dùng trong function body và tạo ít nhất một biến mới. `const` là constant ở compile time; constant trong Go còn có cơ chế “untyped constant” giúp biểu thức số linh hoạt hơn trước khi bị ép vào một concrete type.</p><pre><span class="code-label">Example</span><code>type Config struct {
-    Timeout time.Duration
-    Retries int
+const maxBytes = 1 &lt;&lt; 30 // untyped constant, tính chính xác lúc compile
+
+type ClientConfig struct {
+    Timeout    time.Duration
+    MaxRetries *int // nil = default, *0 = tắt retry
 }
 
-// Decide: zero means default, disabled, or invalid?</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong config/backend model, zero value rất quan trọng. Ví dụ `Timeout time.Duration` bằng `0` có thể được hiểu là “không timeout”, “dùng default”, hoặc “invalid”. Hãy quyết định semantics rõ ràng thay vì để zero value vô tình mang nhiều nghĩa.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng `int` cho ID hoặc dữ liệu wire mà không cân nhắc kích thước/semantics.</li><li>Nhầm `nil` slice với empty slice khi serialize JSON; tùy encoder và contract chúng có thể khác nhau.</li><li>Dùng zero value để biểu diễn “không được cung cấp” khi domain cũng cho phép chính giá trị zero.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Zero value là một phần của API design trong Go.</li><li>Type rõ ràng giúp compiler bắt lỗi trước runtime.</li><li>Đừng chỉ hỏi “type nào compile được”; hãy hỏi “type nào diễn đạt domain tốt nhất”.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+func (c ClientConfig) WithDefaults() ClientConfig {
+    if c.Timeout &lt;= 0 {
+        c.Timeout = 5 * time.Second
+    }
+    if c.MaxRetries == nil {
+        v := 3
+        c.MaxRetries = &amp;v
+    }
+    return c
+}</code></pre>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Số, bool và string có zero value dùng ngay được. Pointer, slice, map, channel, function và interface có zero value là <code>nil</code>: <code>nil</code> slice gọi <code>len</code>, <code>range</code>, <code>append</code> an toàn, nhưng ghi vào <code>nil</code> map hay dereference <code>nil</code> pointer sẽ panic lập tức.</p><p><code>:=</code> chỉ dùng trong function và phải khai báo ít nhất một biến mới ở cùng scope. <code>const</code> có cơ chế untyped constant giữ độ chính xác tùy ý ở compile time trước khi ép sang concrete type như <code>int64</code> hay <code>time.Duration</code>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Biểu diễn field</th>
+      <th>Tách unset vs zero</th>
+      <th>Chi phí bộ nhớ / GC</th>
+      <th>Khi nên dùng</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Value trực tiếp (<code>int64</code>, <code>bool</code>)</td>
+      <td>Không</td>
+      <td>Inline, 0 heap alloc thêm</td>
+      <td>Domain model đã validate ở constructor</td>
+    </tr>
+    <tr>
+      <td>Pointer (<code>*int64</code>, <code>*bool</code>)</td>
+      <td>Có (<code>nil</code> vs <code>&amp;0</code>)</td>
+      <td>Tăng pointer indirection và GC scan</td>
+      <td>HTTP PATCH DTO, config cho phép override về 0</td>
+    </tr>
+    <tr>
+      <td>Wrapper (<code>sql.NullInt64</code>)</td>
+      <td>Có (cờ <code>Valid</code>)</td>
+      <td>Inline không pointer, nhẹ GC</td>
+      <td>Persistence SQL có <code>NULL</code> hoặc hot path</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong backend, zero value quyết định an toàn mặc định của hệ thống. Hãy phân rõ ownership: transport unmarshal nguyên trạng, còn domain/service constructor kiểm tra và chuẩn hóa zero value thành invariant hợp lệ. Với ID và tiền tệ trên wire, luôn dùng <code>int64</code> thay vì <code>int</code> để tránh lệch kiến trúc 32/64-bit.</p><div class="callout"><strong>Production note:</strong> Với mỗi struct config, luôn tự hỏi: nếu caller bỏ trống field và runtime gán zero value, hệ thống fail-closed an toàn hay vô tình tắt timeout/xác thực (fail-open)?</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng <code>int</code> thay <code>int64</code> cho ID hoặc dữ liệu protocol.</li><li>Trả <code>nil</code> slice trong JSON thay vì <code>[]T{}</code> làm client lỗi khi đọc <code>null</code>.</li><li>Dùng struct value thường cho <code>PATCH</code> khiến field không gửi bị reset về <code>0</code>/<code>false</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Zero value là một phần của API design, không chỉ là chi tiết compiler.</li><li>Chọn <code>T</code>, <code>*T</code> hay <code>sql.Null*</code> dựa trên semantics unset và chi phí GC.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Zero timeout làm treo toàn bộ HTTP client/server:</strong> Khởi tạo <code>&amp;http.Client{}</code> để <code>Timeout: 0</code> nghĩa là chờ vô hạn; khi upstream drop packet, goroutine và socket tích tụ tới khi OOM. <em>Chẩn đoán:</em> <code>go tool pprof .../debug/pprof/goroutine</code> thấy hàng nghìn goroutine kẹt tại <code>net/http.(*persistConn).roundTrip</code>. <em>Khắc phục:</em> luôn tạo client qua factory đặt sẵn <code>Timeout</code> và <code>ReadHeaderTimeout</code>.</li><li><strong>Panic <code>assignment to entry in nil map</code> trên nhánh hiếm:</strong> Struct chứa map không <code>make</code> vẫn đọc êm khi cache miss, nhưng panic sập service lúc ghi đầu tiên. <em>Chẩn đoán:</em> test với zero-value struct và <code>go test -race ./...</code>. <em>Khắc phục:</em> cấp phát trong constructor.</li><li><strong>Silent overwrite trên PATCH API:</strong> Binding JSON vào struct không dùng pointer khiến request sửa tên vô tình đặt <code>RateLimit = 0</code>. <em>Khắc phục:</em> dùng PATCH DTO pointer và table test đủ 3 trường hợp omitted, <code>null</code> và <code>0</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

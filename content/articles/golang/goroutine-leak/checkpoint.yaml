@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-17-goroutine-leak
+article_slug: articles/golang/goroutine-leak
+title: "Goroutine Leak Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "Why can a goroutine leak gradually exhaust a long-running Go service's memory and trigger OOMKills even while CPU utilization stays near 0%?"
+    prompt_vi: "Vì sao một goroutine leak có thể âm thầm làm cạn RAM của dịch vụ Go chạy lâu và gây OOMKill ngay cả khi CPU vẫn gần 0%?"
+    options:
+      - "Blocked goroutines keep allocating 2 KiB stack segments every second until the runtime terminates"
+      - "Parked goroutines disable heap sweeping across all spans in the Go garbage collector"
+      - "A stuck goroutine uses ~0% CPU yet pins its stack and every reachable heap object indefinitely"
+      - "Every leaked goroutine holds one kernel TCP socket in TIME_WAIT even with zero network calls"
+    options_vi:
+      - "Goroutine bị block liên tục cấp phát thêm 2 KiB stack mỗi giây cho tới khi runtime sập"
+      - "Các goroutine đang ngủ vô hiệu hóa pha quét heap trên toàn bộ bộ thu gom rác Go"
+      - "Goroutine bị kẹt gần như không tốn CPU nhưng giữ chặt stack cùng mọi object heap còn tham chiếu mãi mãi"
+      - "Mỗi goroutine bị leak giữ một socket TCP kernel ở trạng thái TIME_WAIT dù không gọi mạng"
+    correct_index: 2
+    explanation: "A parked leaked goroutine stays a live GC root without burning CPU: its stack plus all channels, buffers, and structs reachable from its variables accumulate until memory runs out."
+    explanation_vi: "Goroutine bị leak dù không tiêu CPU vẫn là GC root còn sống: stack cùng mọi biến, buffer hay channel nó tham chiếu sẽ tích tụ dần trong bộ nhớ cho tới khi OOM."
+  - id: q2
+    section_anchor: s2
+    prompt: "A handler runs go func() { resultCh <- expensiveWork() }() on an unbuffered resultCh and waits in select with a 500ms timeout. Each timeout permanently increases runtime.NumGoroutine() by 1. Why?"
+    prompt_vi: "Một handler chạy go func() { resultCh <- expensiveWork() }() trên resultCh không buffer rồi chờ bằng select có timeout 500ms. Mỗi lần timeout làm runtime.NumGoroutine() tăng vĩnh viễn thêm 1. Vì sao?"
+    options:
+      - "After timeout the receiver is gone, stranding the worker on send; fix via buffer=1 or select ctx.Done()"
+      - "Returning from the handler closes resultCh automatically, suspending the worker in recovery mode"
+      - "expensiveWork() cannot finish after a select timeout because Go freezes child goroutines on parent return"
+      - "Unbuffered channels leak one runtime helper goroutine per call regardless of whether a reader exists"
+    options_vi:
+      - "Khi caller timeout và bỏ đi, worker kẹt mãi ở lệnh gửi; cần buffer=1 hoặc select thêm ctx.Done()"
+      - "Handler thoát sẽ tự động đóng resultCh khiến goroutine nền bị treo lại ở chế độ recovery"
+      - "expensiveWork() không thể chạy tiếp sau select timeout vì Go đóng băng goroutine con lúc hàm cha thoát"
+      - "Unbuffered channel luôn rò rỉ một goroutine phụ của runtime ở mỗi lần gửi bất kể có bên nhận hay không"
+    correct_index: 0
+    explanation: "Blocked sends after caller timeout (and blocked receives on unclosed channels) are the prime causes of goroutine leaks; ensure every blocking send has a buffer of 1 for single-shot results or selects on ctx.Done()."
+    explanation_vi: "Blocked send sau khi caller bỏ đi (cùng blocked receive trên channel không đóng) là nguyên nhân leak phổ biến nhất; cần cấp buffer=1 cho kết quả đơn hoặc select với ctx.Done() để goroutine thoát được."
+  - id: q3
+    section_anchor: s4
+    prompt: "Which diagnostic workflow most reliably uncovers and prevents goroutine leaks in production Go services?"
+    prompt_vi: "Quy trình chẩn đoán và phòng tránh nào đáng tin cậy nhất để phát hiện và ngăn chặn goroutine leak trên production?"
+    options:
+      - "Watch host CPU utilization alone and auto-restart pods whenever CPU crosses 80% for one minute"
+      - "Replace all channels in the service with sync.Map so goroutines never enter blocked states"
+      - "Set GOMAXPROCS=1 in staging so any leaked goroutine triggers a compile-time deadlock warning"
+      - "Track runtime.NumGoroutine() growth, inspect /debug/pprof/goroutine stacks, and test shutdown paths"
+    options_vi:
+      - "Chỉ theo dõi phần trăm CPU của host và tự khởi động lại pod mỗi khi CPU vượt 80% quá một phút"
+      - "Thay toàn bộ channel bằng sync.Map để các goroutine không bao giờ rơi vào trạng thái bị block"
+      - "Đặt GOMAXPROCS=1 trên staging để bất kỳ goroutine leak nào cũng báo cảnh báo lúc biên dịch"
+      - "Theo dõi đồ thị runtime.NumGoroutine(), đọc stack /debug/pprof/goroutine và viết test đường shutdown"
+    correct_index: 3
+    explanation: "A rising runtime.NumGoroutine() trend combined with /debug/pprof/goroutine exposes repeating blocked stack traces immediately, while testing timeout and shutdown paths prevents leaks from shipping."
+    explanation_vi: "runtime.NumGoroutine() tăng liên tục kèm /debug/pprof/goroutine chỉ rõ nhóm stack đang kẹt lặp lại bất thường, còn kiểm thử cả shutdown/timeout path giúp chặn leak ngay từ giai đoạn test."

@@ -1,6 +1,92 @@
-<p class="lead">Tuning SQL tốt bắt đầu bằng execution plan. Query text giống nhau có thể chạy rất khác tùy data distribution và statistics.</p><h2 id="1-explain">1. EXPLAIN</h2><p>Cho estimated plan mà không chạy query. Hữu ích khi query có side effect hoặc rất đắt.</p><h2 id="2-explain-analyze">2. EXPLAIN ANALYZE</h2><pre><span class="code-label">sql</span><code>EXPLAIN (ANALYZE, BUFFERS)
-SELECT id, title
-FROM jobs
-WHERE company_id = 42
-ORDER BY created_at DESC
-LIMIT 50;</code></pre><h2 id="3-estimated-vs-actual-rows">3. Estimated vs actual rows</h2><p>Chênh lệch lớn có thể chỉ ra statistics không phù hợp hoặc correlation/data distribution đặc biệt.</p><h2 id="4-ng-ch-nh-n-total-time">4. Đừng chỉ nhìn total time</h2><p>Loops, buffers, sort method, rows removed và scan type cho biết vì sao query tốn.</p><div class="callout warn"><strong>Safety</strong>EXPLAIN ANALYZE thực sự chạy statement. Cẩn thận với UPDATE/DELETE/INSERT.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Đo plan trước khi đoán index.</li><li>Estimated-vs-actual rows là signal quan trọng.</li><li>ANALYZE thực thi query.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Lấy một query thật, chạy EXPLAIN (ANALYZE, BUFFERS) và giải thích node đắt nhất.</div>
+<p class="lead">Tối ưu SQL bắt đầu từ execution plan thay vì đoán mò. Cùng một câu lệnh nhưng PostgreSQL chọn kế hoạch rất khác nhau tùy kích thước bảng, thống kê <code>pg_statistic</code> và bộ nhớ <code>work_mem</code>.</p>
+
+<h2 id="1-explain">1. EXPLAIN</h2>
+<p><code>EXPLAIN</code> trả về kế hoạch ước lượng từ planner mà không chạy câu lệnh — an toàn để kiểm tra trước cho <code>UPDATE</code>/<code>DELETE</code> hoặc truy vấn nặng, nhưng không cho thấy thời gian thực hay số trang đĩa đọc thực tế.</p>
+
+<h2 id="2-explain-analyze">2. EXPLAIN (ANALYZE, BUFFERS)</h2>
+<p>Luôn bật kèm <code>BUFFERS</code> để thấy số trang 8 KB đọc từ cache (<code>shared hit</code>), đọc từ OS/đĩa (<code>shared read</code>) và tràn đĩa tạm (<code>temp written</code>):</p>
+<pre><span class="code-label">sql</span><code class="language-sql">EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, title FROM jobs
+WHERE company_id = 42 AND status = 'open'
+ORDER BY created_at DESC LIMIT 50;
+
+-- Limit (actual time=0.04..0.12 rows=50 loops=1)
+--   Buffers: shared hit=9 read=1
+--   -&gt; Index Only Scan using jobs_open_company_created_idx on jobs
+--        Index Cond: (company_id = 42) | Heap Fetches: 2</code></pre>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Bốn tín hiệu cốt lõi khi đọc cây kế hoạch EXPLAIN ANALYZE BUFFERS"><defs><marker id="exp-arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Quy trình đọc EXPLAIN (ANALYZE, BUFFERS): Từ Node lá lên Gốc</text><rect x="20" y="50" width="154" height="122" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/><text x="97" y="72" text-anchor="middle" fill="#0369a1" font-size="12" font-weight="700">1. Kiểu Scan</text><text x="97" y="96" text-anchor="middle" fill="#0f172a" font-size="11">Seq vs Index</text><text x="97" y="114" text-anchor="middle" fill="#0f172a" font-size="11">Bitmap / Index Only</text><text x="97" y="146" text-anchor="middle" fill="#334155" font-size="10">Chú ý Heap Fetches</text><path d="M174 111 L190 111" stroke="#0284c7" stroke-width="2" marker-end="url(#exp-arr)"/><rect x="196" y="50" width="154" height="122" rx="10" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/><text x="273" y="72" text-anchor="middle" fill="#5b21b6" font-size="12" font-weight="700">2. Est vs Actual</text><text x="273" y="96" text-anchor="middle" fill="#0f172a" font-size="11">rows=10 vs actual=50k</text><text x="273" y="114" text-anchor="middle" fill="#0f172a" font-size="11">Lệch &gt; 10x = báo động</text><text x="273" y="146" text-anchor="middle" fill="#334155" font-size="10">ANALYZE / Statistics</text><path d="M350 111 L366 111" stroke="#0284c7" stroke-width="2" marker-end="url(#exp-arr)"/><rect x="372" y="50" width="154" height="122" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/><text x="449" y="72" text-anchor="middle" fill="#92400e" font-size="12" font-weight="700">3. Loops &amp; Filter</text><text x="449" y="96" text-anchor="middle" fill="#0f172a" font-size="11">time × loops = tổng</text><text x="449" y="114" text-anchor="middle" fill="#0f172a" font-size="11">Rows Removed by Filter</text><text x="449" y="146" text-anchor="middle" fill="#334155" font-size="10">Tìm Nested Loop nổ</text><path d="M526 111 L542 111" stroke="#0284c7" stroke-width="2" marker-end="url(#exp-arr)"/><rect x="548" y="50" width="152" height="122" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/><text x="624" y="72" text-anchor="middle" fill="#991b1b" font-size="12" font-weight="700">4. Buffers &amp; Sort</text><text x="624" y="96" text-anchor="middle" fill="#0f172a" font-size="11">shared hit vs read</text><text x="624" y="114" text-anchor="middle" fill="#0f172a" font-size="11">external merge Disk</text><text x="624" y="146" text-anchor="middle" fill="#334155" font-size="10">Thiếu index / work_mem</text><rect x="20" y="182" width="680" height="24" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/><text x="360" y="198" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Mẹo: Dùng pg_stat_statements (total_exec_time, shared_blks_read) để chọn đúng câu SQL đáng phân tích nhất</text></svg><figcaption>Chỉ nhìn tổng Execution Time dễ bị đánh lừa bởi OS cache ấm; Buffers, loops và sai số row mới lộ đúng nút thắt.</figcaption></figure>
+
+<h2 id="3-estimated-vs-actual-rows">3. Estimated vs actual rows</h2>
+<p>Chênh lệch gấp 10–100 lần giữa ước lượng và thực tế khiến planner chọn sai chiến lược join (như <code>Nested Loop</code> thay vì <code>Hash Join</code>). Khắc phục bằng <code>ANALYZE</code>, tăng <code>SET STATISTICS</code> cho cột phân phối lệch hoặc tạo <code>CREATE STATISTICS</code> đa biến cho các cột tương quan (như <code>city</code> và <code>district</code>).</p>
+
+<h2 id="4-ng-ch-nh-n-total-time">4. Đừng chỉ nhìn total time</h2>
+<p><code>actual time</code> là trung bình của <em>một lần lặp</em>, nên luôn nhân với <code>loops</code>. Ngoài ra, <code>Rows Removed by Filter</code> lớn cho thấy index thiếu cột lọc, còn số <code>Buffers</code> đọc hàng chục nghìn trang cảnh báo truy vấn sẽ rất chậm khi cache lạnh.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Loại Scan</th>
+      <th>Planner chọn khi</th>
+      <th>Hành vi Buffers</th>
+      <th>Dấu hiệu bất ổn</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Seq Scan</code></td>
+      <td>Bảng nhỏ hoặc trả về &gt; 10–20% dòng</td>
+      <td>Đọc tuần tự heap</td>
+      <td>Bảng lớn kèm <code>Rows Removed by Filter</code> cao</td>
+    </tr>
+    <tr>
+      <td><code>Index Scan</code></td>
+      <td>Trả về ít dòng hoặc cần đúng <code>ORDER BY</code></td>
+      <td>Đọc index + nhảy ngẫu nhiên heap</td>
+      <td><code>shared read</code> lớn khi trả về nhiều dòng</td>
+    </tr>
+    <tr>
+      <td><code>Index Only Scan</code></td>
+      <td>Đủ cột trong index / <code>INCLUDE</code></td>
+      <td>Bỏ qua heap nếu Visibility Map sạch</td>
+      <td><code>Heap Fetches</code> cao do ít <code>VACUUM</code></td>
+    </tr>
+    <tr>
+      <td><code>Bitmap Heap Scan</code></td>
+      <td>Lượng dòng trung bình / gộp nhiều index</td>
+      <td>Gom bitmap rồi đọc heap tuần tự</td>
+      <td>Xuất hiện <code>lossy</code> blocks do thiếu <code>work_mem</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout warn"><strong>Safety</strong><code>EXPLAIN ANALYZE</code> thực sự thực thi câu lệnh. Với DML, luôn bọc trong <code>BEGIN; EXPLAIN (ANALYZE, BUFFERS) ...; ROLLBACK;</code> trên môi trường kiểm thử.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Plan flip sang Nested Loop chậm hàng chục giây do thống kê cũ</h3>
+  <p><strong>Nguyên nhân:</strong> Sau bulk load, <code>pg_statistic</code> ước lượng <code>rows=5</code> thay vì 80.000 khiến planner lặp <code>loops=80000</code>. <strong>Tín hiệu:</strong> Sai lệch lớn giữa estimated/actual rows, <code>pg_stat_user_tables.last_autoanalyze</code> cũ. <strong>Khắc phục:</strong> Chạy <code>ANALYZE</code>, giảm <code>autovacuum_analyze_scale_factor</code> và thêm <code>CREATE STATISTICS</code>.</p>
+
+  <h3>5.2. Sort / Hash Join tràn đĩa (<code>external merge Disk</code>)</h3>
+  <p><strong>Nguyên nhân:</strong> <code>work_mem</code> mặc định 4 MB không đủ cho bước sắp xếp lớn. <strong>Tín hiệu:</strong> Plan báo <code>external merge Disk</code> + <code>Buffers: temp written</code>, cột <code>pg_stat_database.temp_bytes</code> tăng mạnh. <strong>Khắc phục:</strong> Thêm index khớp <code>ORDER BY</code> hoặc đặt <code>SET LOCAL work_mem = '32MB'</code> cục bộ cho báo cáo.</p>
+
+  <h3>5.3. Tối ưu mù theo thời gian đơn lẻ mà bỏ qua <code>pg_stat_statements</code></h3>
+  <p><strong>Nguyên nhân:</strong> Query mất 8 ms tưởng nhanh nhưng chạy 500 lần/giây và đọc 4.000 buffers mỗi lần, đốt 60% CPU DB. <strong>Tín hiệu:</strong> Top <code>pg_stat_statements</code> theo <code>total_exec_time</code> và <code>shared_blks_hit + shared_blks_read</code>. <strong>Khắc phục:</strong> Ưu tiên tối ưu top query tiêu thụ buffer nhiều nhất rồi đo lại bằng <code>BUFFERS</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Luôn dùng <code>EXPLAIN (ANALYZE, BUFFERS)</code> để kiểm tra cả I/O buffer, <code>loops</code> và sai số ước lượng.</li>
+  <li>Sai số hàng lớn giữa estimated và actual trỏ thẳng tới vấn đề thống kê (<code>ANALYZE</code> / <code>CREATE STATISTICS</code>).</li>
+  <li>Chọn mục tiêu tối ưu từ <code>pg_stat_statements</code> trước khi thêm index.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>Checklist trước khi tối ưu truy vấn production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Bật <code>pg_stat_statements</code> và xếp hạng theo <code>total_exec_time</code> lẫn <code>shared_blks_read</code>.</li>
+    <li>Chạy <code>EXPLAIN (ANALYZE, BUFFERS)</code> với tham số thật để tránh lệch phân phối dữ liệu.</li>
+    <li>Không chạy <code>EXPLAIN ANALYZE</code> trần trên câu DML production; luôn bọc <code>BEGIN ... ROLLBACK</code> ở staging.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/using-explain.html" target="_blank" rel="noopener">PostgreSQL Using EXPLAIN</a></li><li><a href="https://www.postgresql.org/docs/current/pgstatstatements.html" target="_blank" rel="noopener">pg_stat_statements Module</a></li></ul></div>

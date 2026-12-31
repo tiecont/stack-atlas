@@ -1,26 +1,75 @@
-<h2 id="s1">1. Mutex làm gì?</h2><p class="lead"><code>sync.Mutex</code> biến một vùng code thành nơi chỉ một goroutine được đi vào tại một thời điểm.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mutex bảo vệ shared state">
+<h2 id="s1">1. Mutex làm gì?</h2>
+<p class="lead"><code>sync.Mutex</code> biến một vùng code thành critical section nơi chỉ một goroutine duy nhất được đi vào tại một thời điểm, đồng thời thiết lập quan hệ <em>happens-before</em> giữa <code>Unlock()</code> của goroutine trước và <code>Lock()</code> của goroutine sau.</p>
+<p>Bên trong Go runtime, <code>sync.Mutex</code> có hai chế độ: <strong>normal mode</strong> (ưu tiên throughput, cho phép goroutine đang chạy trên CPU giành lock trước để giữ cache nóng) và <strong>starvation mode</strong> (kích hoạt khi waiter chờ quá 1ms, trao quyền FIFO trực tiếp để cắt tail latency). Giữ lock lâu sẽ đẩy toàn service vào starvation mode.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mutex bảo vệ shared state">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mutex bảo vệ shared state</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Goroutine A</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Mutex</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Shared map</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Goroutine khác phải chờ khi lock đang được giữ.</text></svg><figcaption>Goroutine khác phải chờ khi lock đang được giữ.</figcaption></figure><pre><span class="code-label">Go</span><code>var mu sync.Mutex
-var counter int
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Goroutine khác phải chờ khi lock đang được giữ.</text></svg><figcaption>Goroutine khác phải chờ khi lock đang được giữ.</figcaption></figure>
 
-mu.Lock()
-counter++
-mu.Unlock()</code></pre><h2 id="s2">2. Critical section</h2><p>Phần code nằm giữa <code>Lock()</code> và <code>Unlock()</code> là critical section. Giữ nó càng nhỏ càng tốt: đừng gọi network, sleep hay làm việc nặng trong lúc giữ lock nếu không cần thiết.</p><pre><span class="code-label">Go</span><code>mu.Lock()
-value := cache[key]
-mu.Unlock()
-
-// làm việc chậm ở ngoài lock
-process(value)</code></pre><h2 id="s3">3. defer Unlock</h2><p>Pattern rất phổ biến là lock rồi defer unlock ngay bên cạnh để tránh quên unlock khi function return sớm.</p><pre><span class="code-label">Go</span><code>func (s *Store) Get(key string) string {
-    s.mu.Lock()
-    defer s.mu.Unlock()
-    return s.data[key]
-}</code></pre><h2 id="s4">4. Không copy một Mutex đang dùng</h2><p><code>sync.Mutex</code> chứa state nội bộ. Đừng copy struct có mutex sau khi nó đã bắt đầu được sử dụng; thường type sở hữu mutex nên được truyền bằng pointer.</p><pre><span class="code-label">Go</span><code>type Store struct {
-    mu   sync.Mutex
-    data map[string]string
+<h2 id="s2">2. Giữ critical section ngắn và không chứa I/O</h2>
+<p>Phần code nằm giữa <code>Lock()</code> và <code>Unlock()</code> là critical section. Nguyên tắc vàng trong production là chỉ giữ lock cho thao tác đọc/ghi trên bộ nhớ RAM: tuyệt đối không gọi HTTP, query database, ghi log đồng bộ nặng hay <code>time.Sleep</code> khi đang giữ lock. Nếu cần xử lý dữ liệu lấy từ map, hãy copy giá trị hoặc snapshot ra biến local rồi mở khóa ngay trước khi thực hiện tác vụ chậm.</p>
+<pre><span class="code-label">go</span><code class="language-go">type TokenCache struct {
+    mu     sync.Mutex
+    tokens map[string]string
 }
 
-func (s *Store) Put(k, v string) { ... }</code></pre><h2 id="s5">5. Mutex hay Channel?</h2><div class="callout note"><strong>Heuristic</strong>Nếu nhiều goroutine cần đọc/ghi cùng một state nhỏ, mutex thường đơn giản. Nếu vấn đề là truyền ownership, pipeline hay producer/consumer, channel thường tự nhiên hơn.</div>
+func (c *TokenCache) GetOrRefresh(ctx context.Context, key string) (string, error) {
+    c.mu.Lock()
+    tok, ok := c.tokens[key]
+    c.mu.Unlock()
+    if ok {
+        return tok, nil
+    }
+
+    // Gọi I/O chậm hoàn toàn bên ngoài lock
+    fresh, err := fetchTokenFromAuthAPI(ctx, key)
+    if err != nil {
+        return "", err
+    }
+
+    c.mu.Lock()
+    c.tokens[key] = fresh
+    c.mu.Unlock()
+    return fresh, nil
+}</code></pre>
+
+<h2 id="s3">3. Dùng <code>defer Unlock()</code> đúng chỗ</h2>
+<p>Đặt <code>defer s.mu.Unlock()</code> ngay dưới <code>s.mu.Lock()</code> giúp lock luôn được nhả dù hàm return sớm hay panic. Nhờ open-coded defer từ Go 1.14, chi phí chỉ vài nanosecond; chỉ gọi <code>Unlock()</code> tường minh khi còn I/O hoặc compute nặng phía sau.</p>
+<pre><span class="code-label">go</span><code class="language-go">func (s *Store) SnapshotKeys() []string {
+    s.mu.Lock()
+    defer s.mu.Unlock()
+    keys := make([]string, 0, len(s.data))
+    for k := range s.data {
+        keys = append(keys, k)
+    }
+    return keys
+}</code></pre>
+
+<h2 id="s4">4. Không copy Mutex và không embed ra public API</h2>
+<p><code>sync.Mutex</code> có zero value sẵn sàng sử dụng ngay mà không cần khởi tạo, nhưng nó mang trạng thái nội bộ của lock và hàng đợi waiter. Sao chép struct chứa mutex sau lần sử dụng đầu tiên sẽ làm hai bản sao khóa lệch trạng thái; vì vậy luôn truyền receiver bằng pointer <code>*Store</code> và chạy <code>go vet</code> để bắt lỗi <code>copylocks</code>. Đồng thời, khai báo field <code>mu sync.Mutex</code> unexported thay vì embed trực tiếp, tránh để code bên ngoài gọi <code>store.Lock()</code> và phá vỡ đóng gói.</p>
+
+<h2 id="s5">5. So sánh Mutex với các lựa chọn đồng bộ khác</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Cơ chế</th><th>Contention đa core</th><th>Độ phức tạp</th><th>Phù hợp nhất cho</th></tr></thead>
+<tbody>
+<tr><td><code>sync.Mutex</code></td><td>Tốt khi critical section &lt; vài µs</td><td>Thấp</td><td>Shared map, cache nội bộ, state nhiều field</td></tr>
+<tr><td><code>sync.RWMutex</code></td><td>Tốt khi read rất nặng và giữ lock lâu</td><td>Trung bình</td><td>Read-heavy cấu trúc lớn ít ghi</td></tr>
+<tr><td>Sharded Mutex (N bucket)</td><td>Rất tốt, giảm đụng độ theo key hash</td><td>Cao hơn</td><td>In-memory cache QPS cao trên nhiều CPU</td></tr>
+<tr><td>Single-owner Channel</td><td>Tuần tự hóa qua một goroutine</td><td>Trung bình</td><td>Điều phối pipeline, chuyển quyền sở hữu</td></tr>
+</tbody>
+</table>
+</div>
+<div class="callout note"><strong>Heuristic</strong>Nếu nhiều goroutine chỉ cần đọc/ghi cùng một vùng state nhỏ trong bộ nhớ, <code>sync.Mutex</code> gần như luôn đơn giản và nhanh hơn việc dựng thêm goroutine chỉ để bọc một cái map.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Self-deadlock do gọi lồng nhau:</strong> <code>sync.Mutex</code> trong Go <em>không</em> hỗ trợ re-entrant lock. Nếu method <code>Update()</code> đang giữ <code>mu.Lock()</code> rồi gọi sang <code>Get()</code> cũng gọi <code>mu.Lock()</code>, goroutine sẽ treo vĩnh viễn. Cách phòng chuẩn là tách helper nội bộ không khóa đặt tên rõ ràng như <code>getLocked()</code>.</li>
+<li><strong>Lock convoying khi giữ lock qua I/O:</strong> Một goroutine giữ mutex trong lúc đợi DB 200ms sẽ đẩy toàn bộ handler khác vào hàng đợi starvation mode. Bật <code>runtime.SetMutexProfileFraction(1)</code> rồi phân tích bằng <code>go tool pprof http://localhost:6060/debug/pprof/mutex</code> để tìm dòng code giữ lock lâu nhất.</li>
+<li><strong>Leak reference ra ngoài critical section:</strong> Trả trực tiếp slice hoặc map nội bộ dưới lock rồi caller sửa sau khi <code>Unlock()</code> vẫn gây data race; luôn trả bản copy bất biến khi cần tách khỏi lock.</li>
+</ul>
+</section>

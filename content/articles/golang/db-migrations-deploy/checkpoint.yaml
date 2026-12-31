@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-08-db-migrations-deploy
+article_slug: articles/golang/db-migrations-deploy
+title: "Database Migration khi Deploy Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: expand-contract-va-locking
+    prompt: "Why can even a fast 2ms PostgreSQL ALTER TABLE migration freeze all production SELECT and UPDATE traffic for 30 seconds, and which DDL practices prevent this lock queue amplification?"
+    prompt_vi: "Vì sao ngay cả một lệnh ALTER TABLE trên PostgreSQL chỉ chạy mất 2ms vẫn có thể làm đóng băng toàn bộ lưu lượng SELECT và UPDATE trên production suốt 30 giây, và kỹ thuật DDL nào ngăn chặn hiện tượng khuếch đại hàng đợi khóa này?"
+    options:
+      - "ALTER TABLE automatically locks every table in the database inside a serializable transaction unless run inside an initContainer"
+      - "Wrapping CREATE INDEX CONCURRENTLY inside an explicit BEGIN/COMMIT block with lock_timeout='0' prevents blocking concurrent writes"
+      - "ACCESS EXCLUSIVE waits behind a 30s SELECT and blocks all newer queries; use short lock_timeout, NOT VALID constraints, and CONCURRENTLY"
+      - "Adding a column with a constant DEFAULT in PostgreSQL 11+ always rewrites every existing row on disk, so defaults must be omitted"
+    options_vi:
+      - "ALTER TABLE tự động khóa mọi bảng trong database trong một transaction serializable trừ khi chạy bên trong initContainer"
+      - "Bọc CREATE INDEX CONCURRENTLY trong khối BEGIN/COMMIT tường minh kèm lock_timeout='0' giúp không chặn các lệnh ghi đồng thời"
+      - "Khóa ACCESS EXCLUSIVE chờ sau lệnh SELECT 30s và chặn hết truy vấn đến sau; cần lock_timeout ngắn, constraint NOT VALID và CONCURRENTLY"
+      - "Thêm cột có hằng số DEFAULT trên PostgreSQL 11+ luôn phải ghi lại toàn bộ bảng trên đĩa nên tuyệt đối phải bỏ giá trị mặc định"
+    correct_index: 2
+    explanation: "PostgreSQL lock queues are strictly ordered: an ACCESS EXCLUSIVE waiter blocks all newer readers and writers until it runs or times out. Short lock_timeout (1-3s) aborts safely before piling up traffic, NOT VALID followed by VALIDATE CONSTRAINT avoids holding ACCESS EXCLUSIVE during scans, and CREATE INDEX CONCURRENTLY (non-transactional) avoids SHARE-locking writes."
+    explanation_vi: "Hàng đợi khóa của PostgreSQL xử lý tuần tự: một lệnh chờ ACCESS EXCLUSIVE sẽ chặn hết mọi truy vấn đọc/ghi mới phía sau. Đặt lock_timeout ngắn (1-3s) để tự hủy an toàn, dùng NOT VALID + VALIDATE CONSTRAINT và chạy CREATE INDEX CONCURRENTLY ngoài transaction để không chặn ghi."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "During a rolling update, an Expand migration runs ALTER TABLE orders ADD COLUMN currency_code VARCHAR(3) DEFAULT 'VND', followed by a single-transaction backfill of 5 million rows. Immediately, running v1 pods fail with rows.Scan column-count mismatches and replica lag spikes. Why?"
+    prompt_vi: "Trong lúc rolling update, migration Expand chạy ALTER TABLE orders ADD COLUMN currency_code VARCHAR(3) DEFAULT 'VND', tiếp theo là lệnh backfill 5 triệu dòng trong một transaction duy nhất. Ngay lập tức các pod v1 đang chạy gặp lỗi lệch số cột ở rows.Scan và replica lag tăng vọt. Nguyên nhân là gì?"
+    options:
+      - "PostgreSQL 11+ deletes existing rows whenever ADD COLUMN specifies a constant DEFAULT on an active production table"
+      - "rows.Scan fails because Go's database/sql driver rejects VARCHAR(3) columns unless the Go binary is compiled with CGO_ENABLED=1"
+      - "Replica lag spiked because ADD COLUMN IF NOT EXISTS bypassed PostgreSQL advisory locks on the primary database node"
+      - "v1 queries used SELECT * (breaking rows.Scan when a column was added), and one-tx backfill caused bloat, dead tuples, and WAL lag"
+    options_vi:
+      - "PostgreSQL 11+ tự động xóa các dòng cũ mỗi khi ADD COLUMN khai báo hằng số DEFAULT trên bảng production đang có traffic"
+      - "rows.Scan thất bại vì driver database/sql của Go từ chối cột VARCHAR(3) nếu binary Go không biên dịch với CGO_ENABLED=1"
+      - "Replica lag tăng vọt vì mệnh đề ADD COLUMN IF NOT EXISTS đã bỏ qua PostgreSQL advisory lock trên node database primary"
+      - "Truy vấn v1 dùng SELECT * (gãy rows.Scan khi thêm cột), còn backfill một transaction gây table bloat, tồn đọng dead tuples và lag WAL"
+    correct_index: 3
+    explanation: "Even an additive Expand change breaks vN pods if Go code uses SELECT * with positional rows.Scan. Always list columns explicitly, and run large backfills in throttled batches (e.g., 1,000-5,000 rows) while monitoring replica lag and vacuum health."
+    explanation_vi: "Ngay cả thao tác thêm cột tưởng vô hại cũng đánh sập pod bản cũ nếu code Go dùng SELECT * kèm rows.Scan. Phải luôn liệt kê tường minh từng cột, và chạy backfill theo từng batch nhỏ (1.000-5.000 dòng) có kiểm soát tốc độ theo replica lag."
+  - id: q3
+    section_anchor: so-sanh-noi-chay-migration
+    prompt: "What is the safest production strategy for executing database migrations and handling rollbacks in a multi-replica Go deployment?"
+    prompt_vi: "Chiến lược nào an toàn nhất trên production để thực thi database migration và xử lý rollback cho một Go deployment có nhiều replica?"
+    options:
+      - "Run auto-migrate inside main() on every Go pod boot using a superuser DB role so schema updates always match the booting pod"
+      - "Run a pre-deploy Job with advisory lock and a dedicated DDL user (app stays DML-only), using Expand-Contract roll-forward instead of migrate down"
+      - "Execute 'migrate down' automatically during every application rollback to drop newly created columns and restore the prior schema"
+      - "Run migrations inside a Kubernetes InitContainer on every replica without advisory locks so scale-ups complete without waiting"
+    options_vi:
+      - "Chạy auto-migrate ngay trong hàm main() mỗi khi pod Go khởi động bằng quyền DB superuser để schema luôn khớp với pod vừa boot"
+      - "Chạy pre-deploy Job có advisory lock bằng user DDL riêng (app chỉ dùng quyền DML), áp dụng Expand-Contract roll-forward thay vì migrate down"
+      - "Tự động chạy 'migrate down' trong mỗi lần rollback ứng dụng để xóa ngay cột/bảng mới tạo và khôi phục nguyên trạng schema cũ"
+      - "Chạy migration trong Kubernetes InitContainer trên mọi replica mà không cần advisory lock để quá trình scale-up không phải chờ"
+    correct_index: 1
+    explanation: "In-app auto-migrate creates lock contention across pods, risks startupProbe timeouts, and violates least privilege by granting DDL rights to traffic-serving pods. Meanwhile, running 'migrate down' destroys real customer data written by vN+1; Expand-Contract keeps schema backward-compatible so app rollbacks stay safe and schema fixes roll forward."
+    explanation_vi: "Chạy auto-migrate trong app vừa gây tranh chấp lock giữa nhiều pod, dễ fail startup probe, vừa vi phạm nguyên tắc quyền tối thiểu khi cấp quyền DDL cho tài khoản phục vụ traffic. Đồng thời chạy migrate down sẽ xóa sạch dữ liệu khách hàng bản mới vừa ghi; Expand-Contract giữ tương thích ngược để rollback code an toàn và sửa schema theo hướng roll-forward."

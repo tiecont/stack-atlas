@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-10-explain-analyze
+article_slug: articles/postgresql/explain-analyze
+title: "EXPLAIN và EXPLAIN ANALYZE Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-estimated-vs-actual-rows
+    prompt: "In EXPLAIN (ANALYZE, BUFFERS), a scan node estimates rows=12 yet produces actual rows=145000, feeding into a slow Nested Loop join. What does this gap indicate?"
+    prompt_vi: "Trong EXPLAIN (ANALYZE, BUFFERS), một node quét ước lượng rows=12 nhưng thực tế trả actual rows=145000, kéo theo một Nested Loop join rất chậm. Chênh lệch này báo hiệu điều gì?"
+    options:
+      - "The B-tree index is physically corrupted on disk and returning thousands of duplicate tuple pointers per page."
+      - "EXPLAIN ANALYZE always multiplies actual rows by the parallel worker count even when planner estimates are exact."
+      - "Inaccurate planner cardinality estimates (stale statistics or unmodeled column correlation/skew) misled the cost model into picking Nested Loop."
+      - "Enabling the BUFFERS option disables predicate pushdown inside PostgreSQL, inflating actual row counts artificially."
+    options_vi:
+      - "B-tree index đã bị hỏng vật lý trên đĩa và đang trả về hàng nghìn con trỏ tuple trùng lặp trên mỗi trang."
+      - "EXPLAIN ANALYZE luôn nhân actual rows với số parallel worker ngay cả khi ước lượng của planner hoàn toàn chính xác."
+      - "Ước lượng cardinality sai lệch lớn (statistics cũ hoặc tương quan/độ lệch dữ liệu giữa các cột) làm planner đánh giá sai chi phí và chọn Nested Loop."
+      - "Bật tùy chọn BUFFERS sẽ tắt tính năng đẩy điều kiện lọc trong PostgreSQL khiến số actual rows bị đội lên giả tạo."
+    correct_index: 2
+    explanation: "A huge estimated-vs-actual row gap is a primary diagnostic signal: outdated ANALYZE statistics or correlated predicates cause PostgreSQL to pick plans like Nested Loop that collapse at large actual row counts."
+    explanation_vi: "Chênh lệch lớn giữa estimated rows và actual rows là tín hiệu chẩn đoán quan trọng nhất: statistics lỗi thời (cần ANALYZE) hoặc tương quan cột làm planner chọn sai thuật toán join như Nested Loop."
+  - id: q2
+    section_anchor: 2-explain-analyze
+    prompt: "An on-call engineer runs EXPLAIN ANALYZE DELETE FROM audit_logs WHERE created_at < now() - interval '30 days' directly on the production primary without a transaction wrapper. What happens?"
+    prompt_vi: "Một kỹ sư trực sự cố chạy thẳng EXPLAIN ANALYZE DELETE FROM audit_logs WHERE created_at < now() - interval '30 days' trên production primary mà không bọc transaction. Điều gì xảy ra?"
+    options:
+      - "PostgreSQL actually executes the DELETE and permanently commits the deletions; use plain EXPLAIN or wrap in BEGIN; ...; ROLLBACK;."
+      - "PostgreSQL rejects EXPLAIN ANALYZE on DML statements with a syntax error to protect live tables from accidental writes."
+      - "EXPLAIN ANALYZE runs DML inside a read-only dry-run sandbox and automatically rolls back all row deletions afterward."
+      - "EXPLAIN ANALYZE produces estimates only for DELETE statements unless the BUFFERS option is explicitly omitted."
+    options_vi:
+      - "PostgreSQL thực sự chạy lệnh DELETE và commit xóa vĩnh viễn dữ liệu; cần dùng EXPLAIN thuần hoặc bọc trong BEGIN; ...; ROLLBACK;."
+      - "PostgreSQL từ chối chạy EXPLAIN ANALYZE trên các câu DML bằng lỗi cú pháp để bảo vệ bảng live khỏi thao tác ghi nhầm."
+      - "EXPLAIN ANALYZE tự chạy lệnh DML trong hộp cát chỉ đọc và tự động quay lui toàn bộ các dòng đã xóa sau khi đo xong."
+      - "EXPLAIN ANALYZE chỉ trả về số liệu ước lượng cho lệnh DELETE trừ khi người dùng bỏ tường minh tùy chọn BUFFERS."
+    correct_index: 0
+    explanation: "Plain EXPLAIN plans without executing, whereas EXPLAIN ANALYZE truly runs the statement to measure actual runtime and row counts. Never run EXPLAIN ANALYZE on INSERT/UPDATE/DELETE in production without wrapping it in BEGIN ... ROLLBACK."
+    explanation_vi: "EXPLAIN thường chỉ lập kế hoạch mà không thực thi, còn EXPLAIN ANALYZE chạy thật câu lệnh để đo thời gian và số dòng thực tế. Khi chạy trên INSERT/UPDATE/DELETE bắt buộc bọc BEGIN ... ROLLBACK."
+  - id: q3
+    section_anchor: 4-ng-ch-nh-n-total-time
+    prompt: "A query runs in 8 ms on the second EXPLAIN (ANALYZE, BUFFERS) test in staging, so a teammate declares it tuned. Why is looking only at Execution Time insufficient?"
+    prompt_vi: "Một truy vấn chạy mất 8 ms ở lần chạy EXPLAIN (ANALYZE, BUFFERS) thứ hai trên staging nên đồng đội kết luận đã tối ưu xong. Vì sao chỉ nhìn Execution Time là chưa đủ?"
+    options:
+      - "Execution Time in EXPLAIN ANALYZE measures only psql network round-trip latency and excludes server CPU execution time."
+      - "Staging PostgreSQL rounds Execution Time down to 10 ms increments unless track_io_timing is disabled globally."
+      - "Any query completing under 10 ms on staging is guaranteed to remain under 10 ms in production if the same index exists."
+      - "Warm cache can mask expensive work; inspect Buffers (hit/read), loops, Sort Method (disk spill), and Rows Removed by Filter."
+    options_vi:
+      - "Execution Time trong EXPLAIN ANALYZE chỉ đo độ trễ vòng mạng của psql và không bao gồm thời gian CPU thực thi trên server."
+      - "PostgreSQL trên staging làm tròn xuống Execution Time theo bước 10 ms trừ khi tắt cấu hình track_io_timing toàn cụm."
+      - "Mọi truy vấn chạy dưới 10 ms trên staging chắc chắn sẽ giữ dưới 10 ms trên production miễn là bảng có cùng index."
+      - "Cache RAM ấm dễ che lấp chi phí ẩn; cần kiểm tra thêm Buffers (hit/read), loops, Sort Method (tràn đĩa) và Rows Removed by Filter."
+    correct_index: 3
+    explanation: "Total time on warm, small staging datasets hides high buffer reads, excessive Rows Removed by Filter, repeated Nested Loop iterations (loops), and disk-spilling sorts that blow up under cold cache or production scale."
+    explanation_vi: "Chỉ nhìn tổng thời gian trên tập staging nhỏ/ấm cache dễ bỏ sót số lượng buffer đọc lớn, Rows Removed by Filter cao, số vòng loops nhân lên hay sort tràn đĩa sẽ bùng nổ ở production."

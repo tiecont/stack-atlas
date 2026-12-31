@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-01-grpc-mental-model
+article_slug: articles/grpc/grpc-mental-model
+title: "gRPC Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "How does gRPC frame Protobuf payloads and return the final RPC outcome over the network wire?"
+    prompt_vi: "Ở tầng đường truyền mạng, gRPC đóng gói payload Protobuf và trả về kết quả cuối cùng của một lời gọi RPC như thế nào?"
+    options:
+      - "As an HTTP/2 POST /package.Service/Method wrapping binary payloads in a 5-byte length-prefixed header inside DATA frames, with grpc-status in HTTP/2 Trailers"
+      - "As an HTTP/1.1 chunked POST sending HPACK-compressed JSON objects and putting RPC errors only in the initial HTTP status line"
+      - "As stateless UDP datagrams carrying a 16-byte Protobuf checksum header without TCP stream multiplexing"
+      - "As an isolated short-lived TCP socket per RPC so packet loss on one call never stalls concurrent calls"
+    options_vi:
+      - "Qua HTTP/2 POST /package.Service/Method kẹp header 5 byte (cờ nén + độ dài) quanh payload nhị phân trong khung DATA và trả grpc-status ở HTTP/2 Trailers"
+      - "Qua HTTP/1.1 chunked POST gửi đối tượng JSON nén HPACK và chỉ ghi mã lỗi RPC ngay ở dòng HTTP status đầu tiên"
+      - "Qua gói tin UDP không trạng thái kèm checksum Protobuf 16 byte và không hỗ trợ ghép luồng TCP multiplexing"
+      - "Qua một kết nối TCP ngắn hạn riêng cho từng RPC để mất gói tin trên một cuộc gọi không làm chậm cuộc gọi khác"
+    correct_index: 0
+    explanation: "gRPC multiplexes HTTP/2 streams over a long-lived TCP connection using 5-byte Length-Prefixed Messages (1-byte compression flag + 4-byte big-endian length) in DATA frames and trailing HEADERS for grpc-status/grpc-message."
+    explanation_vi: "gRPC ghép nhiều HTTP/2 stream trên một kết nối TCP dài hạn với khung Length-Prefixed 5 byte (1 byte cờ nén + 4 byte độ dài big-endian) trong DATA và trả kết quả ở HTTP/2 Trailers (grpc-status/grpc-message)."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "A Go service calls GetUser inside a 100-item loop, creating a new *grpc.ClientConn per call without a context deadline. Under load, FDs leak, TLS CPU spikes, and tail latency explodes. Which anti-patterns are combining?"
+    prompt_vi: "Một dịch vụ Go gọi GetUser trong vòng lặp 100 phần tử, mở mới *grpc.ClientConn cho từng lượt và không đặt context deadline. Khi có tải, FD bị rò rỉ, CPU TLS tăng vọt và tail latency bùng nổ. Những anti-pattern nào đang kết hợp?"
+    options:
+      - "Enabling internal mTLS between services and capping MaxCallRecvMsgSize to bound heap allocations"
+      - "Using grpc.NewClient lazy connection dialing together with a single shared *grpc.ClientConn per service"
+      - "Designing a BatchGetUsers RPC and offloading audit side effects to an asynchronous message queue"
+      - "Chatty per-item RPCs amplifying tail latency, per-request ClientConn creation breaking HTTP/2 multiplexing, and missing deadlines saturating MaxConcurrentStreams"
+    options_vi:
+      - "Bật mTLS nội bộ giữa các microservice và giới hạn MaxCallRecvMsgSize để bảo vệ bộ nhớ heap"
+      - "Dùng grpc.NewClient khởi tạo lười kết hợp tái sử dụng một *grpc.ClientConn duy nhất cho mỗi dịch vụ"
+      - "Thiết kế phương thức gom BatchGetUsers và tách các side-effect như audit sang hàng đợi bất đồng bộ"
+      - "Gọi chatty RPC trong vòng lặp khuếch đại tail latency, tạo mới ClientConn mỗi request phá vỡ HTTP/2 multiplexing và thiếu deadline làm kẹt MaxConcurrentStreams"
+    correct_index: 3
+    explanation: "Remote calls still traverse the network: replace N-item loops with batch RPCs (BatchGetUsers), reuse one long-lived *grpc.ClientConn per target service, and always attach a context.WithTimeout deadline."
+    explanation_vi: "RPC vẫn là giao tiếp qua mạng chứ không phải hàm cục bộ: hãy gom bằng batch RPC (BatchGetUsers), tái sử dụng duy nhất một *grpc.ClientConn dài hạn cho mỗi dịch vụ đích và luôn gắn context.WithTimeout."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "A write RPC returns codes.DeadlineExceeded or codes.Unavailable after a mid-flight network drop. What distributed-systems boundary must your design respect?"
+    prompt_vi: "Một lời gọi RPC ghi dữ liệu trả về codes.DeadlineExceeded hoặc codes.Unavailable sau sự cố đứt mạng giữa chừng. Thiết kế của bạn bắt buộc phải tôn trọng giới hạn phân tán nào?"
+    options:
+      - "HTTP/2 stream framing guarantees exactly-once execution, so the server definitely rolled back the database write"
+      - "Partial failure means the server may have already committed before the drop, so every mutating RPC must enforce an idempotency key"
+      - "Binary Protobuf serialization eliminates partial failures and TCP head-of-line blocking once mTLS is enabled"
+      - "Retrying immediately on a fresh TCP connection atomically aborts any in-flight SQL transaction from the timed-out call"
+    options_vi:
+      - "Khung HTTP/2 stream bảo đảm thực thi đúng một lần nên server chắc chắn đã rollback giao dịch cơ sở dữ liệu"
+      - "Partial failure có nghĩa là server có thể đã commit trước khi response bị đứt, nên mọi RPC thay đổi trạng thái bắt buộc phải có idempotency key"
+      - "Tuần tự hóa nhị phân Protobuf loại bỏ hoàn toàn partial failure và TCP head-of-line blocking khi bật mTLS"
+      - "Thử lại ngay trên một kết nối TCP mới sẽ tự động hủy nguyên tử giao dịch SQL đang chạy của lời gọi bị timeout trước đó"
+    correct_index: 1
+    explanation: "gRPC reduces wire cost and enforces typed contracts, but it cannot remove network partial failure: when a mutating RPC times out or drops, idempotency keys are mandatory (and non-critical side effects belong on async queues)."
+    explanation_vi: "gRPC giảm chi phí đường truyền và khóa chặt kiểu dữ liệu nhưng không xóa được partial failure: khi RPC ghi gặp DeadlineExceeded hay Unavailable, idempotency key là bắt buộc (còn side-effect không thuộc critical path nên đưa qua queue)."

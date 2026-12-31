@@ -1,1 +1,81 @@
-<p class="lead">Không nhận heartbeat không đồng nghĩa node đã chết. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="failure-detector">Failure detector</h2><p>Timeout chỉ tạo suspicion. Node có thể sống nhưng đường mạng giữa hai phía hỏng. Vì vậy failure detector luôn có false positive/late detection trade-off.</p><h2 id="split-brain">Split brain</h2><p>Hai phía cùng nghĩ mình có quyền write tạo divergent history. Quorum/election/fencing được dùng để ngăn hoặc giới hạn điều này.</p><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Split brain risk"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Split brain risk</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Partition A</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Network Cut</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Partition B</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Two Leaders?</text></svg><figcaption>Network partition chia quan sát, không nhất thiết chia process sống/chết.</figcaption></figure><h2 id="health-checks">Health checks</h2><p>Liveness/readiness HTTP endpoint không phải consensus. Chúng hữu ích cho traffic routing, nhưng không chứng minh distributed ownership.</p><h2 id="chaos-testing">Chaos testing</h2><p>Kill process chưa đủ. Hãy test latency injection, packet loss, asymmetric partition, disk full và dependency slow để thấy partial failure thật.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Timeout tạo suspicion chứ không tạo proof.</li><li>Split brain là concurrent authority.</li><li>Chaos test nên mô phỏng slow/partition chứ không chỉ kill.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">Không nhận heartbeat không đồng nghĩa node đã chết. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="failure-detector">Failure detector</h2>
+<p>Trong mạng bất đồng bộ, bạn không bao giờ quan sát được trạng thái "đã chết" của một máy từ xa; bạn chỉ quan sát được việc <em>chưa thấy gói heartbeat sau T giây</em>. Do đó, mọi failure detector chỉ tạo ra <strong>mức độ nghi ngờ (suspicion)</strong> chứ không phải bằng chứng tuyệt đối, luôn đứng giữa hai sai số đối nghịch: timeout ngắn quá dẫn đến <em>false positive</em> (báo nhầm node đang bận GC là chết, gây failover thừa), còn timeout dài quá dẫn đến <em>late detection</em> (chậm phục hồi sự cố thật). Thay vì ngưỡng nhị phân cứng nhắc, các hệ thống hiện đại dùng <strong>Phi Accrual Failure Detector</strong> (như trong Akka, Cassandra) tính toán chỉ số nghi ngờ liên tục <code>φ</code> dựa trên phân phối thống kê độ trễ heartbeat thực tế của cụm, hoặc giao thức gossip <strong>SWIM</strong> nhờ một node thứ ba ping gián tiếp (indirect probe) để tránh đánh dấu nhầm khi chỉ có một liên kết mạng đơn phương gặp trục trặc.</p>
+
+<h2 id="split-brain">Split brain</h2>
+<p><strong>Split brain</strong> xảy ra khi network partition chia cụm thành hai phần không liên lạc được với nhau, nhưng cả hai phía đều tin phía kia đã chết và tự tuyên bố quyền lãnh đạo/quyền ghi. Khi cả hai phía đều chấp nhận ghi dữ liệu cho cùng đối tượng, lịch sử phân kỳ không thể tự gộp lại bằng công cụ đơn giản sau khi mạng nối thông. Cách duy nhất phòng chống triệt để là kết hợp <strong>majority quorum</strong> (cụm số lẻ node đảm bảo tối đa một mảnh đạt quá bán) với <strong>fencing / STONITH</strong> (cắt nguồn hoặc vô hiệu hóa quyền ghi của node cũ ở tầng storage/network).</p>
+
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Split brain risk"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Split brain risk</text><path d="M195.0 137 L250.3 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M418.3 137 L473.7 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M641.7 137 L697.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="35.0" y="105" width="160" height="64" rx="16" fill="#e0f2fe" stroke="#94a3b8"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Partition A</text><rect x="258.3" y="105" width="160" height="64" rx="16" fill="#f3e8ff" stroke="#94a3b8"/><text x="338.3" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Network Cut</text><rect x="481.7" y="105" width="160" height="64" rx="16" fill="#dcfce7" stroke="#94a3b8"/><text x="561.7" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Partition B</text><rect x="705.0" y="105" width="160" height="64" rx="16" fill="#fef3c7" stroke="#94a3b8"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Two Leaders?</text></svg><figcaption>Network partition chia quan sát, không nhất thiết chia process sống/chết.</figcaption></figure>
+
+<h2 id="health-checks">Health checks</h2>
+<p>HTTP <code>/healthz</code> hay Kubernetes Liveness/Readiness probe là công cụ điều hướng lưu lượng cục bộ, <strong>không phải giao thức đồng thuận</strong>. Đặc biệt, tuyệt đối không kiểm tra kết nối tới database hoặc dependency ngoài trong <em>Liveness probe</em>: nếu database chậm 3 giây, kubelet sẽ tưởng mọi pod API bị treo rồi đồng loạt restart toàn bộ fleet, biến một sự cố nhỏ ở DB thành sập toàn diện. Liveness chỉ nên xác nhận tiến trình không bị deadlock cục bộ; còn quyết định phân bổ quyền ghi phải giao cho consensus hoặc adaptive detector:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// Phi Accrual don gian (phan phoi mu): phi = -log10(P_later(t)) = (t / mean) / ln(10)
+type PhiDetector struct {
+	mu        sync.Mutex
+	lastBeat  time.Time
+	intervals []float64 // Cua so truot cac khoang giua 2 heartbeat (ms)
+	maxWindow int
+}
+
+func (d *PhiDetector) RecordHeartbeat(now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.lastBeat.IsZero() {
+		ms := float64(now.Sub(d.lastBeat).Milliseconds())
+		d.intervals = append(d.intervals, ms)
+		if len(d.intervals) &gt; d.maxWindow {
+			d.intervals = d.intervals[1:]
+		}
+	}
+	d.lastBeat = now
+}
+
+func (d *PhiDetector) Phi(now time.Time) float64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.intervals) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, v := range d.intervals {
+		sum += v
+	}
+	mean := math.Max(sum/float64(len(d.intervals)), 1.0)
+	elapsed := float64(now.Sub(d.lastBeat).Milliseconds())
+	return (elapsed / mean) / math.Ln10 // Nguong phi &gt;= 8 thuong duoc coi la nghi ngo cao
+}</code></pre>
+
+<h2 id="chaos-testing">Chaos testing</h2>
+<p>Test failover bằng <code>kill -9</code> chỉ kiểm tra trường hợp dễ nhất (clean crash, TCP gửi ngay <code>RST</code>). Trong production, sự cố nguy hiểm nhất là <strong>cắt gói tin im lặng</strong> (<code>iptables -j DROP</code>), asymmetric partition (A gửi được B nhưng B không gửi về A), tắc đĩa I/O hoặc kéo trễ 500ms bằng <code>tc netem</code>. Chỉ khi tiêm những lỗi vùng xám này bạn mới phát hiện kịp các lỗ hổng split-brain.</p>
+
+<table>
+<thead>
+<tr><th>Cơ chế phát hiện lỗi</th><th>Loại tín hiệu</th><th>Kháng Asymmetric Partition</th><th>Nhược điểm chính</th><th>Hệ thống tiêu biểu</th></tr>
+</thead>
+<tbody>
+<tr><td>Fixed Heartbeat Timeout</td><td>Nhị phân (Sống / Chết)</td><td>Kém</td><td>Khó chọn ngưỡng, dễ false positive khi GC</td><td>HAProxy, health check cơ bản</td></tr>
+<tr><td>Phi Accrual Detector</td><td>Liên tục (xác suất <code>φ</code>)</td><td>Trung bình</td><td>Cần đủ mẫu warm-up để ước lượng mean</td><td>Cassandra, Akka Cluster</td></tr>
+<tr><td>SWIM Indirect Probe</td><td>Ping trực tiếp + nhờ peer ping</td><td>Rất tốt</td><td>Chỉ phát hiện membership, không bầu leader</td><td>Consul Serf, Memberlist</td></tr>
+<tr><td>Consensus Lease + Quorum</td><td>Quorum đa số + fencing epoch</td><td>Tốt (kèm PreVote)</td><td>Đòi hỏi số lẻ node (3 hoặc 5)</td><td>etcd, Patroni, Kafka KRaft</td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Split-brain ở cụm 2 node không có witness:</strong> Cấu hình Primary–Standby 2 máy tự động promote khi mất ping quá 5 giây; khi cáp giữa 2 AZ đứt, Standby tự lên làm Primary trong khi Primary gốc vẫn nhận traffic từ AZ1. <em>Chẩn đoán:</em> cả hai database đều trả <code>pg_is_in_recovery() = false</code>. <em>Khắc phục:</em> bắt buộc triển khai witness/quorum node ở AZ thứ 3 (như etcd 3 node với Patroni) và cắt đường ghi của node mất lease.</li>
+<li><strong>Bão restart dây chuyền do Liveness probe gọi DB:</strong> Một truy vấn chậm làm connection pool DB đầy trong 10 giây; liveness probe của 50 pod API fail đồng loạt, Kubernetes giết sạch 50 pod khiến toàn bộ cache ấm mất sạch và khi pod khởi động lại cùng lúc tạo tải gấp 5 lần làm DB sập hẳn. <em>Khắc phục:</em> tách <code>/livez</code> (chỉ check process cục bộ) khỏi <code>/readyz</code> và không gỡ 100% endpoint khi dependency gặp lỗi toàn cụm (graceful degradation).</li>
+<li><strong>Bỏ qua kiểm thử asymmetric partition:</strong> Hệ thống vượt qua mọi bài test <code>kill -9</code> nhưng khi bị packet loss 30% một chiều lại vừa giữ lock vừa không chịu bước xuống. <em>Khắc phục:</em> định kỳ chạy game-day với <code>tc netem</code> / Chaos Mesh kiểm chứng thời gian phát hiện lỗi và không sinh dữ liệu phân kỳ.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Không nhận heartbeat chỉ tạo suspicion, không bao giờ là bằng chứng chắc chắn node đã chết.</li>
+<li>Split-brain là lỗi mất kiểm soát đồng thời quyền ghi; phòng chống bằng quorum số lẻ kết hợp fencing.</li>
+<li>Chaos testing phải mô phỏng rơi gói im lặng, độ trễ cao và asymmetric partition chứ không chỉ <code>kill -9</code>.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

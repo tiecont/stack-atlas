@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-05-streaming
+article_slug: articles/grpc/streaming
+title: "Server, Client và Bidirectional Streaming Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "What are the goroutine-concurrency and HTTP/2 flow-control rules on a single stream in google.golang.org/grpc?"
+    prompt_vi: "Quy tắc an toàn goroutine và flow control HTTP/2 trên một đối tượng stream đơn lẻ trong google.golang.org/grpc là gì?"
+    options:
+      - "Multiple goroutines may call stream.Send() concurrently because gRPC Go serializes sends with a mutex and unbounded RAM queue"
+      - "A bidirectional stream forbids calling Send() and Recv() concurrently; both must execute sequentially on a single goroutine"
+      - "HTTP/2 has no stream-level flow control, so Send() never blocks even if the receiver stops calling Recv()"
+      - "One goroutine may call Send() concurrently with another calling Recv(), but concurrent Send()s (or concurrent Recv()s) are unsafe; HTTP/2 WINDOW_UPDATE backpressures Send() automatically"
+    options_vi:
+      - "Nhiều goroutine có thể gọi stream.Send() đồng thời an toàn vì gRPC Go dùng mutex và hàng đợi RAM không giới hạn"
+      - "Bidirectional stream cấm gọi song song Send() và Recv(); cả hai bắt buộc chạy tuần tự trên đúng một goroutine"
+      - "HTTP/2 không có cơ chế flow control mức stream nên Send() không bao giờ bị chặn dù bên nhận ngừng gọi Recv()"
+      - "Cho phép một goroutine gọi Send() song song với một goroutine gọi Recv(), nhưng cấm nhiều Send() (hoặc nhiều Recv()) đồng thời; WINDOW_UPDATE của HTTP/2 tự chặn Send() tạo backpressure"
+    correct_index: 3
+    explanation: "At most one goroutine may call Send and one may call Recv on a given stream (funnel multiple producers through a bounded channel to a single writer goroutine), while HTTP/2 WINDOW_UPDATE frames naturally throttle Send() when Recv() falls behind."
+    explanation_vi: "Mỗi stream chỉ an toàn với tối đa một goroutine gọi Send và một goroutine gọi Recv (gom nhiều nguồn qua channel có giới hạn về duy nhất một writer), còn khung WINDOW_UPDATE của HTTP/2 tự tạo backpressure chặn Send() khi bên nhận chậm."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "A Go streaming service leaks goroutines until OOM, and one slow mobile subscriber stalls live broadcasts for all other connected subscribers. What are the two root causes?"
+    prompt_vi: "Một dịch vụ gRPC streaming bị rò rỉ goroutine dần tới OOM, đồng thời một subscriber đọc chậm làm đứng luồng sự kiện sang toàn bộ các subscriber khác. Hai nguyên nhân gốc là gì?"
+    options:
+      - "Forgetting CloseSend() or missing io.EOF / stream.Context().Done() checks leaves Recv() goroutines blocked forever, while calling stream.Send() synchronously inside a shared fan-out loop lets one slow consumer block the broker"
+      - "Setting server MaxConnectionAge prevents clients from ever receiving io.EOF and deadlocks the shared broker"
+      - "HTTP/2 BDP estimation shrinks the receive window to 0 bytes whenever two subscribers connect to the same pod"
+      - "Calling CloseAndRecv() on a Client Streaming RPC skips sending END_STREAM and freezes neighboring streams"
+    options_vi:
+      - "Quên gọi CloseSend() hoặc bỏ sót kiểm tra io.EOF / stream.Context().Done() làm goroutine chờ Recv() kẹt mãi mãi, còn gọi stream.Send() đồng bộ trong vòng fan-out chung khiến một consumer chậm khóa chết broker"
+      - "Cấu hình MaxConnectionAge ở server ngăn client nhận io.EOF và gây deadlock trên broker dùng chung"
+      - "Bộ ước lượng BDP của HTTP/2 thu hẹp cửa sổ nhận về 0 byte mỗi khi hai subscriber cùng kết nối vào một pod"
+      - "Gọi CloseAndRecv() trên Client Streaming RPC bỏ qua cờ END_STREAM nên làm treo các stream lân cận"
+    correct_index: 0
+    explanation: "Always close streams cleanly with CloseSend()/CloseAndRecv() and check io.EOF + stream.Context().Done(), and isolate each subscriber behind a bounded per-client buffer that drops/disconnects slow consumers past a lag threshold."
+    explanation_vi: "Luôn kết thúc stream sạch bằng CloseSend()/CloseAndRecv() kèm kiểm tra io.EOF và stream.Context().Done(), đồng thời cấp buffer giới hạn riêng cho từng subscriber và chủ động ngắt client vượt ngưỡng lag thay vì gọi Send đồng bộ trong vòng fan-out."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "Why should you avoid placing a short context.WithTimeout on a long-lived stream, and how should you manage dead peers and load-balancing drift instead?"
+    prompt_vi: "Vì sao không nên đặt context.WithTimeout ngắn trên stream sống dài hạn, và nên xử lý kết nối chết cùng lệch tải bằng cách nào?"
+    options:
+      - "Because gRPC ignores context deadlines on all streaming RPCs, turning WithTimeout into a silent no-op"
+      - "Because a context deadline bounds the entire stream lifetime (not each message); instead combine coordinated HTTP/2 keepalive (matching EnforcementPolicy to avoid ENHANCE_YOUR_CALM), app heartbeats, MaxConnectionAge, and cursor-based reconnect"
+      - "Because attaching any deadline forces Kubernetes ClusterIP to migrate the open TCP stream to another pod mid-session"
+      - "Because streaming RPCs automatically convert context.WithTimeout into codes.Aborted after the first WINDOW_UPDATE frame"
+    options_vi:
+      - "Vì gRPC bỏ qua hoàn toàn context deadline trên mọi Streaming RPC nên WithTimeout không có tác dụng gì"
+      - "Vì context deadline áp cho toàn bộ tuổi thọ stream (không phải từng message); hãy kết hợp HTTP/2 keepalive đồng bộ với EnforcementPolicy (tránh ENHANCE_YOUR_CALM), heartbeat ứng dụng, MaxConnectionAge và reconnect kèm resume cursor"
+      - "Vì gắn deadline trên stream buộc Kubernetes ClusterIP chuyển socket TCP đang mở sang pod khác giữa phiên"
+      - "Vì Streaming RPC tự đổi context.WithTimeout sang mã codes.Aborted ngay sau khung WINDOW_UPDATE đầu tiên"
+    correct_index: 1
+    explanation: "Context timeouts sever the entire stream once expired; pair matched client/server keepalive policies and application heartbeats with MaxConnectionAge + sequence/resume cursors so scaled-out pods rebalance long streams cleanly."
+    explanation_vi: "Context deadline sẽ cắt toàn bộ phiên stream khi hết hạn; hãy phối hợp HTTP/2 keepalive đồng bộ EnforcementPolicy, heartbeat tầng ứng dụng cùng MaxConnectionAge và resume cursor để tái cân bằng tải khi scale pod."

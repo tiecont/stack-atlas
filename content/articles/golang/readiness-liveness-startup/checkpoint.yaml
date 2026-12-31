@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-18-production-go-engineering-06-readiness-liveness-startup
+article_slug: articles/golang/readiness-liveness-startup
+title: "Readiness, Liveness và Startup Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: phan-tach-ba-probe
+    prompt: "Why does separating /startupz (startupProbe) from /livez and /readyz outperform simply setting a large hardcoded initialDelaySeconds on livenessProbe for a Go service with variable cache warm-up?"
+    prompt_vi: "Vì sao tách riêng /startupz (startupProbe) khỏi /livez và /readyz vượt trội hơn cách đặt cứng initialDelaySeconds thật lớn trên livenessProbe cho một Go service có thời gian warm-up cache biến động?"
+    options:
+      - "startupProbe runs inside an initContainer before the Go binary starts, whereas initialDelaySeconds pauses CPU scheduling"
+      - "startupProbe automatically caches PostgreSQL ping results for /readyz so the application needs no background health goroutine"
+      - "startupProbe shields slow warm-ups from early liveness kills while enabling readiness/liveness immediately when fast boots finish"
+      - "Once /startupz succeeds once, Kubernetes disables /readyz permanently so traffic can never be removed during SIGTERM"
+    options_vi:
+      - "startupProbe chạy trong một initContainer trước khi binary Go khởi chạy, còn initialDelaySeconds tạm dừng lập lịch CPU"
+      - "startupProbe tự động cache kết quả ping PostgreSQL cho /readyz nên ứng dụng không cần goroutine kiểm tra nền"
+      - "startupProbe bảo vệ khởi động chậm khỏi bị liveness kill sớm đồng thời mở readiness/liveness ngay khi khởi động nhanh hoàn tất"
+      - "Sau khi /startupz thành công một lần, Kubernetes tắt vĩnh viễn /readyz để traffic không bao giờ bị rút khi có SIGTERM"
+    correct_index: 2
+    explanation: "A static initialDelaySeconds forces a bad trade-off: too short kills slow warm-ups, too long delays fast restarts and pod autoscaling. startupProbe suspends liveness/readiness only until /startupz passes."
+    explanation_vi: "initialDelaySeconds cố định luôn gây thế khó: đặt quá ngắn sẽ kill oan khi warm-up chậm, đặt quá dài sẽ làm chậm mọi lần scale-up và rollout. startupProbe chỉ tạm khóa liveness/readiness cho tới đúng lúc /startupz báo sẵn sàng."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "During a 15-second PostgreSQL failover, a service's /readyz runs uncached db.PingContext on every kubelet poll and /livez also pings the DB with timeoutSeconds: 1 and failureThreshold: 1. What cascading failure occurs?"
+    prompt_vi: "Trong đợt failover PostgreSQL kéo dài 15 giây, endpoint /readyz của service gọi trực tiếp db.PingContext không cache ở mỗi nhịp poll của kubelet, còn /livez cũng ping DB với timeoutSeconds: 1 và failureThreshold: 1. Chuỗi sự cố dây chuyền nào sẽ xảy ra?"
+    options:
+      - "Kubernetes detects the shared DB IP across pods and automatically pauses all liveness restarts until PostgreSQL finishes failover"
+      - "Overlapping /readyz pings exhaust the DB pool, and every pod fails /livez together, triggering a restart thundering herd on the DB"
+      - "timeoutSeconds: 1 forces Go's garbage collector to switch to incremental mode, eliminating GC pause jitter on /livez probes"
+      - "Uncached db.PingContext calls bypass PostgreSQL authentication, so only /startupz is affected during a database failover"
+    options_vi:
+      - "Kubernetes nhận diện được các pod dùng chung IP database nên tự động tạm dừng mọi lượt restart liveness tới khi failover xong"
+      - "Các lượt /readyz chồng chéo làm cạn DB pool, đồng thời mọi pod cùng fail /livez gây bão restart thundering herd đánh sập DB"
+      - "timeoutSeconds: 1 ép garbage collector của Go chuyển sang chế độ incremental nên loại bỏ hoàn toàn rung giật GC pause trên /livez"
+      - "Các lệnh db.PingContext không cache bỏ qua bước xác thực của PostgreSQL nên chỉ /startupz bị ảnh hưởng khi database failover"
+    correct_index: 1
+    explanation: "Checking external dependencies in /livez turns a transient DB failover into a cluster-wide restart storm, and running live DB pings directly inside /readyz handlers turns health checks themselves into connection-pool exhaustion under DB slowdowns. Overly twitchy liveness thresholds (1s/1 failure) also cause false restarts during GC or CPU throttling."
+    explanation_vi: "Kiểm tra DB trong /livez biến đợt failover ngắn thành bão restart toàn cụm, còn chạy ping DB trực tiếp trong /readyz khiến chính probe làm cạn connection pool khi DB chậm. Ngưỡng liveness quá nhạy (1s, 1 lần lỗi) cũng dễ gây restart oan khi có GC pause hoặc CPU throttling."
+  - id: q3
+    section_anchor: health-handler-go
+    prompt: "Which implementation pattern makes /readyz and /livez safe, low-overhead, and accurate at scale in Kubernetes?"
+    prompt_vi: "Mẫu thiết kế nào giúp /readyz và /livez hoạt động an toàn, ít tốn tài nguyên và chính xác ở quy mô lớn trên Kubernetes?"
+    options:
+      - "Serve /startupz, /readyz, and /livez from one unified /health route that pings PostgreSQL, Redis, and upstream APIs inline"
+      - "Emit detailed INFO access logs for every 5-second kubelet probe across all pods so SREs can graph uptime directly from log search"
+      - "Fail /readyz whenever an optional Redis cache is unreachable even if the service falls back to PostgreSQL cleanly without errors"
+      - "Cache critical DB checks via a bounded background loop into atomic.Bool for /readyz, ignore fallback caches, and keep /livez local"
+    options_vi:
+      - "Phục vụ chung /startupz, /readyz và /livez bằng một route /health duy nhất ping đồng bộ PostgreSQL, Redis và upstream API"
+      - "Ghi đầy đủ access log mức INFO cho mọi lượt kubelet probe mỗi 5 giây trên toàn bộ pod để SRE vẽ biểu đồ uptime từ công cụ tìm log"
+      - "Cho /readyz trả về 503 mỗi khi Redis cache tùy chọn mất kết nối ngay cả khi service vẫn fallback sang PostgreSQL ổn định"
+      - "Cache kết quả kiểm tra DB thiết yếu bằng vòng lặp nền có timeout vào atomic.Bool cho /readyz, bỏ qua cache có fallback và giữ /livez cục bộ"
+    correct_index: 3
+    explanation: "A background ticker updating atomic.Bool (with e.g. an 800ms ping timeout) decouples probe frequency from DB pool pressure and guarantees sub-millisecond /readyz responses. Also flip /readyz to 503 on SIGTERM, exclude optional dependencies with fallbacks, and skip INFO access logs for routine 5s probes."
+    explanation_vi: "Vòng lặp nền cập nhật atomic.Bool (với timeout ngắn ~800ms) tách rời tần suất probe khỏi tải lên DB pool và giúp /readyz phản hồi tức thì. Cần chuyển /readyz sang 503 khi nhận SIGTERM, bỏ qua dependency có fallback và không ghi INFO log cho probe mỗi 5 giây."

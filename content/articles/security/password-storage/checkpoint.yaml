@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-03-password-storage
+article_slug: articles/security/password-storage
+title: "Password Storage Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why is Argon2id stored in PHC format strongly preferred over SHA-256 and bcrypt for new Go backends?"
+    prompt_vi: "Vì sao Argon2id lưu theo định dạng PHC được ưu tiên hơn hẳn SHA-256 và bcrypt cho Go backend mới?"
+    options:
+      - "Argon2id encrypts passwords reversibly with a secret salt so support engineers can recover lost credentials without rainbow tables"
+      - "SHA-256 runs billions of guesses/sec on GPUs; Argon2id is memory-hard and side-channel safe, embeds a 16-byte random salt + cost params in PHC, and avoids bcrypt's 72-byte truncation"
+      - "SHA-256 with a 16-byte salt matches Argon2id's GPU resistance as long as the salt is kept secret inside KMS"
+      - "bcrypt consumes more RAM than Argon2id and supports unlimited passphrase lengths without truncating characters after 72 bytes"
+    options_vi:
+      - "Argon2id mã hóa mật khẩu hai chiều kèm salt bí mật giúp đội vận hành giải mã khôi phục mật khẩu mà vẫn chống được rainbow table"
+      - "SHA-256 quá nhanh trên dàn GPU; Argon2id vừa memory-hard vừa chống side-channel, gói salt 16 byte ngẫu nhiên + tham số cost trong chuỗi PHC và không cắt cụt 72 byte như bcrypt"
+      - "SHA-256 kèm salt 16 byte kháng GPU ngang bằng Argon2id miễn là lưu bí mật salt trong KMS thay vì lưu cạnh bản ghi DB"
+      - "bcrypt tốn nhiều RAM hơn Argon2id và hỗ trợ độ dài passphrase không giới hạn mà không bị cắt cụt sau 72 byte"
+    correct_index: 1
+    explanation: "General hashes like SHA-256 allow tens of billions of offline GPU guesses/sec. Argon2id imposes heavy CPU and RAM cost (memory-hard), stores unique 16-byte crypto/rand salts and parameters in PHC strings for upgrades, and avoids bcrypt's 72-byte truncation."
+    explanation_vi: "Hàm băm nhanh như SHA-256 bị GPU thử hàng chục tỷ mật khẩu/giây khi lộ DB. Argon2id ép tốn cả CPU lẫn RAM (memory-hard), lưu salt 16 byte từ crypto/rand và tham số trong chuỗi PHC để dễ nâng cấp cost, và không cắt cụt sau 72 byte như bcrypt."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After enabling Argon2id (64 MiB/verify), 200 concurrent logins OOMKill Go pods, and unknown emails return 401 in 1ms versus 90ms for real accounts. How do you fix both?"
+    prompt_vi: "Sau khi bật Argon2id (64 MiB/lần verify), 200 request login đồng thời làm pod Go bị OOMKill, còn email không tồn tại trả 401 trong 1ms so với 90ms của user thật. Cách khắc phục cả hai là gì?"
+    options:
+      - "Cap concurrent hashes with a semaphore sized to pod RAM (plus IP/account rate limits) and run a dummy Argon2id hash with subtle.ConstantTimeCompare when no user is found"
+      - "Lower Argon2id memory to 1 KiB and iter to 1 so 200 logins finish in 1ms, and return HTTP 404 for unknown emails to stop client retries"
+      - "Cache plaintext passwords in Redis for 5 minutes after login and compare stored hashes with Go's == operator to save CPU"
+      - "Switch back to salted SHA-256 so verification allocates negligible RAM and answers in a uniform 1ms for both valid and invalid emails"
+    options_vi:
+      - "Đặt semaphore giới hạn lượt verify đồng thời theo RAM pod (kèm rate limit IP/tài khoản) và chạy dummy hash kèm subtle.ConstantTimeCompare khi không thấy user để xóa chênh lệch thời gian"
+      - "Hạ bộ nhớ Argon2id xuống 1 KiB và iter xuống 1 để 200 lượt login xong trong 1ms, đồng thời trả 404 cho email không tồn tại"
+      - "Lưu đệm mật khẩu thô trong Redis 5 phút sau đăng nhập và so sánh chuỗi hash bằng toán tử == trong Go để giảm tải CPU"
+      - "Quay lại dùng SHA-256 có salt để không tốn RAM khi bị flood login và luôn phản hồi đều 1ms cho cả email có thật lẫn sai"
+    correct_index: 0
+    explanation: "200 parallel 64 MiB allocations (~12.8 GiB) trigger OOMKill unless bounded by a concurrency semaphore and rate limits. Running a dummy Argon2id verification on missing emails equalizes response timing (~90ms) to block account enumeration."
+    explanation_vi: "200 lượt Argon2id 64 MiB chạy song song gây OOMKill ngay lập tức nếu không có semaphore giới hạn concurrency kèm rate limit. Chạy dummy hash kèm subtle.ConstantTimeCompare khi email không tồn tại giúp cân bằng thời gian phản hồi và chống dò tài khoản."
+  - id: q3
+    section_anchor: "hardening-checklist"
+    prompt: "Which operational practice correctly handles Argon2id tuning, passphrase rules, and future cost upgrades in production?"
+    prompt_vi: "Quy tắc vận hành nào xử lý đúng việc tinh chỉnh Argon2id, quy định độ dài passphrase và nâng cấp cost trong tương lai trên production?"
+    options:
+      - "Copy 256 MiB defaults from blog posts, ban spaces and cap passwords at 32 characters, and force every user to reset passwords when cost increases"
+      - "Run a nightly job that decrypts stored hashes to re-hash them with higher iterations while capping passwords at 72 bytes"
+      - "Benchmark Argon2id on production container limits targeting 50–150ms, allow long passphrases with spaces (>= 128 chars, DoS cap ~1024 B), and transparently rehash old hashes on successful login"
+      - "Omit version and cost fields from database records and hardcode fixed m/t/p values in Go so all accounts share one static cost forever"
+    options_vi:
+      - "Sao chép tham số 256 MiB từ blog, cấm dấu cách và chặn mật khẩu quá 32 ký tự, rồi bắt toàn bộ user đổi mật khẩu mỗi khi tăng cost"
+      - "Chạy job ban đêm giải mã các hash đang lưu để băm lại với số vòng lặp cao hơn và giới hạn mật khẩu ở 72 byte"
+      - "Benchmark Argon2id trên CPU/RAM thật của container nhắm 50–150ms, cho phép passphrase dài có dấu cách (>= 128 ký tự, trần DoS ~1024 B) và tự động rehash hash cũ khi đăng nhập thành công"
+      - "Bỏ lưu version và tham số cost trong cột database rồi hardcode cứng m/t/p trong Go để mọi tài khoản chạy cùng một mức cost vĩnh viễn"
+    correct_index: 2
+    explanation: "Argon2id parameters must be benchmarked on real production container limits (~50–150ms), passphrases should accept spaces and >= 128 chars (capped around 1024 bytes against DoS), and PHC strings enable transparent rehashing on login as hardware improves."
+    explanation_vi: "Cần đo thực tế tham số Argon2id trên giới hạn CPU/RAM của container production (~50–150ms), chấp nhận passphrase dài có dấu cách (>= 128 ký tự, trần ~1024 bytes chống DoS) và tự động rehash chuỗi PHC cũ khi user đăng nhập thành công."

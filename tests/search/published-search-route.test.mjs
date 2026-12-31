@@ -44,18 +44,48 @@ test('uses API published articles and keeps topic and path results available', a
   const topicResponse = await handler(request('distributed systems', 'topic'));
   const topicPayload = await topicResponse.json();
   assert.ok(topicPayload.results.some((result) => result.id === 'distributed-systems'));
+  assert.ok(topicPayload.results.every((result) => result.kind === 'topic'));
+  assert.deepEqual(calls, ['outbox']);
+
+  const pathResponse = await handler(request('golang', 'path'));
+  const pathPayload = await pathResponse.json();
+  assert.ok(pathPayload.results.some((result) => result.id === 'golang-backend'));
+  assert.ok(pathPayload.results.every((result) => result.kind === 'path'));
   assert.deepEqual(calls, ['outbox']);
 });
 
-test('does not expose partial results or upstream details when published search fails', async () => {
+test('gracefully degrades to local topic/path results when upstream API search fails on all-kind queries', async () => {
+  const handler = createSearchHandler(async () => {
+    throw new Error('upstream timeout');
+  });
+
+  const degradedResponse = await handler(request('golang', 'all'));
+  assert.equal(degradedResponse.status, 200);
+  assert.equal(degradedResponse.headers.get('cache-control'), 'no-store');
+  const degradedPayload = await degradedResponse.json();
+  assert.equal(degradedPayload.degraded, true);
+  assert.ok(degradedPayload.results.length > 0);
+  assert.ok(degradedPayload.results.every((result) => result.kind !== 'article'));
+});
+
+test('returns 503 without upstream details when article-only search fails or no local taxonomy matches', async () => {
   const handler = createSearchHandler(async () => {
     throw new Error('private upstream details');
   });
-  const response = await handler(request('ownership'));
 
-  assert.equal(response.status, 503);
-  assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await response.json(), { error: 'Search is temporarily unavailable.' });
+  const articleOnlyResponse = await handler(request('ownership', 'article'));
+  assert.equal(articleOnlyResponse.status, 503);
+  assert.equal(articleOnlyResponse.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await articleOnlyResponse.json(), {
+    error: 'Search is temporarily unavailable.',
+  });
+
+  const noLocalMatchResponse = await handler(request('nonexistent-upstream-term', 'all'));
+  assert.equal(noLocalMatchResponse.status, 503);
+  assert.equal(noLocalMatchResponse.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await noLocalMatchResponse.json(), {
+    error: 'Search is temporarily unavailable.',
+  });
 });
 
 test('validates public search input before calling the API', async () => {

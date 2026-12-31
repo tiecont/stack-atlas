@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-networking-stack
+article_slug: articles/linux/linux-networking-stack
+title: "Linux Networking Stack: Socket Buffers, Netfilter và veth Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: network-diagnostics-toolkit
+    prompt: "While diagnosing sporadic 1-second and 3-second connection spikes on a Linux API server, you run 'ss -lnt' and see Recv-Q equal to Send-Q (128/128), while 'nstat' shows TcpExtListenOverflows rising. What is happening?"
+    prompt_vi: "Khi chẩn đoán lỗi spike kết nối đúng 1 giây và 3 giây trên máy chủ API Linux, bạn chạy 'ss -lnt' thấy Recv-Q bằng Send-Q (128/128) và 'nstat' báo TcpExtListenOverflows tăng liên tục. Điều gì đang xảy ra?"
+    options:
+      - "The NIC RX ring buffer ran out of DMA descriptors for incoming Ethernet frames"
+      - "The outbound ephemeral port range is exhausted by sockets stuck in TIME_WAIT"
+      - "The UDP conntrack table is dropping DNS AAAA queries during SNAT"
+      - "The TCP Accept Queue is full because the application cannot accept() fast enough or somaxconn/backlog is too small, causing final ACK drops and client RTO retransmissions"
+    options_vi:
+      - "NIC RX ring buffer hết descriptor DMA cho các khung Ethernet đi vào"
+      - "Dải ephemeral port đi ra đã cạn kiệt do socket kẹt ở trạng thái TIME_WAIT"
+      - "Bảng UDP conntrack đang đánh rơi các truy vấn DNS AAAA khi thực hiện SNAT"
+      - "TCP Accept Queue bị đầy vì ứng dụng accept() không kịp hoặc somaxconn/backlog quá nhỏ, khiến gói ACK cuối bị bỏ qua và client phải chờ RTO truyền lại"
+    correct_index: 3
+    explanation: "For LISTEN sockets, ss Recv-Q displays the current Accept Queue depth and Send-Q shows its cap (min(backlog, somaxconn)). Overflow causes silent ACK drops under tcp_abort_on_overflow=0, triggering 1s/3s TCP retransmit timers."
+    explanation_vi: "Với socket LISTEN, Recv-Q trong ss biểu thị số kết nối đang đợi trong Accept Queue còn Send-Q là trần giới hạn. Tràn hàng đợi khiến kernel bỏ qua gói ACK cuối và kích hoạt bộ đếm truyền lại 1s/3s phía client."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A high-throughput API gateway making short-lived HTTP/1.1 calls without Keep-Alive to a single upstream IP:port begins failing with EADDRNOTAVAIL even though CPU and RAM are low. Which combination best fixes the root cause?"
+    prompt_vi: "Một API gateway lưu lượng cao gọi HTTP/1.1 ngắn hạn không bật Keep-Alive tới một cặp IP:port upstream bắt đầu báo lỗi EADDRNOTAVAIL dù CPU và RAM rất thấp. Tổ hợp giải pháp nào xử lý đúng nguyên nhân gốc?"
+    options:
+      - "Enable HTTP keep-alive connection pooling, widen ip_local_port_range, and enable net.ipv4.tcp_tw_reuse=1"
+      - "Disable tcp_timestamps and enable net.ipv4.tcp_tw_recycle=1 across all nodes"
+      - "Shrink net.core.rmem_max to 4096 bytes to release socket buffers faster"
+      - "Increase vm.dirty_ratio so socket descriptors flush asynchronously"
+    options_vi:
+      - "Bật HTTP keep-alive connection pooling, mở rộng ip_local_port_range và bật net.ipv4.tcp_tw_reuse=1"
+      - "Tắt tcp_timestamps và bật net.ipv4.tcp_tw_recycle=1 trên toàn bộ các node"
+      - "Thu nhỏ net.core.rmem_max xuống 4096 byte để giải phóng socket buffer nhanh hơn"
+      - "Tăng vm.dirty_ratio để các socket descriptor xả bất đồng bộ"
+    correct_index: 0
+    explanation: "Short-lived connections without Keep-Alive fill the ephemeral port tuple space with 60-second TIME_WAIT entries; connection pooling eliminates churn while widening ip_local_port_range and enabling tcp_tw_reuse provides safe headroom."
+    explanation_vi: "Kết nối ngắn không dùng Keep-Alive nhanh chóng lấp đầy dải ephemeral port bởi trạng thái TIME_WAIT 60 giây; connection pooling triệt tiêu việc mở/đóng liên tục, kết hợp mở rộng ip_local_port_range và bật tcp_tw_reuse an toàn."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "What happens immediately on a Linux Kubernetes node when nf_conntrack_count reaches nf_conntrack_max?"
+    prompt_vi: "Điều gì xảy ra ngay lập tức trên một node Kubernetes Linux khi nf_conntrack_count chạm ngưỡng nf_conntrack_max?"
+    options:
+      - "The kernel automatically doubles nf_conntrack_max using available Page Cache"
+      - "New packets requiring connection tracking are dropped immediately ('table full, dropping packet'), breaking new TCP/UDP connections and health checks"
+      - "Netfilter seamlessly switches traffic from iptables to eBPF XDP without drops"
+      - "Only outbound ICMP packets are delayed while TCP SYN packets bypass conntrack"
+    options_vi:
+      - "Kernel tự động nhân đôi nf_conntrack_max bằng cách mượn bộ nhớ Page Cache trống"
+      - "Các gói tin mới cần theo dõi trạng thái bị kernel đánh rơi ngay lập tức ('table full, dropping packet'), làm đứt kết nối TCP/UDP mới và health check"
+      - "Netfilter tự động chuyển mượt lưu lượng từ iptables sang eBPF XDP mà không rớt gói"
+      - "Chỉ các gói ICMP đi ra bị trễ, còn gói TCP SYN tự động đi vòng qua conntrack"
+    correct_index: 1
+    explanation: "nf_conntrack has a fixed upper limit; once full, Netfilter cannot insert new flow entries and drops new packets requiring stateful tracking or NAT until older entries expire."
+    explanation_vi: "nf_conntrack có giới hạn cứng; khi đầy, Netfilter không thể chèn luồng mới nên đánh rơi ngay các gói tin cần theo dõi trạng thái hoặc NAT cho tới khi các mục cũ hết hạn."

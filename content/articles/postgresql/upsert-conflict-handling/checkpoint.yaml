@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-14-upsert-conflict-handling
+article_slug: articles/postgresql/upsert-conflict-handling
+title: "UPSERT và Conflict Handling Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 2-do-update
+    prompt: "In INSERT ... ON CONFLICT (external_id) DO UPDATE SET ..., why are WHERE (...) IS DISTINCT FROM (EXCLUDED....) and RETURNING id, (xmax = 0) AS inserted recommended?"
+    prompt_vi: "Trong lệnh INSERT ... ON CONFLICT (external_id) DO UPDATE SET ..., vì sao nên bổ sung WHERE (...) IS DISTINCT FROM (EXCLUDED....) và RETURNING id, (xmax = 0) AS inserted?"
+    options:
+      - "IS DISTINCT FROM prevents nextval() sequence increments on conflicts, while xmax = 0 commits the tuple without writing WAL."
+      - "IS DISTINCT FROM creates the required unique index on the fly, while xmax = 0 releases row locks before COMMIT finishes."
+      - "IS DISTINCT FROM skips no-op rewrites (saving dead tuples and WAL even with NULLs), while (xmax = 0) distinguishes new inserts from updates."
+      - "Without IS DISTINCT FROM, PostgreSQL aborts DO UPDATE with SQLSTATE 23505 whenever any column equals its EXCLUDED value."
+    options_vi:
+      - "IS DISTINCT FROM ngăn tăng sequence nextval() khi xung đột, còn xmax = 0 commit bản ghi mà không cần ghi xuống WAL."
+      - "IS DISTINCT FROM tự động tạo unique index còn thiếu lúc chạy, còn xmax = 0 nhả row lock trước khi hoàn tất COMMIT."
+      - "IS DISTINCT FROM bỏ qua ghi đè khi dữ liệu không đổi (tránh dead tuple và WAL thừa kể cả với NULL), còn (xmax = 0) phân biệt chèn mới với cập nhật."
+      - "Thiếu IS DISTINCT FROM khiến PostgreSQL hủy DO UPDATE bằng mã 23505 mỗi khi bất kỳ cột nào trùng giá trị EXCLUDED."
+    correct_index: 2
+    explanation: "Unconditional DO UPDATE rewrites unchanged rows into fresh MVCC versions, causing bloat and WAL spikes. Guarding with IS DISTINCT FROM writes only real diffs, and (xmax = 0) in RETURNING cleanly tells whether the row was inserted or updated."
+    explanation_vi: "DO UPDATE không điều kiện ghi đè lại cả bản ghi giống hệt, sinh dead tuple và tăng mạnh WAL. Chặn bằng WHERE ... IS DISTINCT FROM chỉ ghi khi có khác biệt thật, còn (xmax = 0) trong RETURNING phân biệt rõ insert với update."
+  - id: q2
+    section_anchor: 3-constraint-quy-t-nh-conflict-target
+    prompt: "A feed sync runs millions of INSERT ... ON CONFLICT (external_id) DO NOTHING statements daily on a table with a 32-bit SERIAL PK. With only 4 million rows stored, writes suddenly fail with 'nextval: reached maximum value of sequence'. Why?"
+    prompt_vi: "Một pipeline đồng bộ chạy hàng triệu lệnh INSERT ... ON CONFLICT (external_id) DO NOTHING mỗi ngày trên bảng có khóa chính SERIAL 32-bit. Dù bảng chỉ có 4 triệu dòng, lệnh ghi đột ngột sập với lỗi 'nextval: reached maximum value of sequence'. Vì sao?"
+    options:
+      - "DO NOTHING resets the sequence counter back to zero after every million conflicts, triggering integer wraparound failures."
+      - "pgxpool pre-allocates 1,000 sequence values per open connection whenever any ON CONFLICT statement runs on the table."
+      - "Partial unique indexes multiply the sequence step size by the table's current dead-tuple ratio during speculative checks."
+      - "PostgreSQL calls nextval() before conflict checking, burning sequence IDs on every skipped conflict until 2.14B overflows; use BIGINT identity or UUID."
+    options_vi:
+      - "DO NOTHING đặt lại bộ đếm sequence về 0 sau mỗi một triệu lần xung đột gây ra lỗi tràn vòng số nguyên."
+      - "pgxpool cấp sẵn 1.000 số sequence cho mỗi kết nối đang mở mỗi khi có bất kỳ lệnh ON CONFLICT nào chạy trên bảng."
+      - "Partial unique index nhân bước nhảy của sequence theo tỷ lệ dead tuple hiện tại của bảng trong bước kiểm tra speculative."
+      - "PostgreSQL gọi nextval() trước bước kiểm tra xung đột nên mọi dòng bị bỏ qua vẫn tiêu hao sequence tới khi tràn trần 2,14 tỷ; cần dùng BIGINT identity hoặc UUID."
+    correct_index: 3
+    explanation: "DEFAULT nextval(...) runs before speculative unique checking and is never rolled back on conflict. High-conflict upserts exhaust 32-bit SERIAL fast; always use 64-bit BIGINT GENERATED ALWAYS AS IDENTITY or UUIDv7 and monitor pg_sequences."
+    explanation_vi: "DEFAULT nextval(...) chạy trước bước kiểm tra trùng lặp và không hoàn lại khi bỏ qua xung đột. Workload upsert trùng nhiều sẽ làm cạn SERIAL 32-bit rất nhanh; hãy dùng BIGINT identity hoặc UUIDv7 và theo dõi pg_sequences."
+  - id: q3
+    section_anchor: 4-kh-ng-d-ng-upsert-che-business-ambiguity
+    prompt: "What two operational rules govern business semantics and multi-row batch INSERT ... ON CONFLICT DO UPDATE in Go?"
+    prompt_vi: "Hai quy tắc vận hành nào chi phối ngữ nghĩa nghiệp vụ và lệnh batch nhiều dòng INSERT ... ON CONFLICT DO UPDATE trong Go?"
+    options:
+      - "Use DO UPDATE on every INSERT so clients never see HTTP 409, and shuffle batch rows randomly to balance B-tree leaf splits."
+      - "Don't mask domain errors (like duplicate signup -> 23505/409) with UPSERT, and deduplicate + sort batch rows by conflict key to avoid 21000 and deadlocks (40P01)."
+      - "Replace ON CONFLICT with SQL MERGE without any unique index whenever batches have duplicate keys, as MERGE serializes automatically."
+      - "Include a partial unique index's WHERE predicate only on DO NOTHING, because PostgreSQL infers it automatically on DO UPDATE."
+    options_vi:
+      - "Dùng DO UPDATE cho mọi INSERT để client không gặp HTTP 409, và xáo trộn thứ tự dòng trong batch để chia đều tách lá B-tree."
+      - "Không dùng UPSERT che lỗi nghiệp vụ thật (như trùng đăng ký -> 23505/409), và loại trùng + sắp xếp batch theo conflict key để tránh lỗi 21000 và deadlock (40P01)."
+      - "Thay ON CONFLICT bằng SQL MERGE không cần unique index khi batch có khóa trùng vì PostgreSQL tự tuần tự hóa MERGE."
+      - "Chỉ cần lặp lại mệnh đề WHERE của partial unique index cho DO NOTHING vì PostgreSQL tự suy luận cho nhánh DO UPDATE."
+    correct_index: 1
+    explanation: "Use UPSERT only when 'create or sync latest state' is the genuine business meaning. For multi-row batch DO UPDATE, duplicate conflict keys inside one statement throw SQLSTATE 21000 ('cannot affect row a second time') and inconsistent ordering causes 40P01 deadlocks."
+    explanation_vi: "Chỉ dùng UPSERT khi nghiệp vụ thực sự là tạo-hoặc-đồng-bộ trạng thái mới nhất. Với batch DO UPDATE nhiều dòng, khóa trùng trong cùng lệnh báo lỗi 21000 còn thứ tự khác nhau giữa hai batch đồng thời gây deadlock 40P01."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-07-event-sourcing
+article_slug: articles/architecture/event-sourcing
+title: "Event Sourcing Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "co-che-event-sourcing"
+    prompt: "How does Event Sourcing prevent concurrent split-brain writes to the same stream and keep load latency bounded when a financial ledger stream grows to thousands of events?"
+    prompt_vi: "Event Sourcing ngăn chặn ghi tranh chấp split-brain trên cùng một stream và giữ thời gian nạp trạng thái ổn định khi sổ cái tài chính dài tới hàng nghìn sự kiện bằng cơ chế nào?"
+    options:
+      - "It enforces optimistic concurrency via a UNIQUE(stream_id, version) storage constraint when appending expectedVer+1, and periodically saves Snapshots so loading only replays delta events after the latest snapshot"
+      - "It overwrites previous balance rows with UPDATE statements while keeping a separate best-effort audit table for compliance"
+      - "It runs a global table lock across the entire event_store table on every Deposited or Withdrawn command"
+      - "It deletes events older than 100 entries from the append-only log to guarantee O(1) stream replay time"
+    options_vi:
+      - "Cưỡng chế optimistic concurrency bằng ràng buộc lưu trữ UNIQUE(stream_id, version) khi append expectedVer+1, và lưu định kỳ Snapshot để chỉ phải replay phần chênh lệch từ mốc snapshot gần nhất"
+      - "Ghi đè trực tiếp số dư cũ bằng lệnh UPDATE trong khi duy trì một bảng audit tách rời theo kiểu cố gắng tốt nhất"
+      - "Khóa toàn bộ bảng event_store ở mức bảng (table lock) cho mỗi lệnh Deposited hoặc Withdrawn"
+      - "Xóa bỏ các sự kiện cũ hơn 100 bản ghi khỏi nhật ký chỉ ghi thêm để đảm bảo thời gian replay luôn là O(1)"
+    correct_index: 0
+    explanation: "`UNIQUE(stream_id, version)` rejects conflicting concurrent appends cleanly at the storage layer, while periodic snapshots (e.g., every 100–200 events) or cyclical stream boundaries stop replay times from growing linearly forever."
+    explanation_vi: "Ràng buộc `UNIQUE(stream_id, version)` chặn xung đột ghi đồng thời ngay ở tầng lưu trữ, còn snapshot định kỳ (ví dụ mỗi 100–200 event) hoặc chia stream theo chu kỳ ngăn thời gian replay tăng tuyến tính mãi theo thời gian."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Replaying an account stream yields different balances than live runs, historical v1 events fail to decode after a schema change, and a GDPR request demands erasing a user's PII from the immutable log. What is the right fix for all three issues?"
+    prompt_vi: "Replay lại một stream tài khoản cho ra số dư khác với lúc chạy thật, các sự kiện v1 cũ không giải mã được sau khi đổi schema, và yêu cầu GDPR đòi xóa PII của người dùng khỏi nhật ký bất biến. Cách khắc phục chuẩn cho cả ba vấn đề là gì?"
+    options:
+      - "Run ALTER TABLE on the event store to mutate historical payloads in place and execute DELETE statements whenever GDPR requests arrive"
+      - "Move external API calls and time.Now() into Apply(ev) so replay always recalculates fresh timestamps and exchange rates"
+      - "Keep Apply(ev) strictly pure and deterministic (no I/O, system clock, or random UUIDs), add schema upcasters to convert v1 events to v2 on read, and apply crypto-shredding (per-user encryption keys destroyed upon deletion) for PII"
+      - "Stop replaying streams entirely and switch the AppendEvent query to overwrite the latest snapshot row directly"
+    options_vi:
+      - "Chạy ALTER TABLE trên event store để sửa trực tiếp các payload lịch sử và chạy lệnh DELETE mỗi khi có yêu cầu GDPR"
+      - "Đưa các lời gọi API ngoài và time.Now() vào bên trong hàm Apply(ev) để mỗi lần replay tự tính lại dấu thời gian và tỷ giá mới"
+      - "Giữ hàm Apply(ev) thuần túy tất định (không I/O, không clock hệ thống hay sinh UUID ngẫu nhiên), viết tầng upcaster chuyển đổi v1 sang v2 khi đọc lại và áp dụng crypto-shredding (mã hóa PII bằng khóa riêng theo user rồi hủy khóa khi cần xóa)"
+      - "Ngừng replay stream hoàn toàn và đổi hàm AppendEvent sang ghi đè trực tiếp lên dòng snapshot gần nhất"
+    correct_index: 2
+    explanation: "Side effects inside `Apply` corrupt deterministic replay; because persisted events are immutable, schema changes require upcasters on read and privacy erasure requires encrypting PII per user and destroying the key (crypto-shredding)."
+    explanation_vi: "Side-effect bên trong `Apply` làm lệch kết quả replay; vì sự kiện đã lưu là bất biến nên tiến hóa schema cần tầng upcaster lúc đọc, còn xóa dữ liệu riêng tư cần mã hóa PII theo từng user rồi hủy khóa (crypto-shredding)."
+  - id: q3
+    section_anchor: "so-sanh-state-vs-event"
+    prompt: "Why does the article warn against using Event Sourcing for simple user profiles or CMS content while recommending it for financial ledgers and inventory?"
+    prompt_vi: "Vì sao bài viết cảnh báo không nên áp dụng Event Sourcing cho hồ sơ người dùng hay CMS đơn giản mà chỉ nên dành cho sổ cái tài chính, thanh toán và tồn kho?"
+    options:
+      - "Because Event Sourcing cannot store string fields like names or blog articles inside an append-only event table"
+      - "Because PostgreSQL does not support UNIQUE(stream_id, version) constraints for non-financial tables"
+      - "Because state-based CRUD with an audit table is always 100% consistent and never drifts from the primary table"
+      - "Because Event Sourcing sacrifices direct SQL queries—requiring CQRS read projections, long-term schema upcasting, snapshotting, and PII crypto-shredding—overhead only worth paying when exact auditability and temporal reconstruction are core requirements"
+    options_vi:
+      - "Vì Event Sourcing không thể lưu trữ các trường chuỗi như tên người dùng hay bài viết trong bảng nhật ký chỉ ghi thêm"
+      - "Vì PostgreSQL không hỗ trợ ràng buộc UNIQUE(stream_id, version) cho các bảng không thuộc nghiệp vụ tài chính"
+      - "Vì mô hình CRUD lưu trạng thái kèm bảng audit luôn chính xác 100% và không bao giờ bị lệch với bảng chính"
+      - "Vì Event Sourcing đánh đổi truy vấn SQL trực tiếp—buộc phải vận hành CQRS read projection, upcaster schema dài hạn, snapshot và crypto-shredding cho PII—cái giá chỉ xứng đáng khi lịch sử audit chính xác và tái dựng theo thời gian là yêu cầu cốt lõi"
+    correct_index: 3
+    explanation: "Event Sourcing guarantees exact audit history because events are the source of truth, but forces CQRS projections and multi-year upcasting/privacy machinery that is overkill for ordinary CRUD profiles or CMS records."
+    explanation_vi: "Event Sourcing đảm bảo lịch sử audit chính xác tuyệt đối vì chuỗi sự kiện chính là dữ liệu gốc, nhưng buộc phải gánh CQRS projection, upcaster nhiều năm và xử lý xóa PII—quá nặng cho hồ sơ CRUD hay CMS thông thường."

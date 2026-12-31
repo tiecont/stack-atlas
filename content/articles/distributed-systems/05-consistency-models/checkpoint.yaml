@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-20-distributed-data-05-consistency-models
+article_slug: articles/distributed-systems/05-consistency-models
+title: "Consistency Models cho Data Store Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "thuc-thi-session-token-go"
+    prompt: "In the Go `SessionRouter.ReadProfile` design, how does tracking `SessionToken.MinLSN` simultaneously enforce Read-Your-Writes and Monotonic Reads without routing every request to the Primary?"
+    prompt_vi: "Trong thiết kế `SessionRouter.ReadProfile` bằng Go, việc duy trì `SessionToken.MinLSN` đồng thời đảm bảo cả Read-Your-Writes lẫn Monotonic Reads mà không đẩy mọi truy vấn về Primary bằng cách nào?"
+    options:
+      - "It forces every read replica to execute a synchronous Raft ReadIndex quorum round before returning any user profile"
+      - "It picks a replica with `AppliedLSN() >= tok.MinLSN`, advances `tok.MinLSN` monotonically on reads, and falls back to Primary if all lag"
+      - "It hashes `userID` to pin every session permanently onto one asynchronous follower regardless of replication lag"
+      - "It enforces `max_staleness = 15s` on every replica read and blocks writes until every follower reaches the exact same LSN"
+    options_vi:
+      - "Ép mọi read replica chạy một vòng Raft ReadIndex đồng bộ trước khi trả về bất kỳ hồ sơ người dùng nào"
+      - "Chọn replica có `AppliedLSN() >= tok.MinLSN`, nâng đơn điệu `tok.MinLSN` sau mỗi lần đọc và fallback Primary nếu mọi replica đều trễ"
+      - "Băm `userID` để ghim cố định phiên đọc vào một follower bất đồng bộ duy nhất bất kể độ trễ nhân bản"
+      - "Áp đặt `max_staleness = 15s` cho mọi lệnh đọc replica và chặn ghi cho tới khi mọi follower đạt cùng một LSN"
+    correct_index: 1
+    explanation: "Attaching the write's CommitLSN to `SessionToken.MinLSN` guarantees Read-Your-Writes, while monotonically advancing `tok.MinLSN` whenever a higher `lsn` is observed prevents subsequent reads from hitting a laggier replica (Monotonic Reads), with a short-timeout (200ms) Primary fallback."
+    explanation_vi: "Gắn CommitLSN sau lệnh ghi vào `SessionToken.MinLSN` đảm bảo Read-Your-Writes, còn việc nâng đơn điệu `tok.MinLSN` mỗi khi đọc được `lsn` mới hơn chặn lần đọc sau rơi vào replica trễ hơn (Monotonic Reads), kết hợp fallback về Primary với timeout ngắn (200ms)."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "In a multi-shard social platform, users periodically see a comment thread reply appear before the original post exists on screen, even though each individual shard uses session-sticky reads. Which consistency contract is violated and what caused it?"
+    prompt_vi: "Trên một nền tảng mạng xã hội đa shard, người dùng thỉnh thoảng thấy bình luận phản hồi xuất hiện trước khi bài đăng gốc tồn tại trên màn hình, dù mỗi shard riêng lẻ đã ghim đọc theo phiên. Hợp đồng consistency nào đã bị vi phạm và nguyên nhân là gì?"
+    options:
+      - "Linearizability broke because the Primary served reads straight from RAM without calling WAL `fsync`"
+      - "Read-Your-Writes failed because the user's session cookie expired immediately after the comment write"
+      - "Causal / Consistent Prefix broke across shards because the post's shard replicated slower than the comment's shard"
+      - "ACID Isolation failed because two writes modified the same row inside one PostgreSQL table concurrently"
+    options_vi:
+      - "Linearizability bị phá vỡ vì Primary trả dữ liệu đọc thẳng từ RAM mà không gọi `fsync` xuống WAL"
+      - "Read-Your-Writes thất bại vì cookie phiên của người dùng hết hạn ngay sau khi gửi bình luận"
+      - "Thứ tự Causal / Consistent Prefix bị vỡ xuyên shard vì shard lưu bài đăng gốc replicate chậm hơn shard lưu bình luận"
+      - "ACID Isolation thất bại vì hai lệnh ghi sửa cùng một dòng trong cùng một bảng PostgreSQL đồng thời"
+    correct_index: 2
+    explanation: "When causally linked entities live on separate shards with independent replication lags, a reply on shard 2 can become visible before the parent post on shard 1 unless Causal Consistency (e.g., causal tokens or co-locating under the same partition key) is enforced."
+    explanation_vi: "Khi các thực thể có quan hệ nhân quả nằm ở các shard khác nhau với độ trễ nhân bản độc lập, bình luận ở shard 2 có thể hiển thị trước bài đăng ở shard 1 nếu không áp dụng Causal Consistency (như causal token hoặc gom cùng partition key)."
+  - id: q3
+    section_anchor: "ma-tran-hop-dong-consistency"
+    prompt: "An e-commerce backend configures linearizable reads globally across every API endpoint, including product catalog browsing, user avatars, wallet balances, and inventory deduction. What is the production consequence and the right per-domain contract?"
+    prompt_vi: "Một backend thương mại điện tử bật đọc linearizable đồng loạt cho mọi endpoint, bao gồm duyệt danh mục sản phẩm, ảnh đại diện, số dư ví và trừ tồn kho. Hậu quả production là gì và phân tầng hợp đồng đúng theo nghiệp vụ ra sao?"
+    options:
+      - "Global linearizability eliminates replication lag completely, so only view counters need to move to Causal consistency"
+      - "Global linearizability triggers non-monotonic PAID-to-PENDING jumps unless every catalog request attaches an LSN cookie"
+      - "Global linearizability cuts cross-region p99 latency because local followers bypass leader leases on catalog lookups"
+      - "Public reads saturate Primary CPU and spike cross-region p99; keep Linearizable for wallet/stock, Session for profiles, Eventual for catalogs"
+    options_vi:
+      - "Bật linearizable toàn cục sẽ triệt tiêu hoàn toàn replica lag, nên chỉ cần chuyển bộ đếm lượt xem sang Causal consistency"
+      - "Bật linearizable toàn cục gây nhảy ngược PAID về PENDING trừ khi mọi truy vấn danh mục đều gửi kèm cookie LSN"
+      - "Bật linearizable toàn cục giảm p99 liên vùng vì follower cục bộ bỏ qua bước kiểm tra leader lease khi tra danh mục"
+      - "Đẩy đọc công khai về Primary làm bão hòa CPU và vọt p99 vùng xa; chỉ dùng Linearizable cho ví/kho, Session cho hồ sơ và Eventual cho danh mục"
+    correct_index: 3
+    explanation: "Linearizability requires quorum or Primary ReadIndex/lease coordination, adding cross-region RTT and saturating Primary CPU if applied to catalogs and avatars. Production systems reserve Linearizability for wallet/inventory invariants, Session RYW/Monotonic for profiles/orders, and Eventual or Bounded Staleness (e.g., Spanner `max_staleness = 15s`) for catalogs."
+    explanation_vi: "Linearizability đòi hỏi phối hợp quorum hoặc Primary ReadIndex/lease, làm tăng RTT liên vùng lên hàng trăm ms và bão hòa CPU Primary nếu áp cho danh mục/ảnh đại diện. Hãy dành Linearizability cho số dư ví/tồn kho, Session RYW/Monotonic cho hồ sơ/đơn hàng và Eventual hoặc Bounded Staleness (như Spanner `max_staleness = 15s`) cho danh mục."

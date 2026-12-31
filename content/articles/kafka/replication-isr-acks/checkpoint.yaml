@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-05-replication-isr-acks
+article_slug: articles/kafka/replication-isr-acks
+title: "Replication, ISR, acks và durability Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: acks
+    prompt: "Why does configuring acks=all on a producer still allow acknowledged data loss if the topic leaves min.insync.replicas=1?"
+    prompt_vi: "Vì sao cấu hình acks=all ở producer vẫn có thể làm mất dữ liệu đã được xác nhận nếu topic để min.insync.replicas=1?"
+    options:
+      - "Because acks=all only waits for the leader to buffer records in JVM heap without writing to OS page cache"
+      - "Because Kafka downgrades acks=all to acks=1 automatically unless unclean.leader.election.enable is true"
+      - "Because if followers drop out of ISR, ISR shrinks to 1 and the leader self-ACKs writes that vanish if it crashes"
+      - "Because min.insync.replicas=1 prevents the leader from advancing High Watermark for any consumer group"
+    options_vi:
+      - "Vì acks=all chỉ đợi leader đưa bản ghi vào JVM heap mà chưa ghi xuống OS page cache của hệ điều hành"
+      - "Vì Kafka tự hạ acks=all xuống acks=1 trừ khi unclean.leader.election.enable được bật bằng true"
+      - "Vì khi follower rớt khỏi ISR, tập ISR thu về 1 và leader tự ACK một mình nên dữ liệu mất nếu chính nó sập"
+      - "Vì min.insync.replicas=1 ngăn leader đẩy High Watermark lên cho mọi consumer group đang đọc"
+    correct_index: 2
+    explanation: "acks=all means 'wait for all currently in-sync replicas', NOT 'all RF replicas'. When min.insync.replicas=1 and followers drop out of ISR, the leader becomes the sole ISR member and returns success unilaterally, leaving zero redundancy if it crashes immediately after."
+    explanation_vi: "acks=all có nghĩa là chờ mọi replica hiện có trong ISR chứ không phải toàn bộ RF replica. Nếu min.insync.replicas=1 và các follower rớt mạng, leader tự là toàn bộ ISR rồi trả ACK một mình; nếu leader sập nguồn ngay sau đó, dữ liệu sẽ mất."
+  - id: q2
+    section_anchor: availability-vs-durability
+    prompt: "On a 3-broker cluster with replication.factor=3, min.insync.replicas=2, and acks=all, producers suddenly fail across all partitions with NOT_ENOUGH_REPLICAS during a Kubernetes upgrade. What caused this?"
+    prompt_vi: "Trên cụm 3 broker cấu hình replication.factor=3, min.insync.replicas=2 và acks=all, producer đột ngột lỗi hàng loạt NOT_ENOUGH_REPLICAS khi nâng cấp Kubernetes. Nguyên nhân là gì?"
+    options:
+      - "Restarting even one single broker always halts writes whenever min.insync.replicas is configured to 2"
+      - "Paused consumer groups stopped fetching from followers, causing the leader to shrink ISR below 2"
+      - "The producer hit RecordDeliveryTimeout because acks=all requires all 3 brokers to stay online concurrently"
+      - "Two brokers restarted simultaneously, shrinking ISR to 1 (below min.insync.replicas=2) so writes were rejected"
+    options_vi:
+      - "Khởi động lại dù chỉ 1 broker luôn làm dừng mọi thao tác ghi khi min.insync.replicas đặt bằng 2"
+      - "Các consumer group tạm dừng fetch từ follower khiến leader tự thu hẹp tập ISR xuống dưới 2"
+      - "Producer chạm RecordDeliveryTimeout vì acks=all yêu cầu toàn bộ cả 3 broker phải luôn online cùng lúc"
+      - "Hai broker bị khởi động lại cùng lúc khiến ISR tụt xuống 1 (dưới min.insync.replicas=2) nên cụm từ chối ghi"
+    correct_index: 3
+    explanation: "RF=3 with min.insync.replicas=2 tolerates 1 broker down, not 2. Rolling upgrades must enforce PodDisruptionBudget (maxUnavailable: 1) and wait until UnderReplicatedPartitions == 0 before restarting the next broker."
+    explanation_vi: "Tổ hợp RF=3 và min.insync.replicas=2 chịu được 1 broker ngừng hoạt động, không chịu được 2. Quy trình nâng cấp bắt buộc có PodDisruptionBudget (maxUnavailable: 1) và chỉ restart broker kế tiếp khi UnderReplicatedPartitions == 0."
+  - id: q3
+    section_anchor: production-thinking
+    prompt: "For a financial payments.ledger topic spanning 3 Availability Zones, why should operators enforce unclean.leader.election.enable=false alongside broker.rack awareness?"
+    prompt_vi: "Với topic tài chính payments.ledger triển khai trên 3 Availability Zone, vì sao cần cưỡng chế unclean.leader.election.enable=false kết hợp cấu hình broker.rack?"
+    options:
+      - "broker.rack isolates replicas across AZs, while unclean=false prevents out-of-ISR followers from truncating ACKed records"
+      - "unclean=false lets out-of-sync followers in healthy AZs take over leadership faster with zero write downtime"
+      - "broker.rack eliminates cross-AZ replication lag so producers can safely downgrade to acks=1 with RPO=0"
+      - "Disabling unclean leader election doubles follower fetch throughput by scaling num.replica.fetchers automatically"
+    options_vi:
+      - "broker.rack phân tán replica qua các AZ, còn unclean=false ngăn follower ngoài ISR lên leader làm mất bản ghi đã ACK"
+      - "unclean=false cho phép follower tụt hậu ở AZ khỏe tiếp quản leadership nhanh hơn mà không bị gián đoạn ghi"
+      - "broker.rack triệt tiêu độ trễ sao chép liên AZ để producer hạ an toàn xuống acks=1 mà vẫn đạt RPO=0"
+      - "Tắt unclean leader election nhân đôi tốc độ fetch của follower nhờ tự động tăng num.replica.fetchers"
+    correct_index: 0
+    explanation: "Rack-aware placement ensures a single AZ outage does not take down multiple replicas of the same partition. Keeping unclean.leader.election.enable=false intentionally chooses unavailability over silent data loss and offset divergence if all ISR replicas go down."
+    explanation_vi: "Cấu hình broker.rack trải đều replica trên 3 AZ để tránh mất đồng thời nhiều bản sao khi một AZ gặp sự cố. Giữ unclean.leader.election.enable=false chủ động chọn tạm dừng ghi thay vì bầu follower thiếu dữ liệu làm mất giao dịch đã xác nhận."

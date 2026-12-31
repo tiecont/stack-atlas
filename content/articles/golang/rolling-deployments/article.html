@@ -1,3 +1,129 @@
-<section id="capacity"><h2>Capacity</h2><div class="diagram"><pre>Before: 10 pods
-Rollout: old + new coexist
-Need headroom for replacement and surge</pre></div></section><section id="readiness-gate"><h2>Readiness gate</h2><p>Pod mới chỉ nhận traffic sau khi app thực sự ready, không chỉ process đã start.</p></section><section id="drain"><h2>Drain</h2><p>Pod cũ phải rời load balancing trước khi shutdown listener hoàn toàn.</p></section>
+<p class="lead">Rolling deployment giúp thay thế các phiên bản Go service ngay giữa giờ cao điểm mà người dùng không cảm nhận thấy gián đoạn. Tuy nhiên, cấu hình mặc định của Kubernetes không tự động bảo đảm zero-downtime: bạn phải đồng bộ chặt chẽ giữa <strong>headroom capacity</strong>, <strong>readiness gate</strong>, <strong>PodDisruptionBudget</strong> và cơ chế drain kết nối của Go server.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Biểu đồ rolling deployment với maxSurge và maxUnavailable bằng 0 giữ nguyên 100 phần trăm năng lực phục vụ">
+<defs>
+<marker id="rd-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="rd-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="rd-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Zero-Downtime Rolling Deployment (maxUnavailable: 0, maxSurge: 25%)</text>
+<rect x="16" y="70" width="110" height="62" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.8"/>
+<text x="71" y="96" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">Ingress / LB</text>
+<text x="71" y="113" text-anchor="middle" fill="#475569" font-size="9">EndpointSlice</text>
+<line x1="126" y1="88" x2="188" y2="68" stroke="#0d9488" stroke-width="1.8" marker-end="url(#rd-arr-teal)"/>
+<line x1="126" y1="102" x2="188" y2="112" stroke="#0d9488" stroke-width="1.8" marker-end="url(#rd-arr-teal)"/>
+<line x1="126" y1="116" x2="188" y2="152" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#rd-arr-amber)"/>
+<rect x="194" y="42" width="218" height="44" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.6"/>
+<text x="303" y="61" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">v2 Surge Pod (Ready + minReady 10s)</text>
+<text x="303" y="76" text-anchor="middle" fill="#0f172a" font-size="9">Receives traffic ONLY after /readyz OK</text>
+<rect x="194" y="94" width="218" height="40" rx="8" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+<text x="303" y="112" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">v1 Active Pods (Coexisting)</text>
+<text x="303" y="126" text-anchor="middle" fill="#475569" font-size="9">Maintaining &gt;= 100% serving capacity</text>
+<rect x="194" y="142" width="218" height="40" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="303" y="160" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">v1 Terminating Pod (Draining)</text>
+<text x="303" y="174" text-anchor="middle" fill="#92400e" font-size="9">Removed from LB -&gt; srv.Shutdown()</text>
+<line x1="412" y1="64" x2="452" y2="90" stroke="#0d9488" stroke-width="1.5" marker-end="url(#rd-arr-teal)"/>
+<line x1="412" y1="114" x2="452" y2="114" stroke="#0284c7" stroke-width="1.5" marker-end="url(#rd-arr-sky)"/>
+<rect x="458" y="54" width="166" height="118" rx="9" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.6"/>
+<text x="541" y="75" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">Coexistence Guards</text>
+<text x="541" y="96" text-anchor="middle" fill="#0f172a" font-size="9">1. PDB minAvailable</text>
+<text x="541" y="114" text-anchor="middle" fill="#0f172a" font-size="9">2. API / JSON N &amp; N-1</text>
+<text x="541" y="132" text-anchor="middle" fill="#0f172a" font-size="9">3. Cache Key Versioning</text>
+<text x="541" y="150" text-anchor="middle" fill="#0f172a" font-size="9">4. Auto-Pause on Fail</text>
+</svg>
+<figcaption>Đặt maxUnavailable bằng 0 buộc Kubernetes phải tạo và xác nhận pod v2 sẵn sàng hoàn toàn trước khi bắt đầu rút và drain bất kỳ pod v1 nào.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="co-che-zero-downtime">Capacity Headroom, Readiness Gate và Tương thích N / N-1</h2>
+<p>Một rolling update an toàn bắt đầu từ bài toán <strong>capacity headroom</strong>. Khi đặt <code>maxUnavailable: 0</code> và <code>maxSurge: 25%</code>, Kubernetes luôn dựng thêm pod phiên bản mới trước; chỉ sau khi pod mới vượt qua <code>readinessProbe</code> và ổn định đủ thời gian <code>minReadySeconds</code> thì controller mới gửi <code>SIGTERM</code> để rút dần pod cũ. Nhờ vậy, năng lực phục vụ không bao giờ tụt xuống dưới 100%, và nếu bản mới lỗi khi boot hay crash sớm sau vài giây, rollout tự động chững lại mà không phá hủy đàn pod cũ đang hoạt động ổn định.</p>
+<p>Ở tầng ứng dụng Go, zero-downtime còn đòi hỏi hai điều kiện thường bị bỏ quên: thứ nhất là <strong>HTTP keep-alive và endpoint drain</strong> (pod cũ phải chờ load balancer ngừng cấp phát request mới rồi mới đóng listener); thứ hai là <strong>tương thích ngược giữa phiên bản N và N-1</strong>. Trong vài phút rollout, cả hai phiên bản cùng xử lý traffic cho cùng một người dùng, cùng đọc/ghi chung Redis cache, queue message và bảng database — bất kỳ thay đổi không tương thích nào về JSON payload, protobuf hay cấu trúc cache key đều gây lỗi ngay giữa đợt phát hành.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-chien-luoc-deploy">So sánh các chiến lược Deployment phổ biến</h2>
+<table>
+<thead>
+<tr><th>Chiến lược</th><th>Headroom hạ tầng</th><th>Tốc độ Rollback</th><th>Đánh đổi chính</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Rolling (<code>maxUnavailable: 0</code>)</strong></td><td>Thêm 10–25% pod tạm thời</td><td>Trung bình (rollout ngược)</td><td>Cân bằng chi phí và an toàn; cần tương thích N/N-1</td></tr>
+<tr><td><strong>Rolling (<code>maxUnavailable: 25%</code>)</strong></td><td>Không cần thêm tài nguyên</td><td>Trung bình</td><td>Sụt capacity lúc deploy; nguy hiểm nếu cụm đang tải cao</td></tr>
+<tr><td><strong>Blue / Green</strong></td><td>Gấp đôi (100% dự phòng)</td><td>Tức thì (đổi route LB)</td><td>Chi phí tài nguyên cao; vẫn cần DB schema tương thích ngược</td></tr>
+<tr><td><strong>Canary Progressive</strong></td><td>Thêm 5–10% pod canary</td><td>Nhanh (đưa weight về 0%)</td><td>Giới hạn blast radius tốt nhất; cần ingress/mesh và metric gate</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="manifest-rolling-pdb">Kubernetes Deployment &amp; PDB cho Zero-Downtime</h2>
+<p>Cấu hình dưới đây kết hợp <code>maxUnavailable: 0</code>, <code>minReadySeconds</code> để phát hiện crash sớm, <code>topologySpreadConstraints</code> phân tán pod qua nhiều zone, và <code>PodDisruptionBudget</code> chống mất dịch vụ khi bảo trì node:</p>
+<pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+spec:
+  replicas: 6
+  revisionHistoryLimit: 10
+  minReadySeconds: 10
+  progressDeadlineSeconds: 300
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  template:
+    spec:
+      terminationGracePeriodSeconds: 35
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: orders-api
+      containers:
+        - name: api
+          image: registry.example.com/orders-api@sha256:9f86d081884c7d659a2feaa0c55ad015
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders-api-pdb
+spec:
+  minAvailable: 80%
+  selector:
+    matchLabels:
+      app: orders-api</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes thường gặp trong Rolling Deployment</h2>
+<ul>
+<li><strong>Cụm không đủ headroom CPU/RAM cho <code>maxSurge</code>:</strong> Pod mới ở trạng thái <code>Pending</code> chờ node autoscaler kéo dài vượt <code>progressDeadlineSeconds</code>, khiến đợt deploy treo dở giữa chừng.</li>
+<li><strong>Bỏ qua <code>minReadySeconds</code>:</strong> Pod mới vừa trả <code>200 OK</code> trên <code>/readyz</code> đã lập tức bị coi là khỏe mạnh, dẫn đến Kubernetes terminate ngay pod cũ dù pod mới crash ngay ở request thật đầu tiên sau 3 giây.</li>
+<li><strong>Phá vỡ serialization chung trên Redis/Kafka:</strong> Pod v2 ghi struct mới vào cùng key <code>user:profile:42</code> làm pod v1 unmarshal lỗi hoặc đọc sai trường dữ liệu; hãy gắn version vào cache key (vd: <code>v2:user:profile:42</code>).</li>
+<li><strong>Mâu thuẫn giữa <code>PDB</code> và <code>replicas: 1</code>:</strong> Đặt <code>minAvailable: 1</code> cho Deployment chỉ có 1 replica sẽ chặn hoàn toàn quá trình drain node khi nâng cấp cluster.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Góc nhìn hệ thống:</strong> Một rolling deployment đạt chuẩn zero-downtime phải chịu được bài kiểm tra <code>vegeta</code> hoặc <code>k6</code> liên tục ở tải production trong khi chạy <code>kubectl rollout restart</code> mà ghi nhận <strong>0 lỗi 5xx</strong> và <strong>0 kết nối reset</strong>.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-rolling">Checklist cho Rolling Deployment an toàn</h2>
+<ul class="checklist">
+<li>Đặt <code>maxUnavailable: 0</code>, <code>maxSurge: 1</code> (hoặc <code>25%</code>) và đảm bảo cluster có đủ headroom cho đợt surge.</li>
+<li>Thiết lập <code>minReadySeconds</code> (10–15s) và <code>progressDeadlineSeconds</code> để phát hiện pod crash sớm và chặn rollout hỏng.</li>
+<li>Cấu hình <code>PodDisruptionBudget</code> và <code>topologySpreadConstraints</code> phân tán pod qua tối thiểu 2–3 availability zones.</li>
+<li>Giữ tương thích ngược N và N-1 cho HTTP/gRPC contract, message schema và versioned cache keys.</li>
+<li>Luôn kiểm tra trạng thái rollout bằng <code>kubectl rollout status</code> và chuẩn bị sẵn lệnh rollback theo digest bất biến.</li>
+</ul>
+</section>

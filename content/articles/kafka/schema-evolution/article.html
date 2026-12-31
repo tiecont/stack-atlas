@@ -1,7 +1,85 @@
-<p class="lead">Event contract cần thay đổi mà không phá consumer cũ. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="tai-sao-schema-kho">Tại sao schema khó</h2><p>Producer deploy hôm nay có thể tạo event được consumer deploy tháng sau đọc lại. Schema vì vậy là API contract theo thời gian.</p><h2 id="compatibility">Compatibility</h2><p>Backward/forward compatibility tùy chiến lược rollout. Thêm optional field thường an toàn hơn rename/remove trực tiếp.</p><h2 id="formats">Formats</h2><p>JSON dễ debug nhưng contract lỏng; Protobuf/Avro có schema rõ hơn và tooling compatibility tốt hơn. Chọn theo ecosystem và governance.</p><h2 id="envelope">Envelope</h2><p>Event thường nên có <code>event_id</code>, <code>event_type</code>, <code>occurred_at</code>, aggregate key và schema/version metadata. Đừng nhét mọi thứ vào một “generic event” vô nghĩa.</p><pre><span class="code-label">json</span><code>{
-  &quot;event_id&quot;: &quot;...&quot;,
-  &quot;event_type&quot;: &quot;order.created&quot;,
-  &quot;order_id&quot;: &quot;o-42&quot;,
-  &quot;occurred_at&quot;: &quot;...&quot;,
-  &quot;data&quot;: {&quot;total&quot;: 120000}
-}</code></pre><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Event schema là public contract giữa teams/time.</li><li>Evolution nên additive khi có thể.</li><li>Metadata phục vụ dedup, tracing và migration.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>
+<p class="lead">Code service chỉ sống vài tuần giữa hai lần deploy, còn dữ liệu trong Kafka log hay compacted topic tồn tại nhiều năm — event schema vì thế là hợp đồng dữ liệu xuyên thời gian đòi hỏi kỷ luật tiến hóa nghiêm ngặt.</p>
+
+<h2 id="tai-sao-schema-kho">Tại sao schema khó</h2>
+<p>Một Kafka topic chứa đồng thời bản ghi do producer v1 ghi tháng trước và producer v2 ghi hôm nay. Bất kỳ consumer nào deploy mới hoặc replay từ offset 0 đều phải decode trơn tru toàn bộ lịch sử đó mà không sập giữa chừng.</p>
+
+<h2 id="compatibility">Compatibility</h2>
+<p>Schema Registry (Confluent, Karapace hoặc Apicurio) chặn breaking change ngay trên CI bằng các chế độ tương thích: <strong>BACKWARD</strong> (consumer mới đọc dữ liệu cũ — deploy consumer trước), <strong>FORWARD</strong> (consumer cũ đọc dữ liệu mới — deploy producer trước) và <strong>FULL</strong> (hai chiều, chỉ thêm/bỏ optional field có default). Với topic cần replay hoặc compaction, bắt buộc dùng biến thể <strong>TRANSITIVE</strong> (<code>BACKWARD_TRANSITIVE</code> / <code>FULL_TRANSITIVE</code>) để kiểm tra với mọi version lịch sử thay vì chỉ version v-1.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Wire format của Schema Registry và mô hình tiến hóa schema tương thích ngược xuôi"><defs><marker id="sr-arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="25" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Schema Registry Wire Format &amp; Dual-Read Evolution</text><rect x="225" y="38" width="270" height="46" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/><text x="360" y="57" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Schema Registry (BACKWARD_TRANSITIVE)</text><text x="360" y="73" text-anchor="middle" fill="#78350f" font-size="10">order-events-value: ID #41 (v1), ID #42 (v2)</text><rect x="20" y="122" width="128" height="58" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/><text x="84" y="146" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Producer v2</text><text x="84" y="164" text-anchor="middle" fill="#334155" font-size="10">Dual-write / Optional</text><rect x="190" y="108" width="286" height="86" rx="10" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.2"/><text x="333" y="127" text-anchor="middle" fill="#4c1d95" font-size="11" font-weight="800">Kafka Record Wire Format</text><rect x="202" y="138" width="52" height="40" rx="6" fill="#e2e8f0" stroke="#64748b"/><text x="228" y="156" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="800">0x00</text><text x="228" y="170" text-anchor="middle" fill="#334155" font-size="9">Magic</text><rect x="260" y="138" width="76" height="40" rx="6" fill="#fde68a" stroke="#d97706"/><text x="298" y="156" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="800">ID = 42</text><text x="298" y="170" text-anchor="middle" fill="#78350f" font-size="9">4-Byte Int</text><rect x="342" y="138" width="122" height="40" rx="6" fill="#dcfce7" stroke="#16a34a"/><text x="403" y="156" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="800">Avro / Protobuf</text><text x="403" y="170" text-anchor="middle" fill="#166534" font-size="9">Binary Payload</text><rect x="518" y="102" width="182" height="44" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/><text x="609" y="121" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Consumer v2 (mới)</text><text x="609" y="137" text-anchor="middle" fill="#166534" font-size="10">Đọc cả v1 &amp; v2 (Backward)</text><rect x="518" y="158" width="182" height="44" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/><text x="609" y="177" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="800">Consumer v1 (cũ)</text><text x="609" y="193" text-anchor="middle" fill="#0369a1" font-size="10">Bỏ qua field mới (Forward)</text><path d="M84 122 L84 61 L219 61" fill="none" stroke="#0284c7" stroke-width="2" marker-end="url(#sr-arr)"/><text x="148" y="54" text-anchor="middle" fill="#0369a1" font-size="9.5" font-weight="700">Check &amp; Get ID</text><path d="M148 151 L184 151" fill="none" stroke="#0284c7" stroke-width="2.2" marker-end="url(#sr-arr)"/><path d="M476 136 L497 136 L497 124 L512 124" fill="none" stroke="#0284c7" stroke-width="2.2" marker-end="url(#sr-arr)"/><path d="M476 168 L497 168 L497 180 L512 180" fill="none" stroke="#0284c7" stroke-width="2.2" marker-end="url(#sr-arr)"/><path d="M609 102 L609 61 L501 61" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#sr-arr)"/><text x="562" y="54" text-anchor="middle" fill="#475569" font-size="9.5" font-weight="700">Cache schema #42</text></svg><figcaption>Wire format gắn Schema ID 4-byte giúp payload gọn nhẹ và kiểm soát tương thích tập trung.</figcaption></figure>
+
+<h2 id="formats">Formats</h2>
+<p>JSON dễ đọc nhưng dễ lọt thay đổi kiểu dữ liệu nếu thiếu kiểm duyệt. <strong>Apache Avro</strong> gắn Schema ID 4-byte và hỗ trợ writer/reader schema resolution rất mạnh; <strong>Protobuf</strong> định danh bằng field number nên nhỏ gọn và sinh code chặt chẽ — nguyên tắc sống còn là luôn đánh dấu <code>reserved</code>, không bao giờ tái sử dụng tag đã xóa.</p>
+
+<h2 id="envelope">Envelope</h2>
+<p>Chuẩn hóa metadata gồm <code>event_id</code>, <code>event_type</code>, <code>occurred_at</code> và aggregate key. Khi đổi tên hoặc đổi kiểu trường (<code>total</code> → <code>amount_cents</code>), dùng <strong>expand-and-contract (dual-read)</strong>: thêm trường mới optional, producer dual-write cả hai, chuyển toàn bộ consumer sang đọc trường mới có fallback, rồi mới ngưng ghi trường cũ sau hết retention window:</p>
+
+<pre><span class="code-label">json</span><code class="language-json">{
+  "event_id": "0195f2c4-8a1b-7c2e-9b10-4a8e2c9f1120",
+  "event_type": "order.created",
+  "order_id": "o-42",
+  "occurred_at": "2026-05-20T09:15:00Z",
+  "data": {"total": 120000, "amount_cents": 12000000}
+}</code></pre>
+
+<pre><span class="code-label">bash</span><code class="language-bash">curl -sf -X POST -H "Content-Type: application/vnd.schemaregistry.v1+json" \
+  --data @schemas/order-created-v2.json \
+  "https://sr.internal/compatibility/subjects/order-events-value/versions"</code></pre>
+
+<table>
+<thead>
+<tr>
+<th>Chế độ</th>
+<th>Thứ tự deploy</th>
+<th>Thay đổi hợp lệ</th>
+<th>An toàn khi replay</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BACKWARD</code></td>
+<td>Consumer → Producer</td>
+<td>Xóa field, thêm optional có default</td>
+<td>Chỉ với v-1</td>
+</tr>
+<tr>
+<td><code>BACKWARD_TRANSITIVE</code></td>
+<td>Consumer → Producer</td>
+<td>Kiểm với mọi version lịch sử</td>
+<td>Có (khuyến nghị)</td>
+</tr>
+<tr>
+<td><code>FORWARD</code></td>
+<td>Producer → Consumer</td>
+<td>Thêm field, xóa optional field</td>
+<td>Không đủ cho replay</td>
+</tr>
+<tr>
+<td><code>FULL_TRANSITIVE</code></td>
+<td>Thứ tự bất kỳ</td>
+<td>Chỉ thêm/bỏ optional có default</td>
+<td>Cao nhất, dễ rollback</td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout warn"><strong>Tránh breaking change tại chỗ</strong>Đổi kiểu (<code>int</code> → <code>string</code>) hoặc đổi tên trường trực tiếp trên cùng topic luôn phá vỡ consumer đang chạy hoặc lần replay sau này. Hãy dùng dual-read hoặc cắt sang topic v2.</div>
+
+<section id="failure-modes">
+<h2 id="su-co-production">Các sự cố production thường gặp</h2>
+<ul>
+<li><strong>Deserialization storm sau khi deploy producer mới:</strong> Bật <code>NONE</code> hoặc dùng <code>BACKWARD</code> nhưng deploy producer trước consumer khiến toàn bộ consumer cũ crash. <em>Khắc phục:</em> khóa <code>FULL_TRANSITIVE</code> hoặc ép thứ tự rollout trong CD. <em>Tín hiệu:</em> <code>schema_decode_errors_total</code> và <code>dlt_produced_total</code> tăng vọt.</li>
+<li><strong>Gãy replay lịch sử vì dùng <code>BACKWARD</code> non-transitive:</strong> Version v3 tương thích v2 nhưng không đọc được v1 còn trong compacted topic. <em>Khắc phục:</em> chuẩn hóa <code>BACKWARD_TRANSITIVE</code> và test decode fixture lịch sử trên CI. <em>Tín hiệu:</em> <code>schema_registry_compatibility_reject_total</code> và lỗi bootstrap replay.</li>
+<li><strong>Silent corruption khi tái sử dụng Protobuf field tag:</strong> Xóa tag <code>5</code> (<code>discount_vnd</code>) rồi gán lại cho <code>tax_rate</code> khiến consumer cũ decode nhầm nghĩa không báo lỗi. <em>Khắc phục:</em> chạy <code>buf breaking</code> trên CI và luôn khai báo <code>reserved 5;</code>. <em>Tín hiệu:</em> CI <code>buf breaking</code> thất bại và lệch domain metrics.</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>Quản lý schema qua Schema Registry và kiểm tra tương thích tự động ngay trên CI.</li>
+<li>Chọn <code>BACKWARD_TRANSITIVE</code> hoặc <code>FULL_TRANSITIVE</code> cho mọi topic có replay hoặc compaction.</li>
+<li>Áp dụng dual-write / dual-read (expand-and-contract) cho mọi thay đổi cấu trúc trường.</li>
+<li>Giữ envelope metadata rõ ràng và luôn đánh dấu <code>reserved</code> khi gỡ trường Protobuf.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://kafka.apache.org/intro/" target="_blank" rel="noopener">Apache Kafka Introduction</a></li><li><a href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener">Apache Kafka Documentation</a></li><li><a href="https://kafka.apache.org/blog/2026/05/22/apache-kafka-4.3.0-release-announcement/" target="_blank" rel="noopener">Apache Kafka 4.3 release</a></li><li><a href="https://github.com/twmb/franz-go" target="_blank" rel="noopener">franz-go</a></li></ul></div>

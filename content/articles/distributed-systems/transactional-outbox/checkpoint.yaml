@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-03-transactional-outbox
+article_slug: articles/distributed-systems/transactional-outbox
+title: "Transactional Outbox Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "outbox-mechanics"
+    prompt: "How does the Transactional Outbox pattern solve the Dual-Write anomaly between PostgreSQL and Kafka, and why does it provide At-Least-Once rather than Exactly-Once delivery semantics?"
+    prompt_vi: "Mẫu Transactional Outbox giải quyết triệt để dị thường Dual-Write giữa PostgreSQL và Kafka bằng cách nào, và vì sao nó chỉ cam kết ngữ nghĩa At-Least-Once thay vì Exactly-Once?"
+    options:
+      - "It uses XA Two-Phase Commit across PostgreSQL and Kafka so both commit simultaneously with zero duplicates"
+      - "It writes business rows (`orders`) and `outbox_events` atomically in a single local ACID transaction, then a separate Relay publishes to Kafka (`acks=all`) and marks `published_at = now()`; if the Relay crashes after Kafka ACKs but before updating `published_at`, recovery republishes the event—requiring idempotent consumers / Inbox deduplication"
+      - "It publishes to Kafka first and inserts into `outbox_events` only if the Kafka broker returns an error"
+      - "It holds the PostgreSQL transaction open while streaming messages to Kafka so a crash rolls back both Kafka and the database"
+    options_vi:
+      - "Nó dùng giao thức XA Two-Phase Commit giữa PostgreSQL và Kafka để cả hai commit đồng thời mà không bao giờ trùng lặp"
+      - "Nó ghi đồng thời bảng nghiệp vụ (`orders`) và `outbox_events` trong cùng một local ACID transaction, sau đó tiến trình Relay tách biệt gửi sang Kafka (`acks=all`) rồi đánh dấu `published_at = now()`; nếu Relay crash sau khi Kafka đã ACK nhưng trước khi cập nhật `published_at`, lần chạy sau sẽ gửi lại — nên consumer bắt buộc phải hỗ trợ idempotency / Inbox deduplication"
+      - "Nó gửi sự kiện sang Kafka trước và chỉ ghi vào bảng `outbox_events` nếu Kafka broker trả về lỗi"
+      - "Nó giữ mở transaction PostgreSQL trong suốt lúc gọi mạng sang Kafka để nếu crash thì tự rollback cả Kafka lẫn database"
+    correct_index: 1
+    explanation: "Atomic commit of business state + outbox row guarantees no event is ever lost or orphaned on rollback. Because publishing to Kafka and updating `published_at` are two separate operations across different systems, a crash in between causes a redelivery (At-Least-Once), making idempotent consumers mandatory."
+    explanation_vi: "Ghi nguyên tử dữ liệu nghiệp vụ cùng dòng outbox đảm bảo không bao giờ mất sự kiện hay tạo sự kiện mồ côi khi rollback. Do gửi sang Kafka và cập nhật `published_at` là hai bước tách rời trên hai hệ thống, crash giữa chừng sẽ dẫn tới gửi lặp (At-Least-Once), buộc consumer phải có idempotency/Inbox deduplication."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Six months after deploying Transactional Outbox, `outbox_events` bloats to 300 GB crushing autovacuum, AND one malformed oversized payload causes the entire outbox queue to stall while the Relay retries the exact same row every 100ms. What caused both incidents and how should they be remediated?"
+    prompt_vi: "Sáu tháng sau khi triển khai Transactional Outbox, bảng `outbox_events` phình lên 300 GB làm quá tải autovacuum, ĐỒNG THỜI một payload lỗi vượt kích thước tối đa của Kafka làm tắc cứng toàn bộ hàng đợi khi Relay cứ chọn lại đúng dòng đó mỗi 100ms. Nguyên nhân và cách khắc phục cả hai sự cố là gì?"
+    options:
+      - "Missing XA coordinator caused table bloat, and Kafka `acks=all` caused Head-of-Line Blocking; fix by lowering Kafka `acks=0` and running `VACUUM FULL` hourly"
+      - "Using `FOR UPDATE SKIP LOCKED` caused dead tuples, and `traceparent` headers exceeded Kafka limits; fix by removing `SKIP LOCKED` and dropping `event_id`"
+      - "Accumulated published rows and `UPDATE` dead tuples caused table bloat (fix: partition by `PARTITION BY RANGE (created_at)` and `DROP` old partitions plus Partial Index `WHERE published_at IS NULL`), and retrying a poison row immediately caused Head-of-Line Blocking (fix: exponential backoff on `available_at` and transition rows exceeding `max_attempts` to `dead_lettered` with alerting)"
+      - "Debezium CDC filled the table with WAL blocks, and single-leader relay blocked retries; fix by running 50 uncoordinated polling workers on the same `order_id`"
+    options_vi:
+      - "Thiếu XA coordinator làm phình bảng, còn `acks=all` trên Kafka gây Head-of-Line Blocking; khắc phục bằng cách hạ Kafka `acks=0` và chạy `VACUUM FULL` mỗi giờ"
+      - "Dùng `FOR UPDATE SKIP LOCKED` sinh ra dead tuples, còn header `traceparent` làm tràn giới hạn Kafka; khắc phục bằng cách bỏ `SKIP LOCKED` và bỏ cột `event_id`"
+      - "Tích tụ hàng trăm triệu dòng đã publish cùng dead tuples do `UPDATE` gây phình bảng (khắc phục: phân vùng `PARTITION BY RANGE (created_at)` rồi `DROP` partition cũ kèm Partial Index `WHERE published_at IS NULL`), còn chọn lại ngay dòng lỗi vĩnh viễn gây Head-of-Line Blocking (khắc phục: tăng `available_at` theo exponential backoff và chuyển dòng quá `max_attempts` sang `dead_lettered` + bật cảnh báo)"
+      - "Debezium CDC nhồi các block WAL vào bảng, còn single-leader relay chặn retry; khắc phục bằng cách chạy 50 worker polling không đồng bộ trên cùng `order_id`"
+    correct_index: 2
+    explanation: "Continuous `UPDATE published_at` over millions of rows creates massive bloat unless `outbox_events` is range-partitioned by `created_at` so old partitions can be cheaply dropped (instead of huge `DELETE`s), paired with a Partial Index on `published_at IS NULL`. Exponential backoff via `available_at` + dead-lettering after `max_attempts` eliminates Head-of-Line Blocking."
+    explanation_vi: "`UPDATE published_at` liên tục trên hàng trăm triệu dòng gây table bloat nghiêm trọng nếu không phân vùng theo `created_at` để `DROP` partition cũ thay vì chạy `DELETE` lớn, đi kèm Partial Index `WHERE published_at IS NULL`. Tăng `available_at` theo exponential backoff và đẩy dòng vượt `max_attempts` sang `dead_lettered` giúp giải quyết triệt để Head-of-Line Blocking."
+  - id: q3
+    section_anchor: "relay-comparison"
+    prompt: "How should you choose between a Polling Relay (`FOR UPDATE SKIP LOCKED`) and CDC (Debezium WAL tailing), and what operational rules keep a Polling Relay safe and observable in production?"
+    prompt_vi: "Bạn nên chọn giữa Polling Relay (`FOR UPDATE SKIP LOCKED`) và CDC (Debezium đọc WAL) như thế nào, và những quy tắc vận hành nào giúp Polling Relay an toàn, dễ giám sát trên production?"
+    options:
+      - "Always start with Debezium CDC even at 50 events/s because polling cannot use indexes, and hold the DB transaction open until Kafka confirms all 200 messages"
+      - "Run multiple parallel Polling Relays without leases whenever strict per-`order_id` event ordering is required"
+      - "Only alert on total rows ever inserted into `outbox_events` and skip claiming rows with `available_at` leases"
+      - "Default to Polling + `FOR UPDATE SKIP LOCKED` with a Partial Index for `< 5,000 events/s` (switching to CDC WAL tailing for `> 5,000–50,000 events/s` while monitoring replication slots); claim batches with a short `available_at` lease without holding DB transactions open during Kafka calls, use single-leader/CDC/`aggregate_version` when strict per-aggregate order is needed, and alert when `outbox_oldest_unpublished_age_seconds > 5s`"
+    options_vi:
+      - "Luôn triển khai Debezium CDC ngay cả ở mức 50 events/s vì polling không dùng được index, và giữ mở transaction DB cho tới khi Kafka xác nhận đủ 200 tin nhắn"
+      - "Chạy song song nhiều Polling Relay không cần lease bất cứ khi nào cần đảm bảo thứ tự chặt theo từng `order_id`"
+      - "Chỉ cần cảnh báo theo tổng số dòng từng ghi vào `outbox_events` và bỏ qua cơ chế claim bằng lease `available_at`"
+      - "Chọn mặc định Polling + `FOR UPDATE SKIP LOCKED` kèm Partial Index cho mức `< 5.000 events/s` (chuyển sang CDC đọc WAL khi `> 5.000–50.000 events/s` và giám sát replication slot); claim lô bằng lease `available_at` ngắn mà không giữ mở transaction DB lúc gọi mạng Kafka, dùng single-leader/CDC/`aggregate_version` khi cần thứ tự chặt theo aggregate, và cảnh báo sớm khi `outbox_oldest_unpublished_age_seconds > 5s`"
+    correct_index: 3
+    explanation: "Polling with a Partial Index and `FOR UPDATE SKIP LOCKED` + short `available_at` lease is operationally simple up to ~5,000 events/s without blocking DB connections on Kafka I/O; high-throughput systems (>5k–50k events/s) benefit from Debezium CDC WAL tailing. Alerting on `outbox_oldest_unpublished_age_seconds` (>5s) immediately catches a dead relay or Kafka outage."
+    explanation_vi: "Polling kèm Partial Index và `FOR UPDATE SKIP LOCKED` + lease `available_at` ngắn gọn nhẹ ở mức tới ~5.000 events/s mà không giữ khóa DB khi gọi Kafka; hệ thống thông lượng lớn (>5k–50k events/s) phù hợp với Debezium CDC đọc WAL. Cảnh báo `outbox_oldest_unpublished_age_seconds` (>5s) phát hiện tức thời khi Relay chết hoặc Kafka gặp sự cố."

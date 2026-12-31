@@ -1,19 +1,90 @@
-<h2 id="s1">1. Vì sao không tạo một goroutine cho mọi item?</h2><p class="lead">Goroutine nhẹ nhưng downstream thì không vô hạn. Một triệu goroutine gọi database vẫn có thể làm database chết.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Bounded concurrency">
+<h2 id="s1">1. Vì sao không tạo một goroutine cho mọi item?</h2>
+<p class="lead">Một goroutine chỉ tốn vài KB stack khởi đầu, nhưng tài nguyên downstream như connection pool database, file descriptor, bộ nhớ payload và rate limit của API bên thứ ba luôn hữu hạn.</p>
+<p>Khởi chạy 500.000 goroutine gọi Postgres đồng thời sẽ biến app Go thành cơn bão DDoS nội bộ: cạn connection pool, timeout hàng loạt và tăng vọt RAM. Worker pool biến concurrency thành ngân sách có kiểm soát theo năng lực downstream.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Bounded concurrency">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Bounded concurrency</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Jobs</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">N workers</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Database/API</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Worker pool biến concurrency thành một tài nguyên có giới hạn.</text></svg><figcaption>Worker pool biến concurrency thành một tài nguyên có giới hạn.</figcaption></figure><h2 id="s2">2. Worker Pool</h2><pre><span class="code-label">Go</span><code>func worker(jobs &lt;-chan Job) {
-    for job := range jobs {
-        process(job)
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Worker pool biến concurrency thành một tài nguyên có giới hạn.</text></svg><figcaption>Worker pool biến concurrency thành một tài nguyên có giới hạn.</figcaption></figure>
+
+<h2 id="s2">2. Cấu trúc Worker Pool sẵn sàng cho production</h2>
+<p>Một worker pool production gồm bốn mảnh ghép: kênh <code>jobs</code> có buffer giới hạn, N worker lắng nghe <code>ctx.Done()</code>, <code>recover()</code> bọc từng job để payload lỗi không làm chết worker, và <code>sync.WaitGroup</code> để đợi drain sạch lúc shutdown.</p>
+<pre><span class="code-label">go</span><code class="language-go">type Pool struct {
+    jobs chan Job
+    wg   sync.WaitGroup
+}
+
+func NewPool(ctx context.Context, workers, queueSize int, handle func(context.Context, Job) error) *Pool {
+    p := &amp;Pool{jobs: make(chan Job, queueSize)}
+    for i := 0; i &lt; workers; i++ {
+        p.wg.Add(1)
+        go func() {
+            defer p.wg.Done()
+            for {
+                select {
+                case &lt;-ctx.Done():
+                    return
+                case job, ok := &lt;-p.jobs:
+                    if !ok {
+                        return
+                    }
+                    p.runSafe(ctx, job, handle)
+                }
+            }
+        }()
+    }
+    return p
+}
+
+func (p *Pool) runSafe(ctx context.Context, job Job, handle func(context.Context, Job) error) {
+    defer func() {
+        if r := recover(); r != nil {
+            log.Printf("worker panic recovered for job %s: %v", job.ID, r)
+        }
+    }()
+    _ = handle(ctx, job)
+}</code></pre>
+
+<h2 id="s3">3. Submit có backpressure và thu thập Results</h2>
+<p>Producer gửi job phải bọc <code>select</code> với <code>ctx.Done()</code> để tránh treo khi queue đầy. Nếu có kênh <code>results</code>, phải đọc nó ở goroutine riêng song song với việc nạp <code>jobs</code>.</p>
+<pre><span class="code-label">go</span><code class="language-go">func (p *Pool) Submit(ctx context.Context, job Job) error {
+    select {
+    case p.jobs &lt;- job:
+        return nil
+    case &lt;-ctx.Done():
+        return ctx.Err()
     }
 }
 
-for i := 0; i &lt; 20; i++ {
-    go worker(jobs)
-}</code></pre><h2 id="s3">3. Jobs và Results</h2><pre><span class="code-label">Go</span><code>func worker(jobs &lt;-chan Job, results chan&lt;- Result) {
-    for job := range jobs {
-        results &lt;- process(job)
-    }
-}</code></pre><h2 id="s4">4. Sizing worker pool</h2><p>Đừng chọn worker count chỉ theo CPU. Với I/O-bound workload, số worker còn phụ thuộc connection pool, API quota, latency và mức concurrency downstream cho phép.</p><h2 id="s5">5. Shutdown sạch</h2><p>Producer đóng jobs channel khi hết việc; worker thoát khỏi range; main dùng WaitGroup hoặc errgroup để chờ tất cả kết thúc.</p>
+func (p *Pool) CloseAndWait() {
+    close(p.jobs)
+    p.wg.Wait()
+}</code></pre>
+
+<h2 id="s4">4. Định cỡ (Sizing) Worker Pool đúng nguyên lý</h2>
+<p>Đừng đặt cứng số worker bằng <code>runtime.NumCPU()</code> cho mọi bài toán. Với tác vụ thuần CPU (nén ảnh, mã hóa), số worker xoay quanh <code>GOMAXPROCS</code> là hợp lý vì tăng thêm chỉ tạo context-switch. Ngược lại, với tác vụ I/O-bound, áp dụng định luật Little (<code>Concurrency ≈ Throughput × Latency</code>) đồng thời khóa trần theo <code>DB.MaxOpenConns</code> hoặc quota của API downstream để tránh tự gây nghẽn.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Mô hình giới hạn</th><th>Vòng đời goroutine</th><th>Hàng đợi công việc</th><th>Khi nào ưu tiên</th></tr></thead>
+<tbody>
+<tr><td>Unbounded <code>go fn()</code></td><td>1 goroutine / task</td><td>Không giới hạn</td><td>Chỉ khi số lượng task nhỏ cố định (&lt; 10)</td></tr>
+<tr><td>Fixed Worker Pool</td><td>Tái sử dụng N worker sống lâu</td><td>Buffered channel rõ ràng</td><td>Background consumer, hàng đợi job dài hạn</td></tr>
+<tr><td>Semaphore (<code>chan struct{}</code>)</td><td>Tạo goroutine theo từng task</td><td>Chặn tại điểm acquire</td><td>Request-scoped fan-out, không cần queue riêng</td></tr>
+<tr><td><code>errgroup.SetLimit(n)</code></td><td>Quản lý tự động bởi <code>errgroup</code></td><td>Chặn tại <code>g.Go()</code></td><td>Batch ngắn hạn cần gom lỗi và cancel sớm</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Trình tự Graceful Shutdown</h2>
+<p>Shutdown sạch luôn theo đúng thứ tự: (1) ngừng nhận traffic/producer mới, (2) đóng kênh <code>jobs</code> đúng một lần từ phía producer, (3) gọi <code>wg.Wait()</code> chờ mọi worker xử lý nốt công việc đã rút khỏi kênh, và (4) cuối cùng mới đóng kênh <code>results</code> hoặc kết nối database.</p>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>Send trên kênh <code>jobs</code> đã đóng gây panic:</strong> Đóng <code>p.jobs</code> khi HTTP handler vẫn đang gọi <code>Submit</code> sẽ kích hoạt <code>panic: send on closed channel</code>. Luôn gọi <code>srv.Shutdown(ctx)</code> xong mới đóng <code>jobs</code>.</li>
+<li><strong>Deadlock giữa <code>jobs</code> và <code>results</code>:</strong> Nạp hết job trước khi đọc <code>results</code> làm cả hai kênh cùng đầy và treo cứng. Tách producer và consumer ra goroutine riêng.</li>
+<li><strong>Suy giảm số worker sau panic:</strong> Đặt <code>recover()</code> ngoài vòng lặp <code>for</code> khiến worker thoát vĩnh viễn sau một lỗi; theo dõi <code>worker_pool_active_workers</code> và <code>pprof/goroutine</code>.</li>
+</ul>
+</section>

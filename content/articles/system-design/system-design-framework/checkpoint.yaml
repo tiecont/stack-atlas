@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-01-system-design-framework
+article_slug: articles/system-design/system-design-framework
+title: "System Design Framework Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "khung-tu-duy-va-dinh-luong-kien-truc"
+    prompt: "Why does the 4-step System Design Framework lock scope, read:write ratio, availability SLO, and scale numbers BEFORE adding Kafka, Elasticsearch, or sharding?"
+    prompt_vi: "Vì sao khung tư duy System Design 4 bước bắt buộc chốt scope, tỉ lệ read:write, availability SLO và con số tải TRƯỚC khi thêm Kafka, Elasticsearch hay sharding?"
+    options:
+      - "Quantitative targets dictate infrastructure: 99.9% allows 43.8 min/mo downtime (1 Postgres + failover) vs 99.99% leaving 4.38 min/mo (multi-AZ active/degradation), and < 2k RPS / 500 GB runs better on 1 tuned Postgres + pooler than premature sharding"
+      - "Numbers and SLOs are mainly formality because adding Kafka, Elasticsearch, and sharding at 500 RPS always improves p99 latency and reduces failure points"
+      - "99.9% and 99.99% availability share identical single-node setups, so only JSON response schemas need agreement before sharding a database"
+      - "Read:write ratios matter only past 10M RPS; below that level, caches and queues deliver identical gains regardless of traffic mix"
+    options_vi:
+      - "Con số định lượng quyết định trực tiếp hạ tầng: 99.9% cho phép 43.8 phút downtime/tháng (1 Postgres + failover) còn 99.99% chỉ còn 4.38 phút/tháng (multi-AZ active/degradation), và tải < 2k RPS / 500 GB chạy ổn định hơn trên 1 Postgres + pooler thay vì sharding sớm"
+      - "Chốt con số và SLO chỉ là hình thức vì thêm sẵn Kafka, Elasticsearch và sharding ngay từ 500 RPS luôn cải thiện p99 và giảm điểm lỗi vận hành"
+      - "Mục tiêu 99.9% và 99.99% dùng chung kiến trúc đơn node nên chỉ cần thống nhất JSON schema trước khi phân mảnh cơ sở dữ liệu"
+      - "Tỉ lệ đọc/ghi chỉ quan trọng khi vượt 10M RPS; dưới ngưỡng đó cache và hàng đợi luôn mang lại hiệu quả như nhau bất kể đặc thù tải"
+    correct_index: 0
+    explanation: "Every added component (cache, queue, replica, shard) requires bottleneck evidence. Introducing Kafka, Elasticsearch, and sharding to a 500 RPS workload quadruples operational failure modes without improving user SLOs."
+    explanation_vi: "Mọi thành phần hạ tầng thêm vào phải có bằng chứng bottleneck định lượng. Đưa Kafka, Elasticsearch và sharding vào bài toán 500 RPS làm tăng gấp 4 lần điểm lỗi vận hành mà không cải thiện SLO."
+  - id: q2
+    section_anchor: "diem-nghen-va-failure-mode-thuong-gap"
+    prompt: "An aggregator fans out to 20 parallel microservices each meeting p99 = 100ms, yet ~18% of requests exceed 100ms; meanwhile a service tested at 10k uniform RPS fails at 3k RPS in production. Why?"
+    prompt_vi: "Một endpoint tổng hợp gọi song song 20 microservice đều đạt p99 = 100ms nhưng ~18% request vẫn chậm hơn 100ms; đồng thời hệ thống chịu được 10k RPS đều lại sập ở 3k RPS trên production. Vì sao?"
+    options:
+      - "Each parallel RPC still adds 100ms sequentially to total latency, and Go HTTP servers cap out at 3k RPS unless TCP Keep-Alive is disabled"
+      - "Eventual consistency introduces 18% internal packet loss, and 3k RPS exceeds the connection limit of a single L7 load balancer"
+      - "Missing Idempotency-Key headers cause 18% of parallel RPCs to execute twice, and uniform benchmarks always overstate throughput by exactly 3.3x"
+      - "Tail latency amplification pushes slow-request probability across 20 calls to 1 - 0.99^20 ≈ 18% (needing hedging/caching/batching), while skew (e.g. 40% hitting 1 hot key/tenant) saturates one partition far below 10k uniform RPS"
+    options_vi:
+      - "Mỗi RPC song song vẫn cộng dồn tuần tự 100ms vào tổng độ trễ, còn Go HTTP server chạm trần 3k RPS nếu không tắt TCP Keep-Alive"
+      - "Eventual consistency tạo ra 18% tỉ lệ mất gói tin nội bộ, và mức 3k RPS vượt giới hạn kết nối của một L7 load balancer"
+      - "Thiếu header Idempotency-Key làm 18% số RPC song song bị chạy lặp hai lần, và benchmark đều luôn ước lượng thừa đúng 3.3 lần"
+      - "Tail latency amplification đẩy xác suất chậm ở lớp tổng hợp 20 cuộc gọi song song lên 1 - 0.99^20 ≈ 18% (cần hedging/caching/gom batch), còn độ lệch tải (skew: 40% traffic dồn 1 hot key/tenant) làm bão hòa cục bộ xa dưới ngưỡng 10k RPS đều"
+    correct_index: 3
+    explanation: "With 20 parallel calls each having 99% chance of <= 100ms, the probability all 20 succeed within 100ms is 0.99^20 ≈ 81.8% (~18.2% slow). Likewise, average uniform RPS hides real-world peak multipliers and hot-key/tenant skew."
+    explanation_vi: "Gọi song song 20 service có p99 = 100ms khiến xác suất cả 20 đều kịp chỉ còn 0.99^20 ≈ 81.8% (~18.2% chậm). Tương tự, tải phân bố đều che giấu rủi ro peak và hot-key/tenant skew trên production."
+  - id: q3
+    section_anchor: "dac-ta-api-contract-va-slo-boundary"
+    prompt: "Why must every network arrow and API boundary specify Idempotency-Key, X-Request-Deadline-Ms, retryable codes, circuit breakers/fallbacks, and per-domain consistency contracts?"
+    prompt_vi: "Vì sao mọi mũi tên mạng và API contract đều phải quy định rõ Idempotency-Key, X-Request-Deadline-Ms, mã lỗi được retry, circuit breaker/fallback và mức nhất quán theo từng nghiệp vụ?"
+    options:
+      - "HTTP/1.1 servers reject POST requests without X-Request-Deadline-Ms, and Strong (CP) consistency should apply equally to search indexes and view counters"
+      - "Undefined arrows cause cascading pool exhaustion and retry storms (retry only 5xx/429 with backoff + jitter), while scoping CP (ledgers/locks) vs Read-Your-Writes LSN (profiles/orders) vs AP (search/feeds) avoids paying quorum RTT everywhere"
+      - "Retrying 4xx validation errors helps clients recover automatically, while omitting circuit breakers lets slow downstream services warm up faster"
+      - "API contracts only matter after services are implemented; during design review, unlabeled arrows between technology boxes are enough"
+    options_vi:
+      - "Server HTTP/1.1 từ chối mọi POST thiếu X-Request-Deadline-Ms, và cần áp Strong (CP) consistency đồng loạt cho cả search index lẫn view counter"
+      - "Mũi tên thiếu đặc tả sẽ gây cạn thread/connection pool dây chuyền và retry storm (chỉ retry 5xx/429 có backoff + jitter), còn chọn đúng CP (ledger/inventory lock) vs Read-Your-Writes LSN (profile/đơn vừa tạo) vs AP (search/feed) tránh trả giá quorum RTT mọi nơi"
+      - "Cho phép retry cả mã lỗi 4xx giúp client tự phục hồi nhanh hơn, còn bỏ circuit breaker giúp downstream chậm tự hồi dưới tải đầy đủ"
+      - "API contract chỉ cần định nghĩa sau khi code xong microservices; lúc design review chỉ cần nối mũi tên giữa các hộp công nghệ là đủ"
+    correct_index: 1
+    explanation: "Every network hop needs explicit timeout/deadline budgets, idempotency, bounded retries (5xx/429 + backoff + jitter), circuit breakers, and degraded modes to prevent cascading failures—paired with domain-appropriate consistency contracts (CP, Session LSN, or AP)."
+    explanation_vi: "Mọi mũi tên mạng đều cần timeout, idempotency key, retry policy (chỉ 5xx/429 + backoff + jitter), circuit breaker và degraded mode để tránh sụp đổ dây chuyền, kết hợp hợp đồng nhất quán phù hợp từng nghiệp vụ (CP, Read-Your-Writes LSN hay AP)."

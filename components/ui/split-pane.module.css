@@ -1,0 +1,79 @@
+.container {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.horizontal {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.vertical {
+  flex-direction: column;
+}
+
+.pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+}
+
+.handle {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  user-select: none;
+  touch-action: none;
+}
+
+.handleHorizontal {
+  width: 14px;
+  cursor: col-resize;
+}
+
+.handleVertical {
+  height: 14px;
+  cursor: row-resize;
+}
+
+.handleBar {
+  border-radius: 9999px;
+  background: var(--line-strong);
+  transition: background-color var(--duration-fast, 140ms) ease;
+}
+
+.handleHorizontal .handleBar {
+  width: 4px;
+  height: 44px;
+}
+
+.handleVertical .handleBar {
+  width: 44px;
+  height: 4px;
+}
+
+.handle:hover .handleBar,
+.handle:focus-visible .handleBar,
+.handleDragging .handleBar {
+  background: var(--brand);
+}
+
+@media (max-width: 960px) {
+  .horizontal {
+    flex-direction: column;
+  }
+
+  .handleHorizontal {
+    display: none;
+  }
+
+  .horizontal > .pane {
+    flex-basis: auto !important;
+    width: 100% !important;
+  }
+}

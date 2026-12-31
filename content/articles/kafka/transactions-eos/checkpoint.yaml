@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-13-transactions-eos
+article_slug: articles/kafka/transactions-eos
+title: "Kafka Transactions và Exactly-Once Semantics Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: transaction-tren-nhieu-partition
+    prompt: "How does Kafka's Transaction Coordinator use transactional.id and producer_epoch to stop a zombie producer pod from corrupting an EOS pipeline after a long GC pause?"
+    prompt_vi: "Transaction Coordinator của Kafka dùng transactional.id và producer_epoch như thế nào để ngăn một zombie producer pod làm hỏng pipeline EOS sau một đợt GC pause dài?"
+    options:
+      - "Re-initializing the stable transactional.id bumps producer_epoch in __transaction_state and fences old pods with ProducerFenced"
+      - "The coordinator sends OS-level SIGKILL frames from KRaft controllers to terminate the zombie pod's TCP socket"
+      - "Restarted pods mint a fresh random UUID transactional.id so brokers automatically ignore older producer sessions"
+      - "The coordinator freezes all __consumer_offsets commits cluster-wide until the zombie pod completes garbage collection"
+    options_vi:
+      - "Khởi tạo lại cùng transactional.id ổn định làm tăng producer_epoch trong __transaction_state và chặn pod cũ bằng ProducerFenced"
+      - "Coordinator gửi tín hiệu SIGKILL tầng hệ điều hành từ KRaft controller để ngắt kết nối TCP của pod zombie"
+      - "Pod khởi động lại sinh UUID ngẫu nhiên mới làm transactional.id để broker tự động phớt lờ phiên producer cũ"
+      - "Coordinator đóng băng toàn bộ commit trên __consumer_offsets khắp cụm cho tới khi pod zombie hoàn tất GC"
+    correct_index: 0
+    explanation: "Zombie fencing depends on a stable transactional.id (e.g., mapped to a StatefulSet ordinal or partition assignment). Generating random UUIDs per restart breaks fencing and bloats __transaction_state with stale PIDs."
+    explanation_vi: "Cơ chế zombie fencing dựa vào transactional.id ổn định (như gắn theo StatefulSet ordinal hoặc partition assignment). Nếu sinh UUID ngẫu nhiên mỗi lần restart, fencing sẽ mất tác dụng và làm phình log __transaction_state."
+  - id: q2
+    section_anchor: read-committed
+    prompt: "All isolation.level=read_committed consumers stop advancing on partition 3 even while other producers keep committing transactions there. Metrics show high_watermark - last_stable_offset widening. Why?"
+    prompt_vi: "Toàn bộ consumer isolation.level=read_committed đứng yên trên partition 3 dù các producer khác vẫn commit giao dịch mới đều đặn. Chênh lệch high_watermark - last_stable_offset ngày càng lớn. Vì sao?"
+    options:
+      - "Consumers must switch to read_uncommitted whenever multiple transactional producers write to one partition"
+      - "LSO stall: an open hung transaction pins Last Stable Offset until transaction.timeout.ms, blocking later committed reads"
+      - "Partition 3's High Watermark stopped advancing because read_committed consumers stopped sending group heartbeats"
+      - "Background log compaction removed COMMIT control markers before downstream consumers could fetch those batches"
+    options_vi:
+      - "Consumer bắt buộc đổi sang read_uncommitted mỗi khi có nhiều transactional producer cùng ghi vào một partition"
+      - "Treo LSO (LSO stall): một giao dịch mở bị kẹt ghim chặt LSO tới hết transaction.timeout.ms, chặn đọc các batch đã commit sau đó"
+      - "High Watermark của partition 3 ngừng tăng vì các consumer read_committed không còn gửi heartbeat về coordinator"
+      - "Log compaction chạy nền đã xóa mất các COMMIT control marker trước khi consumer kịp fetch những batch đó"
+    correct_index: 1
+    explanation: "LSO is the lowest offset of any currently open transaction on a partition. read_committed consumers cannot read past LSO, so a single stalled transaction freezes consumption across the whole partition until timed out/aborted. Keep transactions short (100-500 ms) and abort promptly on error."
+    explanation_vi: "LSO là offset nhỏ nhất của giao dịch đang mở trên partition. Consumer read_committed không được đọc vượt qua LSO, nên chỉ cần một producer treo giao dịch sẽ đóng băng cả partition cho đến hết transaction.timeout.ms. Cần giữ transaction thật ngắn (100-500 ms) và hủy ngay khi lỗi."
+  - id: q3
+    section_anchor: exactly-once-khong-xuyen-moi-database
+    prompt: "A service consumes from Kafka, calls an external Stripe webhook, updates PostgreSQL, and commits offsets. The team proposes enabling Kafka Transactions (EOS) for end-to-end exactly-once. Why is that flawed?"
+    prompt_vi: "Một service đọc Kafka, gọi webhook Stripe bên ngoài, ghi PostgreSQL rồi commit offset. Nhóm đề xuất bật Kafka Transactions (EOS) để đạt exactly-once end-to-end. Lập luận này sai ở đâu?"
+    options:
+      - "Kafka Transactions cannot atomically include __consumer_offsets commits alongside output partition writes"
+      - "franz-go's NewGroupTransactSession does not support FetchIsolationLevel(kgo.ReadCommitted()) on Kafka 4.x"
+      - "Kafka EOS only spans Kafka-to-Kafka; external DBs/APIs cannot join Kafka 2PC, so use At-least-once + Inbox/Outbox"
+      - "PostgreSQL rejects incoming connections from pods that hold an active Kafka transactional.id session"
+    options_vi:
+      - "Kafka Transactions không thể gộp nguyên tử thao tác commit __consumer_offsets cùng lệnh ghi ra output partition"
+      - "NewGroupTransactSession của franz-go không hỗ trợ FetchIsolationLevel(kgo.ReadCommitted()) trên Kafka 4.x"
+      - "Kafka EOS chỉ gói gọn trong ranh giới Kafka→Kafka; DB/API ngoài không tham gia 2PC, nên phải dùng At-least-once + Inbox/Outbox"
+      - "PostgreSQL từ chối mọi kết nối mới từ các pod đang giữ một phiên transactional.id hoạt động trên Kafka"
+    correct_index: 2
+    explanation: "Always ask: 'exactly-once over what scope?' Kafka EOS covers consume-transform-produce strictly within Kafka topics. Crossing into PostgreSQL or external APIs requires Transactional Outbox, Idempotent Inbox, and provider idempotency keys, avoiding EOS's 2PC overhead where it buys no external atomicity."
+    explanation_vi: "Luôn phải hỏi 'exactly-once ở phạm vi nào?'. Kafka EOS chỉ bảo vệ luồng đọc-biến đổi-ghi hoàn toàn bên trong Kafka. Khi chạm tới database hoặc API ngoài, hãy dùng Transactional Outbox, Idempotent Inbox và Idempotency-Key thay vì trả giá độ trễ cho Kafka EOS vô ích."

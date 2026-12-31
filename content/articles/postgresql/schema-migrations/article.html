@@ -1,1 +1,99 @@
-<p class="lead">Schema production sống lâu hơn một deploy. Migration tốt phải xét lock, table rewrite, backward compatibility và rollout order.</p><h2 id="1-constraint-database">1. Constraint ở database</h2><p><code>NOT NULL</code>, <code>UNIQUE</code>, foreign key và CHECK constraint là lớp bảo vệ cuối cùng cho invariant dữ liệu.</p><h2 id="2-expand-migrate-contract">2. Expand → migrate → contract</h2><p>Với breaking change, thường thêm schema mới tương thích trước, deploy code đọc/ghi mới, backfill rồi mới remove cũ.</p><h2 id="3-migration-c-th-lock">3. Migration có thể lock</h2><p>Một ALTER TABLE tưởng nhỏ có thể chặn traffic tùy operation/version/data size. Luôn hiểu lock behavior.</p><h2 id="4-app-startup-kh-ng-ph-i-l-c-n-o-c-ng-n-n-auto-migrate">4. App startup không phải lúc nào cũng nên auto-migrate</h2><p>Nhiều team chạy migrations như deployment step riêng để kiểm soát quyền, timeout và rollback.</p><div class="callout note"><strong>Production rule</strong>Migration là production operation, không chỉ file SQL trong repo.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Schema constraints bảo vệ invariant.</li><li>Migrate theo compatibility window.</li><li>Hiểu lock trước khi chạy DDL lớn.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Lập kế hoạch đổi users.name thành first_name + last_name mà không downtime.</div>
+<p class="lead">Schema production sống lâu hơn mọi lần deploy code. Trong rolling update, hai phiên bản app cũ và mới cùng chạy song song; vì vậy migration an toàn phải tính trước lock mode, nguy cơ table rewrite và thứ tự rollout tương thích ngược.</p>
+
+<h2 id="1-constraint-database">1. Constraint ở database và kỹ thuật NOT VALID</h2>
+<p><code>NOT NULL</code>, <code>UNIQUE</code>, foreign key và <code>CHECK</code> là lớp bảo vệ cuối cùng cho invariant dữ liệu. Trên bảng lớn, đừng thêm trực tiếp constraint vì PostgreSQL sẽ quét toàn bảng dưới khóa nặng; hãy chạy <code>ADD CONSTRAINT ... NOT VALID</code> rồi <code>VALIDATE CONSTRAINT</code> tách riêng (chỉ giữ <code>SHARE UPDATE EXCLUSIVE</code>, không chặn đọc/ghi).</p>
+
+<h2 id="2-expand-migrate-contract">2. Expand → migrate → contract</h2>
+<p>Với breaking change (như tách <code>users.name</code> thành <code>first_name</code> và <code>last_name</code>), tuyệt đối không rename hay drop cột trong một bước. Chia làm 4 chặng để rollback ứng dụng không bao giờ làm hỏng dữ liệu:</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Quy trình zero-downtime migration Expand Migrate Switch Contract"><defs><marker id="mig-arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Zero-Downtime Schema Rollout: Expand → Migrate → Contract</text><rect x="22" y="54" width="150" height="106" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/><text x="97" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">1. Expand</text><text x="97" y="98" text-anchor="middle" fill="#0369a1" font-size="10">Thêm cột/bảng mới</text><text x="97" y="114" text-anchor="middle" fill="#0369a1" font-size="10">(NULL / NOT VALID)</text><text x="97" y="138" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">App v1 hoạt động</text><path d="M172 107 L192 107" stroke="#0284c7" stroke-width="2" marker-end="url(#mig-arr)"/><rect x="198" y="54" width="150" height="106" rx="10" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/><text x="273" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">2. Dual-Write</text><text x="273" y="98" text-anchor="middle" fill="#5b21b6" font-size="10">Deploy v2 ghi cả 2</text><text x="273" y="114" text-anchor="middle" fill="#5b21b6" font-size="10">Backfill từng batch</text><text x="273" y="138" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">v1 + v2 song song</text><path d="M348 107 L368 107" stroke="#0284c7" stroke-width="2" marker-end="url(#mig-arr)"/><rect x="374" y="54" width="150" height="106" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/><text x="449" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">3. Switch Read</text><text x="449" y="98" text-anchor="middle" fill="#166534" font-size="10">Validate constraint</text><text x="449" y="114" text-anchor="middle" fill="#166534" font-size="10">Deploy v3 đọc cột mới</text><text x="449" y="138" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">Chưa xóa cột cũ</text><path d="M524 107 L544 107" stroke="#0284c7" stroke-width="2" marker-end="url(#mig-arr)"/><rect x="550" y="54" width="150" height="106" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/><text x="625" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">4. Contract</text><text x="625" y="98" text-anchor="middle" fill="#92400e" font-size="10">Ngừng tham chiếu cũ</text><text x="625" y="114" text-anchor="middle" fill="#92400e" font-size="10">DROP COLUMN an toàn</text><text x="625" y="138" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">lock_timeout &lt;= 3s</text><rect x="22" y="176" width="678" height="26" rx="6" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/><text x="360" y="193" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Nguyên tắc: Mỗi bước migration phải tương thích ngược với phiên bản ứng dụng đang chạy trước đó</text></svg><figcaption>Tách thay đổi phá vỡ thành bốn bước giúp rollback ứng dụng tức thì mà không làm hỏng dữ liệu.</figcaption></figure>
+
+<h2 id="3-migration-c-th-lock">3. Migration có thể lock và lock queue</h2>
+<p>Một lệnh <code>ALTER TABLE</code> dù chỉ chạy 5 ms nhưng xin <code>ACCESS EXCLUSIVE</code> nếu bị kẹt sau một câu <code>SELECT</code> chạy lâu sẽ kéo theo mọi truy vấn đến sau đứng hàng chờ theo. Luôn đặt <code>lock_timeout</code> ngắn và tạo index bằng <code>CONCURRENTLY</code> (chạy ngoài transaction block):</p>
+<pre><span class="code-label">sql</span><code class="language-sql">SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+ALTER TABLE users ADD COLUMN first_name TEXT;
+ALTER TABLE users ADD CONSTRAINT users_first_name_nn
+    CHECK (first_name IS NOT NULL) NOT VALID;
+
+-- Sau khi backfill theo batch nhỏ:
+ALTER TABLE users VALIDATE CONSTRAINT users_first_name_nn;
+
+-- Chạy ngoài BEGIN...COMMIT để không chặn ghi:
+CREATE INDEX CONCURRENTLY idx_users_org_created ON users (org_id, created_at DESC);</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Thao tác DDL</th>
+      <th>Lock mode</th>
+      <th>Chặn DML?</th>
+      <th>Rewrite bảng?</th>
+      <th>Chiến lược an toàn</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>ADD COLUMN</code> NULL / const <code>DEFAULT</code> (PG 11+)</td>
+      <td><code>ACCESS EXCLUSIVE</code> (ms)</td>
+      <td>Rất ngắn</td>
+      <td>Không</td>
+      <td>Đặt <code>lock_timeout = '2s'</code> + retry</td>
+    </tr>
+    <tr>
+      <td><code>ALTER COLUMN TYPE</code> (<code>INT</code> → <code>BIGINT</code>)</td>
+      <td><code>ACCESS EXCLUSIVE</code> (lâu)</td>
+      <td>Chặn toàn bộ</td>
+      <td>Có</td>
+      <td>Expand → Dual-Write → Backfill → Swap</td>
+    </tr>
+    <tr>
+      <td><code>CREATE INDEX</code> thường</td>
+      <td><code>SHARE</code></td>
+      <td>Chặn mọi ghi</td>
+      <td>Không</td>
+      <td>Dùng <code>CREATE INDEX CONCURRENTLY</code></td>
+    </tr>
+    <tr>
+      <td><code>ADD CONSTRAINT NOT VALID</code> + <code>VALIDATE</code></td>
+      <td><code>SHARE UPDATE EXCLUSIVE</code></td>
+      <td>Không chặn</td>
+      <td>Không</td>
+      <td>Tách 2 bước, không quét dưới lock nặng</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-app-startup-kh-ng-ph-i-l-c-n-o-c-ng-n-n-auto-migrate">4. Tách migration khỏi app startup</h2>
+<p>Auto-migrate trong <code>main()</code> dễ gây race giữa nhiều pod khởi động cùng lúc và buộc phải cấp quyền DDL cho tài khoản runtime. Hãy chạy migration bằng Job CI/CD riêng dùng <code>goose</code> hoặc <code>golang-migrate</code> với DB role có quyền DDL riêng biệt.</p>
+<div class="callout note"><strong>Production rule</strong>Migration là một thao tác vận hành production, không chỉ là file SQL trong repo.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Lock queue avalanche vì thiếu <code>lock_timeout</code></h3>
+  <p><strong>Nguyên nhân:</strong> <code>ALTER TABLE</code> xin <code>ACCESS EXCLUSIVE</code> phải chờ query báo cáo dài, chặn đứng toàn bộ API xếp phía sau. <strong>Tín hiệu:</strong> Hàng trăm phiên <code>wait_event_type = 'Lock'</code> trong <code>pg_stat_activity</code> và <code>pg_locks WHERE NOT granted</code> trỏ vào PID migration. <strong>Khắc phục:</strong> Bắt buộc <code>SET lock_timeout = '2s'</code> và retry có backoff.</p>
+
+  <h3>5.2. <code>CREATE INDEX CONCURRENTLY</code> lỗi để lại <code>INVALID</code> index</h3>
+  <p><strong>Nguyên nhân:</strong> Gặp trùng khóa unique hoặc job bị hủy giữa chừng để lại index tốn công ghi nhưng planner không dùng. <strong>Tín hiệu:</strong> <code>SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;</code> có bản ghi. <strong>Khắc phục:</strong> Kiểm tra <code>indisvalid</code> sau deploy và chạy <code>DROP INDEX CONCURRENTLY</code> trước khi tạo lại.</p>
+
+  <h3>5.3. Backfill một câu <code>UPDATE</code> khổng lồ gây bão WAL và lag replica</h3>
+  <p><strong>Nguyên nhân:</strong> Cập nhật hàng chục triệu dòng trong một TX tạo bloat gấp đôi và nghẽn replication. <strong>Tín hiệu:</strong> <code>pg_stat_replication.replay_lag</code> tăng hàng phút, <code>n_dead_tup</code> tăng vọt. <strong>Khắc phục:</strong> Backfill theo batch 1.000–5.000 dòng theo khóa chính, có khoảng nghỉ ngắn cho <code>autovacuum</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li>Constraint ở DB bảo vệ invariant tốt hơn kiểm tra thuần ở code.</li>
+  <li>Breaking change bắt buộc đi qua Expand → Migrate → Contract.</li>
+  <li>Kiểm soát <code>lock_timeout</code> và tách bước migration khỏi app startup.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>Checklist trước khi chạy migration</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Mọi file DDL đều có <code>SET lock_timeout = '2s'</code> và tạo index bảng lớn bằng <code>CONCURRENTLY</code>.</li>
+    <li>Tách DB role: app chỉ có DML, chỉ migration Job có DDL.</li>
+    <li>Kiểm tra <code>pg_index WHERE NOT indisvalid</code> và xác nhận bản app cũ vẫn chạy ổn trên schema mới.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/sql-altertable.html" target="_blank" rel="noopener">PostgreSQL ALTER TABLE</a></li><li><a href="https://www.postgresql.org/docs/current/explicit-locking.html" target="_blank" rel="noopener">PostgreSQL Lock Modes</a></li></ul></div>

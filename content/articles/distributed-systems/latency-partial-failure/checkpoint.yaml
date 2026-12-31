@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-02-latency-partial-failure
+article_slug: articles/distributed-systems/latency-partial-failure
+title: "Latency, Timeout và Partial Failure Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "latency-distribution"
+    prompt: "An API gateway fans out in parallel to 20 downstream microservices, each showing a healthy 20ms average latency and a 1% tail-latency rate (p99). Roughly what fraction of end-user requests will experience tail latency, and why is average latency misleading here?"
+    prompt_vi: "Một API gateway gọi song song (fan-out) tới 20 microservice hạ nguồn, mỗi dịch vụ có độ trễ trung bình rất đẹp là 20ms và tỷ lệ rơi vào đuôi p99 là 1%. Xấp xỉ bao nhiêu phần trăm người dùng cuối sẽ trực tiếp gặp tail latency, và vì sao độ trễ trung bình gây ngộ nhận?"
+    options:
+      - "Still 1%, because parallel calls overlap in time so individual service p99 rates never compound across calls"
+      - "About 18.2% (`1 - 0.99^20`), because heavy-tailed latency makes parallel fan-out wait for the slowest of the 20 services"
+      - "Exactly 20% (`20 × 1%`), because every downstream call executes sequentially after the previous call finishes"
+      - "Under 0.05%, because coordinated omission flattens p99 spikes across 20 concurrent goroutines"
+    options_vi:
+      - "Vẫn là 1%, vì các lời gọi song song chạy chồng lên nhau nên xác suất p99 của từng dịch vụ không cộng hưởng"
+      - "Khoảng 18.2% (`1 - 0.99^20`), vì phân phối lệch phải nặng khiến fan-out song song phải chờ dịch vụ chậm nhất trong 20 lời gọi"
+      - "Đúng bằng 20% (`20 × 1%`), vì mỗi lời gọi hạ nguồn chạy nối tiếp nhau sau khi lời gọi trước kết thúc"
+      - "Dưới 0.05%, vì hiện tượng coordinated omission tự làm phẳng các đỉnh p99 trên 20 goroutine song song"
+    correct_index: 1
+    explanation: "Real service latency is heavy-tailed (GC pauses, lock contention, TCP retransmissions, disk flushes). Under parallel fan-out across 20 services, a request is fast only if all 20 avoid p99 (`0.99^20 ≈ 81.8%`), leaving `1 - 0.99^20 ≈ 18.2%` of users hitting tail latency."
+    explanation_vi: "Độ trễ dịch vụ thực tế lệch phải nặng (GC pause, lock contention, TCP retransmission, disk flush). Khi fan-out song song 20 dịch vụ, request chỉ nhanh nếu cả 20 đều không rơi vào p99 (`0.99^20 ≈ 81.8%`), khiến `1 - 0.99^20 ≈ 18.2%` người dùng hứng chịu tail latency."
+  - id: q2
+    section_anchor: "retry-amplification"
+    prompt: "A 5-second network blip ends, yet Service C's CPU remains pinned at 100% and cannot recover even though incoming user traffic is unchanged—while total internal RPS has surged dramatically. Investigating reveals Client retries 3x to Service A, A retries 3x to B, and B retries 3x to C. What happened and how do you break this cycle?"
+    prompt_vi: "Một sự cố mạng thoáng qua kéo dài 5 giây đã kết thúc, nhưng CPU của Service C vẫn kẹt cứng ở 100% và không thể tự hồi phục dù lưu lượng từ người dùng không đổi—trong khi tổng RPS nội bộ tăng vọt. Kiểm tra cho thấy Client retry 3 lần lên A, A retry 3 lần lên B, và B retry 3 lần lên C. Hiện tượng gì đang xảy ra và cách chấm dứt vòng xoáy này?"
+    options:
+      - "Coordinated omission hid queued requests, so lowering timeouts below p50 on A, B, and C clears the backlog"
+      - "Layered retries add linearly (`3 + 3 + 3 = 9x`), fixed by replacing full jitter with constant 50ms retry intervals"
+      - "Nested retries amplified load `3 × 3 × 3 = 27x` into a metastable retry storm; retry at 1 layer with full jitter + retry budget"
+      - "Hedged requests triggered at p95 doubled write load across non-idempotent POST endpoints on Service C"
+    options_vi:
+      - "Coordinated omission che hàng đợi chờ nên chỉ cần hạ timeout xuống dưới p50 ở cả A, B và C là hết nghẽn"
+      - "Retry nhiều tầng cộng tuyến tính (`3 + 3 + 3 = 9x`), chỉ cần đổi từ full jitter sang khoảng chờ cố định 50ms"
+      - "Retry lồng nhau khuếch đại tải `3 × 3 × 3 = 27x` gây metastable retry storm; chỉ retry 1 tầng kèm full jitter và retry budget"
+      - "Hedged request kích hoạt ở ngưỡng p95 đã làm nhân đôi tải ghi trên các endpoint POST không idempotent ở Service C"
+    correct_index: 2
+    explanation: "Multiplicative retry amplification (`3^3 = 27x`) sustains a metastable overload state long after the 5-second root cause resolves. Placing retries at a single layer (near edge/caller), using exponential backoff + full jitter (avoiding thundering herd), and capping retries with a fleet retry budget (e.g., max 10% of normal traffic) allows recovery."
+    explanation_vi: "Khuếch đại retry theo cấp số nhân (`3^3 = 27x`) duy trì trạng thái quá tải tự nuôi (metastable retry storm) ngay cả khi sự cố 5 giây đã qua. Chỉ retry ở một tầng gần edge/caller, dùng exponential backoff + full jitter và giới hạn retry budget (vd tối đa 10% lưu lượng thường) mới giúp hệ thống tự hồi phục."
+  - id: q3
+    section_anchor: "deadline-propagation"
+    prompt: "An API gateway times out and returns `504` to the user after 1 second, yet `pg_stat_activity` shows far more active SQL queries than open HTTP requests, with complex queries running for 30 seconds and choking the database. How does `CallWithBudget` and deadline propagation eliminate this \"zombie work\"?"
+    prompt_vi: "API gateway đã cắt kết nối và trả `504` cho người dùng sau 1 giây, nhưng `pg_stat_activity` cho thấy số SQL query đang chạy vượt xa số HTTP request đang mở, với các truy vấn phức tạp chạy tiếp suốt 30 giây làm nghẽn DB. Cơ chế `CallWithBudget` và deadline propagation loại bỏ \"zombie work\" này như thế nào?"
+    options:
+      - "Set per-hop timeouts longer than the gateway's 1s deadline so PostgreSQL finishes every slow query for caching"
+      - "Disable `context.WithDeadline` on database drivers and switch to a closed-loop benchmark tool to inspect p99"
+      - "Replace `grpc-timeout` with automatic hedged requests on every slow SQL write query triggered at p95"
+      - "Propagate absolute deadlines (`context.WithDeadline`/`grpc-timeout`) to DB `statement_timeout` and fail-fast when budget is too small"
+    options_vi:
+      - "Đặt timeout các tầng sau dài hơn hạn 1 giây của gateway để PostgreSQL chạy xong mọi truy vấn chậm đưa vào cache"
+      - "Tắt `context.WithDeadline` trên driver database và chuyển sang công cụ benchmark closed-loop để kiểm tra p99"
+      - "Thay `grpc-timeout` bằng hedged request tự động cho mọi lệnh SQL ghi chậm khi chạm ngưỡng p95"
+      - "Truyền deadline tuyệt đối (`context.WithDeadline`/`grpc-timeout`) xuống `statement_timeout` của DB và fail-fast khi ngân sách quá nhỏ"
+    correct_index: 3
+    explanation: "A timeout is a resource boundary, not proof of remote failure. Propagating absolute deadlines end-to-end (down into the SQL driver + `statement_timeout`) and failing fast when remaining budget cannot finish work (e.g., `time.Until(deadline) < 20ms` in `CallWithBudget` or `< 5ms` for SQL) prevents abandoned requests from burning DB/CPU capacity on unread results."
+    explanation_vi: "Timeout là ranh giới bảo vệ tài nguyên chứ không phải bằng chứng server bên kia đã chết. Truyền deadline tuyệt đối xuyên chuỗi gọi (xuống cả SQL driver + `statement_timeout`) và fail-fast khi ngân sách còn lại không đủ (như `time.Until(deadline) < 20ms` trong `CallWithBudget` hay `< 5ms` cho SQL) chặn việc đốt tài nguyên DB/CPU cho kết quả không ai đọc."

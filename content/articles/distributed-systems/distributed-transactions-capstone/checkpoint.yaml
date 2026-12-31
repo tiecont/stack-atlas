@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-12-distributed-transactions-10-distributed-transactions-capstone
+article_slug: articles/distributed-systems/distributed-transactions-capstone
+title: "Capstone: Order → Inventory → Payment Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "end-to-end-flow"
+    prompt: "In the end-to-end `Order -> Inventory -> Payment (Pivot)` capstone architecture, how do Inventory Service and Payment Service guard against out-of-order cancellation messages and open-DB-connection exhaustion respectively?"
+    prompt_vi: "Trong kiến trúc capstone đầu-cuối `Order -> Inventory -> Payment (Pivot)`, Inventory Service và Payment Service lần lượt phòng chống lệnh hủy đến đảo thứ tự và lỗi giữ mở kết nối DB qua mạng như thế nào?"
+    options:
+      - "Inventory ignores `inventory.release` if `order_id` is absent, while Payment holds an open PostgreSQL TX until Stripe responds"
+      - "Inventory acquires a global 2PC lock across Kafka partitions, while Payment retries Stripe with a new UUID on each timeout"
+      - "Inventory writes a `RELEASED` tombstone per `order_id` to block late reserves; Payment commits its `pay:<id>` intent before calling PSP"
+      - "Order API blocks HTTP callers until Email and Loyalty services finish processing `OrderConfirmed` synchronously"
+    options_vi:
+      - "Inventory bỏ qua `inventory.release` nếu chưa thấy `order_id`, còn Payment giữ mở transaction PostgreSQL chờ Stripe phản hồi"
+      - "Inventory giữ khóa 2PC toàn cục trên các Kafka partition, còn Payment retry Stripe với UUID mới tinh ở mỗi lần timeout"
+      - "Inventory ghi tombstone `RELEASED` theo `order_id` để chặn lệnh giữ kho trễ; Payment commit ý định `pay:<id>` trước khi gọi PSP"
+      - "Order API chặn yêu cầu HTTP của khách cho tới khi dịch vụ Email và Loyalty xử lý đồng bộ xong `OrderConfirmed`"
+    correct_index: 2
+    explanation: "When `inventory.release` arrives before `inventory.reserve`, storing a `RELEASED` tombstone keyed by `order_id UNIQUE` prevents ghost reservations from late messages. Committing the `idempotency_key = \"pay:\" + order_id` intent before invoking Stripe/VNPay keeps PostgreSQL connections free while ensuring idempotent retries."
+    explanation_vi: "Khi `inventory.release` đến trước `inventory.reserve`, lưu tombstone `RELEASED` theo `order_id UNIQUE` chặn việc tạo giữ kho ma khi lệnh cũ tới trễ. Đồng thời, commit ý định `idempotency_key = \"pay:\" + order_id` trước khi gọi Stripe/VNPay giúp giải phóng kết nối PostgreSQL mà vẫn đảm bảo retry idempotent."
+  - id: q2
+    section_anchor: "sweeper-recovery-code"
+    prompt: "In `SagaSweeper.RecoverTimedOutSagas`, rows past `step_deadline_at` are locked via `FOR UPDATE SKIP LOCKED`. Why does the `switch status` branch trigger compensation for `WAITING_INVENTORY` but call `enqueuePaymentStatusPoll` instead of compensating for `WAITING_PAYMENT`?"
+    prompt_vi: "Trong hàm `SagaSweeper.RecoverTimedOutSagas`, các dòng vượt `step_deadline_at` được lấy bằng `FOR UPDATE SKIP LOCKED`. Vì sao nhánh `switch status` kích hoạt bù trừ ngay cho `WAITING_INVENTORY` nhưng lại gọi `enqueuePaymentStatusPoll` thay vì hủy đơn khi gặp `WAITING_PAYMENT`?"
+    options:
+      - "`WAITING_PAYMENT` is an ambiguous Pivot timeout where PSP may have charged; poll PSP by idempotency key instead of cancelling blindly"
+      - "`inventory.release` cannot execute idempotently once a saga record has transitioned into `WAITING_PAYMENT`"
+      - "`FOR UPDATE SKIP LOCKED` prevents PostgreSQL from modifying any row whose status equals `WAITING_PAYMENT`"
+      - "`WAITING_INVENTORY` is the irreversible Pivot Transaction so it cannot be compensated after 30 seconds"
+    options_vi:
+      - "`WAITING_PAYMENT` là timeout mơ hồ ở bước Pivot nơi PSP có thể đã thu tiền; phải truy vấn PSP theo idempotency key thay vì hủy mù"
+      - "Lệnh `inventory.release` không thể chạy idempotent một khi bản ghi saga đã chuyển sang `WAITING_PAYMENT`"
+      - "Mệnh đề `FOR UPDATE SKIP LOCKED` cấm PostgreSQL cập nhật bất kỳ dòng nào đang ở trạng thái `WAITING_PAYMENT`"
+      - "`WAITING_INVENTORY` mới là Pivot Transaction không thể đảo ngược nên không bù trừ được sau 30 giây"
+    correct_index: 0
+    explanation: "Inventory reservation is a compensatable step (safe to cancel via `inventory.release` even out-of-order), whereas Payment is the Pivot Transaction: an HTTP timeout is ambiguous and must be resolved by polling the real PSP status using the persisted `idempotency_key`."
+    explanation_vi: "Giữ tồn kho là bước bù trừ được (hủy an toàn bằng `inventory.release` kể cả khi đảo thứ tự), còn Payment là bước Pivot: timeout HTTP mang tính mơ hồ nên phải đối soát kết quả thật từ PSP theo `idempotency_key` đã lưu."
+  - id: q3
+    section_anchor: "observability-governance"
+    prompt: "Which observability and governance package fulfills the Capstone's Definition of Done (0 lost orders, 0 double charges, 0 leaked stock, 100% anomaly detection) across the Order -> Inventory -> Payment pipeline?"
+    prompt_vi: "Bộ chỉ số observability và kiểm toán nào đáp ứng chuẩn Definition of Done của bài Capstone (0 đơn mất dấu, 0 thu tiền hai lần, 0 rò rỉ tồn kho, phát hiện 100% sai lệch) xuyên suốt luồng Order -> Inventory -> Payment?"
+    options:
+      - "Monitor only HTTP 5xx error rates on Order API and rely on Kafka consumer auto-commit logs for audit history"
+      - "Alert on outbox age, stuck sagas, compensation rate, and DLQ, plus `saga_audit_log`, `traceparent`, T+1 reconciliation, and 6 drills"
+      - "Disable DLQs so failed messages retry indefinitely until `outbox_oldest_unpublished_age_seconds` drops back to zero"
+      - "Replace `saga_audit_log` with in-memory debug logs on the Orchestrator pod and skip OOMKill drills"
+    options_vi:
+      - "Chỉ giám sát tỷ lệ lỗi HTTP 5xx tại Order API và dựa vào log auto-commit của Kafka consumer để làm lịch sử kiểm toán"
+      - "Cảnh báo tuổi outbox, saga kẹt, tỷ lệ bù trừ và DLQ, kết hợp `saga_audit_log`, `traceparent`, đối soát T+1 và 6 failure drills"
+      - "Tắt hoàn toàn DLQ để message lỗi retry vô hạn cho tới khi `outbox_oldest_unpublished_age_seconds` tự giảm về 0"
+      - "Thay bảng `saga_audit_log` bằng debug log trên RAM của pod Orchestrator và bỏ qua bài diễn tập OOMKill"
+    correct_index: 1
+    explanation: "Production distributed transactions require four mandatory SRE alerts (`outbox_oldest_unpublished_age_seconds < 5s`, `saga_stuck_in_flight_total{status} > 0` for > 5m, `saga_compensation_rate`, `dlq_events_total`), an append-only `saga_audit_log` linked via `traceparent` propagated through Outbox, T+1 reconciliation, and passing all 6 automated Failure Drills."
+    explanation_vi: "Giao dịch phân tán production đòi hỏi đủ 4 metric SRE (`outbox_oldest_unpublished_age_seconds < 5s`, `saga_stuck_in_flight_total{status} > 0` quá 5 phút, `saga_compensation_rate`, `dlq_events_total`), bảng append-only `saga_audit_log` nối xuyên `traceparent` qua Outbox, đối soát T+1 và vượt qua đủ 6 bài diễn tập Failure Drills."

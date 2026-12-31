@@ -1,5 +1,115 @@
-<section id="expand-contract"><h2>Expand/contract</h2><div class="diagram"><pre>Deploy 1: add new nullable column
-Deploy 2: app writes old + new
-Deploy 3: backfill / switch reads
-Deploy 4: remove old usage
-Deploy 5: drop old column</pre></div></section><section id="danger"><h2>Danger</h2><p>Rename/drop trực tiếp có thể làm pod version cũ crash trong lúc rollout.</p></section><section id="migration-ownership"><h2>Migration ownership</h2><p>Migration nên có version, observability và rollback/forward strategy rõ.</p></section>
+<p class="lead">Trong rolling deployment không downtime, sẽ luôn tồn tại khoảng thời gian hai phiên bản code <strong>vN (cũ)</strong> và <strong>vN+1 (mới)</strong> cùng đọc và ghi vào chung một database. Nếu migration đổi tên hoặc xóa cột trực tiếp — hay tạo index khóa cứng cả bảng — các pod cũ sẽ lập tức trả lỗi 500 hoặc toàn bộ traffic sẽ bị treo hàng loạt.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Quy trình Expand-Contract 5 bước giúp schema database và nhiều phiên bản Go service cùng tồn tại khi deploy">
+<defs>
+<marker id="dm-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="dm-arr-sky" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/></marker>
+<marker id="dm-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Expand-Contract Migration Pattern (Zero-Downtime Coexistence)</text>
+<rect x="16" y="46" width="108" height="72" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.6"/>
+<text x="70" y="66" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">1. Expand DB</text>
+<text x="70" y="83" text-anchor="middle" fill="#0f172a" font-size="9">Add nullable col</text>
+<text x="70" y="98" text-anchor="middle" fill="#475569" font-size="8">App v1 unaffected</text>
+<line x1="124" y1="82" x2="140" y2="82" stroke="#0d9488" stroke-width="1.5" marker-end="url(#dm-arr-teal)"/>
+<rect x="142" y="46" width="110" height="72" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>
+<text x="197" y="66" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">2. Dual-Write</text>
+<text x="197" y="83" text-anchor="middle" fill="#0f172a" font-size="9">v2 writes old+new</text>
+<text x="197" y="98" text-anchor="middle" fill="#475569" font-size="8">Reads still old</text>
+<line x1="252" y1="82" x2="268" y2="82" stroke="#0284c7" stroke-width="1.5" marker-end="url(#dm-arr-sky)"/>
+<rect x="270" y="46" width="110" height="72" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.6"/>
+<text x="325" y="66" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">3. Backfill</text>
+<text x="325" y="83" text-anchor="middle" fill="#0f172a" font-size="9">Batch old -&gt; new</text>
+<text x="325" y="98" text-anchor="middle" fill="#475569" font-size="8">Switch read to new</text>
+<line x1="380" y1="82" x2="396" y2="82" stroke="#d97706" stroke-width="1.5" marker-end="url(#dm-arr-amber)"/>
+<rect x="398" y="46" width="108" height="72" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+<text x="452" y="66" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">4. Stop Old</text>
+<text x="452" y="83" text-anchor="middle" fill="#0f172a" font-size="9">v3 uses new only</text>
+<text x="452" y="98" text-anchor="middle" fill="#475569" font-size="8">Validate NOT NULL</text>
+<line x1="506" y1="82" x2="522" y2="82" stroke="#d97706" stroke-width="1.5" marker-end="url(#dm-arr-amber)"/>
+<rect x="524" y="46" width="100" height="72" rx="8" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.6"/>
+<text x="574" y="66" text-anchor="middle" fill="#9f1239" font-size="10" font-weight="700">5. Contract</text>
+<text x="574" y="83" text-anchor="middle" fill="#0f172a" font-size="9">Drop old col</text>
+<text x="574" y="98" text-anchor="middle" fill="#881337" font-size="8">Separate release</text>
+<rect x="16" y="136" width="490" height="44" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.4" stroke-dasharray="4,3"/>
+<text x="261" y="155" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">Backward-Compatible Window (Safe Instant App Rollback)</text>
+<text x="261" y="170" text-anchor="middle" fill="#475569" font-size="9">Lock-safe DDL: lock_timeout, NOT VALID constraints, CREATE INDEX CONCURRENTLY</text>
+<rect x="524" y="136" width="100" height="44" rx="8" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.2"/>
+<text x="574" y="155" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Point of No</text>
+<text x="574" y="169" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Code Rollback</text>
+</svg>
+<figcaption>Chia thay đổi breaking schema thành nhiều đợt deploy nhỏ theo Expand-Contract giúp phiên bản cũ và mới luôn song song hoạt động an toàn trên cùng một bảng.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="expand-contract-va-locking">Expand-Contract và An toàn Lock trong PostgreSQL</h2>
+<p>Quy tắc vàng của database migration trong hệ thống phân tán là <strong>mọi schema change triển khai trước rollout phải tương thích ngược với cả phiên bản code hiện tại (vN) lẫn phiên bản sắp ra mắt (vN+1)</strong>. Khi cần đổi tên cột, tách cột hoặc thay đổi kiểu dữ liệu, mô hình <strong>Expand-Contract</strong> chia thao tác phá vỡ thành các bước an toàn: thêm cấu trúc mới trước (Expand), cập nhật Go app ghi đồng thời hai nơi (dual-write), chạy job backfill dữ liệu cũ theo batch nhỏ để không bão hòa I/O, chuyển luồng đọc sang cột mới, và chỉ xóa cột cũ (Contract) ở một đợt release riêng sau khi chắc chắn không còn pod nào dùng đến và không cần rollback về bản trước đó.</p>
+<p>Bên cạnh tương thích code, kỹ sư Go cần hiểu cơ chế lock của PostgreSQL. Các câu lệnh như <code>ALTER TABLE</code> yêu cầu <code>ACCESS EXCLUSIVE</code> lock. Ngay cả khi bản thân câu lệnh chỉ mất 2 mili-giây, nếu nó phải xếp hàng sau một truy vấn <code>SELECT</code> kéo dài 30 giây, toàn bộ các truy vấn <code>SELECT/UPDATE</code> mới đến sau nó đều bị chặn lại (<strong>lock queue amplification</strong>). Do đó, mọi migration production bắt buộc phải đặt <code>lock_timeout</code> ngắn (1–3 giây), tạo index bằng <code>CREATE INDEX CONCURRENTLY</code> và thêm constraint theo hai pha <code>NOT VALID</code> rồi <code>VALIDATE CONSTRAINT</code>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-noi-chay-migration">So sánh chiến lược thực thi Migration trong Pipeline</h2>
+<table>
+<thead>
+<tr><th>Chiến lược thực thi</th><th>Kiểm soát Concurrency</th><th>Ảnh hưởng lên Pod Startup</th><th>Khuyến nghị Production</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Pre-deploy Job (CI / K8s Job)</strong></td><td>Chạy duy nhất 1 tiến trình có advisory lock</td><td>Không kéo dài startup của app pod</td><td>Chuẩn khuyến nghị cho hệ thống nhiều replica</td></tr>
+<tr><td><strong>Kubernetes InitContainer</strong></td><td>Chạy lặp trên mọi pod mới; cần DB lock chặt</td><td>Làm chậm scale-up và kẹt nếu migration lâu</td><td>Chỉ chấp nhận ở quy mô nhỏ, schema ít thay đổi</td></tr>
+<tr><td><strong>In-app Auto-Migrate khi boot</strong></td><td>Nhiều pod cạnh tranh lock đồng thời</td><td>Rủi ro fail startup probe, cần quyền DDL cho app user</td><td>Tránh dùng trên production (vi phạm least privilege)</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="sql-zero-downtime">PostgreSQL Zero-Downtime Migration Pattern</h2>
+<p>Ví dụ thêm cột <code>currency_code</code>, áp đặt ràng buộc an toàn không chặn ghi lâu, và đánh index song song (lưu ý <code>CONCURRENTLY</code> phải chạy ngoài khối <code>BEGIN/COMMIT</code>):</p>
+<pre><code class="language-sql">-- File 0014_expand_orders_currency.up.sql
+-- Bước 1: Chặn lock queue amplification bằng lock_timeout ngắn
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+-- Từ PostgreSQL 11+, ADD COLUMN với constant default là metadata-only (O(1))
+ALTER TABLE orders
+    ADD COLUMN IF NOT EXISTS currency_code VARCHAR(3) DEFAULT 'VND';
+
+-- Bước 2: Thêm CHECK constraint với NOT VALID (chỉ giữ ShareUpdateExclusive sau này)
+ALTER TABLE orders
+    ADD CONSTRAINT chk_orders_currency_len
+    CHECK (currency_code IS NOT NULL AND char_length(currency_code) = 3)
+    NOT VALID;
+
+-- Bước 3: Validate riêng — quét dữ liệu nhưng KHÔNG chặn SELECT/INSERT/UPDATE
+ALTER TABLE orders
+    VALIDATE CONSTRAINT chk_orders_currency_len;
+
+-- File 0015_index_orders_currency.up.sql (chạy non-transactional)
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_tenant_currency
+    ON orders (tenant_id, currency_code)
+    WHERE status = 'CONFIRMED';</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes nghiêm trọng khi Migrate lúc Deploy</h2>
+<ul>
+<li><strong>Dùng <code>SELECT *</code> trong Go code (hoặc ORM auto-scan):</strong> Ngay cả thao tác tưởng vô hại là <code>ADD COLUMN</code> cũng làm sập các pod version cũ vì số lượng cột trả về không khớp lệnh <code>rows.Scan(...)</code>.</li>
+<li><strong>Chạy <code>CREATE INDEX</code> thường trên bảng lớn:</strong> Giữ <code>SHARE</code> lock chặn toàn bộ <code>INSERT/UPDATE/DELETE</code> trong nhiều phút, gây timeout dây chuyền lên toàn bộ HTTP worker.</li>
+<li><strong>Backfill hàng triệu dòng trong một transaction duy nhất:</strong> Gây table bloat nặng, giữ dead tuples không thể vacuum, làm cạn WAL disk và tăng replica lag.</li>
+<li><strong>Tự tin vào kịch bản <code>migrate down</code> để rollback:</strong> Chạy down migration xóa bảng/cột vừa tạo sẽ hủy sạch dữ liệu khách hàng đã ghi trong thời gian bản mới chạy; chiến lược đúng là <strong>roll-forward</strong> kết hợp giữ schema tương thích ngược.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Tách quyền Database User:</strong> Tài khoản DB dùng cho Go service khi phục vụ traffic chỉ nên có quyền DML (<code>SELECT, INSERT, UPDATE, DELETE</code>). Quyền DDL (<code>ALTER, CREATE, DROP</code>) chỉ cấp riêng cho migration runner job để giảm tối đa rủi ro sự cố và bảo mật.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-migration">Checklist cho Database Migration khi Deploy</h2>
+<ul class="checklist">
+<li>Mọi câu truy vấn trong Go đều liệt kê tường minh tên cột thay vì <code>SELECT *</code> để chịu được thao tác thêm cột.</li>
+<li>Áp dụng Expand-Contract cho mọi thay đổi đổi tên, đổi kiểu dữ liệu hoặc xóa cột/bảng.</li>
+<li>Đặt <code>lock_timeout</code> ngắn (1–3s) cho mọi DDL và bắt buộc dùng <code>CREATE INDEX CONCURRENTLY</code> trên bảng có traffic.</li>
+<li>Chạy migration qua một pre-deploy Job độc lập dùng PostgreSQL advisory lock và ghi nhận metrics thời gian chạy.</li>
+<li>Thực hiện backfill dữ liệu lớn bằng worker/script theo batch nhỏ (1000–5000 rows) có sleep ngắn theo dõi replica lag.</li>
+</ul>
+</section>

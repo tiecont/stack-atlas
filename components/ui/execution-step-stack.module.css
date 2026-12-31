@@ -1,0 +1,142 @@
+.stack {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+
+.summaryBar {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.summaryLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summaryMeta {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dotMatrix {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 4px;
+  padding: 0 13px 10px;
+}
+
+.dotCell {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--line-strong);
+}
+
+.dotCellActive {
+  background: var(--brand);
+  animation: atlasDotWave 1.2s ease-in-out infinite;
+}
+
+.dotCellDone {
+  background: var(--success-fg);
+}
+
+.dotCellFailed {
+  background: var(--danger-fg);
+}
+
+@keyframes atlasDotWave {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.stepList {
+  list-style: none;
+  margin: 0;
+  padding: 0 13px 12px;
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.stepRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding-top: 7px;
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.stepTimestamp {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stepLabel {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.stepDetail {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.stepBadge {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.statusPending {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.statusActive {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.statusSuccess {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.statusError {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dotCellActive {
+    animation: none;
+    opacity: 1;
+  }
+}

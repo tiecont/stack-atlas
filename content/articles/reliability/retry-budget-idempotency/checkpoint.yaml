@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-09-retry-budget-idempotency
+article_slug: articles/reliability/retry-budget-idempotency
+title: "Retry Budget và Idempotency Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: budget-and-idempotency
+    prompt: "Even if every individual request caps maxAttempts at 3, why does a global Retry Budget (e.g., max 10–20% retries of total request rate) remain necessary during a downstream partial outage?"
+    prompt_vi: "Ngay cả khi mỗi request riêng lẻ đã giới hạn maxAttempts = 3, vì sao hệ thống vẫn cần một Retry Budget toàn cục (vd tối đa 10–20% tổng lưu lượng là retry) khi downstream gặp sự cố diện rộng?"
+    options:
+      - "When 100% of requests start failing simultaneously, per-request maxAttempts=3 still triples aggregate load (300%) onto the struggling downstream; a global Retry Budget caps extra retry traffic at +10–20% so retries cannot push the downstream over the cliff"
+      - "A Retry Budget replaces the need for Idempotency Keys by deduplicating POST payloads inside Envoy"
+      - "A Retry Budget automatically increases maxAttempts to 10 whenever error rate exceeds 50%"
+      - "Per-request maxAttempts=3 only limits GET requests, whereas Retry Budget limits POST requests"
+    options_vi:
+      - "Khi 100% request đồng loạt lỗi, giới hạn maxAttempts=3 theo từng request vẫn nhân tổng tải lên 300% dội vào downstream đang hấp hối; Retry Budget toàn cục chặn trần tải retry thêm ở mức +10–20% để không tạo bão retry"
+      - "Retry Budget thay thế hoàn toàn nhu cầu dùng Idempotency Key bằng cách khử trùng payload POST trong Envoy"
+      - "Retry Budget tự động tăng maxAttempts lên 10 mỗi khi tỷ lệ lỗi vượt quá 50%"
+      - "Giới hạn maxAttempts=3 chỉ áp dụng cho GET request còn Retry Budget chỉ áp dụng cho POST request"
+    correct_index: 0
+    explanation: "Per-request caps cannot prevent fleet-wide amplification when an outage hits all requests at once. A token-bucket Retry Budget (e.g., 20% of normal traffic) lets rare transient glitches retry freely while automatically throttling retries during systemic failures."
+    explanation_vi: "Giới hạn cục bộ từng request không ngăn được tổng tải nhân gấp 3 khi lỗi xảy ra trên diện rộng. Retry Budget toàn cục (vd 10–20% tổng traffic) cho phép lỗi thoáng qua retry bình thường nhưng tự động bóp retry khi downstream hỏng hàng loạt."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A payment service stores Idempotency Keys in Redis separately from its PostgreSQL charge transaction, and the mobile client generates a brand-new UUID on each retry attempt. Which two failure modes defeat idempotency here?"
+    prompt_vi: "Một dịch vụ thanh toán lưu Idempotency Key trong Redis tách rời khỏi PostgreSQL transaction trừ tiền, đồng thời mobile client tự sinh một UUID mới ở mỗi lần retry. Hai lỗi nào đã phá hủy hoàn toàn cơ chế idempotency ở đây?"
+    options:
+      - "Redis keys are strictly slower than PostgreSQL disk writes, and UUIDv4 keys cannot be indexed by UNIQUE constraints"
+      - "If PostgreSQL commits the charge but writing the key to Redis fails (or Redis evicts it), retries double-charge the customer (financial writes require storing the key in the same local ACID DB transaction); and regenerating a new key per retry makes the server treat every retry as a brand-new payment"
+      - "Storing keys in PostgreSQL prevents concurrent requests from ever receiving HTTP 409 Conflict"
+      - "Client-generated keys are insecure unless regenerated freshly on every HTTP retry"
+    options_vi:
+      - "Key Redis luôn chậm hơn ghi đĩa PostgreSQL, và chuỗi UUIDv4 không thể đánh chỉ mục bằng ràng buộc UNIQUE"
+      - "Nếu PostgreSQL đã commit trừ tiền nhưng ghi key vào Redis lỗi (hoặc bị Redis evict), lần retry sau sẽ trừ tiền lần hai (giao dịch tài chính phải lưu key trong cùng local ACID DB transaction); còn client sinh key mới mỗi lần retry khiến server coi mọi lần thử lại là giao dịch hoàn toàn mới"
+      - "Lưu key trong PostgreSQL ngăn các request đồng thời không bao giờ nhận được mã HTTP 409 Conflict"
+      - "Key do client sinh ra không an toàn trừ khi được tạo mới lại ở mỗi lần retry HTTP"
+    correct_index: 1
+    explanation: "True payment idempotency requires (1) generating one stable Idempotency-Key per user intent (e.g., checkout_attempt_id) reused across all retries, and (2) atomically recording the idempotency row + response inside the same PostgreSQL ACID transaction via UNIQUE(tenant_id, key)."
+    explanation_vi: "Idempotency chuẩn cho thanh toán đòi hỏi (1) client sinh đúng MỘT Idempotency-Key cho mỗi ý định hành động và giữ nguyên suốt các lần retry, và (2) ghi bản ghi idempotency + kết quả trong cùng local PostgreSQL ACID transaction với ràng buộc UNIQUE(tenant_id, key)."
+  - id: q3
+    section_anchor: idempotency-states
+    prompt: "In a server-side Idempotency Key state machine (IN_PROGRESS -> COMPLETED), why must the table store both request_hash and a lease timestamp (locked_until)?"
+    prompt_vi: "Trong máy trạng thái Idempotency Key phía server (IN_PROGRESS -> COMPLETED), vì sao bảng dữ liệu phải lưu đồng thời cả request_hash và mốc hết hạn thuê khóa (locked_until)?"
+    options:
+      - "request_hash encrypts credit card numbers in PostgreSQL, while locked_until automatically retries failed payments every second"
+      - "locked_until deletes completed payments after 60 seconds, while request_hash bypasses the UNIQUE constraint"
+      - "request_hash detects buggy clients reusing the same Idempotency-Key with different payload parameters (returning 422/409 instead of silently returning the wrong cached result), and locked_until prevents an IN_PROGRESS lock from staying stuck forever if the handling pod crashes mid-flight"
+      - "request_hash allows two different tenants to share one payment response, while locked_until pauses the database connection pool"
+    options_vi:
+      - "request_hash mã hóa số thẻ tín dụng trong PostgreSQL, còn locked_until tự động retry các giao dịch lỗi mỗi giây"
+      - "locked_until xóa bỏ các giao dịch đã hoàn tất sau 60 giây, còn request_hash bỏ qua ràng buộc UNIQUE"
+      - "request_hash phát hiện client lỗi tái sử dụng cùng một Idempotency-Key cho payload khác nhau (trả 422/409 thay vì trả nhầm kết quả cũ), còn locked_until tránh khóa IN_PROGRESS bị kẹt vĩnh viễn nếu pod xử lý bị crash giữa chừng"
+      - "request_hash cho phép hai tenant khác nhau dùng chung kết quả thanh toán, còn locked_until tạm dừng connection pool"
+    correct_index: 2
+    explanation: "Validating request_hash guards against key reuse bugs with mutated amounts/recipients. Adding a lease expiry (locked_until) ensures an orphaned IN_PROGRESS row after a pod OOMKill/crash can be safely reclaimed or reconciled instead of permanently wedging the key."
+    explanation_vi: "Kiểm tra request_hash chặn bug dùng trùng key nhưng truyền sai số tiền/người nhận. Gắn thời hạn thuê khóa (locked_until) giúp tiếp nhận lại hoặc đối soát bản ghi IN_PROGRESS nếu pod xử lý bị crash giữa chừng mà chưa kịp commit."

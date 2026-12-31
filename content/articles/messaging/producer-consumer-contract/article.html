@@ -1,8 +1,96 @@
-<p class="lead">Một message sống lâu hơn function call. Nó có thể nằm trong broker vài giờ, được replay sau nhiều tháng hoặc được consume bởi service deploy ở phiên bản khác.</p><h2 id="1-event-vs-command">1. Event vs command</h2><p><b>Command</b> thường diễn đạt ý định: <code>SendWelcomeEmail</code>. <b>Event</b> mô tả fact đã xảy ra: <code>UserRegistered</code>.</p><h2 id="2-envelope">2. Envelope</h2><pre><span class="code-label">go</span><code>type Event struct {
-    ID          string
-    Type        string
-    Version     int
-    OccurredAt  time.Time
-    TraceID     string
-    Payload     json.RawMessage
-}</code></pre><h2 id="3-backward-compatibility">3. Backward compatibility</h2><p>Consumer cũ và mới có thể cùng chạy. Thêm field optional thường dễ hơn đổi meaning hoặc remove field.</p><h2 id="4-event-id">4. Event ID</h2><p>Stable unique event ID hữu ích cho deduplication, tracing và audit.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Message schema là API contract.</li><li>Event name mô tả fact, command mô tả intent.</li><li>Thiết kế evolution ngay từ đầu.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Thiết kế envelope cho JobPublished event có versioning và trace metadata.</div>
+<p class="lead">Một message sống lâu hơn function call rất nhiều: nó có thể nằm trong broker hàng giờ, được replay sau nhiều tháng, hoặc được đọc song song bởi hai phiên bản service khác nhau lúc rolling deploy.</p>
+
+<h2 id="1-event-vs-command">1. Event vs command</h2>
+<p><strong>Command</strong> diễn đạt ý định hướng tới một chủ sở hữu duy nhất như <code>SendWelcomeEmail</code>; nếu bị từ chối, producer phải xử lý kết quả. <strong>Event</strong> mô tả sự thật bất biến đã xảy ra như <code>UserRegistered</code>; producer không biết ai lắng nghe và không giả định hành động cụ thể phía sau.</p>
+
+<h2 id="2-envelope">2. Envelope</h2>
+<p>Chuẩn hóa vỏ bọc theo <strong>CloudEvents v1.0</strong> giúp tách metadata hạ tầng (<code>id</code>, <code>source</code>, <code>type</code>, <code>dataschema</code>, <code>traceparent</code>) khỏi payload <code>data</code>, để router, công cụ DLQ và tracing đọc được metadata mà không cần giải mã nghiệp vụ.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="CloudEvents envelope and schema evolution"><defs><marker id="arr-contract" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#0284c7"/></marker></defs><rect x="0" y="0" width="720" height="220" rx="12" fill="#f8fafc" stroke="#e2e8f0"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">CloudEvents Envelope &amp; Tolerant Reader Evolution</text><rect x="20" y="72" width="128" height="76" rx="12" fill="#e0f2fe" stroke="#38bdf8" stroke-width="1.5"/><text x="84" y="104" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Producer v2</text><text x="84" y="124" text-anchor="middle" fill="#334155" font-size="11">+ optional field</text><line x1="148" y1="110" x2="188" y2="110" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-contract)"/><rect x="196" y="48" width="236" height="128" rx="12" fill="#f3e8ff" stroke="#a855f7" stroke-width="1.5"/><text x="314" y="70" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">CloudEvents v1.0 Envelope</text><rect x="210" y="80" width="208" height="42" rx="6" fill="#ffffff" stroke="#d8b4fe"/><text x="314" y="98" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">id | source | type | specversion</text><text x="314" y="113" text-anchor="middle" fill="#475569" font-size="10">time | dataschema | traceparent</text><rect x="210" y="129" width="208" height="36" rx="6" fill="#fef3c7" stroke="#f59e0b"/><text x="314" y="151" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">data: { order_id, cents, currency? }</text><path d="M432 94 L490 78" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-contract)"/><path d="M432 128 L490 146" stroke="#0284c7" stroke-width="2.5" marker-end="url(#arr-contract)"/><rect x="498" y="48" width="202" height="58" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.5"/><text x="599" y="73" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Consumer v1 (Tolerant)</text><text x="599" y="92" text-anchor="middle" fill="#334155" font-size="11">Bỏ qua field mới currency</text><rect x="498" y="118" width="202" height="58" rx="10" fill="#fee2e2" stroke="#f87171" stroke-width="1.5"/><text x="599" y="143" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Consumer v2 (Aware)</text><text x="599" y="162" text-anchor="middle" fill="#334155" font-size="11">Đọc currency, fallback VND</text></svg><figcaption>Tách envelope chuẩn khỏi payload giúp tracing, DLQ và consumer nhiều phiên bản cùng chạy an toàn.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">type CloudEvent struct {
+	SpecVersion string          `json:"specversion"`
+	ID          string          `json:"id"` // UUIDv7 ổn định để dedup
+	Source      string          `json:"source"`
+	Type        string          `json:"type"`
+	Time        time.Time       `json:"time"`
+	TraceParent string          `json:"traceparent"`
+	Data        json.RawMessage `json:"data"`
+}
+
+type OrderPaidV1 struct {
+	OrderID     string `json:"order_id"`
+	AmountCents int64  `json:"amount_cents"`
+	Currency    string `json:"currency,omitempty"`
+}
+
+func decodeOrderPaid(ev CloudEvent) (OrderPaidV1, error) {
+	var p OrderPaidV1
+	if err := json.Unmarshal(ev.Data, &amp;p); err != nil {
+		return p, err
+	}
+	if p.Currency == "" { p.Currency = "VND" }
+	return p, nil
+}</code></pre>
+
+<h2 id="3-backward-compatibility">3. Backward compatibility</h2>
+<p>Consumer cũ và mới chắc chắn chạy song song khi rolling deploy hoặc replay backlog. Áp dụng <strong>expand-and-contract</strong>: chỉ thêm field optional có default an toàn, tuyệt đối không đổi kiểu hoặc đổi nghĩa field cũ. Nếu buộc phá vỡ schema, phát hành loại mới (<code>order.paid.v2</code>) song song trong giai đoạn chuyển đổi.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Kiểu hợp đồng</th>
+      <th>Gắn kết producer</th>
+      <th>Kích thước payload</th>
+      <th>Gọi ngược DB gốc</th>
+      <th>Rủi ro stale data</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Command</td>
+      <td>Cao, 1 receiver</td>
+      <td>Nhỏ tới trung bình</td>
+      <td>Thấp</td>
+      <td>Thấp</td>
+    </tr>
+    <tr>
+      <td>Thin Event (chỉ ID)</td>
+      <td>Thấp</td>
+      <td>Rất nhỏ</td>
+      <td>Cao, callback storm</td>
+      <td>Thấp, đọc state mới</td>
+    </tr>
+    <tr>
+      <td>Fat Event (snapshot)</td>
+      <td>Trung bình</td>
+      <td>Lớn hơn</td>
+      <td>Không cần gọi ngược</td>
+      <td>Cao nếu lệch thứ tự</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-event-id">4. Event ID</h2>
+<p>Mọi message cần <strong>Event ID bất biến</strong> (UUIDv7/ULID) sinh đúng một lần gắn với giao dịch gốc — không sinh lại khi retry — để chống trùng lặp, đối soát và giữ locality tốt cho B-tree index trong PostgreSQL.</p>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Đổi kiểu field làm crash-loop consumer cũ</h3>
+  <p><strong>Nguyên nhân:</strong> Producer đổi <code>amount_cents</code> từ integer sang string trên cùng <code>order.paid.v1</code>; pod cũ fail giải mã và đẩy hàng trăm nghìn đơn sang DLQ. <strong>Khắc phục:</strong> Chạy schema compatibility check trong CI và giữ consumer theo mẫu Tolerant Reader. <strong>Tín hiệu giám sát:</strong> <code>consumer_schema_decode_errors_total</code> và <code>dlq_ingest_rate</code>.</p>
+
+  <h3>5.2. Payload quá lớn vượt giới hạn broker và rò rỉ PII</h3>
+  <p><strong>Nguyên nhân:</strong> Nhúng PDF Base64 và CCCD vào Fat Event vượt ngưỡng 1 MB của broker và lưu nhạy cảm 30 ngày. <strong>Khắc phục:</strong> Dùng mẫu <strong>Claim-Check</strong> (lưu object storage, chỉ gửi URI + checksum) và tách PII. <strong>Tín hiệu giám sát:</strong> <code>producer_message_too_large_total</code> và <code>message_payload_bytes_p99</code>.</p>
+
+  <h3>5.3. Sinh Event ID mới mỗi lần retry ở producer</h3>
+  <p><strong>Nguyên nhân:</strong> Gọi <code>uuid.NewString()</code> trong vòng lặp retry làm broker nhận 3 bản ghi với 3 ID khác nhau, vô hiệu hóa dedup consumer. <strong>Khắc phục:</strong> Sinh ID trước khi ghi outbox/publish. <strong>Tín hiệu giám sát:</strong> <code>duplicate_business_key_conflicts_total</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí kiểm duyệt hợp đồng producer-consumer trước khi phát hành</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Bọc mọi message trong envelope CloudEvents chuẩn gồm <code>id</code> bất biến, <code>type</code>, <code>dataschema</code>, <code>time</code> và <code>traceparent</code>.</li>
+    <li>Bắt buộc kiểm thử tương thích ngược tự động trong CI để đảm bảo payload v2 chạy êm trên consumer v1.</li>
+    <li>Không bao giờ tái tạo <code>event_id</code> khi retry publish hoặc redrive từ DLQ.</li>
+    <li>Giới hạn payload dưới 64–256 KB; áp dụng Claim-Check cho file lớn và cấm nhúng PII chưa mã hóa vào topic dài hạn.</li>
+  </ul>

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-11-payment-system
+article_slug: articles/system-design/payment-system
+title: "Design Payment System Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-idempotency-state-machine-va-so-cai-kep"
+    prompt: "What core database and accounting invariants prevent double-charging, DB pool exhaustion, and audit gaps in a Payment System?"
+    prompt_vi: "Những bất biến cốt lõi nào ở tầng cơ sở dữ liệu và kế toán giúp chống thu tiền hai lần (zero double-charge), tránh cạn DB pool và bảo toàn kiểm toán trong Payment System?"
+    options:
+      - "Commit AUTHORIZING with UNIQUE(merchant_id, idempotency_key) BEFORE calling the PSP (never holding a DB tx open over network I/O), and record integer BIGINT minor units in an append-only Double-Entry Ledger (SUM(debit) == SUM(credit))"
+      - "Keep the PostgreSQL transaction open across the 3–30s PSP HTTP call so a timeout rolls back both payment_intents and the FLOAT balance column automatically"
+      - "Store money as DOUBLE PRECISION floats for fast FX math, and UPDATE/DELETE original ledger_entries rows whenever a customer receives a refund"
+      - "Omit idempotency keys on checkout retries to reduce DB writes, and derive account balances exclusively from cached PSP webhook notifications"
+    options_vi:
+      - "Commit trạng thái AUTHORIZING kèm UNIQUE(merchant_id, idempotency_key) TRƯỚC khi gọi PSP (không giữ DB tx mở qua cuộc gọi mạng), và lưu tiền bằng số nguyên BIGINT trong sổ cái kép append-only (SUM(debit) == SUM(credit))"
+      - "Giữ transaction PostgreSQL mở xuyên suốt cuộc gọi HTTP 3–30s tới PSP để khi timeout sẽ tự rollback cả payment_intents lẫn cột FLOAT balance"
+      - "Lưu tiền bằng kiểu số thực DOUBLE PRECISION để quy đổi ngoại tệ nhanh, và chạy UPDATE/DELETE trực tiếp lên bút toán ledger_entries cũ khi hoàn tiền"
+      - "Bỏ Idempotency-Key ở các lần checkout retry để giảm ghi DB, và chỉ tính số dư tài khoản dựa trên thông báo webhook cached từ PSP"
+    correct_index: 0
+    explanation: "Committing AUTHORIZING before calling the PSP locks the idempotency key durably without pinning DB connections during slow network calls. An append-only Double-Entry Ledger using integer BIGINT minor units (never FLOAT) guarantees SUM(debit) == SUM(credit) and a 100% immutable audit trail."
+    explanation_vi: "Commit trạng thái AUTHORIZING trước khi gọi PSP giúp khóa chặt Idempotency-Key mà không làm cạn connection pool trong lúc chờ mạng. Sổ cái kép append-only lưu đơn vị nhỏ nhất BIGINT (cấm FLOAT) bảo đảm SUM(debit) == SUM(credit) và audit trail 100% bất biến."
+  - id: q2
+    section_anchor: "su-co-thanh-toan-nghiem-trong-va-phong-ve"
+    prompt: "A buggy client reuses an Idempotency-Key with a new amount, a PSP sends refunded before captured and repeats webhooks 5 times, and two staff click Refund simultaneously. What guards against all three?"
+    prompt_vi: "Client lỗi dùng lại Idempotency-Key nhưng đổi số tiền, PSP gửi webhook refunded trước captured kèm lặp 5 lần, và hai nhân viên bấm hoàn tiền cùng lúc. Cơ chế phòng vệ cả ba là gì?"
+    options:
+      - "Return the cached 100k response silently for the 200k request, overwrite status with whichever webhook arrives last, and validate refunds in Go RAM without row locks"
+      - "Expire idempotency keys after 5 seconds so keys can be reused, accept unsigned webhooks by IP allow-list, and verify refunded totals against read replicas"
+      - "Store the request payload hash (returning 422 Conflict on mismatch), verify webhook HMAC + timestamp + unique psp_event_id with monotonic state transitions, and check total refunded <= amount_minor inside SELECT ... FOR UPDATE"
+      - "Mint a fresh Idempotency-Key on the server for each retry, apply refunded webhooks prior to capture, and process all refunds once nightly without row locks"
+    options_vi:
+      - "Trả im lặng kết quả 100k cũ cho request đổi sang 200k, ghi đè trạng thái theo bất kỳ webhook nào tới sau và kiểm tra hoàn tiền trong RAM Go không khóa hàng"
+      - "Xóa bản ghi idempotency sau 5 giây để tái sử dụng key, nhận webhook không chữ ký theo IP allow-list và kiểm tra tổng hoàn tiền trên read replica"
+      - "Lưu hash request payload (trả 422 Conflict nếu tham số lệch), xác thực HMAC + timestamp + unique psp_event_id với chuyển trạng thái đơn điệu, và kiểm tra tổng đã hoàn <= amount_minor bên trong SELECT ... FOR UPDATE"
+      - "Sinh mới Idempotency-Key phía server cho mỗi lần retry, cho phép áp dụng webhook refunded trước captured và gom hoàn tiền chạy batch ban đêm không cần khóa hàng"
+    correct_index: 2
+    explanation: "Payload-hash checks catch misused Idempotency-Keys (422 Conflict); HMAC + timestamp replay defense + unique psp_event_id + strict state machine stop duplicate/out-of-order webhooks; and SELECT ... FOR UPDATE on payment_intents prevents concurrent double refunds."
+    explanation_vi: "Lưu hash payload chặn tái sử dụng nhầm Idempotency-Key (trả 422 Conflict); HMAC + timestamp + unique psp_event_id + state machine đơn điệu xử lý an toàn webhook lặp/ngược thứ tự; và SELECT ... FOR UPDATE trên payment_intents chặn double refund."
+  - id: q3
+    section_anchor: "xu-ly-trang-thai-mo-ho-khi-psp-timeout"
+    prompt: "When a PSP charge request times out after 15s (timeout ambiguity), why must you neither retry with a new intent nor mark FAILED immediately, and what catches residual ledger drift?"
+    prompt_vi: "Khi lệnh trừ tiền sang PSP bị timeout sau 15 giây (trạng thái mơ hồ), vì sao không được tạo lệnh mới retry ngay hay đánh FAILED lập tức, và cơ chế nào bắt sai lệch còn sót lại?"
+    options:
+      - "Create a fresh intent and retry immediately so checkout finishes within 2 seconds without showing a pending spinner to the customer"
+      - "Mark the intent FAILED right away so the customer can re-submit their card while discarding the timed-out network attempt"
+      - "Mark the intent CAPTURED optimistically after 15 seconds and credit the merchant balance without polling the PSP status endpoint"
+      - "Retrying with a new key double-charges and marking FAILED risks the user paying twice; hold PENDING_UNKNOWN + async polling/webhook with the same key, backed by daily T+1 Reconciliation against PSP settlement reports"
+    options_vi:
+      - "Tạo lệnh mới và retry ngay lập tức để checkout xong trong 2 giây mà không phải hiển thị trạng thái chờ cho khách hàng"
+      - "Đánh dấu FAILED ngay lập tức để khách bấm thanh toán lại và hủy bỏ hoàn toàn phiên gọi mạng bị timeout trước đó"
+      - "Lạc quan đánh dấu CAPTURED sau 15 giây và ghi có ngay cho merchant mà không cần truy vấn lại trạng thái từ PSP"
+      - "Tạo lệnh mới sẽ double-charge còn đánh FAILED ngay dễ khiến khách trả 2 lần; phải giữ PENDING_UNKNOWN + async poll/webhook với cùng key, kết hợp Reconciliation T+1 hằng ngày đối chiếu sổ nội bộ với tệp quyết toán PSP"
+    correct_index: 3
+    explanation: "Timeout leaves payment outcome unknown: retrying with a new key risks double-charging, and marking FAILED lets the user pay again if the PSP succeeded. Hold PENDING_UNKNOWN + async status polling/webhooks with the same key, and run daily T+1 Reconciliation against PSP settlement reports."
+    explanation_vi: "Khi PSP timeout, chưa biết thẻ đã bị trừ tiền hay chưa: tạo lệnh mới dễ double-charge, đánh FAILED ngay dễ khiến khách trả hai lần. Giữ PENDING_UNKNOWN + poll/webhook cùng key và chạy đối soát T+1 với settlement report từ PSP bắt trọn mọi sai lệch."

@@ -51,6 +51,17 @@ export function createDefaultBlock(type: ContentBlockTypeV1, id: string): Conten
         version: 1,
         props: { items: [{ title: 'Related content', href: '/articles/' }] },
       };
+    case 'diagram':
+      return {
+        id,
+        type,
+        version: 1,
+        props: {
+          format: 'svg',
+          svg: '<svg viewBox="0 0 240 80"><rect x="8" y="12" width="224" height="56" rx="8" fill="#e2e8f0"/><text x="120" y="45" text-anchor="middle">Diagram</text></svg>',
+          alt: 'Architecture diagram',
+        },
+      };
   }
 }
 

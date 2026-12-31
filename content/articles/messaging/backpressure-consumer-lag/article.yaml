@@ -7,16 +7,25 @@ domain: messaging
 category: messaging
 tags:
 - messaging
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: messaging-patterns
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: messaging-foundations
+prerequisites:
+- season-08-messaging-07-ordering-partitioning
+related:
+- season-08-messaging-09-rabbitmq-mental-model
+- season-08-messaging-10-nats-mental-model
+exercises:
+- go-retry-backoff
+- js-async-pool
+checkpoint_id: articles/messaging/backpressure-consumer-lag
 status: published
 url: /articles/messaging/backpressure-consumer-lag/
 authors:
 - tiecont
 legacy_urls:
 - /season-08-messaging/08-backpressure-consumer-lag.html
+created_at: '2025-08-15'
+updated_at: '2026-11-11'
 schema_version: 1

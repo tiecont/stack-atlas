@@ -1,5 +1,133 @@
-<section id="ownership"><h2>Ownership</h2><div class="diagram"><pre>Order Service ---&gt; Orders DB
-Payment Service -&gt; Payments DB
+<p class="lead"><strong>Database per Service</strong> khẳng định mỗi service là chủ sở hữu duy nhất của schema và dữ liệu thuộc nghiệp vụ mình. Chia sẻ chung bảng SQL giữa nhiều service phá hủy tính độc lập triển khai, nhưng tách DB cũng buộc bạn phải trả giá khi join và giao dịch liên service.</p>
 
-Không:
-Order + Payment -&gt; shared tables</pre></div></section><section id="c-d-li-u-service-kh-c"><h2>Đọc dữ liệu service khác</h2><ul><li>API call</li><li>event-driven projection</li><li>materialized view riêng</li><li>data warehouse cho analytics</li></ul></section><section id="trade-off"><h2>Trade-off</h2><p>Data ownership tăng autonomy nhưng làm join và transaction xuyên service khó hơn. Đây là cái giá thật của decomposition.</p></section>
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="So sánh Shared Database anti-pattern với Database per Service và giao tiếp qua API hoặc Event">
+<defs>
+<marker id="arr-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#dc2626"/></marker>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Data Ownership: Shared Tables vs Database per Service</text>
+<rect x="16" y="38" width="212" height="148" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+<text x="122" y="56" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">BAD: Shared Database</text>
+<rect x="28" y="68" width="84" height="34" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/>
+<text x="70" y="89" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Order Svc</text>
+<rect x="132" y="68" width="84" height="34" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.5"/>
+<text x="174" y="89" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment</text>
+<line x1="70" y1="102" x2="104" y2="128" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+<line x1="174" y1="102" x2="140" y2="128" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+<rect x="44" y="134" width="156" height="40" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+<text x="122" y="152" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">Shared Tables</text>
+<text x="122" y="166" text-anchor="middle" fill="#7f1d1d" font-size="8">Hidden schema coupling</text>
+<rect x="246" y="38" width="378" height="148" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+<text x="435" y="56" text-anchor="middle" fill="#065f46" font-size="10" font-weight="700">GOOD: Isolated Data Ownership</text>
+<rect x="262" y="68" width="106" height="34" rx="6" fill="#d1fae5" stroke="#0d9488" stroke-width="1.5"/>
+<text x="315" y="89" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Order Service</text>
+<line x1="315" y1="102" x2="315" y2="130" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="262" y="136" width="106" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="315" y="158" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Orders DB</text>
+<line x1="368" y1="85" x2="430" y2="85" stroke="#9333ea" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-purple)"/>
+<text x="399" y="77" text-anchor="middle" fill="#7e22ce" font-size="8" font-weight="700">API / Event</text>
+<rect x="436" y="68" width="106" height="34" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="489" y="89" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payment Svc</text>
+<line x1="489" y1="102" x2="489" y2="130" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="436" y="136" width="106" height="36" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="489" y="158" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Payments DB</text>
+<rect x="554" y="68" width="60" height="104" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1"/>
+<text x="584" y="114" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Data</text>
+<text x="584" y="128" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Ware-</text>
+<text x="584" y="142" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">house</text>
+</svg>
+<figcaption>Mỗi service quản lý độc quyền DB hoặc schema của mình; đọc dữ liệu liên service đi qua contract API, projection cục bộ hoặc Data Warehouse.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="nguyen-tac-data-ownership">Cơ chế sở hữu dữ liệu và cách đọc chéo Service</h2>
+<p>Khi Order Service và Payment Service cùng truy vấn trực tiếp bảng <code>orders</code>, bất kỳ migration đổi kiểu cột hay xóa index nào cũng có thể làm sập service kia trong im lặng. Quyền sở hữu dữ liệu yêu cầu ranh giới truy cập phải được cưỡng chế ở mức credential: mỗi service có DB role riêng chỉ thấy schema của mình (tốt hơn nữa là instance tách biệt khi cần cô lập I/O).</p>
+<p>Để đọc dữ liệu do service khác sở hữu mà không vi phạm ownership, có bốn mẫu thiết kế chuẩn: <strong>API call đồng bộ</strong> cho dữ liệu cần mới tức thì, <strong>event-driven projection</strong> lưu bản sao cục bộ chỉ đọc, <strong>materialized view / cache riêng</strong> cho truy vấn tần suất cao và <strong>Data Warehouse / CDC pipeline</strong> cho báo cáo BI phức tạp cần join nhiều miền.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-doc-du-lieu">So sánh các cách đọc dữ liệu liên Service</h2>
+<table>
+<thead>
+<tr><th>Phương pháp</th><th>Độ tươi dữ liệu</th><th>Độ phụ thuộc runtime</th><th>Chi phí vận hành</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Sync API Call</strong></td><td>Real-time</td><td>Cao; phụ thuộc availability &amp; latency đối tác</td><td>Thấp; dễ cài đặt nhưng dễ fan-out</td></tr>
+<tr><td><strong>Event Projection</strong></td><td>Eventual (ms–giây)</td><td>Thấp; vẫn đọc được khi đối tác downtime</td><td>Trung bình; cần broker, dedupe, backfill</td></tr>
+<tr><td><strong>Data Warehouse (CDC)</strong></td><td>Near-real-time / Batch</td><td>Không ảnh hưởng luồng OLTP</td><td>Cao; phù hợp analytics và báo cáo đa miền</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="trien-khai-ownership-go">Bảo vệ Ownership và đồng bộ Local Projection trong Go</h2>
+<p>Order Service sở hữu bảng <code>order_payment_cache</code> chỉ đọc từ sự kiện <code>PaymentSettled</code> thay vì query sang Payments DB:</p>
+<pre><code class="language-go">package orderdata
+
+import (
+	"context"
+	"database/sql"
+	"time"
+)
+
+type PaymentSettledEvent struct {
+	EventID    string
+	OrderID    string
+	PaidCents  int64
+	SettledAt  time.Time
+}
+
+// HandlePaymentSettled cập nhật bản chiếu cục bộ bên trong Orders DB một cách idempotent.
+func HandlePaymentSettled(ctx context.Context, db *sql.DB, ev PaymentSettledEvent) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO orders.processed_events(event_id) VALUES($1) ON CONFLICT DO NOTHING`,
+		ev.EventID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil // Event đã xử lý trước đó.
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE orders.orders
+		SET payment_status = 'SETTLED', paid_cents = $1, paid_at = $2
+		WHERE id = $3`, ev.PaidCents, ev.SettledAt, ev.OrderID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes và Anti-patterns</h2>
+<ul>
+<li><strong>Chia sẻ chung tài khoản DB admin:</strong> Dù đã tách schema nhưng mọi service dùng chung một user PostgreSQL khiến lập trình viên dễ tiện tay viết <code>JOIN payments.txs</code> khi gặp deadline.</li>
+<li><strong>Cố chạy distributed SQL join trong tầng ứng dụng:</strong> Tải 50.000 bản ghi từ hai service qua REST rồi join bằng vòng lặp trong RAM gây OOM và spike latency.</li>
+<li><strong>Dùng read-replica của service khác làm API ngầm:</strong> Đọc thẳng vào replica của Payments DB vẫn gây schema coupling khi Payments thực hiện migration.</li>
+<li><strong>Thiếu đối soát (reconciliation):</strong> Dữ liệu sao chép qua event bị mất hoặc lệch khi bug consumer nhưng không có job kiểm tra chênh lệch định kỳ.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Sự thật của decomposition:</strong> Data ownership mang lại khả năng triển khai và scale độc lập, nhưng cái giá thật là bạn mất SQL <code>JOIN</code> và ACID transaction xuyên service. Nếu hai miền luôn phải join mạnh và sửa nguyên tử cùng lúc, hãy giữ chúng trong cùng một service.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist quản trị Data Ownership</h2>
+<ul class="checklist">
+<li>Cấp credential riêng cho từng service; thu hồi hoàn toàn quyền <code>SELECT</code> chéo sang schema khác.</li>
+<li>Ghi rõ source of truth cho từng thực thể dữ liệu cốt lõi và cấm chỉnh sửa trực tiếp bản sao projection.</li>
+<li>Chuyển toàn bộ nhu cầu báo cáo join nhiều service sang CDC vào Data Warehouse thay vì truy vấn OLTP.</li>
+<li>Thiết kế consumer projection idempotent và có script backfill từ API hoặc snapshot của service chủ sở hữu.</li>
+</ul>
+</section>

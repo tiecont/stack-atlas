@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-19-kubernetes-for-go-backend-12-kubernetes-debugging
+article_slug: articles/kubernetes/kubernetes-debugging
+title: "Debug Go Service trên Kubernetes Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "triage-methodology"
+    prompt: "When a Go Pod enters CrashLoopBackOff, what does lastState.terminated.exitCode distinguish between 137 and 1/2, and why is immediately running kubectl delete pod an anti-pattern?"
+    prompt_vi: "Khi một Pod Go rơi vào CrashLoopBackOff, trường lastState.terminated.exitCode phân biệt mã 137 với 1/2 như thế nào, và vì sao phản xạ chạy ngay kubectl delete pod là một anti-pattern?"
+    options:
+      - "Exit code 137 indicates a Go startup panic while 1/2 means FailedScheduling; deleting the Pod archives previous logs in kube-apiserver"
+      - "Exit code 137 means Readiness Probe failure while 2 means PDB eviction; deleting the Pod captures a goroutine dump automatically"
+      - "Exit code 137 indicates SIGKILL (typically OOMKilled or Liveness Probe kill) while 1/2 points to a Go panic/startup error (inspect via kubectl logs --previous); deleting the Pod destroys evidence and hides the root cause"
+      - "Both 137 and 1 indicate ImagePullBackOff registry errors that require deleting the Pod to refresh pull secrets"
+    options_vi:
+      - "Mã 137 báo lỗi panic khởi động của Go còn 1/2 là FailedScheduling; xóa Pod giúp kube-apiserver lưu trữ log cũ"
+      - "Mã 137 nghĩa là Readiness Probe thất bại còn 2 nghĩa là bị PDB đẩy ra; xóa Pod sẽ tự chụp goroutine dump"
+      - "Mã 137 báo hiệu bị SIGKILL (thường là OOMKilled hoặc Liveness Probe giết), còn 1/2 chỉ về panic/lỗi khởi động Go (xem qua kubectl logs --previous); xóa Pod lập tức xóa sạch bằng chứng hiện trường và che giấu nguyên nhân gốc"
+      - "Cả 137 lẫn 1 đều báo lỗi ImagePullBackOff từ registry và buộc phải xóa Pod để làm mới pull secret"
+    correct_index: 2
+    explanation: "Always inspect describe/events, lastState.terminated.reason/exitCode (137 = 128 + SIGKILL 9), kubectl logs --previous, and pprof before restarting so vital OOM, crash, and deadlock evidence is never wiped."
+    explanation_vi: "Luôn thu thập describe/events, lastState.terminated.reason/exitCode (137 = 128 + SIGKILL 9), kubectl logs --previous và pprof trước khi cân nhắc restart để không làm mất bằng chứng OOM, panic hay deadlock."
+  - id: q2
+    section_anchor: "symptom-matrix"
+    prompt: "A distroless Go Pod (no sh, curl, or dig) is Running yet hits i/o timeout calling a DB, while another Pod hangs at 0% CPU failing Liveness Probes. How should you diagnose both without bloating the production image?"
+    prompt_vi: "Một Pod Go dùng image distroless (không có sh, curl hay dig) đang Running nhưng bị i/o timeout khi gọi DB, còn một Pod khác treo ở 0% CPU và fail Liveness Probe. Cách chẩn đoán chuẩn không làm phình image production là gì?"
+    options:
+      - "Install bash, curl, and tcpdump into the production Dockerfile and patch the live Deployment via kubectl edit"
+      - "Run kubectl exec -it <pod> -- dig inside the distroless container and immediately delete the hanging Pod"
+      - "Raise limits.cpu and inspect FailedScheduling events because i/o timeout on a Running Pod signals a scheduler fault"
+      - "Attach an ephemeral debug container via kubectl debug -it <pod> --image=nicolaka/netshoot to test dig/nc for NetworkPolicy/DNS blocks, and grab /debug/pprof/goroutine?debug=2 via kubectl port-forward before killing the deadlocked Pod"
+    options_vi:
+      - "Cài sẵn bash, curl và tcpdump vào Dockerfile production rồi dùng kubectl edit vá nóng trực tiếp trên Deployment"
+      - "Chạy kubectl exec -it <pod> -- dig bên trong container distroless và xóa ngay Pod bị treo để phục hồi nhanh"
+      - "Tăng limits.cpu và xem sự kiện FailedScheduling vì i/o timeout trên Pod đang Running là lỗi của scheduler"
+      - "Gắn ephemeral container bằng kubectl debug -it <pod> --image=nicolaka/netshoot để test dig/nc tìm lỗi NetworkPolicy/DNS, và chụp /debug/pprof/goroutine?debug=2 qua kubectl port-forward trên cổng admin nội bộ trước khi kết thúc Pod bị deadlock"
+    correct_index: 3
+    explanation: "kubectl debug attaches netshoot ephemerally to inspect DNS/port-53 egress inside distroless Pods without shipping shell tools in prod, while capturing /debug/pprof/goroutine?debug=2 via port-forward pinpoints the exact blocked mutex and line."
+    explanation_vi: "kubectl debug gắn tạm netshoot để kiểm tra DNS/NetworkPolicy egress trên Pod distroless mà không cài tool thừa vào production, còn chụp /debug/pprof/goroutine?debug=2 qua port-forward chỉ rõ chính xác dòng code và mutex gây deadlock."
+  - id: q3
+    section_anchor: "failure-modes"
+    prompt: "A Service returns 503 Service Unavailable even though every backend Pod shows Running. What is the fastest evidence check, and why avoid kubectl edit hotfixes on a GitOps cluster?"
+    prompt_vi: "Một Service trả về 503 Service Unavailable dù mọi Pod backend đều hiển thị Running. Lệnh kiểm chứng nhanh nhất là gì, và vì sao không nên dùng kubectl edit vá tay trên cluster GitOps?"
+    options:
+      - "Run kubectl get endpointslices -l kubernetes.io/service-name=<svc> to spot empty/unready endpoints (Readiness failure or selector mismatch), and avoid kubectl edit because ArgoCD/Flux overwrites manual patches or leaves drift"
+      - "Restart CoreDNS pods first and apply kubectl edit on the Service so GitOps automatically commits the patch back to Git"
+      - "Expose /debug/pprof publicly through Ingress so engineers never need kubectl port-forward or kubeconfig contexts"
+      - "Delete the underlying ReplicaSet so Kubernetes regenerates fresh EndpointSlice objects with new Pod IPs"
+    options_vi:
+      - "Chạy kubectl get endpointslices -l kubernetes.io/service-name=<svc> để phát hiện EndpointSlice rỗng/chưa Ready (do Readiness fail hoặc sai selector), và tránh kubectl edit vì ArgoCD/Flux sẽ ghi đè lại hoặc tạo configuration drift"
+      - "Khởi động lại CoreDNS trước tiên và dùng kubectl edit trực tiếp trên Service để GitOps tự commit bản vá về Git"
+      - "Mở công khai /debug/pprof qua Ingress công cộng để kỹ sư trực không cần kubectl port-forward hay kubeconfig"
+      - "Xóa ReplicaSet hiện tại để Kubernetes tự động tái tạo các đối tượng EndpointSlice với Pod IP mới"
+    correct_index: 0
+    explanation: "Checking EndpointSlices immediately separates Running-but-NotReady Pods and selector typos from deeper network faults, while routing fixes through Git keeps ArgoCD/Flux reconciled without silent drift."
+    explanation_vi: "Kiểm tra EndpointSlice lập tức phân định lỗi Readiness Probe hay sai label selector ngay cả khi Pod đang Running, đồng thời đưa bản vá qua Git giữ trạng thái ArgoCD/Flux đồng bộ không sinh drift."

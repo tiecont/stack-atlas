@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-08-pagination-filtering-sorting
+article_slug: articles/golang/pagination-filtering-sorting
+title: "Pagination, Filtering và Sorting Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 4-stable-ordering
+    prompt: "Why does cursor (keyset) pagination on a newest-first GET /jobs endpoint require ordering by a composite tuple such as (created_at DESC, id DESC) rather than created_at DESC alone?"
+    prompt_vi: "Vì sao cursor (keyset) pagination cho endpoint GET /jobs sắp xếp mới nhất trước cần đặt thứ tự theo cặp (created_at DESC, id DESC) thay vì chỉ sắp xếp theo created_at DESC?"
+    options:
+      - "Rows can share identical created_at timestamps; adding unique id creates a total order so boundary items are never skipped or duplicated"
+      - "PostgreSQL and MySQL cannot use a B-tree index on a timestamp column unless an integer column is also appended to ORDER BY"
+      - "Base64-encoded cursors must contain at least two JSON fields to prevent HTTP proxies from caching GET responses across users"
+      - "Including id in the sort tuple eliminates the need to enforce a maximum page limit parameter on the public list endpoint"
+    options_vi:
+      - "Nhiều dòng có thể trùng hệt giá trị created_at; thêm id duy nhất tạo thứ tự toàn phần giúp bản ghi ở ranh giới trang không bị sót hay lặp"
+      - "PostgreSQL và MySQL không thể sử dụng B-tree index trên cột timestamp nếu không kèm thêm một cột số nguyên trong ORDER BY"
+      - "Cursor mã hóa Base64 phải chứa ít nhất hai trường JSON để ngăn HTTP proxy cache nhầm response GET giữa các người dùng"
+      - "Thêm cột id vào cặp sắp xếp giúp bỏ qua yêu cầu áp đặt giới hạn kích thước trang tối đa (limit) trên list endpoint công cộng"
+    correct_index: 0
+    explanation: "A cursor marks an exact position in the ordered result set. Without a unique tie-breaker like id, ties on created_at have arbitrary order, leading to missing or repeated items across consecutive cursor fetches."
+    explanation_vi: "Cursor đánh dấu vị trí chính xác trong tập kết quả đã sắp xếp. Nếu thiếu cột phá hòa duy nhất như id, các dòng trùng created_at sẽ có thứ tự không xác định, gây lặp hoặc bỏ sót bản ghi khi lật trang."
+  - id: q2
+    section_anchor: 2-offset-pagination
+    prompt: "A GET /jobs?page=10000&limit=50 endpoint worked fine with 10,000 rows, but after the table hits 30 million rows under steady inserts, deep pages time out and users see the same job twice across adjacent pages. What explains both symptoms?"
+    prompt_vi: "Endpoint GET /jobs?page=10000&limit=50 chạy mượt khi bảng có 10.000 dòng, nhưng khi lên 30 triệu dòng và có dữ liệu mới chèn liên tục, các trang sâu bị timeout còn người dùng thấy lặp bản ghi giữa hai trang liên tiếp. Nguyên nhân của cả hai hiện tượng là gì?"
+    options:
+      - "The Go JSON encoder runs out of buffer capacity whenever the HTTP query string contains a page integer parameter larger than 9999"
+      - "OFFSET pagination holds an exclusive table lock across consecutive HTTP requests until the client fetches the final page"
+      - "Deep OFFSET scans and discards hundreds of thousands of rows per query, while concurrent inserts shift positions causing duplicates"
+      - "Concurrent inserts invalidate the cursor's Base64 signature, causing the API handler to silently fall back to page 1"
+    options_vi:
+      - "Bộ mã hóa JSON của Go bị tràn buffer mỗi khi query string HTTP chứa tham số số nguyên page lớn hơn 9999"
+      - "OFFSET pagination giữ khóa độc quyền trên toàn bảng xuyên suốt các request HTTP liên tiếp cho tới khi client tải xong trang cuối"
+      - "OFFSET sâu quét và bỏ đi hàng trăm nghìn dòng mỗi truy vấn, còn các lệnh chèn đồng thời làm dịch vị trí dòng gây lặp bản ghi"
+      - "Các lệnh chèn đồng thời làm hỏng chữ ký Base64 của cursor, khiến API handler âm thầm quay về trang 1 ở lần tải kế tiếp"
+    correct_index: 2
+    explanation: "Offset pagination degrades linearly with offset depth because the DB must walk past skipped rows, and it is unstable under writes: newly inserted rows push earlier items down across offset boundaries, creating duplicates or skips."
+    explanation_vi: "Offset pagination suy giảm tuyến tính theo độ sâu offset do DB phải duyệt qua toàn bộ dòng bị bỏ qua, đồng thời không ổn định khi có ghi mới vì bản ghi chèn vào đẩy các dòng cũ trượt qua ranh giới trang."
+  - id: q3
+    section_anchor: 1-contract-c-a-list-endpoint
+    prompt: "Which API contract rule protects a production list endpoint from abusive queries and full-table scans while keeping filtering and sorting maintainable?"
+    prompt_vi: "Quy tắc thiết kế contract nào bảo vệ list endpoint trên production khỏi truy vấn tốn tài nguyên và full-table scan mà vẫn dễ bảo trì tính năng lọc và sắp xếp?"
+    options:
+      - "Accept any column name sent in ?sort= and interpolate it directly into ORDER BY after checking that it contains no spaces"
+      - "Cap max page size on every list endpoint and restrict sort/filter fields to an explicit allowlist backed by database indexes"
+      - "Allow limit=0 to mean 'return all rows' so internal batch export scripts can reuse the public paginated API without looping"
+      - "Remove ORDER BY from SQL queries completely and sort the full result set in Go memory inside the HTTP handler for flexibility"
+    options_vi:
+      - "Chấp nhận mọi tên cột client gửi trong ?sort= rồi nối thẳng vào mệnh đề ORDER BY sau khi kiểm tra không chứa khoảng trắng"
+      - "Chặn trần page size tối đa trên mọi list endpoint và chỉ cho phép trường sort/filter nằm trong allowlist có index database tương ứng"
+      - "Cho phép limit=0 mang nghĩa 'trả về toàn bộ dòng' để script export nội bộ dùng chung API phân trang công cộng mà không cần gọi lặp"
+      - "Bỏ hoàn toàn ORDER BY trong SQL và tải toàn bộ kết quả vào RAM của Go để sắp xếp trong HTTP handler cho linh hoạt"
+    correct_index: 1
+    explanation: "Pagination design couples API contracts directly to database access patterns. Hard limit caps prevent unbounded memory/IO responses, and allowlisted sort/filter fields prevent both SQL injection and unindexed full-table scans."
+    explanation_vi: "Thiết kế phân trang gắn chặt API contract với truy vấn cơ sở dữ liệu. Chặn trần limit ngăn response phình vô hạn, còn allowlist trường sort/filter vừa chống SQL injection vừa ngăn các truy vấn quét toàn bảng không có index."

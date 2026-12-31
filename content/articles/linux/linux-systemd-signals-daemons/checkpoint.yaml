@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: linux-systemd-signals-daemons
+article_slug: articles/linux/linux-systemd-signals-daemons
+title: "Systemd, POSIX Signals và Vận hành Daemon An toàn Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: failure-modes
+    prompt: "A containerized backend service launched via shell form ('CMD ./api-server') never triggers its SIGTERM graceful shutdown handler during deployments and always hangs 30 seconds before receiving SIGKILL. Why?"
+    prompt_vi: "Một dịch vụ backend trong container khởi chạy bằng shell form ('CMD ./api-server') không bao giờ chạy handler graceful shutdown cho SIGTERM khi deploy và luôn treo đúng 30 giây rồi bị SIGKILL. Tại sao?"
+    options:
+      - "/bin/sh runs as PID 1 and does not forward SIGTERM to its child process, so the backend never receives the signal before the grace period expires"
+      - "Linux prohibits sending SIGTERM to Go or Node.js binaries inside containers"
+      - "systemd converts SIGTERM into SIGPIPE whenever a process runs under /bin/sh"
+      - "PID 1 automatically promotes SIGTERM into SIGHUP unless WatchdogSec is set"
+    options_vi:
+      - "/bin/sh chạy với vai trò PID 1 và không chuyển tiếp SIGTERM xuống tiến trình con, nên backend không bao giờ nhận tín hiệu trước khi hết grace period"
+      - "Linux cấm gửi SIGTERM tới các binary Go hoặc Node.js bên trong container"
+      - "systemd tự động đổi SIGTERM thành SIGPIPE khi tiến trình chạy dưới /bin/sh"
+      - "PID 1 tự động chuyển SIGTERM thành SIGHUP nếu không cấu hình WatchdogSec"
+    correct_index: 0
+    explanation: "Shell form spawns '/bin/sh -c' as PID 1, which traps or ignores SIGTERM without forwarding it to child processes; using exec form or 'exec \"$@\"' ensures the application receives SIGTERM directly."
+    explanation_vi: "Shell form khởi chạy '/bin/sh -c' làm PID 1 và shell không chuyển tiếp SIGTERM xuống tiến trình con; dùng exec form hoặc 'exec \"$@\"' giúp ứng dụng nhận trực tiếp SIGTERM."
+  - id: q2
+    section_anchor: systemd-architecture-and-types
+    prompt: "Why is Type=notify preferred over Type=simple for production backend services managed by systemd?"
+    prompt_vi: "Vì sao Type=notify được ưu tiên hơn Type=simple cho các dịch vụ backend production do systemd quản lý?"
+    options:
+      - "Because Type=notify skips cgroup creation and runs the binary with full root capabilities"
+      - "Because Type=simple cannot restart crashed processes automatically"
+      - "Because Type=notify waits for the service to explicitly signal READY=1 after finishing initialization (ports, pools, warmup) and supports WatchdogSec liveliness checks"
+      - "Because Type=notify automatically ignores SIGKILL during zero-downtime reloads"
+    options_vi:
+      - "Vì Type=notify bỏ qua việc tạo cgroup và chạy binary với đầy đủ quyền root"
+      - "Vì Type=simple không hỗ trợ tự động khởi động lại khi tiến trình crash"
+      - "Vì Type=notify chỉ báo active khi dịch vụ chủ động gửi READY=1 sau khi hoàn tất khởi tạo (mở port, kết nối DB, warmup) và hỗ trợ giám sát sống còn WatchdogSec"
+      - "Vì Type=notify tự động bỏ qua SIGKILL trong quá trình reload không gián đoạn"
+    correct_index: 2
+    explanation: "Type=simple marks a unit active immediately after fork(), before sockets are bound or caches warmed; Type=notify coordinates true readiness via sd_notify(READY=1) and enables WatchdogSec deadlock detection."
+    explanation_vi: "Type=simple đánh dấu dịch vụ active ngay sau fork() trước khi kịp bind port hay khởi tạo xong; Type=notify đồng bộ độ sẵn sàng thực tế qua sd_notify(READY=1) và hỗ trợ WatchdogSec phát hiện deadlock."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "During rolling deployments, clients briefly see 502 Bad Gateway errors right after SIGTERM arrives, even though the server uses http.Server.Shutdown(). What is the missing step in the drain sequence?"
+    prompt_vi: "Trong quá trình rolling deployment, client liên tục gặp vài lỗi 502 Bad Gateway ngay sau khi SIGTERM đến dù server đã dùng http.Server.Shutdown(). Bước nào đang bị thiếu trong chuỗi rút tải?"
+    options:
+      - "Sending SIGKILL to the load balancer before calling Shutdown()"
+      - "Failing readiness checks and waiting briefly (e.g., 5s preStop delay) for load balancers/endpoints to stop routing new connections before closing the listening socket"
+      - "Setting TimeoutStopSec lower than the longest HTTP request timeout"
+      - "Disabling Keep-Alive and switching KillMode to process"
+    options_vi:
+      - "Gửi SIGKILL tới load balancer trước khi gọi Shutdown()"
+      - "Trả fail ở readiness check và chờ một khoảng ngắn (ví dụ preStop 5s) để load balancer/endpoint ngừng định tuyến kết nối mới trước khi đóng listening socket"
+      - "Đặt TimeoutStopSec nhỏ hơn thời gian xử lý của HTTP request lâu nhất"
+      - "Tắt Keep-Alive và đổi KillMode sang process"
+    correct_index: 1
+    explanation: "Endpoint/load-balancer deregistration happens asynchronously relative to SIGTERM; failing readiness and delaying Shutdown() for a few seconds prevents racing packets from hitting an already-closed listener."
+    explanation_vi: "Việc gỡ endpoint khỏi load balancer diễn ra bất đồng bộ so với SIGTERM; trả fail readiness và trì hoãn gọi Shutdown() vài giây giúp tránh các gói tin đang bay tới bị lỗi Connection Refused."

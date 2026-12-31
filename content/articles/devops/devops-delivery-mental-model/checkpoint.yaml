@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: devops-delivery-mental-model
+article_slug: articles/devops/devops-delivery-mental-model
+title: "DevOps Delivery Mental Model: DORA Metrics và Luồng Phát hành Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: mental-model
+    prompt: "Why does batching dozens of pull requests into a monthly release usually increase Change Failure Rate rather than lowering risk?"
+    prompt_vi: "Tại sao việc gom hàng chục pull request vào một đợt phát hành hằng tháng thường làm tăng Change Failure Rate thay vì giảm rủi ro?"
+    options:
+      - "Cross-feature interactions grow non-linearly, making root-cause isolation and clean rollback much harder under failure"
+      - "Container registries throttle downloads whenever a deployment contains more than ten commits"
+      - "Monthly releases prevent teams from running unit tests inside CI pipelines"
+      - "Trunk-based repositories reject merges if a release cadence exceeds seven days"
+    options_vi:
+      - "Tương tác chéo giữa nhiều thay đổi tăng phi tuyến, khiến việc khoanh vùng nguyên nhân và rollback sạch trở nên rất khó khi có sự cố"
+      - "Container registry tự động bóp băng thông nếu một bản phát hành chứa hơn mười commit"
+      - "Phát hành theo tháng khiến đội kỹ thuật không thể chạy unit test trong pipeline CI"
+      - "Kho mã nguồn theo trunk-based tự động từ chối merge nếu chu kỳ phát hành vượt quá bảy ngày"
+    correct_index: 0
+    explanation: "Large batches combine many code, config, and schema deltas simultaneously, amplifying interaction bugs and turning rollback into a tangled recovery problem."
+    explanation_vi: "Batch lớn gộp đồng thời nhiều thay đổi code, cấu hình và schema, khuếch đại lỗi tương tác chéo và khiến việc rollback trở nên phức tạp khi sự cố xảy ra."
+  - id: q2
+    section_anchor: dora-metrics
+    prompt: "A leadership team sets Deployment Frequency as an individual KPI without tracking stability metrics. What failure mode is most likely to appear?"
+    prompt_vi: "Ban quản lý đặt Deployment Frequency làm KPI đánh giá cá nhân mà không theo dõi nhóm chỉ số ổn định. Hệ quả nào dễ xảy ra nhất?"
+    options:
+      - "Lead Time for Changes automatically drops to zero without changing review workflows"
+      - "Engineers game the metric with trivial empty deployments or ship unverified changes that spike Change Failure Rate"
+      - "Failed Deployment Recovery Time is guaranteed to fall below one minute"
+      - "Database migrations become automatically backward-compatible across versions"
+    options_vi:
+      - "Lead Time for Changes tự động giảm về 0 mà không cần cải thiện quy trình review"
+      - "Kỹ sư đối phó chỉ số bằng các lần deploy rỗng hoặc đẩy thay đổi thiếu kiểm chứng khiến Change Failure Rate tăng vọt"
+      - "Thời gian khôi phục sau deploy lỗi chắc chắn giảm xuống dưới một phút"
+      - "Các bản database migration tự động tương thích ngược giữa mọi phiên bản"
+    correct_index: 1
+    explanation: "Goodhart's Law applies directly to DORA metrics: throughput metrics must always be balanced with stability metrics at the team or service level, never weaponized as individual targets."
+    explanation_vi: "Định luật Goodhart áp dụng trực tiếp với DORA metrics: nhóm chỉ số tốc độ luôn phải đọc song hành với nhóm chỉ số ổn định ở cấp dịch vụ, không dùng riêng lẻ để ép KPI cá nhân."
+  - id: q3
+    section_anchor: failure-modes
+    prompt: "Which database schema change practice preserves fast, deterministic rollback when a newly deployed service version fails in production?"
+    prompt_vi: "Kỹ thuật thay đổi schema cơ sở dữ liệu nào giúp giữ khả năng rollback nhanh và xác định khi phiên bản dịch vụ mới gặp lỗi trên production?"
+    options:
+      - "Executing DROP COLUMN immediately in the pre-deploy hook before starting new replicas"
+      - "Disabling automated migrations and editing production tables manually during incident calls"
+      - "Using the Expand-and-Contract pattern so the old application version remains compatible during rollout"
+      - "Rebuilding the container image from the latest base tag right after a failure alert fires"
+    options_vi:
+      - "Chạy ngay lệnh DROP COLUMN trong pre-deploy hook trước khi khởi chạy các replica mới"
+      - "Tắt migration tự động và sửa bảng production thủ công trong lúc xử lý sự cố"
+      - "Áp dụng mẫu Expand-and-Contract để phiên bản ứng dụng cũ vẫn tương thích trong suốt quá trình rollout"
+      - "Build lại container image từ base tag mới nhất ngay khi cảnh báo sự cố nổ ra"
+    correct_index: 2
+    explanation: "Expand-and-Contract introduces additive, backward-compatible schema changes first and removes obsolete columns only in a later release after traffic has safely stabilized."
+    explanation_vi: "Expand-and-Contract thêm thay đổi tương thích ngược trước và chỉ xóa cột cũ ở đợt phát hành sau khi hệ thống đã ổn định hoàn toàn, đảm bảo code cũ vẫn chạy được nếu cần rollback."

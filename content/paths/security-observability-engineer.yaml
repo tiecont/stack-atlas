@@ -1,0 +1,95 @@
+id: security-observability-engineer
+title: Production Security & Observability
+description: Harden production backends against modern attack classes while building high-signal structured
+  logging, Prometheus/OpenTelemetry observability, and SLO-driven reliability.
+status: published
+domain: security
+difficulty:
+  start: beginner
+  end: advanced
+modules:
+- id: security-foundations-auth
+  title: Threat Modeling, TLS, Identity & Authorization
+  group: Application & Platform Security
+  order: 1
+  domain: security
+  category: security
+  legacy_index_urls:
+  - /season-17-security-for-go-backend/index.html
+  article_ids:
+  - season-17-security-for-go-backend-01-security-mental-model
+  - season-17-security-for-go-backend-02-tls-https
+  - season-17-security-for-go-backend-03-password-storage
+  - season-17-security-for-go-backend-04-session-jwt
+  - season-17-security-for-go-backend-05-oauth2-oidc
+  - season-17-security-for-go-backend-06-authz-rbac-abac
+  - season-17-security-for-go-backend-07-input-validation-injection
+- id: security-hardening-ops
+  title: SSRF Defense, Secrets, Supply Chain & Testing
+  group: Application & Platform Security
+  order: 2
+  domain: security
+  category: security
+  article_ids:
+  - season-17-security-for-go-backend-08-ssrf-file-path
+  - season-17-security-for-go-backend-09-cors-csrf-cookies
+  - season-17-security-for-go-backend-10-secrets-key-management
+  - season-17-security-for-go-backend-11-api-abuse-rate-limit
+  - season-17-security-for-go-backend-12-supply-chain
+  - season-17-security-for-go-backend-13-security-testing
+  - season-17-security-for-go-backend-14-security-capstone
+- id: observability-telemetry
+  title: Logs, Metrics, Distributed Tracing & OTel
+  group: Observability & Reliability
+  order: 3
+  domain: observability
+  category: observability
+  legacy_index_urls:
+  - /season-15-observability/index.html
+  article_ids:
+  - season-15-observability-01-observability-mental-model
+  - season-15-observability-02-structured-logging
+  - season-15-observability-03-request-correlation
+  - season-15-observability-04-metrics-basics
+  - season-15-observability-05-red-use-method
+  - season-15-observability-06-latency-percentiles
+  - season-15-observability-07-prometheus-model
+  - season-15-observability-08-grafana-dashboards
+  - season-15-observability-09-distributed-tracing
+  - season-15-observability-10-opentelemetry
+  - season-15-observability-11-alerting-slo
+  - season-15-observability-12-observability-capstone
+- id: reliability-resilience
+  title: Reliability Patterns, Backpressure & Error Budgets
+  group: Observability & Reliability
+  order: 4
+  domain: reliability
+  category: reliability
+  legacy_index_urls:
+  - /season-11-reliability-engineering/index.html
+  article_ids:
+  - season-11-reliability-engineering-01-reliability-mental-model
+  - season-11-reliability-engineering-02-timeouts
+  - season-11-reliability-engineering-03-retry-backoff-jitter
+  - season-11-reliability-engineering-04-circuit-breaker
+  - season-11-reliability-engineering-05-bulkhead-isolation
+  - season-11-reliability-engineering-06-rate-limiting
+  - season-11-reliability-engineering-07-load-shedding
+  - season-11-reliability-engineering-08-backpressure
+  - season-11-reliability-engineering-09-retry-budget-idempotency
+  - season-11-reliability-engineering-10-health-degradation
+  - season-11-reliability-engineering-11-slo-error-budget
+  - season-11-reliability-engineering-12-reliability-capstone
+- id: network-edge-defense
+  title: Transport Security, Timeouts & Edge Proxies
+  group: Network Defense
+  order: 5
+  domain: networking
+  category: networking
+  article_ids:
+  - season-04-networking-with-go-05-dns-resolution
+  - season-04-networking-with-go-10-timeouts-deadlines-cancellation
+  - season-04-networking-with-go-11-tls-https
+  - season-04-networking-with-go-12-http2-multiplexing
+  - season-04-networking-with-go-14-reverse-proxy-gateway
+  - season-04-networking-with-go-15-grpc-debugging-lab

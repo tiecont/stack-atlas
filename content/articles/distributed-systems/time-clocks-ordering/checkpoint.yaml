@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-03-time-clocks-ordering
+article_slug: articles/distributed-systems/time-clocks-ordering
+title: "Time, Clocks và Ordering Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "logical-clocks"
+    prompt: "How do Lamport Clocks, Vector Clocks, and Hybrid Logical Clocks (HLC) differ in what they can prove about causal ordering (`A → B`) versus concurrent events across distributed nodes?"
+    prompt_vi: "Lamport Clock, Vector Clock và Hybrid Logical Clock (HLC) khác nhau như thế nào về những gì chúng có thể chứng minh liên quan tới thứ tự nhân quả (`A → B`) và sự kiện đồng thời giữa các node phân tán?"
+    options:
+      - "Lamport Clocks guarantee `A → B ⇒ L(A) < L(B)` but cannot distinguish causal vs concurrent events from the converse; Vector Clocks detect exact concurrency at the cost of per-node metadata growth; HLC combines physical wall time with a logical counter (`OnReceive`) to stay near real time while preserving happens-before monotonicity"
+      - "Lamport Clocks prove exact causality in both directions (`L(A) < L(B) ⇔ A → B`), whereas Vector Clocks only measure elapsed duration on a single host"
+      - "Hybrid Logical Clocks eliminate the need for any message exchange to establish happens-before relationships, whereas Spanner TrueTime uses pure Lamport integers"
+      - "Vector Clocks use a single fixed 64-bit integer regardless of cluster size, whereas Lamport Clocks require GPS and atomic clock hardware"
+    options_vi:
+      - "Lamport Clock đảm bảo `A → B ⇒ L(A) < L(B)` nhưng chiều ngược lại không phân biệt được nhân quả hay đồng thời; Vector Clock phát hiện chính xác tính đồng thời (conflict) nhưng metadata phình theo số node; HLC kết hợp thời gian vật lý với counter logic (`OnReceive`) để vừa bám sát giờ thật vừa giữ tính đơn điệu nhân quả"
+      - "Lamport Clock chứng minh quan hệ nhân quả chính xác theo cả hai chiều (`L(A) < L(B) ⇔ A → B`), còn Vector Clock chỉ đo khoảng thời gian trên một máy chủ duy nhất"
+      - "Hybrid Logical Clock loại bỏ nhu cầu trao đổi message để xác lập quan hệ happens-before, còn Spanner TrueTime chỉ dùng số nguyên Lamport thuần"
+      - "Vector Clock chỉ tốn đúng một số nguyên 64-bit cố định bất kể số node, còn Lamport Clock bắt buộc phải có phần cứng GPS và đồng hồ nguyên tử"
+    correct_index: 0
+    explanation: "Lamport Clocks update `L = max(L, m) + 1`, giving `A → B ⇒ L(A) < L(B)` (one-way only). Vector Clocks track per-node counters to detect concurrent conflicts precisely, while HLC (used in CockroachDB) fuses physical time with a logical counter to stay close to wall time without breaking causal monotonicity (and TrueTime uses hardware `[earliest, latest]` commit-wait bounds)."
+    explanation_vi: "Lamport Clock cập nhật `L = max(L, m) + 1`, cho suy diễn một chiều `A → B ⇒ L(A) < L(B)`. Vector Clock lưu counter theo từng node để phát hiện chính xác xung đột đồng thời, còn HLC (như CockroachDB) ghép giờ vật lý với bộ đếm logic để gần giờ thật mà vẫn bảo toàn đơn điệu nhân quả (và TrueTime dùng phần cứng chờ hết khoảng bất định `[earliest, latest]`)."
+  - id: q2
+    section_anchor: "wall-clock-khong-tuyet-doi"
+    prompt: "A Go service calculates lock lease remaining time via `time.Unix()` timestamps, and an order consumer applies incoming Kafka events blindly without version checks. In production, an NTP step causes valid leases to expire instantly and a retried `ORDER_PAID` message overwrites an already-processed `ORDER_SHIPPED` state. How should you fix both bugs?"
+    prompt_vi: "Một dịch vụ Go tính thời gian còn lại của lock lease bằng mốc `time.Unix()`, và một consumer đơn hàng áp dụng trực tiếp mọi sự kiện Kafka mà không kiểm tra version. Trên production, một cú nhảy giờ NTP làm lease đang hợp lệ hết hạn tức thì và một bản tin `ORDER_PAID` gửi lại đã ghi đè ngược trạng thái `ORDER_SHIPPED`. Cách khắc phục cả hai lỗi là gì?"
+    options:
+      - "Compare monotonic clocks across two different servers to order `ORDER_PAID` and `ORDER_SHIPPED`, and switch LWW to client-side wall clocks"
+      - "Use a monotonic clock (`time.Since` in Go) for local elapsed durations combined with NTP slewing (`chrony`) and storage-layer fencing tokens, and embed `aggregate_version` in order events applying updates conditionally via `WHERE version < $incoming_version`"
+      - "Disable NTP synchronization permanently on all nodes so crystal oscillator drift stays uniform, and sort Kafka messages by `time.Now().UnixMilli()`"
+      - "Replace PostgreSQL row versions with an unbounded Vector Clock spanning every consumer pod"
+    options_vi:
+      - "So sánh trực tiếp monotonic clock giữa hai máy chủ khác nhau để xếp thứ tự `ORDER_PAID` và `ORDER_SHIPPED`, và chuyển LWW sang đồng hồ tường ở phía client"
+      - "Chỉ dùng monotonic clock (`time.Since` trong Go) để đo khoảng thời gian cục bộ kết hợp bật NTP slewing (`chrony`) và fencing token tại tầng storage, đồng thời gắn `aggregate_version` vào event và chỉ apply khi thỏa `WHERE version < $incoming_version`"
+      - "Tắt vĩnh viễn đồng bộ NTP trên mọi máy để độ trôi thạch anh đồng đều, và sắp xếp bản tin Kafka theo `time.Now().UnixMilli()`"
+      - "Thay cột version trong PostgreSQL bằng một Vector Clock không giới hạn kích thước theo từng pod consumer"
+    correct_index: 1
+    explanation: "Wall clocks (time-of-day) drift 10–50 ppm and jump backward/forward on NTP steps, breaking duration arithmetic (`time.Unix()`); local durations must use monotonic clocks (plus `chrony` slewing and storage fencing). To stop out-of-order state regression (`ORDER_PAID` overwriting `ORDER_SHIPPED`), guard database updates with `WHERE version < $incoming_version`."
+    explanation_vi: "Đồng hồ tường tự trôi 10–50 ppm và có thể nhảy đột ngột khi NTP hiệu chỉnh, làm sai phép tính khoảng thời gian bằng `time.Unix()`; phải dùng monotonic clock (kèm `chrony` slewing và fencing tại storage). Để chặn state regression (`ORDER_PAID` đè ngược `ORDER_SHIPPED`), kẹp `aggregate_version` và cập nhật có điều kiện `WHERE version < $incoming_version`."
+  - id: q3
+    section_anchor: "version-numbers"
+    prompt: "When designing ordering guarantees for typical business entities (orders, accounts) in a distributed backend, what is the most pragmatic production rule regarding clocks and scope?"
+    prompt_vi: "Khi thiết kế đảm bảo thứ tự cho các thực thể nghiệp vụ phổ biến (đơn hàng, tài khoản) trong hệ backend phân tán, quy tắc thực dụng nhất cho production về đồng hồ và phạm vi thứ tự là gì?"
+    options:
+      - "Demand a single global total order across all unrelated entities using wall-clock timestamps synced by NTP"
+      - "Always hand-roll a full Vector Clock across all microservices for every database table"
+      - "Scope ordering per business aggregate/key using a monotonic `version` column with database Compare-And-Swap (adding HLC when cross-node causal ordering is needed), and treat wall-clock timestamps strictly as observability/audit hints rather than causal truth"
+      - "Rely on Last-Write-Wins (LWW) with client wall clocks whenever `ntp_offset_seconds` stays below 500ms"
+    options_vi:
+      - "Yêu cầu một thứ tự toàn cục duy nhất cho mọi thực thể không liên quan bằng timestamp đồng hồ tường đồng bộ qua NTP"
+      - "Luôn tự cài đặt một Vector Clock đầy đủ phủ toàn bộ microservice cho mọi bảng dữ liệu"
+      - "Xác định phạm vi thứ tự theo từng aggregate/key nghiệp vụ bằng cột `version` tăng dần kết hợp Compare-And-Swap trong database (bổ sung HLC khi cần sắp xếp nhân quả liên node), và chỉ dùng wall-clock timestamp cho log/observability chứ không coi là chân lý nhân quả"
+      - "Tin dùng Last-Write-Wins (LWW) theo đồng hồ client miễn là chỉ số `ntp_offset_seconds` dưới 500ms"
+    correct_index: 2
+    explanation: "Most business domains do not need expensive global ordering or custom Vector Clocks. Per-aggregate monotonic version numbers with CAS (and HLC for multi-node DB ordering) cleanly block stale overwrites and state regressions, while wall clocks remain useful for human-readable logs and audit UIs."
+    explanation_vi: "Phần lớn bài toán nghiệp vụ không cần thứ tự toàn cục tốn kém hay tự viết Vector Clock. Cột `version` tăng dần theo từng aggregate kết hợp CAS (và HLC cho database liên node) đủ chặn ghi đè cũ và state regression gọn gàng, còn wall clock chỉ nên dùng cho log và giao diện audit."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-05-rwmutex
+article_slug: articles/golang/rwmutex
+title: "RWMutex Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "When a writer calls Lock() on a sync.RWMutex while active readers hold RLock(), how does Go's writer-preferring design handle newly arriving RLock() calls?"
+    prompt_vi: "Khi một writer gọi Lock() trên sync.RWMutex trong lúc các reader hiện tại đang giữ RLock(), thiết kế writer-preferring của Go xử lý các lệnh RLock() đến sau như thế nào?"
+    options:
+      - "New RLock() callers block behind the pending writer so active readers drain without starving the writer"
+      - "New RLock() callers bypass the pending writer immediately while at least one reader holds the read lock"
+      - "Active readers are preemptively aborted with an error so the writer acquires exclusive access under 1ms"
+      - "The RWMutex converts itself into a copy-on-write snapshot so both new readers and the writer run together"
+    options_vi:
+      - "Các lệnh RLock() mới bị chặn sau writer đang chờ để reader cũ rút hết, tránh writer bị bỏ đói"
+      - "Các lệnh RLock() mới vượt qua writer ngay lập tức miễn là vẫn còn ít nhất một reader đang giữ khóa đọc"
+      - "Các reader đang chạy bị ngắt cưỡng bức kèm lỗi để writer giành quyền độc quyền trong dưới 1ms"
+      - "RWMutex tự chuyển thành copy-on-write snapshot để cả reader mới và writer chạy đồng thời không chặn"
+    correct_index: 0
+    explanation: "Writer-preferring queuing blocks incoming RLock() calls once a writer invokes Lock(), preventing writer starvation—at the cost that a slow existing reader plus a waiting writer can queue all new readers behind them."
+    explanation_vi: "Cơ chế writer-preferring chặn mọi RLock() mới ngay khi có writer gọi Lock() để chống writer starvation; hệ quả là nếu một reader cũ giữ khóa lâu trong lúc có writer đứng chờ, mọi reader mới cũng bị chặn dây chuyền."
+  - id: q2
+    section_anchor: s3
+    prompt: "Goroutine A holds RLock() and calls a helper that invokes RLock() recursively on the same sync.RWMutex, while Goroutine B concurrently calls Lock(). Both hang forever. Why?"
+    prompt_vi: "Goroutine A đang giữ RLock() rồi gọi một hàm phụ lại gọi RLock() đệ quy trên cùng sync.RWMutex, trong lúc Goroutine B gọi Lock(). Cả hai treo vĩnh viễn. Vì sao?"
+    options:
+      - "sync.RWMutex permits only one reader per OS thread, so A's second RLock() always self-deadlocks alone"
+      - "Writer B blocks A's nested RLock() via writer priority while waiting on A's outer RUnlock() (circular wait)"
+      - "Recursive RLock() overflows the 16-bit readerCount field and puts the RWMutex into permanent starvation"
+      - "B's Lock() silently upgrades A's outer RLock() into a write lock that expects Unlock() instead of RUnlock()"
+    options_vi:
+      - "sync.RWMutex chỉ cho phép đúng một reader trên mỗi OS thread nên lệnh RLock() thứ hai của A luôn tự kẹt"
+      - "Writer B chặn RLock() bên trong của A do ưu tiên ghi trong khi vẫn chờ A gọi RUnlock() ngoài cùng"
+      - "Gọi RLock() đệ quy làm tràn trường readerCount 16-bit và đẩy RWMutex vào starvation vĩnh viễn"
+      - "Lệnh Lock() của B âm thầm nâng cấp RLock() ngoài của A thành write lock đòi phải gọi Unlock()"
+    correct_index: 1
+    explanation: "Recursive RLock() is illegal on Go's sync.RWMutex: once writer B announces Lock(), A's inner RLock() waits for B while B waits for A's outer RUnlock(), forming an unbreakable deadlock."
+    explanation_vi: "Tuyệt đối không gọi RLock() lồng nhau trên sync.RWMutex: khi writer B đứng chờ ưu tiên ghi, lệnh RLock() thứ hai của A bị chặn sau B còn B lại chờ A nhả RLock() ngoài cùng, tạo circular wait vĩnh viễn."
+  - id: q3
+    section_anchor: s4
+    prompt: "On a 64-vCPU server running tens of thousands of 20ns config lookups/sec with rare reloads, why can sync.RWMutex lag behind atomic.Pointer[T] even with no active writer?"
+    prompt_vi: "Trên máy chủ 64 vCPU chạy hàng chục nghìn lượt tra cứu cấu hình 20ns/giây và rất ít khi ghi đè, vì sao sync.RWMutex vẫn kém hơn atomic.Pointer[T] dù không có writer nào chạy?"
+    options:
+      - "RWMutex issues a blocking Linux futex syscall on every RLock() even when zero writers are waiting"
+      - "RWMutex allocates a fresh tracking slice on the heap per reader to record goroutine ownership"
+      - "RWMutex serializes all readers across NUMA sockets unless GOMAXPROCS is reduced to the socket count"
+      - "RLock()/RUnlock() bounce the shared readerCount cache line across cores; atomic.Pointer[T] is lock-free"
+    options_vi:
+      - "RWMutex luôn phát sinh lệnh futex syscall chặn luồng ở mọi lần RLock() kể cả khi không có writer"
+      - "RWMutex cấp phát một slice theo dõi mới trên heap cho từng reader để lưu danh tính goroutine"
+      - "RWMutex ép mọi reader chạy tuần tự giữa các NUMA socket trừ khi hạ GOMAXPROCS về đúng số socket"
+      - "RLock()/RUnlock() gây cache-line bouncing trên readerCount đa nhân, còn atomic.Pointer[T] là lock-free"
+    correct_index: 3
+    explanation: "Every RLock/RUnlock atomically increments/decrements the same readerCount word, causing heavy L1/L2 cache-line bouncing across 64 cores; publishing immutable snapshots via atomic.Pointer[T] scales reads linearly without shared writes."
+    explanation_vi: "Mỗi lệnh RLock/RUnlock đều cập nhật atomic vào cùng biến readerCount gây cache-line bouncing dữ dội trên 64 nhân; công bố snapshot bất biến bằng atomic.Pointer[T] giúp đọc scale tuyến tính không còn ghi tranh chấp."

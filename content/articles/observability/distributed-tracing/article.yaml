@@ -6,16 +6,25 @@ domain: observability
 category: observability
 tags:
 - observability
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: observability
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-observability-telemetry
+- path_id: security-observability-engineer
+  module_id: observability-telemetry
+prerequisites:
+- season-15-observability-08-grafana-dashboards
+related:
+- season-13-microservices-architecture-08-observability-across-services
+- season-15-observability-10-opentelemetry
+- season-15-observability-11-alerting-slo
+checkpoint_id: articles/observability/distributed-tracing
 status: published
 url: /articles/observability/distributed-tracing/
 authors:
 - tiecont
 legacy_urls:
 - /season-15-observability/09-distributed-tracing.html
+created_at: '2026-05-24'
+updated_at: '2026-09-22'
 schema_version: 1

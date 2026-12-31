@@ -1,3 +1,117 @@
-<section id="forward-flow"><h2>Forward flow</h2><div class="diagram"><pre>Create Order -&gt; Reserve Stock -&gt; Charge Payment -&gt; Confirm
-      |              |              |
- cancel order   release stock    refund payment</pre></div></section><section id="compensation"><h2>Compensation</h2><p>Compensation không phải time travel. Nó là business action mới để sửa hậu quả của bước trước.</p></section><section id="state-machine"><h2>State machine</h2><p>Saga nên có trạng thái rõ ràng và có thể resume sau crash, thay vì chỉ là chuỗi function call trong memory.</p></section>
+<p class="lead"><strong>Saga Pattern</strong> phá vỡ một giao dịch phân tán dài thành một chuỗi các <strong>Local ACID Transactions</strong> liên tiếp trên từng service. Khi một bước ở giữa thất bại, Saga không "quay ngược thời gian" như database rollback mà thực thi chuỗi <strong>Compensating Transactions</strong> theo chiều ngược lại để đưa hệ thống về trạng thái nhất quán về mặt nghiệp vụ.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Chuỗi Saga gồm các bước Compensatable, Pivot Transaction và Retryable Transactions cùng chiều bù trừ Compensation">
+    <defs>
+      <marker id="dtx-arr-5" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Phân loại Bước trong Saga: Compensatable -&gt; Pivot -&gt; Retryable</text>
+    <rect x="18" y="48" width="128" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="82" y="69" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">T1: Create Order</text>
+    <text x="82" y="84" text-anchor="middle" fill="#0369a1" font-size="9">Compensatable</text>
+    <rect x="174" y="48" width="132" height="48" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="240" y="69" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">T2: Reserve Stock</text>
+    <text x="240" y="84" text-anchor="middle" fill="#0369a1" font-size="9">Compensatable</text>
+    <rect x="334" y="44" width="138" height="56" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+    <text x="403" y="67" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">T3: Charge Card</text>
+    <text x="403" y="84" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">PIVOT (Go / No-Go)</text>
+    <rect x="500" y="48" width="124" height="48" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="562" y="69" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">T4: Confirm &amp; Ship</text>
+    <text x="562" y="84" text-anchor="middle" fill="#166534" font-size="9">Retryable (Forward)</text>
+    <rect x="18" y="128" width="128" height="44" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="82" y="148" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">C1: Cancel Order</text>
+    <text x="82" y="162" text-anchor="middle" fill="#334155" font-size="9">Idempotent Undo</text>
+    <rect x="174" y="128" width="132" height="44" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="240" y="148" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">C2: Release Stock</text>
+    <text x="240" y="162" text-anchor="middle" fill="#334155" font-size="9">Idempotent Undo</text>
+    <line x1="146" y1="72" x2="172" y2="72" stroke="#0284c7" stroke-width="2" marker-end="url(#dtx-arr-5)"/>
+    <line x1="306" y1="72" x2="332" y2="72" stroke="#0284c7" stroke-width="2" marker-end="url(#dtx-arr-5)"/>
+    <line x1="472" y1="72" x2="498" y2="72" stroke="#16a34a" stroke-width="2" marker-end="url(#dtx-arr-5)"/>
+    <path d="M 403 100 L 403 150 L 308 150" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#dtx-arr-5)"/>
+    <line x1="174" y1="150" x2="148" y2="150" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#dtx-arr-5)"/>
+    <text x="498" y="152" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">T3 Fail -&gt; Backward Recovery</text>
+  </svg>
+  <figcaption>Mọi Saga hợp lệ đều có điểm xoay (Pivot Transaction): các bước trước Pivot có thể bù trừ ngược, các bước sau Pivot bắt buộc tiến tới bằng retry.</figcaption>
+</figure>
+
+<section id="saga-anatomy">
+  <h2>1. Ba loại bước trong Saga và Sự vắng mặt của Isolation (ACD thay vì ACID)</h2>
+  <p>Trong thiết kế Saga (Chris Richardson / Hector Garcia-Molina), mọi bước đều rơi vào đúng một trong ba nhóm: <strong>Compensatable Transactions</strong> (có hành động bù trừ <code>C_i</code> rõ ràng nếu bước sau lỗi, ví dụ tạo đơn <code>PENDING</code> hay giữ hàng tạm thời), <strong>Pivot Transaction</strong> (điểm quyết định không thể hoàn tác nhẹ nhàng — nếu Pivot thất bại thì chạy bù trừ ngược; nếu Pivot thành công thì Saga chắc chắn hoàn tất, ví dụ bước trừ tiền thẻ), và <strong>Retryable Transactions</strong> (các bước sau Pivot như xác nhận đơn, gửi hóa đơn — chúng phải được thiết kế để luôn thành công thông qua retry không mất mát).</p>
+  <p>Đánh đổi quan trọng nhất của Saga là <strong>thiếu Isolation (chỉ có A-C-D)</strong>: vì mỗi local transaction đã <code>COMMIT</code> ngay lập tức, các tiến trình khác có thể thấy dữ liệu trung gian (ví dụ khách hàng khác nhìn thấy số tồn kho bị giảm tạm thời bởi một đơn hàng sắp bị hủy vì thẻ hết tiền). Vì thế, ứng dụng phải chủ động thiết kế các <strong>Semantic Locks</strong> như trạng thái <code>APPROVAL_PENDING</code> hay bảng <code>inventory_reservations</code> có thời hạn <code>expires_at</code>.</p>
+</section>
+
+<section id="isolation-countermeasures">
+  <h2>2. Các dị thường Isolation trong Saga và Biện pháp đối phó</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Dị thường (Anomaly)</th>
+        <th>Mô tả hiện tượng</th>
+        <th>Biện pháp đối phó (Countermeasure)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Lost Updates</strong></td>
+        <td>Saga B ghi đè dữ liệu mà Saga A đang xử lý giữa chừng</td>
+        <td><strong>Semantic Lock:</strong> đánh dấu bản ghi trạng thái <code>PENDING</code>/<code>LOCKED</code> và từ chối sửa đồng thời</td>
+      </tr>
+      <tr>
+        <td><strong>Dirty Reads</strong></td>
+        <td>Người dùng thấy đơn hàng đã trừ tiền trước khi Saga hoàn tất rồi lại biến mất</td>
+        <td>Hiển thị rõ trạng thái <code>Đang xử lý</code> trên UI và chỉ chốt sau Pivot</td>
+      </tr>
+      <tr>
+        <td><strong>Out-of-order Compensation</strong></td>
+        <td>Lệnh bù trừ <code>CancelReserve(order_1)</code> đến trước lệnh <code>Reserve(order_1)</code></td>
+        <td>Lưu tombstone hủy (<code>CANCELLED</code>) trong Inventory DB để lệnh <code>Reserve</code> đến trễ bị từ chối ngay</td>
+      </tr>
+      <tr>
+        <td><strong>Non-idempotent Undo</strong></td>
+        <td>Lệnh bù trừ chạy 2 lần cộng tồn kho thành +2 thay vì +1</td>
+        <td>Mọi hành động bù trừ bắt buộc idempotent theo <code>(saga_id, step_id)</code></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="saga-persistence-code">
+  <h2>3. Lưu bền vững Trạng thái Saga trong Database thay vì RAM</h2>
+  <p>Đừng viết Saga như một hàm Go chạy tuyến tính trong RAM (vì pod có thể restart ở giây thứ 2). Hãy lưu bảng <code>saga_instances</code> để worker khôi phục và tiếp tục đúng bước đang dở.</p>
+  <pre><code class="language-sql">CREATE TABLE saga_instances (
+    saga_id         UUID        PRIMARY KEY,
+    saga_type       TEXT        NOT NULL,
+    current_step    INT         NOT NULL,
+    status          TEXT        NOT NULL CHECK (status IN ('RUNNING','COMPENSATING','COMPLETED','FAILED')),
+    payload         JSONB       NOT NULL,
+    last_error      TEXT,
+    next_retry_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_saga_recoverable
+    ON saga_instances (next_retry_at)
+    WHERE status IN ('RUNNING', 'COMPENSATING');</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Những sai lầm kinh điển khi cài đặt Saga</h2>
+  <ul>
+    <li><strong>Coi Compensation là <code>DELETE</code> dữ liệu:</strong> Trong tài chính và e-commerce, không xóa bản ghi đơn hàng hay bút toán thanh toán đã phát sinh; bù trừ là thêm trạng thái <code>CANCELLED</code> hoặc bút toán hoàn tiền đảo ngược (audit trail nguyên vẹn).</li>
+    <li><strong>Không thể bù trừ bước gửi Email/SMS đã đặt trước Pivot:</strong> Bạn không thể "thu hồi" email đã gửi vào hộp thư khách hàng. Luôn đẩy các hành động không thể hoàn tác ra phía <strong>sau Pivot Transaction</strong>.</li>
+    <li><strong>Bỏ quên Recovery cho chính bước Compensation:</strong> Bản thân bước hoàn kho <code>C2</code> cũng có thể gặp lỗi mạng! Bước bù trừ bắt buộc phải được retry có giới hạn kèm alert vận hành (DLQ/manual intervention) nếu thất bại kéo dài.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Đặt Pivot Transaction đúng vị trí</strong>Mọi hành động không thể bù trừ (gửi email xác nhận, cấp quyền tải nội dung số, đẩy vận đơn) phải đứng sau Pivot; mọi hành động đứng trước Pivot phải có trạng thái giữ chỗ tạm thời (Semantic Lock) và hàm bù trừ idempotent.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Thiết kế Saga Bền vững</h2>
+  <ul class="checklist">
+    <li>Xác định rõ từng bước thuộc loại Compensatable, Pivot hay Retryable.</li>
+    <li>Sử dụng Semantic Lock (<code>PENDING</code>, reservation có TTL) để xử lý an toàn việc thiếu Isolation.</li>
+    <li>Mọi bước tiến và bước bù trừ đều hỗ trợ idempotency và xử lý được tình huống lệnh hủy đến trước lệnh tạo.</li>
+    <li>Trạng thái Saga được lưu bền vững trên DB (hoặc workflow engine như Temporal) để resume an toàn sau crash.</li>
+  </ul>
+</section>

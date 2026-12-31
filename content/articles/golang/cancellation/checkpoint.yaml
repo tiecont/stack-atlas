@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-16-cancellation
+article_slug: articles/golang/cancellation
+title: "Cancellation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "How does cancellation propagate across a hierarchy of contexts built with context.WithCancel and context.WithTimeout?"
+    prompt_vi: "Tín hiệu cancellation lan truyền trong cây context tạo bằng context.WithCancel và context.WithTimeout theo quy tắc nào?"
+    options:
+      - "Cancelling any child context automatically cancels its parent context and all sibling tasks"
+      - "Cancellation travels only one hop down; grandchildren must register separately on the root"
+      - "Cancelling a parent cancels all descendant children; cancelling a child never cancels parent or siblings"
+      - "Cancellation fires only after every child goroutine finishes its in-flight database statement"
+    options_vi:
+      - "Cancel một child context bất kỳ sẽ tự động cancel parent context cùng toàn bộ tác vụ anh em"
+      - "Cancellation chỉ truyền xuống đúng một cấp; các context cháu phải đăng ký riêng với root"
+      - "Cancel parent sẽ cancel toàn bộ child nhánh dưới; cancel một child không ảnh hưởng tới parent hay sibling"
+      - "Cancellation chỉ kích hoạt sau khi mọi goroutine con hoàn tất xong câu lệnh database đang chạy"
+    correct_index: 2
+    explanation: "Contexts form a downward cancellation tree: cancelling a parent request immediately cancels all derived child contexts, while cancelling one child stays scoped to that subtree."
+    explanation_vi: "Context tạo thành cây truyền tín hiệu một chiều từ trên xuống: hủy parent sẽ hủy mọi child phụ thuộc bên dưới, còn hủy một child không làm dừng cha hay các nhánh song song khác."
+  - id: q2
+    section_anchor: s5
+    prompt: "A client disconnects 100ms into a heavy export request, cancelling r.Context(). Yet the worker's tight CPU loop keeps burning a full core for 20 seconds despite receiving ctx. Why?"
+    prompt_vi: "Client ngắt kết nối sau 100ms gọi API xuất dữ liệu nặng, khiến r.Context() bị hủy. Nhưng vòng lặp CPU của worker vẫn đốt trọn một nhân suốt 20 giây dù đã nhận ctx. Vì sao?"
+    options:
+      - "Go cancellation is cooperative; the runtime never kills goroutines, so code must poll ctx.Done()/ctx.Err()"
+      - "r.Context() cancels only when http.Server.ReadTimeout fires, never on early client TCP disconnects"
+      - "The scheduler delays ctx.Done() channel closure while a goroutine runs pure arithmetic instructions"
+      - "CPU loops cannot observe ctx.Done() unless they register an explicit callback via context.AfterFunc"
+    options_vi:
+      - "Cancellation trong Go là cooperative; runtime không tự kill goroutine nên code phải tự kiểm tra ctx.Done()/ctx.Err()"
+      - "r.Context() chỉ hủy khi hết http.Server.ReadTimeout chứ không hủy khi client ngắt TCP sớm"
+      - "Scheduler trì hoãn việc đóng channel ctx.Done() trong lúc goroutine chạy vòng lặp tính toán thuần"
+      - "Vòng lặp CPU không quan sát được ctx.Done() trừ khi đăng ký callback qua context.AfterFunc"
+    correct_index: 0
+    explanation: "Go never forcibly kills goroutines (which would corrupt locks or partial state); compute loops must cooperatively check ctx.Done() or ctx.Err() at safe boundaries and return early."
+    explanation_vi: "Go không kill goroutine tùy tiện để tránh hỏng lock hay trạng thái dở dang; goroutine phải chủ động kiểm tra tín hiệu cancellation ở điểm phù hợp rồi tự return."
+  - id: q3
+    section_anchor: s4
+    prompt: "When a goroutine returns early upon observing <-ctx.Done(), what cleanup responsibility still belongs to the goroutine?"
+    prompt_vi: "Khi một goroutine return sớm ngay khi nhận tín hiệu <-ctx.Done(), trách nhiệm dọn dẹp nào vẫn thuộc về bản thân goroutine đó?"
+    options:
+      - "None, because closing ctx.Done() automatically closes open files and unlocks held mutexes"
+      - "Running local cleanup via defer (closing files, releasing semaphores, rolling back partial state)"
+      - "Calling close(ctx.Done()) manually before returning so the parent frees the signal channel"
+      - "Invoking runtime.GC() immediately after ctx.Err() to reclaim cancelled request buffers on time"
+    options_vi:
+      - "Không cần thêm gì vì đóng ctx.Done() tự động đóng các file đang mở và mở mọi mutex đang giữ"
+      - "Dọn dẹp tài nguyên cục bộ qua defer (đóng file, nhả semaphore, rollback trạng thái dở dang)"
+      - "Tự gọi close(ctx.Done()) trước khi thoát để parent giải phóng channel tín hiệu"
+      - "Gọi runtime.GC() ngay sau khi gặp ctx.Err() để thu hồi kịp thời bộ đệm của request bị hủy"
+    correct_index: 1
+    explanation: "Context cancellation only signals that work is no longer needed; it never closes files, releases semaphores, or rolls back local state automatically, so defer cleanup remains essential."
+    explanation_vi: "Context cancellation không tự đóng file, nhả semaphore hay rollback trạng thái của bạn; luôn cần defer để đảm bảo dọn sạch tài nguyên cục bộ khi thoát sớm."

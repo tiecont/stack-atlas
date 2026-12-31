@@ -1,0 +1,88 @@
+id: nestjs-typescript-architecture
+title: TypeScript, NestJS & API Architecture
+description: Architect maintainable TypeScript APIs with NestJS dependency injection, request pipelines,
+  Modular Monolith DDD, PostgreSQL FORCE RLS transactions, Redis caching, and enterprise auth.
+status: published
+domain: nestjs
+difficulty:
+  start: beginner
+  end: advanced
+modules:
+- id: nestjs-core-pipeline
+  title: NestJS DI, Request Pipeline & Modular DDD
+  group: NestJS Core
+  order: 1
+  domain: nestjs
+  category: backend-frameworks
+  article_ids:
+  - nestjs-architecture-di
+  - nestjs-request-pipeline
+  - nestjs-validation-openapi
+  - nestjs-modular-monolith-ddd
+- id: nestjs-data-security-ops
+  title: PostgreSQL RLS, Auth/RBAC & Production Ops
+  group: NestJS Core
+  order: 2
+  domain: nestjs
+  category: backend-frameworks
+  article_ids:
+  - nestjs-postgres-rls-transactions
+  - nestjs-auth-sessions-rbac
+  - nestjs-testing-observability
+  - nestjs-production-capstone
+- id: nestjs-architecture-ddd
+  title: Clean Architecture, DDD & Modular Monolith Patterns
+  group: Architecture & Data
+  order: 3
+  domain: architecture
+  category: architecture
+  article_ids:
+  - season-23-architecture-patterns-01-architecture-mental-model
+  - season-23-architecture-patterns-02-layered-architecture
+  - season-23-architecture-patterns-03-clean-hexagonal
+  - season-23-architecture-patterns-04-ddd-bounded-context
+  - season-23-architecture-patterns-05-aggregate-invariants
+  - season-23-architecture-patterns-06-cqrs
+  - season-23-architecture-patterns-09-modular-monolith
+  - season-23-architecture-patterns-11-architecture-decisions
+- id: nestjs-postgres-rls-sql
+  title: PostgreSQL Transactions, Locking & Indexing
+  group: Architecture & Data
+  order: 4
+  domain: postgresql
+  category: databases
+  article_ids:
+  - season-06-postgresql-with-go-01-postgres-mental-model
+  - season-06-postgresql-with-go-05-schema-migrations
+  - season-06-postgresql-with-go-06-transactions
+  - season-06-postgresql-with-go-07-isolation-levels
+  - season-06-postgresql-with-go-08-locking-concurrency
+  - season-06-postgresql-with-go-09-indexes
+  - season-06-postgresql-with-go-10-explain-analyze
+  - season-06-postgresql-with-go-13-constraints-invariants
+- id: nestjs-redis-caching
+  title: Redis Caching & Stampede Protection
+  group: Caching & Security
+  order: 5
+  domain: redis
+  category: caching
+  article_ids:
+  - season-07-redis-caching-01-cache-mental-model
+  - season-07-redis-caching-03-redis-data-types
+  - season-07-redis-caching-04-key-design-ttl
+  - season-07-redis-caching-05-cache-aside
+  - season-07-redis-caching-08-stampede-singleflight
+- id: nestjs-api-security
+  title: Web API Security, Sessions, OAuth2 & RBAC
+  group: Caching & Security
+  order: 6
+  domain: security
+  category: security
+  article_ids:
+  - season-17-security-for-go-backend-01-security-mental-model
+  - season-17-security-for-go-backend-03-password-storage
+  - season-17-security-for-go-backend-04-session-jwt
+  - season-17-security-for-go-backend-05-oauth2-oidc
+  - season-17-security-for-go-backend-06-authz-rbac-abac
+  - season-17-security-for-go-backend-07-input-validation-injection
+  - season-17-security-for-go-backend-09-cors-csrf-cookies

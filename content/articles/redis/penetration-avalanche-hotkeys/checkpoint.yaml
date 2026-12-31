@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-09-penetration-avalanche-hotkeys
+article_slug: articles/redis/penetration-avalanche-hotkeys
+title: "Cache Penetration, Avalanche và Hot Keys Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-penetration
+    prompt: "A bot floods GET /users/{id} with millions of nonexistent IDs. Redis CPU and RAM stay calm, miss rate spikes, and PostgreSQL QPS surges with 99% of queries returning 0 rows. What pattern is this and what is the 3-layer defense?"
+    prompt_vi: "Bot liên tục bắn hàng triệu request GET /users/{id} với ID không tồn tại. CPU và RAM Redis vẫn ổn, miss rate tăng vọt và QPS PostgreSQL bùng nổ với 99% truy vấn trả 0 dòng. Đây là hình thái gì và phòng thủ 3 lớp ra sao?"
+    options:
+      - "Cache Avalanche; defend by raising all cache TTLs to 24 hours uniformly without jitter or API input validation."
+      - "Cache Penetration; defend with strict input validation, short-TTL Negative Caching (15–60 s), and a Bloom Filter for unbounded random-ID floods."
+      - "Hot Key Skew; defend by replicating the nonexistent IDs across 8 Redis Cluster shards using Key Salting."
+      - "Cache Penetration; defend by storing 10-minute negative cache sentinels under allkeys-lru without validating UUID formats."
+    options_vi:
+      - "Cache Avalanche; phòng thủ bằng cách nâng đồng loạt TTL lên 24 giờ mà không cần jitter hay kiểm tra đầu vào API."
+      - "Cache Penetration; phòng thủ 3 lớp gồm lọc chặt định dạng đầu vào, Negative Caching TTL ngắn (15–60 giây) và Bloom Filter cho bão ID ngẫu nhiên cực lớn."
+      - "Hot Key Skew; phòng thủ bằng cách nhân bản các ID không tồn tại ra 8 shard Redis Cluster bằng Key Salting."
+      - "Cache Penetration; phòng thủ bằng cách lưu negative cache 10 phút dưới allkeys-lru mà không cần lọc định dạng UUID."
+    correct_index: 1
+    explanation: "Cache Penetration bypasses Redis because nonexistent DB rows aren't cached. Input validation rejects malformed IDs cheaply, short-TTL negative caching absorbs repeated missing keys, and Bloom Filters protect RAM against millions of unique fake IDs."
+    explanation_vi: "Cache Penetration xuyên thẳng qua cache vì bản ghi không tồn tại không được lưu. Validate đầu vào chặn request rác sớm, negative cache TTL ngắn hấp thụ truy vấn lặp ID rỗng, còn Bloom Filter bảo vệ RAM trước hàng triệu ID giả ngẫu nhiên."
+  - id: q2
+    section_anchor: 4-metrics-tr-c-thu-t-ng
+    prompt: "A 12-shard Redis Cluster dashboard reports avg(redis_cpu_usage) = 16%, hit ratio = 98%, and an idle PostgreSQL—yet API p99 latency and Redis timeouts explode. What incident is hidden by the average metric and how do you fix it?"
+    prompt_vi: "Dashboard cụm Redis Cluster 12 shard báo avg(redis_cpu_usage) = 16%, hit ratio = 98% và PostgreSQL nhàn rỗi—nhưng p99 API và timeout Redis bùng phát. Sự cố nào bị con số trung bình che khuất và hướng xử lý là gì?"
+    options:
+      - "Cache Penetration: nonexistent IDs are bypassing all 12 Redis shards and flooding PostgreSQL with 0-row lookups."
+      - "Cache Avalanche: all 12 shards expired their keyspace simultaneously and dropped overall hit ratio to 0%."
+      - "Hot Key Skew pinning 1 shard at 100% CPU/NIC while 11 sit idle; alert on max by (shard) and use 2–5s L1 cache or Key Salting."
+      - "Shard under-provisioning: adding 12 more Cluster shards without renaming the hot key automatically splits its traffic across 24 shards."
+    options_vi:
+      - "Cache Penetration: các ID không tồn tại đang xuyên qua cả 12 shard Redis và làm ngập PostgreSQL bằng truy vấn 0 dòng."
+      - "Cache Avalanche: cả 12 shard hết hạn đồng loạt toàn bộ keyspace khiến hit ratio toàn cụm rơi thẳng về 0%."
+      - "Hot Key Skew ép 1 shard chạm 100% CPU/NIC trong khi 11 shard rảnh; cảnh báo max by (shard) và dùng L1 cache 2–5s hoặc Key Salting."
+      - "Thiếu shard: thêm 12 shard Cluster nữa mà giữ nguyên tên hot key sẽ tự động chia đều lưu lượng của nó ra 24 shard."
+    correct_index: 2
+    explanation: "One key always hashes to one slot on one Redis Cluster shard, so cluster-wide averages hide a shard pegged at 99% CPU or NIC saturation. Alert on max-per-shard metrics and absorb hot reads with short-TTL L1 local cache or salted replicas."
+    explanation_vi: "Một khóa luôn rơi vào đúng 1 hash slot trên 1 shard, nên trung bình toàn cụm che lấp hoàn toàn shard bị kẹt 99% CPU hoặc nghẽn NIC. Cần cảnh báo theo max từng shard và giảm tải bằng L1 local cache hoặc Key Salting."
+  - id: q3
+    section_anchor: 2-avalanche
+    prompt: "Why is the allkeys-lfu eviction policy generally preferred over allkeys-lru on a cache cluster exposed to one-off key scans or short-TTL negative-cache bursts?"
+    prompt_vi: "Vì sao chính sách eviction allkeys-lfu thường được ưu tiên hơn allkeys-lru trên cụm cache dễ gặp bão quét khóa một lần hoặc negative-cache ngắn hạn?"
+    options:
+      - "allkeys-lfu is scan-resistant: keeps truly frequent hot keys instead of letting one-off keys evict them, and enables --hotkeys."
+      - "allkeys-lfu never evicts any key at maxmemory and transparently extends Redis memory onto OS swap space."
+      - "allkeys-lru only evicts keys carrying an explicit EXPIRE TTL and throws OOM errors on immortal keys."
+      - "allkeys-lfu automatically injects 20% random jitter into every key's TTL to prevent synchronized Cache Avalanches."
+    options_vi:
+      - "allkeys-lfu chống quét (scan-resistant): giữ các khóa tần suất cao thay vì để khóa dùng một lần đẩy bật, đồng thời hỗ trợ --hotkeys."
+      - "allkeys-lfu không bao giờ đuổi khóa khi chạm maxmemory mà tự động mở rộng bộ nhớ Redis sang phân vùng swap của OS."
+      - "allkeys-lru chỉ đuổi các khóa có EXPIRE TTL tường minh và ném lỗi OOM nếu gặp khóa không có TTL."
+      - "allkeys-lfu tự động cộng thêm 20% jitter ngẫu nhiên vào TTL của mọi khóa để ngăn Cache Avalanche đồng loạt."
+    correct_index: 0
+    explanation: "Under allkeys-lru, millions of one-time scan or negative-cache keys appear 'most recently used' and flush genuinely hot working-set keys out of RAM. allkeys-lfu prioritizes frequency so one-hit keys evict first."
+    explanation_vi: "Dưới allkeys-lru, hàng triệu khóa quét một lần hay negative cache được xem là mới nhất nên đẩy bật hết các khóa nóng hợp lệ khỏi RAM. allkeys-lfu dựa theo tần suất truy cập nên bảo vệ working set nóng và hỗ trợ --hotkeys."

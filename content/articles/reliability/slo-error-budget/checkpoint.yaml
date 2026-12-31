@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-11-slo-error-budget
+article_slug: articles/reliability/slo-error-budget
+title: "SLI, SLO và Error Budget Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: sli-slo-sla
+    prompt: "How do SLI, SLO, and SLA differ, and why should user-facing Availability SLIs be measured at the Edge Load Balancer / API Gateway rather than solely inside a Go handler?"
+    prompt_vi: "SLI, SLO và SLA khác nhau ra sao, và vì sao Availability SLI hướng người dùng nên được đo tại tầng Edge Load Balancer / API Gateway thay vì chỉ đo bên trong Go handler?"
+    options:
+      - "SLI is the measured good/valid ratio, SLO is the internal reliability target (defining Error Budget = 1 - SLO), and SLA is the external legal/commercial contract; measuring only inside Go misses DNS, TLS, Ingress 502, and Pod crash failures that users actually experience"
+      - "SLA is always stricter than SLO, and measuring inside Go handlers captures 100% of external DNS and TLS handshake failures"
+      - "SLI is the monthly financial penalty paid to customers, whereas SLO is the raw Prometheus counter"
+      - "Measuring SLIs at the Edge requires counting every 404 Not Found from web crawlers as a server outage"
+    options_vi:
+      - "SLI là chỉ số đo lường thực tế (good/valid), SLO là mục tiêu nội bộ (quyết định Error Budget = 1 - SLO), còn SLA là cam kết thương mại/pháp lý với khách hàng; chỉ đo trong Go handler sẽ bỏ sót toàn bộ lỗi DNS, TLS, Ingress 502 và Pod crash mà người dùng thực sự gặp phải"
+      - "SLA luôn chặt chẽ hơn SLO, và đo bên trong Go handler bắt được 100% lỗi DNS cũng như bắt tay TLS bên ngoài"
+      - "SLI là khoản bồi thường tài chính hàng tháng cho khách hàng, còn SLO là bộ đếm Prometheus thô"
+      - "Đo SLI tại tầng Edge bắt buộc phải tính mọi lỗi 404 Not Found từ bot cào web là sự cố sập server"
+    correct_index: 0
+    explanation: "SLO sits tighter than SLA so teams intervene before breaching customer contracts, and SLI must capture the user's real experience as close to the edge as possible (combining Edge LB telemetry + synthetic probes) while excluding client 4xx errors from server availability error budgets."
+    explanation_vi: "SLO luôn đặt chặt hơn SLA để đội kỹ thuật can thiệp trước khi vi phạm hợp đồng khách hàng, và SLI phải đo gần người dùng nhất có thể (Edge LB + synthetic probes) đồng thời tách lỗi 4xx của client khỏi error budget availability của server."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An API depends synchronously in series on 3 independent backend services, each with a 99.9% SLO, and includes client 4xx errors in its Availability Error Budget. Why is promising a 99.99% SLO mathematically broken here?"
+    prompt_vi: "Một API phụ thuộc đồng bộ tuần tự vào 3 dịch vụ backend độc lập mà mỗi dịch vụ chỉ có SLO 99.9%, đồng thời tính luôn lỗi 4xx người dùng vào Availability Error Budget. Vì sao cam kết SLO 99.99% ở đây là bất khả thi về mặt toán học?"
+    options:
+      - "Three 99.9% services in series combine additively to 99.97% availability without any caching"
+      - "99.99% SLO over 30 days allows 43.2 minutes of downtime, which easily absorbs all three dependencies"
+      - "Serial hard dependencies multiply availability ceilings to 0.999^3 ≈ 99.7% (impossible to reach 99.99% without caching/degradation), and counting client 4xx lets a single 404 bot burn through the entire error budget even when the server is 100% healthy"
+      - "Client 4xx errors must always be counted in Availability Error Budgets to trigger fast-burn PagerDuty pages"
+    options_vi:
+      - "Ba dịch vụ 99.9% nối tiếp nhau cộng gộp thành 99.97% availability mà không cần bất kỳ lớp cache nào"
+      - "SLO 99.99% trong 30 ngày cho phép tới 43.2 phút downtime nên dư sức gánh cả ba dependency"
+      - "Phụ thuộc cứng nối tiếp nhân trần availability tối đa xuống còn 0.999^3 ≈ 99.7% (không thể đạt 99.99% nếu không có cache/degradation), còn tính cả lỗi 4xx khiến chỉ một bot quét 404 cũng đốt sạch error budget dù server hoàn toàn khỏe mạnh"
+      - "Lỗi 4xx của client luôn phải tính vào Availability Error Budget để kích hoạt cảnh báo PagerDuty đốt nhanh"
+    correct_index: 2
+    explanation: "A 99.99% 30-day SLO allows only ~4.3 minutes of downtime, whereas 3 serial 99.9% dependencies cap theoretical availability around 99.7% (~130 minutes/month) unless decoupled via caching/graceful degradation. And Availability SLIs should only penalize server faults (5xx/timeouts), tracking 4xx separately."
+    explanation_vi: "SLO 99.99% trong 30 ngày chỉ có ~4.3 phút downtime, trong khi 3 phụ thuộc nối tiếp 99.9% giới hạn trần availability ở mức 99.7% trừ khi tách bằng cache/degradation. Đồng thời SLI Availability chỉ tính lỗi phía server (5xx/timeout), theo dõi 4xx ở cảnh báo riêng."
+  - id: q3
+    section_anchor: promql-burnrate
+    prompt: "Why do SRE teams replace static error-rate threshold alerts with Multi-Window Burn-Rate Alerts (e.g., 14.4x fast burn over 1h+5m for paging, 3x slow burn for tickets)?"
+    prompt_vi: "Vì sao các đội SRE thay thế cảnh báo ngưỡng tĩnh bằng Multi-Window Burn-Rate Alerts (vd đốt nhanh 14.4x trên cửa sổ 1h+5m để gọi on-call, đốt chậm 3x để mở ticket)?"
+    options:
+      - "Burn-rate alerts allow organizations to ignore Error Budget Policies and keep shipping features at 0% remaining budget"
+      - "Multi-window burn-rate alerts detect severe outages quickly without waking engineers on tiny blips, catch slow persistent leaks that erode budget over days, and automatically clear rapidly once the short window recovers"
+      - "A 14.4x burn rate on a 99.9% SLO means the error budget will last for 14.4 months before exhaustion"
+      - "Multi-window alerts require zero Prometheus recording rules and eliminate the need to define SLIs"
+    options_vi:
+      - "Cảnh báo burn-rate cho phép tổ chức bỏ qua Error Budget Policy và tiếp tục đẩy tính năng mới khi ngân sách còn 0%"
+      - "Multi-window burn-rate phát hiện nhanh sự cố nghiêm trọng mà không báo giả vì các nhiễu ngắn, bắt được các lỗi rò rỉ chậm bào mòn ngân sách trong nhiều ngày, và tự tắt cảnh báo nhanh ngay khi cửa sổ ngắn hồi phục"
+      - "Tốc độ đốt 14.4x trên SLO 99.9% nghĩa là error budget sẽ kéo dài tới 14.4 tháng mới cạn"
+      - "Cảnh báo đa cửa sổ không cần bất kỳ Prometheus metric nào và loại bỏ nhu cầu định nghĩa SLI"
+    correct_index: 1
+    explanation: "At 14.4x burn rate on a 30-day SLO, 2% of the monthly budget burns in 1 hour (high-urgency page), requiring both the 1h and 5m windows to fire avoids stale alerts after recovery. Meanwhile, a 3x slow-burn window catches chronic low-grade errors as non-paging tickets."
+    explanation_vi: "Với tốc độ đốt 14.4x trên SLO 30 ngày, 2% ngân sách tháng bị thiêu rụi trong 1 giờ (cần gọi on-call ngay), và kết hợp đồng thời cửa sổ 1h + 5m giúp alert tắt ngay sau khi khắc phục xong. Cửa sổ đốt chậm 3x phát hiện lỗi âm ỉ dài ngày qua ticket mà không gây mỏi alert."

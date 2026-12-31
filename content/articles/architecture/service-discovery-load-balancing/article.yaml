@@ -6,16 +6,26 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: microservices-architecture
-prerequisites: []
-related: []
+- path_id: event-driven-grpc-microservices
+  module_id: microservices-boundaries
+prerequisites:
+- season-13-microservices-architecture-01-monolith-to-microservices
+related:
+- season-19-kubernetes-for-go-backend-03-service-discovery
+- season-14-grpc-with-go-10-load-balancing-discovery
+- season-13-microservices-architecture-07-versioning-compatibility
+- season-13-microservices-architecture-08-observability-across-services
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/service-discovery-load-balancing
 status: published
 url: /articles/architecture/service-discovery-load-balancing/
 authors:
 - tiecont
 legacy_urls:
 - /season-13-microservices-architecture/06-service-discovery-load-balancing.html
+created_at: '2026-03-01'
+updated_at: '2026-11-01'
 schema_version: 1

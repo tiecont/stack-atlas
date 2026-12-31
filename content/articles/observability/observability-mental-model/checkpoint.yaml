@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-01-observability-mental-model
+article_slug: articles/observability/observability-mental-model
+title: "Observability Mental Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why does traditional monitoring (CPU > 85%, /healthz == 200) fail to explain an outage where only Enterprise customers in Singapore paying with Visa cards suffer a 10x p99 timeout spike after v2.14, whereas observability can answer it?"
+    prompt_vi: "Vì sao monitoring truyền thống (CPU > 85%, /healthz == 200) bất lực trước sự cố chỉ khách hàng gói Enterprise ở Singapore thanh toán thẻ Visa bị timeout p99 tăng gấp 10 lần sau bản v2.14, trong khi observability trả lời được?"
+    options:
+      - "Because monitoring cannot collect Prometheus metrics from containers running Go 1.21+"
+      - "Because observability replaces all metrics with raw full-body DEBUG logs stored for 365 days"
+      - "Because monitoring only checks predefined known-unknown failure thresholds, while observability emits correlated, high-context telemetry (metrics, traces, structured logs linked by service.name, version, and trace_id) to slice arbitrary unknown-unknown dimensions"
+      - "Because observability automatically rolls back any release whose p50 latency increases by 5ms"
+    options_vi:
+      - "Vì monitoring không thể thu thập metric Prometheus từ các container chạy Go 1.21+"
+      - "Vì observability thay thế toàn bộ metrics bằng log DEBUG ghi nguyên body lưu trong 365 ngày"
+      - "Vì monitoring chỉ kiểm tra các ngưỡng lỗi đã biết trước (known unknowns), còn observability phát ra telemetry có cấu trúc liên kết chặt nhau (metrics, traces, structured logs qua service.name, version, trace_id) để cắt lát những câu hỏi chưa dự đoán trước (unknown unknowns)"
+      - "Vì observability tự động rollback mọi phiên bản khi độ trễ p50 tăng thêm 5ms"
+    correct_index: 2
+    explanation: "Monitoring validates known failure modes, whereas observability enables ad-hoc exploration of unknown-unknown incidents by correlating low-cardinality metrics with high-cardinality traces and structured logs via shared identifiers."
+    explanation_vi: "Monitoring chỉ kiểm chứng các lỗi đã dự liệu trước, còn observability cho phép truy vấn các sự cố chưa từng dự đoán nhờ liên kết giữa metrics cardinality thấp với traces và structured logs giàu ngữ cảnh thông qua định danh chung."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A company deploys Prometheus, Tempo, and OpenSearch, yet incident response still stalls because Service A logs `traceId`, Service B logs `trace_id`, Service C logs `req_id`, and one team attached `user_id` as a Prometheus label. What two failure modes broke their telemetry?"
+    prompt_vi: "Một công ty đã triển khai đủ Prometheus, Tempo và OpenSearch nhưng điều tra sự cố vẫn bế tắc vì Service A log `traceId`, Service B log `trace_id`, Service C log `req_id`, còn một nhóm khác gắn `user_id` làm label Prometheus. Hai lỗi thiết kế nào đã phá hỏng hệ thống telemetry của họ?"
+    options:
+      - "Broken cross-service correlation from inconsistent semantic naming ('three data silos') and high-cardinality label explosion crashing Prometheus TSDB"
+      - "Insufficient log verbosity at INFO level and missing SSH bastion access to production pods"
+      - "Using W3C Trace Context instead of custom headers and separating /metrics onto an internal port"
+      - "Sampling traces at 100% in development and omitting Pie Charts from Grafana"
+    options_vi:
+      - "Đứt gãy tương quan xuyên dịch vụ do thiếu chuẩn đặt tên thống nhất (tạo 'ba ốc đảo dữ liệu') và nổ cardinality nhãn làm sập Prometheus TSDB"
+      - "Thiếu log chi tiết ở mức INFO và thiếu máy chủ bastion SSH vào các pod production"
+      - "Dùng chuẩn W3C Trace Context thay vì header tự chế và tách /metrics sang cổng nội bộ"
+      - "Sample 100% trace trên môi trường dev và không dùng biểu đồ tròn trên Grafana"
+    correct_index: 0
+    explanation: "Without unified semantic attribute naming (service.name, service.version, trace_id), the three pillars become isolated silos; meanwhile putting unbounded IDs like user_id into Prometheus labels explodes active time series and triggers OOM."
+    explanation_vi: "Thiếu chuẩn đặt tên thống nhất (service.name, service.version, trace_id) biến 3 trụ cột thành ba ốc đảo rời rạc; còn nhồi ID vô hạn như user_id vào label Prometheus làm bùng nổ time-series và gây OOM."
+  - id: q3
+    section_anchor: "three-signals-matrix"
+    prompt: "How should telemetry attributes be distributed across Metrics, Traces, and Structured Logs to balance query cost and root-cause fidelity?"
+    prompt_vi: "Nên phân bổ các thuộc tính telemetry vào Metrics, Traces và Structured Logs như thế nào để cân bằng giữa chi phí lưu trữ và độ sâu điều tra nguyên nhân gốc rễ?"
+    options:
+      - "Put user_id and raw error strings into Metrics, keep Traces minimal with no attributes, and turn off Logs in production"
+      - "Keep low-cardinality dimensions (route, status, service) in Metrics for cheap alerting/trends, high-cardinality causal spans (trace_id, tenant_id) in sampled Traces for cross-service bottlenecks, and rich record-level context (order_id, error details) in Structured Logs"
+      - "Duplicate every attribute identically across all three backends so each tool can be used independently without correlation IDs"
+      - "Use Structured Logs for real-time autoscaling and SLO alerting, and reserve Metrics exclusively for weekly capacity reports"
+    options_vi:
+      - "Đưa user_id và chuỗi lỗi thô vào Metrics, giữ Trace tối giản không có thuộc tính và tắt hẳn Logs trên production"
+      - "Giữ các chiều cardinality thấp (route, status, service) trong Metrics để cảnh báo rẻ và xem xu hướng, giữ span nhân quả (trace_id, tenant_id) trong Traces có sampling để định vị nút thắt đa dịch vụ, và đặt ngữ cảnh chi tiết bản ghi (order_id, chi tiết lỗi) trong Structured Logs"
+      - "Nhân bản toàn bộ thuộc tính giống hệt nhau vào cả ba hệ thống để mỗi công cụ dùng độc lập không cần mã tương quan"
+      - "Dùng Structured Logs cho autoscaling và cảnh báo SLO thời gian thực, còn Metrics chỉ dành cho báo cáo năng lực hàng tuần"
+    correct_index: 1
+    explanation: "Each signal has an optimal cardinality and cost profile: Metrics excel at low-cardinality aggregation/alerting, Traces isolate multi-hop latency paths, and Structured Logs capture rich high-cardinality failure details."
+    explanation_vi: "Mỗi tín hiệu có ngưỡng cardinality và chi phí tối ưu riêng: Metrics tối ưu cho tổng hợp/cảnh báo cardinality thấp, Traces định vị đường găng đa dịch vụ, còn Structured Logs lưu ngữ cảnh lỗi cardinality cao."

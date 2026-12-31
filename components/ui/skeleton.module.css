@@ -1,0 +1,77 @@
+.skeleton {
+  display: block;
+  border-radius: var(--radius-xs, 6px);
+  background: linear-gradient(
+    90deg,
+    var(--surface-soft) 25%,
+    color-mix(in srgb, var(--line) 55%, var(--surface-soft)) 50%,
+    var(--surface-soft) 75%
+  );
+  background-size: 200% 100%;
+  animation: atlasShimmer 1.5s ease-in-out infinite;
+}
+
+.variantText {
+  height: 14px;
+  width: 100%;
+}
+
+.variantCard {
+  height: 140px;
+  border-radius: var(--radius-md, 16px);
+}
+
+.variantRow {
+  height: 44px;
+  border-radius: var(--radius-sm, 10px);
+}
+
+.variantCircle {
+  border-radius: 50%;
+}
+
+@keyframes atlasShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.emptyState {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: var(--space-2, 0.5rem);
+  padding: var(--space-8, 2rem) var(--space-5, 1.25rem);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md, 16px);
+  background: var(--surface-soft);
+}
+
+.emptyTitle {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 750;
+}
+
+.emptyDescription {
+  margin: 0;
+  max-width: 44ch;
+  color: var(--muted);
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.55;
+}
+
+.emptyAction {
+  margin-top: var(--space-2, 0.5rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    background: var(--surface-soft);
+  }
+}

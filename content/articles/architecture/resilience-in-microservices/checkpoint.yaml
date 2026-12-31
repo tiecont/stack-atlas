@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-09-resilience-in-microservices
+article_slug: articles/architecture/resilience-in-microservices
+title: "Resilience Patterns trong Microservices Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "co-che-resilience-call-graph"
+    prompt: "In a synchronous call chain API -> A -> B -> C where every hop is configured with 3 retries, what happens when Service C degrades, and how must retries be structured across the call graph?"
+    prompt_vi: "Trong chuỗi gọi đồng bộ API -> A -> B -> C nơi mỗi tầng đều cài 3 lần retry, điều gì xảy ra khi Service C suy yếu và chính sách retry phải thiết kế trên call graph ra sao?"
+    options:
+      - "Total traffic to C increases linearly to 9x, which can be safely absorbed by raising C's timeout to 10 seconds"
+      - "Each retry automatically cancels upstream deadlines so the total load on C stays flat at 1x"
+      - "Nested retries amplify traffic exponentially to 3^3 = 27x right when C is overloaded; retries must be restricted to at most one layer with exponential backoff + jitter, a retry budget (<= 10%), and only for idempotent operations"
+      - "Adding a Circuit Breaker at Service C alone eliminates retry amplification even if API, A, and B keep retrying non-idempotent writes"
+    options_vi:
+      - "Tổng lưu lượng vào C chỉ tăng tuyến tính lên 9 lần và có thể hấp thụ an toàn bằng cách tăng timeout của C lên 10 giây"
+      - "Mỗi lần retry tự động hủy deadline tầng trên nên tổng lưu lượng dồn vào C vẫn giữ nguyên 1 lần"
+      - "Retry lồng nhau khuếch đại lưu lượng theo hàm mũ lên 3^3 = 27 lần đúng lúc C quá tải; cần giới hạn retry ở tối đa một tầng kèm exponential backoff + jitter, retry budget (tối đa 10%) và chỉ áp dụng cho thao tác idempotent"
+      - "Chỉ cần đặt Circuit Breaker tại Service C là đủ triệt tiêu khuếch đại retry ngay cả khi API, A và B vẫn retry các lệnh ghi không idempotent"
+    correct_index: 2
+    explanation: "Multiplying retries at every layer triggers a 27x retry storm that prevents downstream recovery; single-layer retries with jitter, a capped retry budget, and strict idempotency stop amplification and duplicate writes."
+    explanation_vi: "Nhân retry ở mọi tầng tạo bão retry gấp 27 lần khiến dịch vụ đích không thể hồi phục; giới hạn retry ở một tầng kèm jitter, retry budget và bắt buộc idempotent mới chặn được bão tải và ghi trùng."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "API Gateway cuts off requests at 2s while Service B keeps waiting 5s for Service C, copying a retry policy onto POST /charge double-bills users, and unbounded goroutines waiting on a slow dependency cause pod OOM kills. Which combination of patterns resolves all three failures?"
+    prompt_vi: "API Gateway cắt request sau 2 giây nhưng Service B vẫn chờ Service C tới 5 giây, áp chung chính sách retry lên POST /charge gây trừ tiền hai lần, và hàng đợi goroutine phình vô hạn khi dependency chậm làm OOM killer giết pod. Tổ hợp cơ chế nào giải quyết triệt để cả ba lỗi này?"
+    options:
+      - "Increasing the API Gateway timeout to 15s, removing jitter so retries finish faster, and using one shared connection pool for all dependencies"
+      - "Deadline propagation so inner timeouts stay within the caller's remaining budget, restricting retries on writes to operations carrying idempotency keys, and per-dependency bulkhead semaphores (GuardedClient returning ErrBulkheadFull immediately) with load shedding (HTTP 503)"
+      - "Turning off timeouts inside GuardedClient and blocking on the semaphore channel until the slow dependency recovers"
+      - "Moving all synchronous calls to an unbounded buffered Go channel so no caller ever receives HTTP 503"
+    options_vi:
+      - "Tăng timeout của API Gateway lên 15 giây, bỏ jitter để các lần retry xong nhanh hơn và dùng chung một connection pool cho mọi dependency"
+      - "Deadline propagation để timeout tầng trong luôn nhỏ hơn ngân sách còn lại của caller, cấm retry lệnh ghi thiếu idempotency key, và đặt bulkhead semaphore riêng từng dependency (GuardedClient trả ErrBulkheadFull ngay lập tức) kết hợp load shedding (HTTP 503)"
+      - "Tắt bỏ timeout bên trong GuardedClient và cho goroutine chờ vô hạn trên channel semaphore cho tới khi dependency hồi phục"
+      - "Đẩy toàn bộ lời gọi đồng bộ vào một Go channel có buffer không giới hạn để không bao giờ phải trả lỗi HTTP 503"
+    correct_index: 1
+    explanation: "Propagated deadlines cancel orphan DB work once the gateway times out, idempotency keys prevent double charges on network retries, and non-blocking bulkhead admission (`select { case c.sem <- struct{}{}: ... default: return ErrBulkheadFull }`) sheds excess load before OOM."
+    explanation_vi: "Deadline propagation dừng công việc thừa khi gateway đã hết hạn, idempotency key ngăn trừ tiền hai lần khi retry, còn kiểm soát bulkhead không chặn (`select ... default: return ErrBulkheadFull`) giúp từ chối dư tải sớm trước khi OOM."
+  - id: q3
+    section_anchor: "so-sanh-pattern-resilience"
+    prompt: "What operational side effects can misconfigured Bulkheads and Circuit Breakers introduce, and how should teams validate their call-graph resilience settings?"
+    prompt_vi: "Cấu hình sai Bulkhead và Circuit Breaker có thể gây ra tác dụng phụ vận hành nào, và đội ngũ nên kiểm chứng các tham số resilience trên call graph bằng cách nào?"
+    options:
+      - "Bulkheads and Circuit Breakers have no negative side effects, so copying the strictest thresholds uniformly across every service is always safest"
+      - "Setting Circuit Breaker thresholds too low prevents false-positive outages while tightening Bulkheads automatically speeds up slow databases"
+      - "Bulkheads only affect memory usage and cannot reject valid requests, whereas Circuit Breakers eliminate the need for timeouts"
+      - "Overly tight Bulkheads reject legitimate mild traffic bursts prematurely, and overly sensitive Circuit Breakers trip into false-positive outages; teams must tune per dependency and verify behavior via periodic chaos testing (injecting latency and HTTP 503)"
+    options_vi:
+      - "Bulkhead và Circuit Breaker không có tác dụng phụ tiêu cực nào nên sao chép cùng bộ ngưỡng khắt khe nhất cho mọi service luôn là an toàn nhất"
+      - "Đặt ngưỡng Circuit Breaker thật nhạy giúp tránh false-positive outage, còn siết chặt Bulkhead tự động làm database chạy nhanh hơn"
+      - "Bulkhead chỉ tác động bộ nhớ chứ không bao giờ từ chối request hợp lệ, còn Circuit Breaker thay thế hoàn toàn nhu cầu đặt timeout"
+      - "Bulkhead quá chặt sẽ từ chối sớm ngay cả các đợt burst nhẹ hợp lệ, còn Circuit Breaker quá nhạy sẽ mở mạch gây false-positive outage; cần tinh chỉnh theo từng dependency và kiểm thử chaos định kỳ (tiêm latency và lỗi 503)"
+    correct_index: 3
+    explanation: "Every resilience control carries a trade-off between protection and false rejections; per-dependency tuning backed by chaos latency and 503 fault injection confirms that breakers and load shedding trigger only when intended."
+    explanation_vi: "Mọi cơ chế resilience đều có đánh đổi giữa mức độ bảo vệ và nguy cơ từ chối nhầm; tinh chỉnh theo từng dependency kết hợp kiểm thử chaos (tiêm độ trễ và lỗi 503) đảm bảo breaker và load shedding kích hoạt đúng lúc."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-18-deadlock
+article_slug: articles/golang/deadlock
+title: "Deadlock Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "How do Goroutine A (mu1.Lock(); mu2.Lock()) and Goroutine B (mu2.Lock(); mu1.Lock()) produce a classic multi-mutex deadlock?"
+    prompt_vi: "Goroutine A (mu1.Lock(); mu2.Lock()) và Goroutine B (mu2.Lock(); mu1.Lock()) tạo ra deadlock đa mutex kinh điển như thế nào?"
+    options:
+      - "Both execute on one P and the Go scheduler refuses to preempt a goroutine holding mu1.Lock()"
+      - "Placing mu1 and mu2 inside the same struct triggers Go's copylocks panic on the second Lock()"
+      - "A holds mu1 waiting for mu2 while B holds mu2 waiting for mu1, forming an unbreakable circular wait"
+      - "Unlocking mu1 before mu2 reverses the Go Memory Model happens-before edge and freezes both locks"
+    options_vi:
+      - "Cả hai chạy trên cùng một P và Go scheduler từ chối preempt goroutine đang giữ mu1.Lock()"
+      - "Đặt mu1 và mu2 trong cùng một struct kích hoạt lỗi copylocks ngay tại lệnh Lock() thứ hai"
+      - "A giữ mu1 chờ mu2 trong khi B giữ mu2 chờ mu1, tạo vòng chờ khép kín không bên nào đi tiếp được"
+      - "Mở khóa mu1 trước mu2 làm đảo ngược cạnh happens-before của Go Memory Model khiến hai khóa đứng cứng"
+    correct_index: 2
+    explanation: "Acquiring multiple locks in opposing orders lets each goroutine hold the resource the other requires, trapping both permanently in circular wait."
+    explanation_vi: "Lấy nhiều mutex theo thứ tự ngược nhau khiến mỗi goroutine giữ tài nguyên bên kia đang chờ, tạo circular wait làm treo vĩnh viễn cả hai."
+  - id: q2
+    section_anchor: s5
+    prompt: "Two worker goroutines inside a live HTTP server deadlock on opposing mutex lock orders, yet Go never crashes with fatal error: all goroutines are asleep - deadlock!. Why?"
+    prompt_vi: "Hai goroutine trong một HTTP server đang chạy bị deadlock do khóa ngược thứ tự mutex, nhưng Go không hề báo fatal error: all goroutines are asleep - deadlock!. Vì sao?"
+    options:
+      - "Go's deadlock detector monitors only channels and completely ignores sync.Mutex wait queues"
+      - "The runtime detects only whole-program deadlocks; active HTTP/timer goroutines mask partial deadlocks"
+      - "Runtime deadlock detection is stripped at compile time unless binaries are built with -race"
+      - "Go silently breaks two-mutex deadlocks after 60 seconds by force-unlocking the older waiter"
+    options_vi:
+      - "Bộ phát hiện deadlock của Go chỉ theo dõi channel và bỏ qua hoàn toàn hàng đợi sync.Mutex"
+      - "Runtime chỉ báo deadlock toàn chương trình; goroutine HTTP/timer vẫn chạy nên partial deadlock không hiện"
+      - "Tính năng phát hiện deadlock bị gỡ lúc biên dịch trừ khi build binary kèm cờ -race"
+      - "Go âm thầm phá deadlock hai mutex sau 60 giây bằng cách cưỡng bức mở khóa ở bên giữ lâu hơn"
+    correct_index: 1
+    explanation: "Because network listeners, health checks, metrics scrapers, and timers stay active in production servers, partial deadlocks never trigger the all-goroutines-asleep panic and must be caught via timeouts and goroutine profiles."
+    explanation_vi: "Vì server thực tế luôn có các goroutine listener, health check hoặc timer hoạt động, partial deadlock không bao giờ kích hoạt panic toàn chương trình mà cần phát hiện qua timeout và pprof goroutine."
+  - id: q3
+    section_anchor: s4
+    prompt: "What structural discipline eliminates circular-wait deadlocks whenever code must acquire two or more mutexes simultaneously (such as transferring funds between two accounts)?"
+    prompt_vi: "Kỷ luật thiết kế nào loại trừ circular-wait deadlock mỗi khi code bắt buộc giữ đồng thời hai hay nhiều mutex (như chuyển tiền giữa hai tài khoản)?"
+    options:
+      - "Enforce a strict global lock order (e.g., always lock lower account ID first, or always A before B)"
+      - "Replace every sync.Mutex with sync.RWMutex because read-write locks cannot form circular waits"
+      - "Insert a jittered time.Sleep before calling the second Lock() so goroutines never collide on timing"
+      - "Acquire the second lock inside a newly spawned child goroutine so the parent never enters wait state"
+    options_vi:
+      - "Áp đặt thứ tự khóa toàn cục cố định (ví dụ luôn khóa ID tài khoản nhỏ trước, hoặc luôn A trước B)"
+      - "Thay toàn bộ sync.Mutex bằng sync.RWMutex vì read-write lock không tạo được circular wait"
+      - "Chèn một khoảng time.Sleep ngẫu nhiên trước lệnh Lock() thứ hai để các goroutine lệch nhịp nhau"
+      - "Lấy khóa thứ hai bên trong một goroutine con mới sinh để goroutine cha không rơi vào trạng thái chờ"
+    correct_index: 0
+    explanation: "A consistent global lock ordering makes cycles in the lock wait-for graph impossible, eliminating multi-mutex circular waits by design."
+    explanation_vi: "Định nghĩa thứ tự khóa toàn cục nhất quán ngăn chặn hoàn toàn khả năng tạo chu trình chờ, loại bỏ circular-wait deadlock ngay từ thiết kế."

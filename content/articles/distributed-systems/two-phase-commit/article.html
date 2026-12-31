@@ -1,4 +1,119 @@
-<section id="hai-pha"><h2>Hai pha</h2><div class="diagram"><pre>Coordinator
-  |-- PREPARE --&gt; participants
-  |&lt;-- READY ----
-  |-- COMMIT ---&gt; participants</pre></div></section><section id="v-n"><h2>Vấn đề</h2><ul><li>failure coordinator/participant phức tạp</li><li>lock có thể giữ lâu</li><li>latency qua network</li><li>availability giảm khi participant unreachable</li></ul></section><section id="khi-n-o-g-p"><h2>Khi nào gặp</h2><p>Bạn vẫn nên hiểu 2PC vì database/XA systems dùng coordination mạnh. Nhưng microservice workflow thường chọn saga/outbox thay vì distributed ACID xuyên service.</p></section>
+<p class="lead"><strong>Two-Phase Commit (2PC)</strong> là giao thức kinh điển đạt tính nguyên tử (Atomic Commit) xuyên qua nhiều node dữ liệu độc lập. Hiểu sâu cơ chế Prepare/Commit và điểm yếu <strong>Blocking Protocol</strong> giải thích vì sao các cơ sở dữ liệu phân tán nội bộ vẫn dùng biến thể của nó, còn kiến trúc microservice lại gần như luôn tránh xa.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ hai pha Prepare và Commit của Two-Phase Commit cùng vùng rủi ro Blocking khi Coordinator bị crash">
+    <defs>
+      <marker id="dtx-arr-9" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Two-Phase Commit (2PC): Phase 1 Prepare (Vote) &amp; Phase 2 Commit</text>
+    <rect x="20" y="48" width="142" height="128" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/>
+    <text x="91" y="72" text-anchor="middle" fill="#92400e" font-size="12" font-weight="700">Coordinator</text>
+    <text x="91" y="92" text-anchor="middle" fill="#334155" font-size="9">Ghi WAL Commit</text>
+    <text x="91" y="108" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">SPOF nếu Crash</text>
+    <text x="91" y="124" text-anchor="middle" fill="#991b1b" font-size="9">sau VOTE YES!</text>
+    <text x="91" y="156" text-anchor="middle" fill="#334155" font-size="9">Blocking Protocol</text>
+    <rect x="260" y="44" width="154" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="337" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Participant A (DB 1)</text>
+    <text x="337" y="84" text-anchor="middle" fill="#0369a1" font-size="9">Giữ Row Lock + fsync WAL</text>
+    <rect x="260" y="118" width="154" height="58" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="337" y="140" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Participant B (DB 2)</text>
+    <text x="337" y="158" text-anchor="middle" fill="#166534" font-size="9">Giữ Row Lock + fsync WAL</text>
+    <rect x="444" y="48" width="178" height="128" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="533" y="70" text-anchor="middle" fill="#991b1b" font-size="11" font-weight="700">Trạng thái In-Doubt</text>
+    <text x="533" y="92" text-anchor="middle" fill="#334155" font-size="9">Sau khi trả VOTE YES,</text>
+    <text x="533" y="108" text-anchor="middle" fill="#334155" font-size="9">Participant KHÔNG được</text>
+    <text x="533" y="124" text-anchor="middle" fill="#334155" font-size="9">tự ý Abort hay Commit.</text>
+    <text x="533" y="144" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">Khóa row bị treo vô hạn</text>
+    <text x="533" y="160" text-anchor="middle" fill="#991b1b" font-size="9">tới khi Coordinator sống lại!</text>
+    <line x1="162" y1="68" x2="258" y2="68" stroke="#0284c7" stroke-width="1.8" marker-end="url(#dtx-arr-9)"/>
+    <text x="210" y="61" text-anchor="middle" fill="#0369a1" font-size="8" font-weight="700">1. PREPARE</text>
+    <line x1="258" y1="84" x2="164" y2="84" stroke="#16a34a" stroke-width="1.8" stroke-dasharray="3 2" marker-end="url(#dtx-arr-9)"/>
+    <text x="210" y="96" text-anchor="middle" fill="#166534" font-size="8" font-weight="700">YES / NO</text>
+    <line x1="162" y1="138" x2="258" y2="138" stroke="#d97706" stroke-width="2" marker-end="url(#dtx-arr-9)"/>
+    <text x="210" y="131" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">2. COMMIT / ABORT</text>
+    <line x1="414" y1="112" x2="442" y2="112" stroke="#dc2626" stroke-width="1.5" marker-end="url(#dtx-arr-9)"/>
+  </svg>
+  <figcaption>Một khi Participant đã bỏ phiếu YES trong Pha 1, nó từ bỏ quyền tự quyết và phải giữ nguyên tài nguyên khóa cho đến khi nhận phán quyết Pha 2 từ Coordinator.</figcaption>
+</figure>
+
+<section id="two-phase-mechanics">
+  <h2>1. Cơ chế Hai Pha và Điểm nghẽn In-Doubt Blocking</h2>
+  <p>Two-Phase Commit vận hành qua hai vòng trao đổi mạng bắt buộc kèm ghi đĩa <code>fsync</code> WAL:</p>
+  <ol>
+    <li><strong>Phase 1 — Prepare (Voting):</strong> Coordinator gửi lệnh <code>PREPARE</code> tới toàn bộ Participants. Mỗi Participant thực thi mọi kiểm tra ràng buộc, lấy đủ row locks, ghi dữ liệu xuống đĩa (WAL) rồi trả lời <code>YES</code> (hứa chắc chắn có thể commit kể cả sau khi mất điện) hoặc <code>NO</code>.</li>
+    <li><strong>Phase 2 — Commit / Abort:</strong> Chỉ khi <strong>100% Participants trả lời <code>YES</code></strong>, Coordinator ghi quyết định <code>COMMIT</code> vào log bền vững của mình (điểm không quay đầu) rồi phát lệnh <code>COMMIT</code> tới mọi bên để giải phóng khóa. Nếu chỉ một bên trả <code>NO</code> hoặc timeout, Coordinator phát <code>ABORT</code>.</li>
+  </ol>
+  <p>Vấn đề chí mạng của 2PC cổ điển là <strong>tính chất Blocking</strong>: nếu Participant A đã trả <code>YES</code> rồi đúng lúc đó Coordinator bị crash, A rơi vào trạng thái <em>In-Doubt</em>. A không thể tự rollback (vì có thể Coordinator đã quyết định Commit và gửi cho B rồi) mà cũng không thể tự commit (vì có thể B đã trả <code>NO</code>). Trong suốt thời gian Coordinator chết, A buộc phải giữ chặt các khóa hàng trên database, làm kẹt mọi truy vấn khác chạm vào dòng đó!</p>
+</section>
+
+<section id="2pc-tradeoffs">
+  <h2>2. Vì sao Microservices tránh XA/2PC nhưng Spanner/CockroachDB vẫn dùng?</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tiêu chí</th>
+        <th>XA / 2PC xuyên Microservices</th>
+        <th>2PC nội bộ trong NewSQL (Spanner / CockroachDB)</th>
+        <th>Saga + Outbox</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Coordinator Resilience</strong></td>
+        <td>Thường là 1 node app dễ crash/treo khóa</td>
+        <td>Coordinator &amp; Participant đều nhân bản bằng Raft/Paxos</td>
+        <td>Stateless workers + DB state machine</td>
+      </tr>
+      <tr>
+        <td><strong>Availability &amp; Coupling</strong></td>
+        <td>Nhân xác suất lỗi: 1 service chậm làm kẹt tất cả</td>
+        <td>Chạy trên mạng nội bộ tốc độ cao cùng 1 engine</td>
+        <td>Tách rời thời gian; service vẫn chạy độc lập</td>
+      </tr>
+      <tr>
+        <td><strong>Hệ thống không hỗ trợ XA</strong></td>
+        <td>Stripe, Elasticsearch, Redis, REST API không có XA</td>
+        <td>Toàn bộ shard dùng chung giao thức nội bộ</td>
+        <td>Tích hợp dễ dàng mọi dịch vụ REST/gRPC/PSP</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="pg-prepared-tx">
+  <h2>3. Cách PostgreSQL biểu diễn 2PC nội bộ (<code>PREPARE TRANSACTION</code>)</h2>
+  <p>PostgreSQL hỗ trợ 2PC ở tầng SQL qua <code>PREPARE TRANSACTION</code> (tắt mặc định với <code>max_prepared_transactions = 0</code> để tránh lạm dụng) — lưu ý rõ cách transaction bị treo có thể khóa bảng <code>pg_prepared_xacts</code>.</p>
+  <pre><code class="language-sql">-- Pha 1: Thực hiện thay đổi và đóng băng trạng thái lên đĩa (giữ chặt mọi locks!)
+BEGIN;
+UPDATE accounts SET balance_minor = balance_minor - 50000 WHERE id = 'acc_1';
+PREPARE TRANSACTION 'tx_order_9842_debit';
+
+-- Kiểm tra các prepared transaction đang bị kẹt in-doubt trên cluster:
+SELECT gid, prepared, owner, database FROM pg_prepared_xacts;
+
+-- Pha 2: Chỉ giải phóng khóa khi Coordinator gọi rõ COMMIT hoặc ROLLBACK PREPARED
+COMMIT PREPARED 'tx_order_9842_debit';
+-- Hoặc: ROLLBACK PREPARED 'tx_order_9842_debit';</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Failure Modes thực tế khi lạm dụng XA / 2PC</h2>
+  <ul>
+    <li><strong>Bão Lock Contention &amp; Bloat Autovacuum trên PostgreSQL:</strong> Một <code>PREPARED TRANSACTION</code> bị bỏ quên (orphan) không chỉ khóa các hàng nó sửa mà còn ghim mốc <code>xmin</code> của toàn database, ngăn <code>autovacuum</code> thu dọn dead tuples trên mọi bảng khác và dẫn tới nguy cơ <strong>Transaction ID Wraparound</strong>!</li>
+    <li><strong>Sụp đổ Availability theo tích số (Multiplicative Outage):</strong> Nếu một thao tác 2PC đòi hỏi 5 microservice cùng online 100% cùng lúc (mỗi service 99.9% SLO), độ sẵn sàng tổng thể tụt ngay xuống <code>0.999^5 = 99.5%</code> — cao gấp 5 lần lượng downtime.</li>
+    <li><strong>Chi phí độ trễ 2x RTT + 2x fsync:</strong> Trên hệ thống đa vùng (cross-AZ / cross-region), thời gian giữ lock tăng gấp nhiều lần, đẩy tỷ lệ deadlock và contention tăng theo cấp số nhân.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Khi nào nên chọn NewSQL có 2PC+Raft thay vì tự viết Saga?</strong>Nếu miền dữ liệu của bạn thực sự đòi hỏi strong consistency xuyên nhiều shard nhưng nằm trong cùng một hệ quản trị (vd sổ cái ngân hàng toàn cầu), hãy dùng database phân tán chuẩn như CockroachDB/Spanner (nơi 2PC chạy trên Raft nhóm để loại bỏ SPOF) thay vì tự triển khai XA xuyên các microservice ứng dụng.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Đánh giá 2PC trong Kiến trúc Hệ thống</h2>
+  <ul class="checklist">
+    <li>Không sử dụng XA/2PC xuyên ranh giới microservice hoặc tích hợp với hệ thống ngoài (PSP, Search, Email).</li>
+    <li>Giữ <code>max_prepared_transactions = 0</code> trên PostgreSQL thông thường trừ khi có hệ thống coordinator HA và alert giám sát <code>pg_prepared_xacts</code>.</li>
+    <li>Đo kỹ tác động giữ khóa qua mạng (network latency x lock duration) trước khi cân nhắc bất kỳ giao thức đồng bộ đa node nào.</li>
+    <li>Ưu tiên gom dữ liệu cần ACID chặt vào cùng database/aggregate hoặc chuyển sang mẫu Outbox + Saga.</li>
+  </ul>
+</section>

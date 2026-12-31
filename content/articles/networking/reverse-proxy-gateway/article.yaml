@@ -6,16 +6,25 @@ domain: networking
 category: networking
 tags:
 - networking
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: networking-with-go
-prerequisites: []
-related: []
+- path_id: linux-devops-platform
+  module_id: platform-network-protocols
+- path_id: security-observability-engineer
+  module_id: network-edge-defense
+prerequisites:
+- season-04-networking-with-go-01-network-mental-model
+related:
+- season-04-networking-with-go-15-grpc-debugging-lab
+checkpoint_id: articles/networking/reverse-proxy-gateway
 status: published
 url: /articles/networking/reverse-proxy-gateway/
 authors:
 - tiecont
 legacy_urls:
 - /season-04-networking-with-go/14-reverse-proxy-gateway.html
+created_at: '2026-02-23'
+updated_at: '2026-10-04'
 schema_version: 1

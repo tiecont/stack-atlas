@@ -1,9 +1,137 @@
-<section id="proto"><h2>Proto</h2><pre><code>syntax = &quot;proto3&quot;;
+<p class="lead">Protocol Buffers (Protobuf) không gửi tên trường trên đường truyền mà định danh dữ liệu bằng cặp thẻ số (field number) và kiểu mã hóa (wire type). Hiểu định dạng nhị phân này là chìa khóa để nâng cấp schema không gây gián đoạn dịch vụ.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Cấu trúc wire format của Protocol Buffers với Tag, Wire Type và Value">
+<defs>
+<marker id="arr-pb-wire" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#475569"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Protobuf Wire Format: Tag = (field_number &lt;&lt; 3) | wire_type</text>
+<rect x="24" y="46" width="176" height="62" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="112" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Field #1: id = 150</text>
+<text x="112" y="84" text-anchor="middle" fill="#0369a1" font-size="10">Tag: 0x08 (num=1, wt=0)</text>
+<text x="112" y="99" text-anchor="middle" fill="#334155" font-size="9">Varint: 0x96 0x01 (2 bytes)</text>
+<rect x="224" y="46" width="194" height="62" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="321" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Field #2: name = "an"</text>
+<text x="321" y="84" text-anchor="middle" fill="#5b21b6" font-size="10">Tag: 0x12 (num=2, wt=2)</text>
+<text x="321" y="99" text-anchor="middle" fill="#334155" font-size="9">Len: 0x02 | UTF-8: 0x61 0x6E</text>
+<rect x="442" y="46" width="174" height="62" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="529" y="66" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Field #99 (Mới thêm)</text>
+<text x="529" y="84" text-anchor="middle" fill="#15803d" font-size="10">Reader cũ không biết</text>
+<text x="529" y="99" text-anchor="middle" fill="#334155" font-size="9">Bỏ qua an toàn nhờ wire_type</text>
+<line x1="200" y1="77" x2="222" y2="77" stroke="#475569" stroke-width="2" marker-end="url(#arr-pb-wire)"/>
+<line x1="418" y1="77" x2="440" y2="77" stroke="#475569" stroke-width="2" marker-end="url(#arr-pb-wire)"/>
+<rect x="24" y="128" width="592" height="54" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="320" y="149" text-anchor="middle" fill="#92400e" font-size="11" font-weight="700">Quy tắc bất biến cho Zero-Downtime Evolution</text>
+<text x="320" y="168" text-anchor="middle" fill="#78350f" font-size="10">Tag 1..15 tốn 1 byte (dùng cho hot fields) | Không tái sử dụng số đã xóa (khai báo reserved)</text>
+</svg>
+<figcaption>Mỗi cặp Tag-Value tự mang thông tin độ dài qua wire type, cho phép reader cũ bỏ qua trường mới mà không làm hỏng bộ giải mã.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Cơ chế mã hóa nhị phân và tiến hóa schema</h2>
+<p>Trên đường truyền, một message Protobuf là chuỗi nối tiếp các cặp <code>(tag, value)</code>. Trong đó <code>tag</code> là một số nguyên Varint đóng gói <code>(field_number &lt;&lt; 3) | wire_type</code>. Ba wire type quan trọng nhất gồm <code>VARINT</code> (0: <code>int32</code>, <code>int64</code>, <code>bool</code>, <code>enum</code>), <code>I64/I32</code> (1/5: <code>fixed64</code>, <code>double</code>, <code>float</code>) và <code>LEN</code> (2: <code>string</code>, <code>bytes</code>, sub-message, packed repeated). Khi gặp field number không nằm trong định nghĩa của mình, parser chỉ cần đọc <code>wire_type</code> để nhảy qua đúng số byte cần thiết.</p>
+<p>Trong <code>proto3</code>, mọi scalar field mặc định có <strong>implicit presence</strong>: giá trị bằng zero (<code>0</code>, <code>""</code>, <code>false</code>) sẽ không được ghi ra wire để tiết kiệm băng thông. Điều này khiến server không thể phân biệt giữa “client không gửi trường <code>discount</code>” với “client chủ đích gửi <code>discount = 0</code>”. Để có explicit presence cho thao tác cập nhật một phần (PATCH), hãy dùng từ khóa <code>optional</code> trong <code>proto3</code> hoặc kèm <code>google.protobuf.FieldMask</code>.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">Bảng tương thích khi thay đổi hợp đồng .proto</h2>
+<table>
+<thead>
+<tr>
+<th>Thay đổi schema</th>
+<th>Backward / Forward Safe</th>
+<th>Hệ quả thực tế nếu vi phạm</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Thêm field mới với tag chưa từng dùng</td>
+<td><strong>An toàn hai chiều</strong></td>
+<td>Server cũ bỏ qua field mới; server mới đọc zero-value từ client cũ</td>
+</tr>
+<tr>
+<td>Đổi tên field nhưng giữ nguyên field number</td>
+<td><strong>An toàn trên wire</strong></td>
+<td>Phá vỡ JSON mapping (<code>protojson</code>) và code biên dịch ở client</td>
+</tr>
+<tr>
+<td>Đổi kiểu <code>int32</code> sang <code>string</code> cùng tag</td>
+<td><strong>Breaking change</strong></td>
+<td>Khác wire type (<code>0</code> vs <code>2</code>), parser trả lỗi <code>InvalidArgument</code></td>
+</tr>
+<tr>
+<td>Tái sử dụng field number đã xóa</td>
+<td><strong>Nguy hiểm dữ liệu</strong></td>
+<td>Dữ liệu cũ trong log/cache hoặc client chưa nâng cấp bị hiểu sai ngữ nghĩa</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Mẫu thiết kế file .proto chuẩn cho tiến hóa dài hạn</h2>
+<p>Một định nghĩa <code>proto3</code> thực chiến luôn gắn version trong <code>package</code>, đặt giá trị enum số <code>0</code> là <code>UNSPECIFIED</code>, dùng <code>reserved</code> khóa lại tag cũ và tách riêng request/response cho từng RPC:</p>
+<pre><code class="language-proto">syntax = "proto3";
+
 package user.v1;
 
-message GetUserRequest { string id = 1; }
-message User { string id = 1; string name = 2; }
+option go_package = "github.com/acme/atlas/gen/user/v1;userv1";
+
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+enum AccountStatus {
+  ACCOUNT_STATUS_UNSPECIFIED = 0;
+  ACCOUNT_STATUS_ACTIVE = 1;
+  ACCOUNT_STATUS_SUSPENDED = 2;
+}
+
+message User {
+  reserved 4, 5;
+  reserved "legacy_role";
+
+  string id = 1;
+  string email = 2;
+  AccountStatus status = 3;
+  optional int32 retry_quota = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message UpdateUserRequest {
+  User user = 1;
+  google.protobuf.FieldMask update_mask = 2;
+}
+
+message UpdateUserResponse {
+  User user = 1;
+}
 
 service UserService {
-  rpc GetUser(GetUserRequest) returns (User);
-}</code></pre></section><section id="field-number"><h2>Field number</h2><p>Field number là identity trên wire. Không tái sử dụng number của field đã xóa.</p></section><section id="compatibility"><h2>Compatibility</h2><p>Thay đổi additive thường an toàn hơn remove/rename semantics.</p></section>
+  rpc UpdateUser(UpdateUserRequest) returns (UpdateUserResponse);
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Sai lầm thiết kế Protobuf thường gặp</h2>
+<ul>
+<li><strong>Dùng <code>int32</code> cho số âm thường xuyên:</strong> Varint mã hóa số âm thành 10 byte ở dạng bù 2. Nếu trường có nhiều giá trị âm (ví dụ tọa độ hoặc delta), hãy dùng <code>sint32</code> hoặc <code>sint64</code> (ZigZag encoding).</li>
+<li><strong>Tái sử dụng cùng một message cho nhiều RPC:</strong> Dùng chung <code>User</code> làm request cho cả <code>CreateUser</code> và <code>UpdateUser</code> khiến về sau không thể thêm trường riêng như <code>idempotency_key</code> mà không làm bẩn model miền.</li>
+<li><strong>Bỏ qua giá trị 0 của Enum:</strong> Nếu đặt <code>ROLE_ADMIN = 0</code>, bất kỳ client nào quên gán trường <code>role</code> sẽ mặc định mang quyền quản trị khi gửi lên server.</li>
+<li><strong>Lồng dữ liệu lớn không giới hạn vào một message:</strong> Protobuf giải mã toàn bộ message vào RAM cùng lúc; payload hàng chục MB sẽ gây đột biến heap và vượt giới hạn 4 MB mặc định của gRPC.</li>
+</ul>
+<div class="callout"><strong>Ưu tiên tag 1 đến 15 cho hot fields</strong>Các field number từ 1 đến 15 chỉ tốn đúng 1 byte cho tag (bao gồm wire type), trong khi từ 16 đến 2047 tốn 2 byte. Hãy để dành dải 1..15 cho những trường xuất hiện dày đặc hoặc nằm trong danh sách <code>repeated</code>.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist rà soát hợp đồng Protobuf</h2>
+<ul class="checklist">
+<li>Đặt tên package theo phiên bản rõ ràng (ví dụ <code>order.v1</code>) và khai báo đầy đủ <code>option go_package</code>.</li>
+<li>Luôn thêm giá trị <code>_UNSPECIFIED = 0</code> làm phần tử đầu tiên cho mọi <code>enum</code>.</li>
+<li>Ghi vào <code>reserved</code> cả field number lẫn tên trường ngay khi loại bỏ trường cũ khỏi message.</li>
+<li>Tích hợp <code>buf breaking</code> vào CI để chặn thay đổi phá vỡ tương thích wire hoặc JSON trước khi merge.</li>
+</ul>
+</section>

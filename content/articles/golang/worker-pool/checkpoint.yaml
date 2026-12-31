@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-10-worker-pool
+article_slug: articles/golang/worker-pool
+title: "Worker Pool Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s5
+    prompt: "In a fixed worker pool where workers loop with for job := range jobs, how is clean shutdown coordinated once all tasks have been enqueued?"
+    prompt_vi: "Trong một worker pool cố định nơi các worker chạy for job := range jobs, việc shutdown sạch sau khi đẩy hết việc được phối hợp như thế nào?"
+    options:
+      - "Each worker calls close(jobs) after finishing its current task, then main exits immediately"
+      - "Producer closes jobs so workers exit range cleanly, and main waits with WaitGroup or errgroup"
+      - "Main calls runtime.Goexit() so the scheduler drains queued channel items before stopping workers"
+      - "Workers poll len(jobs) == 0 inside a select default branch and exit once the queue looks empty"
+    options_vi:
+      - "Mỗi worker tự gọi close(jobs) ngay khi xong việc hiện tại rồi hàm main thoát luôn"
+      - "Producer đóng jobs để worker tự thoát vòng range, còn main đợi tất cả xong bằng WaitGroup/errgroup"
+      - "Main gọi runtime.Goexit() để scheduler xử lý hết các job tồn trong channel trước khi dừng worker"
+      - "Worker kiểm tra len(jobs) == 0 trong nhánh select default và thoát ngay khi thấy hàng đợi trống"
+    correct_index: 1
+    explanation: "Closing jobs from the producer notifies every worker to finish remaining buffered tasks and leave its range loop, while WaitGroup/errgroup guarantees all workers finish before shutdown completes."
+    explanation_vi: "Producer đóng channel jobs giúp toàn bộ worker xử lý nốt việc tồn rồi thoát khỏi vòng range, còn WaitGroup hoặc errgroup đảm bảo mọi worker xong hẳn trước khi tiến trình tắt."
+  - id: q2
+    section_anchor: s3
+    prompt: "Twenty workers read from jobs (buffer 50) and write results <- process(job) to an unbuffered results channel. The caller sends all 500 jobs before starting to read results, and the program deadlocks. Why?"
+    prompt_vi: "20 worker đọc từ jobs (buffer 50) và gửi results <- process(job) vào results không có buffer. Caller gửi đủ 500 job rồi mới bắt đầu đọc results, khiến chương trình deadlock. Vì sao?"
+    options:
+      - "Workers block on unread results, stopping them from draining jobs and blocking the producer once full"
+      - "Go forbids reading one channel and writing a second channel inside the same worker goroutine"
+      - "Unbuffered results channels accept writes from only one worker at a time and reject concurrent sends"
+      - "Workers cannot send their first output into results until the producer has already called close(jobs)"
+    options_vi:
+      - "Worker bị block ở results chưa có ai đọc nên ngừng rút jobs, khiến producer bị chặn cứng khi jobs đầy"
+      - "Go cấm cùng một worker goroutine vừa đọc một channel vừa ghi sang một channel khác"
+      - "Unbuffered results chỉ nhận dữ liệu từ một worker tại một thời điểm và từ chối nhiều worker gửi cùng lúc"
+      - "Worker chỉ được phép gửi kết quả đầu tiên vào results sau khi producer đã gọi close(jobs)"
+    correct_index: 0
+    explanation: "Without a concurrent consumer draining results (or a buffer sized for all outputs), all 20 workers stall on results <-, leaving nobody to drain jobs once its 50-slot buffer fills."
+    explanation_vi: "Khi chưa có goroutine đọc results song song (hoặc buffer không đủ lớn), cả 20 worker đều kẹt ở results <-, làm buffer 50 chỗ của jobs đầy cứng và chặn luôn producer."
+  - id: q3
+    section_anchor: s4
+    prompt: "Why is sizing an I/O-bound worker pool solely by runtime.NumCPU() (e.g., 4 workers on a 4-vCPU pod) often suboptimal for backend services?"
+    prompt_vi: "Vì sao chọn số lượng worker cho tác vụ I/O-bound chỉ dựa trên runtime.NumCPU() (ví dụ 4 worker trên pod 4 vCPU) thường không tối ưu cho dịch vụ backend?"
+    options:
+      - "runtime.NumCPU() reports the count of active goroutines rather than the container's physical cores"
+      - "Worker pools with fewer than 64 goroutines disable Go's network poller optimization automatically"
+      - "I/O-bound concurrency depends on DB pools, API quotas, and downstream latency, not CPU cores alone"
+      - "Spawning more workers than runtime.NumCPU() fails because Go cannot schedule extra goroutines"
+    options_vi:
+      - "runtime.NumCPU() trả về số goroutine đang hoạt động chứ không phải số nhân phần cứng khả dụng"
+      - "Worker pool ít hơn 64 goroutine tự động vô hiệu hóa tối ưu hóa network poller của Go runtime"
+      - "Mức concurrency I/O-bound phụ thuộc DB pool, API quota và độ trễ downstream chứ không chỉ số nhân CPU"
+      - "Tạo số worker vượt quá runtime.NumCPU() bị lỗi vì Go không lập lịch được thêm goroutine"
+    correct_index: 2
+    explanation: "I/O-bound workers spend most of their time waiting on sockets; sizing must reflect downstream connection pool capacity, external API rate limits, and acceptable latency rather than CPU count alone."
+    explanation_vi: "Worker I/O-bound chủ yếu chờ mạng nên số lượng hợp lý phải căn theo giới hạn connection pool DB, quota API đối tác và ngân sách độ trễ chứ không chỉ theo số nhân CPU."

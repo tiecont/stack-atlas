@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-05-production-http-server-05-middleware-composition
+article_slug: articles/golang/middleware-composition
+title: "Middleware Composition Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-middleware-l-higher-order-handler
+    prompt: "When implementing a statusRecorder struct that wraps http.ResponseWriter to capture status codes and byte counts, why should it define an Unwrap() http.ResponseWriter method?"
+    prompt_vi: "Khi viết struct statusRecorder bọc http.ResponseWriter để ghi nhận status code và số byte phản hồi, vì sao cần triển khai thêm phương thức Unwrap() http.ResponseWriter?"
+    options:
+      - "It prevents net/http from invoking WriteHeader(200) implicitly when a handler calls Write without setting a status code"
+      - "It allows the garbage collector to reclaim the wrapped ResponseWriter before the middleware finishes logging latency"
+      - "It automatically reverses the execution order of Chain(h, m...) so outer middlewares run after inner route handlers"
+      - "It lets http.NewResponseController access the underlying ResponseWriter for Flush() (SSE), SetWriteDeadline, or Hijack"
+    options_vi:
+      - "Nó ngăn net/http tự động gọi WriteHeader(200) khi handler gọi Write mà chưa đặt mã trạng thái trước đó"
+      - "Nó giúp garbage collector thu hồi ResponseWriter được bọc trước khi middleware hoàn tất việc ghi log độ trễ request"
+      - "Nó tự động đảo ngược thứ tự chạy của Chain(h, m...) để các middleware bên ngoài chạy sau handler của route bên trong"
+      - "Nó cho phép http.NewResponseController truy cập xuống ResponseWriter gốc để dùng Flush() (SSE), SetWriteDeadline hoặc Hijack"
+    correct_index: 3
+    explanation: "Wrapping http.ResponseWriter hides optional interfaces like http.Flusher and http.Hijacker. Implementing Unwrap() lets http.ResponseController (Go 1.20+) traverse the wrapper chain cleanly without manually re-implementing every optional interface."
+    explanation_vi: "Việc bọc http.ResponseWriter làm che khuất các interface tùy chọn như http.Flusher hay http.Hijacker. Cài đặt Unwrap() cho phép http.ResponseController (Go 1.20+) đi xuyên qua lớp bọc để gọi các tính năng gốc một cách an toàn."
+  - id: q2
+    section_anchor: 2-order-matters
+    prompt: "An API mounts middleware globally as Chain(mux, Auth, AccessLog, RateLimit, Recovery). During a credential-stuffing burst, CPU spikes on JWT verification, rejected 401/429 requests vanish from access logs, and Kubernetes restarts healthy pods. What went wrong?"
+    prompt_vi: "Một API gắn middleware toàn cục theo thứ tự Chain(mux, Auth, AccessLog, RateLimit, Recovery). Khi có đợt tấn công dò credential, CPU xác thực JWT tăng vọt, các request bị từ chối 401/429 mất tích khỏi access log, và Kubernetes bắt đầu restart các pod đang khỏe. Điều gì đã sai?"
+    options:
+      - "Recovery placed innermost blocks defer recover() from running inside any Go goroutine spawned by http.Server during requests"
+      - "AccessLog buffers the entire r.Body into RAM whenever RateLimit sits after it, exhausting the container memory limit rapidly"
+      - "Auth runs before AccessLog/RateLimit and covers /livez and /readyz, so floods hit JWT verification, 401s miss logs, and probes fail"
+      - "Chain iterates forward from index 0, so the rightmost Recovery middleware actually executed before Auth and closed idle sockets"
+    options_vi:
+      - "Recovery đặt trong cùng làm chặn lệnh defer recover() chạy trong các goroutine do http.Server sinh ra khi xử lý request"
+      - "AccessLog tự động buffer toàn bộ r.Body vào RAM mỗi khi RateLimit đứng phía sau nó, gây cạn bộ nhớ container rất nhanh"
+      - "Auth đứng trước AccessLog/RateLimit và phủ cả /livez, /readyz nên flood đánh vào verify JWT, lỗi 401 mất log và probe bị 401"
+      - "Hàm Chain duyệt xuôi từ chỉ số 0 nên Recovery ở ngoài cùng bên phải thực chất chạy trước Auth và đóng mọi socket idle"
+    correct_index: 2
+    explanation: "Middleware order defines runtime semantics: Recovery must be outermost (to catch panics in Auth too), followed by RequestID, AccessLog, fast RateLimit/Body Guard, and finally route-scoped Auth excluded from /livez and /readyz probes."
+    explanation_vi: "Thứ tự middleware quyết định hành vi thực tế: Recovery phải ngoài cùng (để bắt cả panic trong Auth), tiếp đến RequestID, AccessLog, RateLimit/Body Guard tốc độ cao, và cuối cùng mới là Auth tách riêng khỏi /livez, /readyz."
+  - id: q3
+    section_anchor: 3-context-metadata-v-a
+    prompt: "Which rule governs what should be stored in request context.Context versus injected via handler constructors in Go HTTP services?"
+    prompt_vi: "Quy tắc nào quyết định dữ liệu nào nên đặt vào context.Context của request và thành phần nào phải truyền qua constructor của handler trong Go HTTP service?"
+    options:
+      - "Place *sql.DB, Redis clients, and app config in context.Context via middleware so every handler signature stays zero-argument"
+      - "Put only request-scoped metadata (request_id, trace span, principal) under unexported struct keys; inject *sql.DB via constructors"
+      - "Use exported string constants like \"user_id\" as context keys so downstream third-party middlewares can read and overwrite them"
+      - "Read the entire r.Body inside a global middleware and attach the raw byte slice to context.Context so handlers avoid reader I/O"
+    options_vi:
+      - "Đặt *sql.DB, Redis client và config vào context.Context qua middleware để mọi chữ ký handler đều không cần tham số"
+      - "Chỉ đặt metadata theo vòng đời request (request_id, trace span, principal) với key struct unexported; truyền *sql.DB qua constructor"
+      - "Dùng hằng số string exported như \"user_id\" làm context key để các middleware bên thứ ba dễ dàng đọc và ghi đè khi cần"
+      - "Đọc hết r.Body trong global middleware rồi gắn mảng byte thô vào context.Context để handler phía sau không phải đọc I/O"
+    correct_index: 1
+    explanation: "Hiding infrastructure dependencies inside context.Context sacrifices compile-time safety and obscures coupling. Context should carry only request-scoped values keyed by unexported struct types to prevent key collisions across packages."
+    explanation_vi: "Giấu các dependency hạ tầng vào context.Context làm mất kiểm tra ở thời điểm biên dịch và che mờ sự phụ thuộc. Context chỉ nên chứa metadata theo từng request với kiểu key struct unexported để tránh đụng độ khóa giữa các package."

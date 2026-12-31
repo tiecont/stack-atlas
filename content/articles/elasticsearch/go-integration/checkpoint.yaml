@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-15-go-integration
+article_slug: articles/elasticsearch/go-integration
+title: "Go Integration Pattern Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: client-architecture
+    prompt: "Why should a Go service enforce two layers of timeouts AND attach an X-Opaque-Id header on outbound Elasticsearch search requests?"
+    prompt_vi: "Vì sao một dịch vụ Go nên áp dụng timeout hai lớp ĐỒNG THỜI gắn header X-Opaque-Id cho mọi truy vấn tìm kiếm gửi sang Elasticsearch?"
+    options:
+      - "X-Opaque-Id automatically enables client-side connection pooling, while server-side WithTimeout retries 500 errors transparently"
+      - "Go context cancellation automatically terminates remote Lucene shard threads without sending any timeout parameter"
+      - "Go context.WithTimeout bounds client wait time while server-side WithTimeout cancels heavy shard work inside Elasticsearch so it does not keep burning CPU after the client gives up; X-Opaque-Id correlates Slow Logs and _tasks directly to the Go trace/request ID"
+      - "X-Opaque-Id routes requests exclusively to dedicated master nodes to isolate search traffic"
+    options_vi:
+      - "X-Opaque-Id tự động bật connection pooling phía client, còn server-side WithTimeout tự động retry các lỗi 500"
+      - "Hủy Go context tự động ngắt luôn các luồng Lucene shard từ xa mà không cần tham số timeout phía server"
+      - "Go context.WithTimeout giới hạn thời gian chờ phía client còn server-side WithTimeout hủy truy vấn nặng ngay trong Elasticsearch để không đốt CPU vô ích sau khi client bỏ đi; X-Opaque-Id nối trực tiếp Slow Logs và _tasks về đúng trace/request ID trên Go"
+      - "X-Opaque-Id định tuyến truy vấn riêng tới các dedicated master node để cô lập tải tìm kiếm"
+    correct_index: 2
+    explanation: "Canceling a Go HTTP context closes the client wait, but expensive aggregations or shard scans can continue executing on ES nodes unless a server-side timeout is also passed. X-Opaque-Id links ES Slow Logs and _tasks entries straight back to Jaeger/Tempo traces."
+    explanation_vi: "Hủy Go context chỉ giải phóng phía client, còn các truy vấn nặng vẫn có thể chạy tiếp trên ES nếu không gửi kèm timeout phía server. Header X-Opaque-Id giúp truy ngược dòng Search Slow Log hoặc _tasks về đúng request/trace trên Jaeger/Tempo."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go search service deployed behind a Kubernetes Service enables EnableSniffing on its Elasticsearch client and occasionally returns early without closing res.Body when res.IsError() is true. What breaks in production?"
+    prompt_vi: "Một dịch vụ Go đứng sau Kubernetes Service bật EnableSniffing trên Elasticsearch client và đôi lúc return sớm mà quên đóng res.Body khi res.IsError() là true. Hai lỗi production nào sẽ xảy ra?"
+    options:
+      - "EnableSniffing forces every query into bulk mode, and unclosed res.Body causes Elasticsearch to drop replica shards"
+      - "Sniffing replaces the Kubernetes Service endpoint with unreachable internal pod/node IPs breaking connectivity, and unclosed error response bodies leak file descriptors and exhaust the HTTP connection pool"
+      - "Sniffing disables TLS certificate checks, and res.IsError() automatically closes the underlying TCP socket in net/http"
+      - "EnableSniffing causes Query DSL injection, while forgetting res.Body.Close only affects UDP connections"
+    options_vi:
+      - "EnableSniffing ép mọi truy vấn chạy chế độ bulk, còn quên đóng res.Body làm Elasticsearch xóa replica shard"
+      - "Sniffing thay địa chỉ Kubernetes Service bằng danh sách IP nội bộ không truy cập được làm hỏng kết nối, còn quên đóng res.Body khi có lỗi gây rò rỉ file descriptor và cạn sạch HTTP connection pool"
+      - "Sniffing tắt kiểm tra chứng chỉ TLS, còn res.IsError() trong Go đã tự động đóng TCP socket bên dưới"
+      - "EnableSniffing gây lỗ hổng Query DSL injection, còn quên res.Body.Close chỉ ảnh hưởng kết nối UDP"
+    correct_index: 1
+    explanation: "Behind load balancers or Kubernetes Services, node sniffing discovers private publish addresses unreachable from outside, breaking the client. Furthermore, Go's net/http requires always defer-closing res.Body (even on 429/500 error responses) so connections can return to the transport pool."
+    explanation_vi: "Khi đứng sau Load Balancer hoặc Kubernetes Service, EnableSniffing kéo về danh sách IP nội bộ ngoài tầm với khiến client mất kết nối. Ngoài ra, trong Go net/http phải luôn defer res.Body.Close() kể cả khi res.IsError() để trả connection về pool và tránh rò rỉ FD."
+  - id: q3
+    section_anchor: integration-tradeoffs
+    prompt: "Why must a Go search wrapper serialize Elasticsearch Query DSL via typed structs and json.Marshal rather than fmt.Sprintf, and what must a Go BulkIndexer do upon receiving SIGTERM?"
+    prompt_vi: "Vì sao Go search wrapper phải tạo Query DSL qua struct và json.Marshal thay vì nối chuỗi fmt.Sprintf, và Go BulkIndexer bắt buộc phải làm gì khi nhận tín hiệu SIGTERM?"
+    options:
+      - "Struct + json.Marshal prevents broken JSON syntax and Query DSL Injection from raw user quotes/braces, and calling BulkIndexer.Close(ctx) on SIGTERM flushes buffered in-memory batches before the pod exits"
+      - "fmt.Sprintf cannot encode UTF-8 Vietnamese characters, and BulkIndexer automatically persists RAM buffers to /tmp on SIGKILL"
+      - "json.Marshal compresses payloads with gzip automatically, while SIGTERM should immediately call os.Exit(0) to avoid draining delays"
+      - "Typed structs skip the Coordinating Node JSON parser, and BulkIndexer.Close(ctx) runs _forcemerge before shutdown"
+    options_vi:
+      - "Dùng struct + json.Marshal ngăn lỗi cú pháp JSON và lỗ hổng Query DSL Injection từ dấu ngoặc trong input người dùng, còn gọi BulkIndexer.Close(ctx) khi nhận SIGTERM giúp flush sạch các batch đang nằm trong RAM trước khi pod tắt"
+      - "fmt.Sprintf không hỗ trợ mã hóa ký tự tiếng Việt UTF-8, còn BulkIndexer tự ghi bộ đệm RAM xuống /tmp khi nhận SIGKILL"
+      - "json.Marshal tự nén payload bằng gzip, còn khi nhận SIGTERM nên gọi ngay os.Exit(0) để tránh chờ drain"
+      - "Struct có kiểu giúp bỏ qua bộ parse JSON của Coordinating Node, còn BulkIndexer.Close(ctx) chạy _forcemerge trước khi tắt"
+    correct_index: 0
+    explanation: "Interpolating untrusted search text with fmt.Sprintf allows users to break out of JSON strings and inject arbitrary DSL clauses. On shutdown, calling BulkIndexer.Close(ctx) drains all in-memory bulk buffers cleanly so events are not silently dropped."
+    explanation_vi: "Ghép chuỗi input người dùng bằng fmt.Sprintf tạo nguy cơ vỡ JSON hoặc Query DSL Injection. Khi tắt pod, gọi BulkIndexer.Close(ctx) trong luồng xử lý SIGTERM giúp đẩy hết các batch đang chờ trong RAM xuống ES mà không mất sự kiện."

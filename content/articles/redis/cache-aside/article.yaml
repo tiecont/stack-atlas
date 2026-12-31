@@ -7,16 +7,26 @@ category: caching
 tags:
 - redis
 - caching
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: redis-caching
-prerequisites: []
-related: []
+- path_id: database-caching-internals
+  module_id: redis-caching-patterns
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-redis-caching
+prerequisites:
+- season-07-redis-caching-04-key-design-ttl
+related:
+- season-07-redis-caching-06-write-through-write-behind
+- season-07-redis-caching-07-cache-invalidation
+exercises:
+- go-cache-lru
+checkpoint_id: articles/redis/cache-aside
 status: published
 url: /articles/redis/cache-aside/
 authors:
 - tiecont
 legacy_urls:
 - /season-07-redis-caching/05-cache-aside.html
+created_at: '2025-07-01'
+updated_at: '2026-11-24'
 schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-22-gmp-model
+article_slug: articles/golang/gmp-model
+title: "G-M-P Model Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s1
+    prompt: "In Go's G-M-P scheduler model, what distinct role does P (Processor) fulfill between G (Goroutine) and M (Machine)?"
+    prompt_vi: "Trong mô hình lập lịch G-M-P của Go, P (Processor) đóng vai trò riêng biệt nào giữa G (Goroutine) và M (Machine)?"
+    options:
+      - "P is a physical CPU core permanently bound to one goroutine for its entire execution lifetime"
+      - "P is the kernel-level TCP epoll descriptor shared across all Linux processes on the machine"
+      - "P is the garbage collector's heap arena that replaces a goroutine's stack during function calls"
+      - "P is the logical processor (sized by GOMAXPROCS) with a local run queue that M needs to run Go code"
+    options_vi:
+      - "P là một nhân CPU vật lý gắn cứng vào đúng một goroutine trong toàn bộ vòng đời thực thi"
+      - "P là thực thể TCP epoll cấp kernel dùng chung giữa tất cả tiến trình Linux trên cùng máy chủ"
+      - "P là vùng heap arena của bộ thu gom rác thay thế stack goroutine trong lúc gọi hàm"
+      - "P là logical processor (theo GOMAXPROCS) giữ local run queue mà OS thread M cần có để chạy mã Go"
+    correct_index: 3
+    explanation: "G holds goroutine execution state (stack, instruction pointer), M represents an OS thread, and P supplies the logical processor context and local run queue that M acquires to execute Go code concurrently."
+    explanation_vi: "G lưu trạng thái thực thi của goroutine (stack, con trỏ lệnh), M là OS thread thực tế, còn P cung cấp ngữ cảnh logical processor cùng local run queue để M chạy mã Go song song."
+  - id: q2
+    section_anchor: s3
+    prompt: "Multiple goroutines enter slow blocking OS or cgo syscalls, stalling their underlying OS threads (M). How does G-M-P keep other runnable goroutines executing, and what resource can grow?"
+    prompt_vi: "Nhiều goroutine cùng rơi vào blocking OS syscall hoặc cgo kéo dài làm kẹt các OS thread (M). Mô hình G-M-P làm sao để các goroutine runnable khác vẫn chạy tiếp, và tài nguyên nào có thể tăng lên?"
+    options:
+      - "P detaches from the blocked M and moves to an idle/new M to run Go code, which can increase OS threads"
+      - "The scheduler raises GOMAXPROCS past hardware core counts so every blocked M retains its own P"
+      - "Blocked cgo syscalls automatically migrate into the network poller, keeping OS threads capped at P"
+      - "All other runnable goroutines pause until the slow syscall finishes so P ownership stays unchanged"
+    options_vi:
+      - "P tách khỏi M đang kẹt để chuyển sang M rảnh/M mới chạy mã Go, nhưng có thể làm tăng số OS thread"
+      - "Scheduler tự tăng GOMAXPROCS vượt số nhân phần cứng để mỗi M bị kẹt vẫn giữ nguyên P của mình"
+      - "Blocking cgo syscall tự động chuyển vào network poller nên số OS thread luôn bị chặn đúng bằng số P"
+      - "Mọi goroutine runnable khác phải đứng chờ syscall chậm hoàn thành để không đổi chủ sở hữu P"
+    correct_index: 0
+    explanation: "Decoupling P from M lets Go preserve GOMAXPROCS parallel Go execution during blocking syscalls by handing P to another M, which also explains why heavy blocking syscalls/cgo can spawn many OS threads."
+    explanation_vi: "Nhờ tách rời P khỏi M, Go vẫn duy trì đúng mức song song GOMAXPROCS khi M bị kẹt syscall bằng cách chuyển P cho M khác, đồng thời giải thích vì sao nhiều blocking syscall/cgo làm tăng số OS thread."
+  - id: q3
+    section_anchor: s5
+    prompt: "Why does Go give each P its own local run queue with work stealing instead of one global queue, and what caution applies to relying on G-M-P?"
+    prompt_vi: "Vì sao Go cấp cho mỗi P một local run queue kèm work stealing thay vì một global queue duy nhất, và cần lưu ý gì khi dùng mental model G-M-P?"
+    options:
+      - "Local queues prevent goroutines from moving cores, and G-M-P ordering is part of the Go 1 contract"
+      - "Local queues cut global contention while idle Ps steal work; internals evolve, so never rely on them as a contract"
+      - "Work stealing removes the need for context cancellation, and every goroutine stays on its spawning P"
+      - "Local run queues let a single P execute two goroutines simultaneously without OS thread switching"
+    options_vi:
+      - "Local queue ngăn goroutine chuyển nhân CPU, và thứ tự G-M-P thuộc cam kết tương thích Go 1"
+      - "Local queue giảm tranh chấp global queue còn P rảnh sẽ steal việc; chi tiết nội bộ thay đổi nên không coi là contract"
+      - "Work stealing bỏ nhu cầu dùng context cancellation, và mọi goroutine luôn bám đúng P đã sinh ra nó"
+      - "Local run queue cho phép một P đơn lẻ chạy song song hai goroutine cùng lúc không cần đổi OS thread"
+    correct_index: 1
+    explanation: "Per-P local queues plus work stealing avoid global lock bottlenecks across cores; however, scheduler internals change across Go versions, so treat G-M-P as a reasoning aid rather than an application contract."
+    explanation_vi: "Local queue theo từng P kết hợp work stealing giúp cân bằng tải mà không nghẽn trên một khóa toàn cục; nhưng cài đặt scheduler thay đổi theo từng bản Go nên chỉ dùng để hiểu nguyên lý chứ không viết code phụ thuộc vào nó."

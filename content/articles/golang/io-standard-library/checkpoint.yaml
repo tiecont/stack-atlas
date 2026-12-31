@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-01-fundamentals-13-io-standard-library
+article_slug: articles/golang/io-standard-library
+title: "io.Reader, io.Writer và Standard Library Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "In 'func hash(r io.Reader) (string, error)', why can 'io.Copy(sha256.New(), r)' compute the SHA-256 digest of a 4 GiB upload using only ~32 KiB of RAM?"
+    prompt_vi: "Trong hàm 'func hash(r io.Reader) (string, error)', vì sao 'io.Copy(sha256.New(), r)' tính được mã băm SHA-256 của file upload 4 GiB mà chỉ tốn khoảng ~32 KiB RAM?"
+    options:
+      - "io.Copy memory-maps the entire stream with mmap() so the Go heap records 0 bytes while the kernel pins all 4 GiB in RAM"
+      - "hash.Hash implements io.Writer, letting io.Copy stream chunks through a small reusable buffer without loading all 4 GiB into RAM"
+      - "sha256.New() spawns a background worker goroutine pool that compresses the full upload in memory before computing the digest"
+      - "io.Reader automatically caps every stream read at 32 KiB and truncates remaining bytes unless wrapped in bufio.NewReader"
+    options_vi:
+      - "io.Copy ánh xạ toàn bộ luồng bằng mmap() nên Go heap ghi nhận 0 byte trong khi kernel ghim trọn 4 GiB trong RAM"
+      - "hash.Hash cài đặt io.Writer, cho phép io.Copy stream từng khối qua buffer nhỏ tái sử dụng mà không nạp cả 4 GiB vào RAM"
+      - "sha256.New() tự khởi tạo goroutine pool chạy nền để nén toàn bộ file upload vào RAM trước khi tính mã băm"
+      - "io.Reader tự động giới hạn mọi luồng đọc ở 32 KiB và cắt bỏ phần byte còn lại trừ khi bọc thêm bufio.NewReader"
+    correct_index: 1
+    explanation: "io.Reader and io.Writer form a minimal streaming protocol across files, sockets, gzip, HTTP bodies, and crypto hashers. Composing them with io.Copy processes arbitrarily large payloads in bounded constant memory."
+    explanation_vi: "io.Reader và io.Writer tạo thành giao thức streaming tối giản xuyên suốt file, socket, gzip, HTTP body và crypto hash. Kết nối chúng qua io.Copy cho phép xử lý payload lớn tùy ý trong dung lượng RAM cố định."
+  - id: q2
+    section_anchor: s5
+    prompt: "A webhook handler reads incoming payloads with 'body, err := io.ReadAll(r.Body)'. When a misbehaving client posts a 2 GiB request body (or 50 concurrent 100 MiB payloads), pods rapidly OOMKill. What is the root cause and fix?"
+    prompt_vi: "Một webhook handler đọc payload bằng 'body, err := io.ReadAll(r.Body)'. Khi một client gửi body 2 GiB (hoặc 50 request 100 MiB song song), các pod nhanh chóng bị OOMKill. Nguyên nhân gốc và cách khắc phục là gì?"
+    options:
+      - "io.ReadAll buffers unbounded bytes into RAM; cap input with http.MaxBytesReader/io.LimitReader and stream via Decoder or io.Copy"
+      - "io.ReadAll leaks the underlying TCP socket because it calls r.Body.Close() prematurely before draining remaining unread bytes"
+      - "r.Body is already pre-buffered in RAM by net/http, so io.ReadAll fails only due to mutex contention across concurrent readers"
+      - "io.ReadAll preallocates a fixed 2 GiB backing slice whenever an incoming HTTP request omits the Content-Length header"
+    options_vi:
+      - "io.ReadAll nạp không giới hạn toàn bộ byte vào RAM; cần chặn bằng http.MaxBytesReader/io.LimitReader và stream qua Decoder/io.Copy"
+      - "io.ReadAll làm rò rỉ TCP socket nền vì nó gọi r.Body.Close() quá sớm trước khi xả hết các byte chưa đọc"
+      - "r.Body vốn đã được net/http nạp sẵn vào RAM, nên io.ReadAll chỉ lỗi do tranh chấp mutex giữa các reader chạy đồng thời"
+      - "io.ReadAll luôn cấp phát trước một backing slice cố định 2 GiB mỗi khi HTTP request đầu vào thiếu header Content-Length"
+    correct_index: 0
+    explanation: "Unbounded io.ReadAll lets external callers dictate your service's heap usage and doubles intermediate buffers as it reads. Always bound untrusted readers with http.MaxBytesReader or io.LimitReader, and prefer streaming pipelines when full materialization is unnecessary."
+    explanation_vi: "io.ReadAll không giới hạn cho phép client ngoài thao túng dung lượng heap của server và còn tốn thêm RAM do nhân đôi buffer trung gian. Luôn giới hạn reader từ bên ngoài bằng http.MaxBytesReader hoặc io.LimitReader và ưu tiên streaming."
+  - id: q3
+    section_anchor: s4
+    prompt: "When building file-proxy, compression, or HTTP streaming pipelines with Go's standard library, what operational principle governs buffering and resource ownership?"
+    prompt_vi: "Khi xây dựng pipeline proxy file, nén dữ liệu hoặc streaming HTTP bằng standard library Go, nguyên tắc vận hành nào chi phối việc bọc buffer và quản lý ownership tài nguyên?"
+    options:
+      - "Wrap every io.Reader in at least two nested bufio.Reader layers to align kernel syscall reads with CPU L1 cache lines"
+      - "Utility functions accepting an io.Reader parameter should always type-assert io.Closer and call Close() before returning"
+      - "Stream first via Reader/Writer, avoid stacking extra bufio layers unmeasured, and let the resource owner flush and Close()"
+      - "Replace standard-library io.Copy with a third-party reactive streaming framework to avoid kernel syscall overhead in production"
+    options_vi:
+      - "Luôn bọc mọi io.Reader trong ít nhất hai lớp bufio.Reader lồng nhau để căn chỉnh syscall đọc kernel với CPU L1 cache line"
+      - "Các hàm tiện ích nhận tham số io.Reader luôn nên type-assert sang io.Closer rồi gọi Close() ngay trước khi return"
+      - "Ưu tiên stream qua Reader/Writer, tránh bọc chồng nhiều lớp bufio khi chưa đo, và để bên sở hữu tài nguyên flush/Close() rõ ràng"
+      - "Thay thế io.Copy của standard library bằng reactive streaming framework bên thứ ba để loại bỏ chi phí syscall trên production"
+    correct_index: 2
+    explanation: "Many stdlib types already buffer internally or implement io.WriterTo/io.ReaderFrom fast paths (like Linux sendfile/splice via io.Copy). Redundant bufio wrappers can bypass zero-copy optimizations and add allocation overhead, while clear Close/Flush ownership prevents truncated streams and FD leaks."
+    explanation_vi: "Nhiều kiểu trong standard library đã có buffer nội bộ hoặc cài đặt đường tắt io.WriterTo/io.ReaderFrom (như sendfile/splice qua io.Copy). Bọc thừa lớp bufio có thể vô hiệu hóa tối ưu zero-copy và tăng allocation, còn quy định rõ bên sở hữu Close/Flush giúp tránh đứt stream và rò rỉ FD."

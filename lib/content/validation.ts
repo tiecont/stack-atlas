@@ -82,7 +82,10 @@ function validateArticleLinks(
   registeredRedirects: Set<string>,
   errors: string[],
 ): void {
-  const links = analyzeArticleHtml(article.bodyHtml).links;
+  const links =
+    article.bodyLinks && article.bodyHtmlDigest === article.bodyHtml
+      ? article.bodyLinks
+      : analyzeArticleHtml(article.bodyHtml).links;
   for (const { href } of links) {
     let url: URL;
     try {
@@ -199,6 +202,27 @@ export function validateCatalog(catalog: Catalog): string[] {
     for (const dateField of ['created_at', 'updated_at'] as const) {
       if (article[dateField] !== undefined && !isIsoDate(article[dateField])) errors.push(`${article.metadata_file}: ${dateField} must use YYYY-MM-DD`);
     }
+    if (article.exercises !== undefined) {
+      if (!Array.isArray(article.exercises)) {
+        errors.push(`${article.metadata_file}: exercises must be a list`);
+      } else {
+        for (const exerciseId of article.exercises) {
+          if (typeof exerciseId !== 'string' || !slugPattern.test(exerciseId)) {
+            errors.push(`${article.metadata_file}: invalid exercise ID ${JSON.stringify(exerciseId)}`);
+          }
+        }
+      }
+    }
+    if (article.checkpoint_id !== undefined) {
+      if (
+        typeof article.checkpoint_id !== 'string' ||
+        article.checkpoint_id.trim().length === 0 ||
+        article.checkpoint_id.includes('..') ||
+        article.checkpoint_id.includes('\\')
+      ) {
+        errors.push(`${article.metadata_file}: invalid checkpoint_id ${JSON.stringify(article.checkpoint_id)}`);
+      }
+    }
     if (article.review !== undefined) {
       if (!article.review || typeof article.review !== 'object' || Array.isArray(article.review)) errors.push(`${article.metadata_file}: review must be an object`);
       else if (article.review.last_reviewed !== undefined && !isIsoDate(article.review.last_reviewed)) errors.push(`${article.metadata_file}: review.last_reviewed must use YYYY-MM-DD`);
@@ -235,6 +259,16 @@ export function validateCatalog(catalog: Catalog): string[] {
       else if (!pathModule.article_ids.includes(article.id)) errors.push(`${article.id}: module ${pathModule.id} in ${learningPath.id} does not reference this article`);
     }
     validateArticleLinks(article, catalog, registeredRedirects, errors);
+    const calloutMatches = article.bodyHtml.matchAll(
+      /<div\s+class="[^"]*\bcallout\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+    );
+    for (const match of calloutMatches) {
+      if (/<(?:ul|ol|table|pre|figure|svg|section|h[1-6])\b/i.test(match[1] ?? '')) {
+        errors.push(
+          `${article.metadata_file}: callout block must not nest block-level lists/tables/code (keep checklists as sibling blocks)`,
+        );
+      }
+    }
   }
 
   for (const [key, moduleIds] of placements) {
@@ -248,18 +282,31 @@ export function validateCatalog(catalog: Catalog): string[] {
 
   const visiting = new Set<string>();
   const visited = new Set<string>();
-  const visitPrerequisite = (id: string, trail: string[]) => {
+  const depthMemo = new Map<string, number>();
+  const MAX_PREREQUISITE_DEPTH = 18;
+  const visitPrerequisite = (id: string, trail: string[]): number => {
     if (visiting.has(id)) {
       errors.push(`Prerequisite cycle: ${[...trail, id].join(' -> ')}`);
-      return;
+      return 0;
     }
-    if (visited.has(id)) return;
+    const cachedDepth = depthMemo.get(id);
+    if (visited.has(id) && cachedDepth !== undefined) return cachedDepth;
     visiting.add(id);
+    let maxParentDepth = -1;
     for (const prerequisite of catalog.articleById.get(id)?.prerequisites ?? []) {
-      if (articleIds.has(prerequisite)) visitPrerequisite(prerequisite, [...trail, id]);
+      if (articleIds.has(prerequisite)) {
+        const parentDepth = visitPrerequisite(prerequisite, [...trail, id]);
+        if (parentDepth > maxParentDepth) maxParentDepth = parentDepth;
+      }
     }
     visiting.delete(id);
     visited.add(id);
+    const depth = maxParentDepth + 1;
+    depthMemo.set(id, depth);
+    if (depth > MAX_PREREQUISITE_DEPTH) {
+      errors.push(`${id}: prerequisite chain depth ${depth} exceeds maximum ${MAX_PREREQUISITE_DEPTH}`);
+    }
+    return depth;
   };
   for (const article of catalog.articles) visitPrerequisite(article.id, []);
 

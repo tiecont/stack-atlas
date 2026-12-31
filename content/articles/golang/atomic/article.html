@@ -1,16 +1,72 @@
-<h2 id="s1">1. Atomic là gì?</h2><p class="lead">Atomic cho phép một số thao tác đọc/ghi/cập nhật nhỏ diễn ra như một đơn vị không bị xen ngang bởi goroutine khác.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Atomic update">
+<h2 id="s1">1. Atomic là gì?</h2>
+<p class="lead"><code>sync/atomic</code> cung cấp các phép đọc, ghi và cập nhật ở mức chỉ thị phần cứng (như <code>LOCK XADD</code>, <code>CMPXCHG</code>) diễn ra nguyên tử mà không cần block goroutine trên mutex.</p>
+<p>Theo Go Memory Model, mọi phép toán trong <code>sync/atomic</code> đều tuần tự nhất quán (sequentially consistent), tạo cạnh <em>happens-before</em> giữa bên ghi và bên đọc. Từ Go 1.19+, hãy dùng kiểu định kiểu rõ như <code>atomic.Int64</code>, <code>atomic.Bool</code> và <code>atomic.Pointer[T]</code> để tránh lỗi quên atomic và lỗi alignment 64-bit trên kiến trúc 32-bit.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Atomic update">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Atomic update</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Goroutine</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Atomic op</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Counter</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Không cần khóa cả critical section cho một cập nhật đơn giản.</text></svg><figcaption>Không cần khóa cả critical section cho một cập nhật đơn giản.</figcaption></figure><pre><span class="code-label">Go</span><code>var count atomic.Int64
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Không cần khóa cả critical section cho một cập nhật đơn giản.</text></svg><figcaption>Không cần khóa cả critical section cho một cập nhật đơn giản.</figcaption></figure>
 
-count.Add(1)
-current := count.Load()</code></pre><h2 id="s2">2. Counter là use case dễ hiểu nhất</h2><p>Metrics nội bộ, sequence nhỏ, flags và counters thường là nơi atomic phù hợp.</p><pre><span class="code-label">Go</span><code>type Stats struct {
-    requests atomic.Uint64
+<h2 id="s2">2. Counter, cờ trạng thái và hot-reload cấu hình</h2>
+<p>Ba bài toán kinh điển của <code>sync/atomic</code> trong hệ thống production là bộ đếm metrics tần suất cao, cờ đóng mở lifecycle (<code>draining atomic.Bool</code>) và hoán đổi snapshot bất biến bằng <code>atomic.Pointer[T]</code>. Khi cấu hình thay đổi, background goroutine dựng một struct <code>Config</code> hoàn toàn mới rồi gọi <code>Store</code> một lần duy nhất; hàng chục nghìn goroutine đọc chỉ cần gọi <code>Load()</code> với chi phí gần như bằng không.</p>
+<pre><span class="code-label">go</span><code class="language-go">type AppConfig struct {
+    RateLimit int
+    Timeout   time.Duration
 }
 
-func (s *Stats) Inc() { s.requests.Add(1) }</code></pre><h2 id="s3">3. Compare-And-Swap</h2><p>CAS chỉ cập nhật khi giá trị hiện tại đúng với expected value. Đây là building block của nhiều lock-free algorithm, nhưng đừng vội dùng để thay mutex.</p><pre><span class="code-label">Go</span><code>if state.CompareAndSwap(old, new) {
-    // update thành công
-}</code></pre><h2 id="s4">4. Giới hạn của Atomic</h2><p>Atomic rất tốt cho một biến độc lập. Nhưng nếu invariant liên quan nhiều field — ví dụ balance và version phải đổi cùng nhau — mutex thường dễ đúng hơn.</p><h2 id="s5">5. Atomic hay Mutex?</h2><div class="callout note"><strong>Mental model</strong>Atomic tối ưu thao tác nhỏ. Mutex bảo vệ invariant. Nếu bạn phải suy nghĩ quá lâu để chứng minh atomic code đúng, mutex có thể là lựa chọn tốt hơn.</div>
+type Server struct {
+    inFlight atomic.Int64
+    draining atomic.Bool
+    cfg      atomic.Pointer[AppConfig]
+}
+
+func (s *Server) Reload(next *AppConfig) {
+    // next phải bất biến sau khi công bố qua Store
+    s.cfg.Store(next)
+}
+
+func (s *Server) CurrentLimit() int {
+    return s.cfg.Load().RateLimit
+}</code></pre>
+
+<h2 id="s3">3. Compare-And-Swap (CAS) và vòng lặp retry</h2>
+<p><code>CompareAndSwap(old, new)</code> kiểm tra giá trị hiện tại có khớp <code>old</code> hay không rồi mới ghi <code>new</code> trong một bước duy nhất. Mẫu này hữu ích để xây dựng chuyển trạng thái một chiều (ví dụ chỉ khởi chạy shutdown đúng một lần) hoặc cập nhật giá trị cực đại mà không dùng khóa.</p>
+<pre><span class="code-label">go</span><code class="language-go">func recordMaxLatency(maxNs *atomic.Int64, sample int64) {
+    for {
+        cur := maxNs.Load()
+        if sample &lt;= cur {
+            return
+        }
+        if maxNs.CompareAndSwap(cur, sample) {
+            return
+        }
+    }
+}</code></pre>
+
+<h2 id="s4">4. Giới hạn của Atomic và đánh đổi hiệu năng</h2>
+<p>Atomic chỉ bảo vệ một biến độc lập. Khi cần đồng bộ nhiều field (ví dụ <code>balance</code> và <code>version</code>), hai lệnh atomic rời vẫn lộ trạng thái nửa vời. Ngoài ra, dưới áp lực ghi dày đặc trên nhiều core, vòng lặp CAS retry liên tục sẽ đốt CPU nhiều hơn <code>sync.Mutex</code>.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Công cụ</th><th>Tốt nhất cho</th><th>Độ chịu tải ghi đa core</th><th>Bảo vệ nhiều field</th></tr></thead>
+<tbody>
+<tr><td><code>atomic.Int64 / Bool</code></td><td>Counter, flag lifecycle, sequence</td><td>Trung bình (nghẽn nếu nóng cục bộ)</td><td>Không</td></tr>
+<tr><td><code>atomic.Pointer[T]</code></td><td>Hot-reload config/routing read-heavy</td><td>Đọc scale tuyến tính, ghi hiếm</td><td>Có, nếu gom hết vào struct bất biến</td></tr>
+<tr><td><code>sync.Mutex</code></td><td>State machine, map, giao dịch nội bộ</td><td>Ổn định, không spin lãng phí CPU</td><td>Có</td></tr>
+<tr><td>Sharded / Per-stripe Counter</td><td>Metrics hàng triệu ops/giây</td><td>Rất cao (tách cache line 64 byte)</td><td>Chỉ dùng để tổng hợp</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="s5">5. Atomic hay Mutex?</h2>
+<div class="callout note"><strong>Mental model</strong>Atomic tối ưu phép cập nhật đơn lẻ và công bố snapshot bất biến. Mutex bảo vệ invariant phức tạp. Nếu bạn phải mất năm phút vẽ bảng interleaving để chứng minh đoạn code CAS của mình đúng, hãy đổi sang <code>sync.Mutex</code>.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong>False sharing trên cùng CPU cache line:</strong> Đặt nhiều biến <code>atomic.Uint64</code> nóng liền kề nhau trong cùng một struct khiến chúng rơi vào chung cache line 64 byte; mỗi lần core A tăng counter 1 lại làm vô hiệu hóa cache của core B đang tăng counter 2. Chẩn đoán qua CPU profile (thời gian kẹt ở lệnh atomic tăng bất thường khi tăng <code>-cpu</code>) và khắc phục bằng padding <code>_ [56]byte</code> giữa các counter nóng.</li>
+<li><strong>Sửa struct sau khi công bố qua <code>atomic.Pointer</code>:</strong> Thay đổi field bên trong con trỏ đang được reader truy cập sẽ tạo data race ngay lập tức dù bản thân pointer là atomic. Luôn coi mọi object đã đưa vào <code>Store()</code> là immutable.</li>
+<li><strong>Trộn lẫn truy cập thường và truy cập atomic:</strong> Đọc trực tiếp biến mà goroutine khác ghi bằng atomic vẫn là data race nghiêm trọng; luôn dùng kiểu bọc như <code>atomic.Int64</code> và kiểm tra bằng <code>go test -race</code>.</li>
+</ul>
+</section>

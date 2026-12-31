@@ -7,16 +7,22 @@ category: consensus
 tags:
 - distributed-systems
 - consensus
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: consensus
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-consensus-coordination
+prerequisites:
+- season-21-consensus-coordination-09-snapshots-compaction
+- season-21-consensus-coordination-12-paxos-overview
+related:
+- season-21-consensus-coordination-11-etcd-consul-kubernetes
+checkpoint_id: articles/distributed-systems/consensus-capstone
 status: published
 url: /articles/distributed-systems/consensus-capstone/
 authors:
 - tiecont
 legacy_urls:
 - /season-21-consensus-coordination/13-consensus-capstone.html
+created_at: '2026-02-05'
+updated_at: '2026-09-20'
 schema_version: 1

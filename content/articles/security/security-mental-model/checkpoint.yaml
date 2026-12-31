@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-17-security-for-go-backend-01-security-mental-model
+article_slug: articles/security/security-mental-model
+title: "Security Mental Model cho Backend Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-invariants"
+    prompt: "Why does assuming everything inside a VPC behind a load balancer is trusted fail in production, and what three invariants replace that flat-network assumption?"
+    prompt_vi: "Vì sao giả định mọi thành phần sau load balancer trong cùng VPC đều an toàn (flat network) thất bại trên production, và ba bất biến nào thay thế giả định đó?"
+    options:
+      - "One pod SSRF or leaked internal token escalates into full compromise on a flat network; anchor every trust boundary in default deny, least privilege, and defense in depth"
+      - "A flat VPC fails only if edge TLS 1.3 is misconfigured; adding a WAF at the Internet edge allows internal services to share one DB role safely"
+      - "Flat networks mainly increase cross-AZ latency; solving that requires patching individual CVEs quarterly while keeping fail-open internal middleware"
+      - "VPC subnets isolate pods automatically at layer 7, so only external HTTP webhooks require least privilege and default-deny policies"
+    options_vi:
+      - "Chỉ một pod dính SSRF hay lộ internal token sẽ leo thang thành chiếm toàn hệ thống trên mạng phẳng; phải neo mọi trust boundary vào default deny, least privilege và defense in depth"
+      - "Mạng VPC phẳng chỉ gặp rủi ro nếu cấu hình sai TLS 1.3 ở edge; gắn WAF tại biên Internet là đủ để các service nội bộ dùng chung một DB role"
+      - "Mạng phẳng chủ yếu làm tăng độ trễ xuyên AZ; khắc phục bằng cách vá từng CVE theo quý và giữ middleware nội bộ ở chế độ fail-open"
+      - "Subnet VPC tự động cô lập pod ở tầng 7 nên chỉ các outbound webhook ra ngoài mới cần áp nguyên tắc least privilege và default deny"
+    correct_index: 0
+    explanation: "In a flat VPC, one SSRF or leaked credential gives attackers lateral reach everywhere. Anchoring every boundary in default deny, least privilege, and defense in depth contains blast radius."
+    explanation_vi: "Với giả định mạng phẳng, chỉ một lỗ hổng SSRF hoặc token nội bộ bị lộ sẽ biến sự cố cục bộ thành chiếm quyền toàn hệ thống. Neo từng trust boundary vào default deny, least privilege và defense in depth giúp giới hạn blast radius."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "An attacker sends X-User-ID: admin from the Internet to impersonate an account, and during a Redis timeout an auth middleware returns allowed = true to avoid errors. Which two principles were broken?"
+    prompt_vi: "Kẻ tấn công gửi header X-User-ID: admin từ Internet để mạo danh tài khoản khác, và lúc Redis timeout một middleware phân quyền trả allowed = true để tránh gián đoạn. Hai nguyên tắc nào bị vi phạm?"
+    options:
+      - "Omitting TLS 1.3 cipher pinning at the edge proxy, and failing to enable DisallowUnknownFields() on JSON decoders"
+      - "Failing to strip/overwrite untrusted internal headers at the single edge proxy boundary, and failing open instead of fail-closed on dependency timeouts"
+      - "Using a typed principalKey{} struct in Go context.Context instead of a plain string key for request identity propagation"
+      - "Placing RequireScope middleware at the router level instead of duplicating role checks inside individual SQL repository functions"
+    options_vi:
+      - "Thiếu khóa cipher TLS 1.3 tại edge proxy và chưa bật DisallowUnknownFields() trên bộ giải mã JSON"
+      - "Không xóa/ghi đè các header nội bộ (X-User-ID, X-Forwarded-For) tại đúng edge proxy duy nhất, và thiết kế fail-open thay vì fail-closed khi phụ thuộc timeout"
+      - "Dùng struct có kiểu principalKey{} làm khóa trong context.Context của Go thay vì dùng chuỗi string thông thường"
+      - "Đặt middleware RequireScope tập trung ở tầng router thay vì lặp lại kiểm tra quyền trong từng hàm truy vấn ở repository"
+    correct_index: 1
+    explanation: "Trusted headers (X-User-ID, X-Real-IP, X-Forwarded-For) must be stripped or overwritten exclusively at the edge proxy. Every security control (AuthN, AuthZ, signature check) must fail-closed on timeouts, parse errors, or ambiguous states."
+    explanation_vi: "Các header tin cậy phải bị xóa hoặc ghi đè tại đúng edge proxy duy nhất. Mọi lớp kiểm soát bảo mật (xác thực, phân quyền, kiểm tra chữ ký) bắt buộc phải fail-closed khi gặp timeout, lỗi parse hay trạng thái không rõ ràng."
+  - id: q3
+    section_anchor: "go-boundary-pattern"
+    prompt: "Why enforce default-deny authentication at the Go router (via typed context Principal in RequireScope) AND still validate identity/tenant context in Kafka workers?"
+    prompt_vi: "Vì sao phải đặt mặc định từ chối ở tầng router Go (qua Principal có kiểu trong RequireScope) VÀ vẫn phải xác thực ngữ cảnh/tenant ở các Kafka worker?"
+    options:
+      - "Router middleware automatically signs every outgoing Kafka payload with the user's JWT so workers can skip message schema validation"
+      - "Checking Principal manually inside each HTTP handler is safer than router middleware because public routes never need explicit opt-in"
+      - "Router default-deny stops new routes from shipping unprotected with an immutable Principal, while async queues are a separate trust boundary where unsigned payloads could spoof tenant_id or role"
+      - "Sharing one high-privilege DB credential across HTTP handlers and Kafka workers simplifies enforcing least privilege on both sides"
+    options_vi:
+      - "Router middleware tự động ký mọi thông điệp đẩy vào Kafka bằng JWT của user nên worker có thể bỏ qua kiểm tra schema"
+      - "Tự kiểm tra Principal trong từng HTTP handler an toàn hơn đặt ở router vì route công khai không cần đánh dấu public tường minh"
+      - "Default-deny ở router ngăn route mới vô tình bị lộ không bảo vệ cùng Principal bất biến, còn hàng đợi bất đồng bộ là một trust boundary riêng nên payload không xác thực vẫn có thể giả mạo tenant_id hoặc role"
+      - "Dùng chung một DB credential quyền cao giữa HTTP handler và Kafka worker giúp thực thi least privilege đồng nhất hơn"
+    correct_index: 2
+    explanation: "Router-level default-deny ensures every new route requires AuthN/AuthZ unless explicitly marked public. Async queues form a distinct trust boundary: workers consuming Kafka messages must verify source/integrity rather than blindly trusting payload tenant_id or role."
+    explanation_vi: "Default-deny ở router đảm bảo mọi route mới đều phải qua AuthN/AuthZ trừ khi đánh dấu public rõ ràng. Hàng đợi bất đồng bộ là một trust boundary riêng: worker không bao giờ được thực thi mù quáng tenant_id hay role từ payload chưa xác thực nguồn."

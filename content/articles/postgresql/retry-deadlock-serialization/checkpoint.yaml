@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-17-retry-deadlock-serialization
+article_slug: articles/postgresql/retry-deadlock-serialization
+title: "Retry Deadlock và Serialization Failures Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-retry-whole-transaction
+    prompt: "When a PostgreSQL transaction fails mid-way with SQLSTATE 40001 (serialization_failure) or 40P01 (deadlock_detected), why must the retry helper restart the entire transaction function instead of retrying just the failed statement?"
+    prompt_vi: "Khi transaction PostgreSQL bị abort giữa chừng với SQLSTATE 40001 (serialization_failure) hoặc 40P01 (deadlock_detected), vì sao helper retry phải chạy lại toàn bộ hàm transaction thay vì chỉ chạy lại câu lệnh vừa lỗi?"
+    options:
+      - "PostgreSQL keeps earlier writes committed inside the aborted block and only expects the last failing statement to run again."
+      - "pgx permanently closes the entire *pgxpool.Pool after any 40001 error until the application creates a fresh pool instance."
+      - "Single-statement retries succeed on 40P01 deadlocks and fail only on 40001 Serializable transactions."
+      - "PostgreSQL aborts the entire transaction block on 40P01/40001 and discards earlier snapshot reads, so nothing more can run until Rollback."
+    options_vi:
+      - "PostgreSQL vẫn giữ các lệnh ghi trước đó đã commit trong khối bị hủy và chỉ cần chạy lại đúng câu lệnh cuối vừa lỗi."
+      - "pgx đóng vĩnh viễn toàn bộ *pgxpool.Pool sau bất kỳ lỗi 40001 nào cho tới khi ứng dụng khởi tạo lại pool mới."
+      - "Retry một câu lệnh đơn lẻ vẫn thành công với deadlock 40P01 và chỉ bị PostgreSQL từ chối ở lỗi 40001 Serializable."
+      - "PostgreSQL đã abort toàn bộ khối transaction khi gặp 40P01/40001 và snapshot cũ không còn hợp lệ, nên mọi lệnh tiếp đều bị từ chối tới khi Rollback."
+    correct_index: 3
+    explanation: "Once PostgreSQL aborts a transaction for 40P01 or 40001, the whole transaction is rolled back. The app must roll back cleanly, start a fresh transaction with a new snapshot, and rerun the entire transaction function."
+    explanation_vi: "Khi PostgreSQL abort transaction do 40P01 hoặc 40001, toàn bộ giao dịch bị quay lui. Ứng dụng phải rollback sạch, mở transaction mới với snapshot mới và thực thi lại toàn bộ hàm transaction."
+  - id: q2
+    section_anchor: 4-backoff-bound
+    prompt: "After wrapping an order-confirmation Serializable transaction in WithTxRetry, customers receive 2–3 duplicate confirmation emails and duplicate webhook calls during peak load. What caused this?"
+    prompt_vi: "Sau khi bọc transaction xác nhận đơn hàng Serializable bằng WithTxRetry, khách hàng nhận 2–3 email xác nhận trùng và webhook bị bắn lặp lại lúc cao điểm. Nguyên nhân là gì?"
+    options:
+      - "PostgreSQL automatically rolls back outbound SMTP and HTTP calls only when transactions execute under Read Committed."
+      - "Non-idempotent side effects (emails/webhooks) ran inside the retried TX callback before Commit; move them after Commit or via Outbox."
+      - "Exponential backoff caused Go's retry wrapper to execute multiple attempts of the transaction closure concurrently."
+      - "SQLSTATE 40001 is only returned after PostgreSQL has already committed the transaction twice on the primary node."
+    options_vi:
+      - "PostgreSQL chỉ tự động rollback các lệnh gọi SMTP và HTTP ra ngoài khi transaction chạy ở mức Read Committed."
+      - "Side effect không idempotent (email/webhook) chạy bên trong hàm TX được retry trước Commit; cần tách ra sau Commit hoặc qua Outbox."
+      - "Exponential backoff khiến wrapper retry của Go chạy song song nhiều lượt thử của closure transaction cùng lúc."
+      - "Mã lỗi SQLSTATE 40001 chỉ được trả về sau khi PostgreSQL đã commit transaction đó hai lần trên node primary."
+    correct_index: 1
+    explanation: "DB rollback cannot undo outbound emails or HTTP requests sent during an attempt that aborts at Commit. Keep retried transaction functions pure DB work and defer side effects past Commit (or make them idempotent via Outbox)."
+    explanation_vi: "Rollback của database không thu hồi được email hay HTTP call đã gửi ở lượt thử bị abort sau đó. Hàm truyền vào WithTxRetry chỉ nên làm việc thuần DB và đẩy side effect ra sau Commit hoặc qua Outbox idempotent."
+  - id: q3
+    section_anchor: 1-deadlock-detection
+    prompt: "Which retry policy design is safe and production-grade for PostgreSQL concurrency errors in Go?"
+    prompt_vi: "Thiết kế chính sách retry nào là an toàn và chuẩn production cho các lỗi concurrency của PostgreSQL trong Go?"
+    options:
+      - "Retry only transient SQLSTATEs (40001, 40P01)—never constraint errors—with bounded attempts, jittered backoff, and ctx cancel checks."
+      - "Retry every non-nil SQL error up to 50 times with zero delay so transient conflicts clear as rapidly as possible."
+      - "Retry SQLSTATE 23505 (unique_violation) and 23514 (check_violation) continuously until concurrent writers satisfy them."
+      - "Use identical fixed 10 ms sleeps without jitter so both deadlocking transactions stay aligned across retries."
+    options_vi:
+      - "Chỉ retry mã tạm thời (40001, 40P01)—không retry lỗi ràng buộc—kèm giới hạn số lần thử, backoff có jitter và kiểm tra hủy ctx."
+      - "Retry mọi lỗi SQL khác nil tối đa 50 lần không có delay để các xung đột tạm thời được giải quyết nhanh nhất."
+      - "Retry liên tục mã 23505 (unique_violation) và 23514 (check_violation) cho tới khi các luồng ghi khác làm thỏa mãn constraint."
+      - "Dùng thời gian ngủ cố định 10 ms không có jitter để hai transaction bị deadlock luôn giữ nhịp đồng bộ qua các lượt thử."
+    correct_index: 0
+    explanation: "Retrying permanent constraint violations wastes DB work, while unbounded or non-jittered retries trigger retry storms. Classify transient codes strictly (40001, 40P01), cap attempts, add jittered backoff, and respect ctx.Done()."
+    explanation_vi: "Retry lỗi vĩnh viễn gây lãng phí tài nguyên DB, còn retry vô hạn hoặc thiếu jitter gây bão tranh chấp. Luôn phân loại chặt mã tạm thời (40001, 40P01), giới hạn số lần thử, dùng backoff có jitter và kiểm tra ctx.Done()."

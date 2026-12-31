@@ -1,7 +1,50 @@
-<h2 id="s1">1. G-M-P là gì?</h2><p class="lead">Một mental model quan trọng của Go scheduler: G là goroutine, M là OS thread, P là logical processor resource mà M cần để chạy Go code.</p><figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="G-M-P">
+<h2 id="s1">1. G-M-P là gì?</h2>
+<p class="lead">Mô hình G-M-P là kiến trúc lõi của bộ lập lịch Go: <strong>G</strong> (Goroutine) là đơn vị công việc, <strong>M</strong> (Machine) là luồng hệ điều hành thực thi lệnh CPU, và <strong>P</strong> (Processor) là ngữ cảnh tài nguyên logic mà một M bắt buộc phải nắm giữ để chạy mã Go.</p>
+<p>Tách <strong>P</strong> khỏi <strong>M</strong> giúp Go không bị đứng hình khi gặp blocking syscall: khi một M kẹt trong kernel, runtime tách P cùng hàng đợi goroutine và <code>mcache</code> của nó giao cho M rảnh khác, giữ ổn định mức song song theo <code>GOMAXPROCS</code>.</p>
+<figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="G-M-P">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">G-M-P</text>
     <rect x="70" y="110" width="210" height="76" rx="18" fill="#e0f2fe" stroke="#7dd3fc"/><rect x="345" y="110" width="210" height="76" rx="18" fill="#f5f3ff" stroke="#c4b5fd"/><rect x="620" y="110" width="210" height="76" rx="18" fill="#ccfbf1" stroke="#5eead4"/>
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">G: Goroutine</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">P: Processor</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">M: OS Thread</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
-    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">P nối runnable goroutine với OS thread có thể chạy Go code.</text></svg><figcaption>P nối runnable goroutine với OS thread có thể chạy Go code.</figcaption></figure><h2 id="s2">2. G — Goroutine</h2><p>G chứa execution state của goroutine: stack, instruction position và metadata scheduler cần để pause/resume nó.</p><h2 id="s3">3. M — Machine</h2><p>M đại diện cho một OS thread thực tế. Runtime có thể có nhiều M; một số có thể block trong syscall.</p><h2 id="s4">4. P — Processor</h2><p>P giữ local run queue và tài nguyên cần để execute Go code. Số P thường gắn với <code>GOMAXPROCS</code>, tức số logical processors chạy Go code song song.</p><pre><span class="code-label">Go</span><code>runtime.GOMAXPROCS(0) // đọc giá trị hiện tại</code></pre><h2 id="s5">5. Work stealing</h2><p>Nếu một P hết việc trong local queue, nó có thể lấy bớt runnable goroutine từ P khác. Điều này giúp cân bằng tải mà không cần một global queue duy nhất cho mọi thao tác.</p><div class="callout"><strong>Đừng overfit mental model</strong>G-M-P giúp reasoning, nhưng scheduler implementation thay đổi theo phiên bản Go. Hãy dùng nó để hiểu nguyên lý, không dựa vào chi tiết nội bộ như contract ứng dụng.</div>
+    <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">P nối runnable goroutine với OS thread có thể chạy Go code.</text></svg><figcaption>P nối runnable goroutine với OS thread có thể chạy Go code.</figcaption></figure>
+
+<h2 id="s2">2. G — Goroutine: ngăn xếp động gọn nhẹ</h2>
+<p>Struct <code>g</code> lưu stack động (khởi đầu 2KB, tự nhân đôi khi cần), thanh ghi <code>gobuf</code> và trạng thái chờ. Vì cực nhẹ, một process chứa được hàng trăm nghìn G mà không tốn 1–8MB stack như OS thread.</p>
+
+<h2 id="s3">3. M — Machine: luồng OS thực thi và cơ chế bàn giao Syscall</h2>
+<p>Mỗi <code>m</code> là một OS thread thật; số M có thể vượt số P khi nhiều M bị chặn trong syscall hoặc cgo. Khi syscall kéo dài, <code>sysmon</code> bàn giao P sang một M khác trong idle pool.</p>
+
+<h2 id="s4">4. P — Processor: Local Run Queue, <code>runnext</code> và <code>mcache</code></h2>
+<p>Số lượng P bằng <code>GOMAXPROCS</code>. Mỗi P nắm <strong>Local Run Queue (LRQ)</strong> 256 phần tử ít tranh chấp, ô <strong><code>runnext</code></strong> chạy ngay goroutine vừa thức dậy trên cùng CPU cache nóng, và <strong><code>mcache</code></strong> cấp phát bộ nhớ không cần global lock.</p>
+<pre><span class="code-label">go</span><code class="language-go">func logRuntimeTopology() {
+    s := []metrics.Sample{{Name: "/sched/gomaxprocs:threads"}}
+    metrics.Read(s)
+    log.Printf("cpus=%d gomaxprocs=%d metric=%d goroutines=%d",
+        runtime.NumCPU(), runtime.GOMAXPROCS(0),
+        s[0].Value.Uint64(), runtime.NumGoroutine())
+}</code></pre>
+
+<h2 id="s5">5. Chu trình tìm việc và Work Stealing</h2>
+<p>Cứ mỗi 61 chu kỳ, P kiểm tra <strong>Global Run Queue (GRQ)</strong> trước để chống starvation; các nhịp khác nó lấy từ <code>runnext</code>, tới LRQ, rồi GRQ và netpoller; nếu vẫn trống, P thực hiện <strong>work stealing</strong> — lấy một nửa LRQ từ một P ngẫu nhiên khác.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Hàng đợi / Nguồn G</th><th>Contention khóa</th><th>Tận dụng CPU cache</th><th>Vai trò trong G-M-P</th></tr></thead>
+<tbody>
+<tr><td>Ô <code>runnext</code> (mỗi P)</td><td>Không khóa</td><td>Cao nhất (chạy ngay trên cùng core)</td><td>Tăng tốc cặp producer–consumer qua channel</td></tr>
+<tr><td>Local Run Queue (LRQ, 256 G)</td><td>Gần như không khóa</td><td>Rất cao</td><td>Đường chạy chính cho goroutine mới sinh trên P</td></tr>
+<tr><td>Global Run Queue (GRQ)</td><td>Có global mutex</td><td>Thấp</td><td>Hứng tràn khi LRQ đầy và đảm bảo công bằng (1/61 tick)</td></tr>
+<tr><td>Work Stealing từ P khác</td><td>Thấp (CAS cục bộ)</td><td>Trung bình</td><td>Cân bằng tải khi một P nhàn rỗi, P khác quá tải</td></tr>
+</tbody>
+</table>
+</div>
+<div class="callout"><strong>Đừng overfit mental model</strong>G-M-P là bản đồ tư duy cực tốt để chẩn đoán contention và hiệu năng, nhưng chi tiết triển khai scheduler thay đổi qua từng phiên bản Go. Luôn dùng nguyên lý đồng bộ chuẩn thay vì phụ thuộc vào hành vi nội bộ của runtime.</div>
+
+<section id="failure-modes">
+<h2>6. Lỗi production phổ biến và cách chẩn đoán</h2>
+<ul>
+<li><strong><code>GOMAXPROCS</code> vượt xa CPU quota container:</strong> 32 P tranh 2 vCPU làm các M quay vòng <code>findrunnable</code> và bị CFS throttling nặng. Đối chiếu <code>GOMAXPROCS(0)</code> với <code>limits.cpu</code> và quan sát <code>GODEBUG=schedtrace=1000</code>.</li>
+<li><strong>Lạm dụng <code>runtime.LockOSThread()</code>:</strong> G thoát mà chưa gọi <code>UnlockOSThread()</code> buộc runtime hủy OS thread thay vì tái sử dụng. Chỉ dùng cho thư viện C/GPU cần thread-local state.</li>
+<li><strong>Bão tạo M từ blocking syscall / cgo:</strong> Tách P liên tục làm sinh hàng nghìn M tiêu tốn stack OS và chạm trần thread. Chẩn đoán bằng <code>pprof/threadcreate</code> và giới hạn concurrency.</li>
+</ul>
+</section>

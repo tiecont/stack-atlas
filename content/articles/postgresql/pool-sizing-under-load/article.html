@@ -1,1 +1,91 @@
-<p class="lead">Tăng pool size thường làm benchmark ngắn trông tốt hơn cho tới khi DB bão hòa. Sau điểm đó, thêm connections chỉ tăng contention và tail latency.</p><h2 id="1-concurrency-c-n-thi-t-g-n-b-ng-throughput-latency">1. Concurrency cần thiết gần bằng throughput × latency</h2><p>Nếu query workload 1000 qps với average service time 20ms, concurrency trung bình khoảng 20. Đây chỉ là starting intuition, không phải sizing formula tuyệt đối.</p><h2 id="2-pool-wait-vs-db-saturation">2. Pool wait vs DB saturation</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Pool là van điều tiết"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Pool là van điều tiết</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Requests</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Wait Queue</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB Pool</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Postgres</text></svg><figcaption>Pool nhỏ quá gây wait sớm; lớn quá có thể đẩy overload thẳng vào DB.</figcaption></figure><h2 id="3-measure-p95-p99">3. Measure p95/p99</h2><p>Average latency có thể ổn trong khi tail latency tăng mạnh do lock/CPU/I/O contention.</p><h2 id="4-shared-database">4. Shared database</h2><p>Nếu nhiều service dùng cùng cluster, tổng MaxOpenConns của tất cả instances mới là con số quan trọng.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Pool size là capacity control.</li><li>Theo dõi pool wait và DB saturation cùng lúc.</li><li>Tính tổng across replicas/services.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Service có 20 pods, mỗi pod MaxOpen=50. Tính tổng potential connections và đề xuất thử nghiệm giảm pool.</div>
+<p class="lead">Tăng <code>MaxConns</code> thường làm benchmark ngắn trông đẹp hơn cho tới khi PostgreSQL bão hòa CPU và khóa nội bộ. Vượt qua ngưỡng đó, thêm kết nối chỉ tăng context switch, ngốn RAM và đẩy p99 latency tăng dựng đứng.</p>
+
+<h2 id="1-concurrency-c-n-thi-t-g-n-b-ng-throughput-latency">1. Concurrency cần thiết gần bằng throughput × latency</h2>
+<p>Theo định luật Little (<code>L = λ × W</code>), tải 1.000 QPS với thời gian xử lý trung bình 20ms trên DB chỉ cần khoảng 20 kết nối đồng thời. Mỗi kết nối PostgreSQL là một OS process riêng tốn ~5–10MB RAM và tham gia quét <code>ProcArray</code> khi lấy snapshot. Mốc khởi điểm kinh điển từ HikariCP/PostgreSQL là <code>connections ≈ (vCPU × 2) + đĩa hiệu dụng</code> cho tổng phiên đang chạy song song, sau đó tinh chỉnh bằng load test thực tế.</p>
+
+<h2 id="2-pool-wait-vs-db-saturation">2. Pool wait vs DB saturation</h2>
+<p>Pool là van điều tiết backpressure: xếp hàng chờ vài ms trong RAM Go rẻ hơn nhiều so với thả 500 phiên chạy song song làm PostgreSQL kẹt ở <code>LWLock:ProcArray</code> và tranh chấp bộ đệm.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Pool là van điều tiết"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Pool là van điều tiết</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Requests</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Wait Queue</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">DB Pool</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Postgres</text></svg><figcaption>Pool nhỏ quá gây wait sớm; lớn quá có thể đẩy overload thẳng vào DB.</figcaption></figure>
+
+<pre><span class="code-label">go</span><code class="language-go">cfg, _ := pgxpool.ParseConfig(dsn)
+cfg.MaxConns = 12
+cfg.MinConns = 2
+cfg.MaxConnLifetime = 30 * time.Minute
+cfg.MaxConnLifetimeJitter = 5 * time.Minute
+cfg.MaxConnIdleTime = 5 * time.Minute
+cfg.ConnConfig.RuntimeParams["statement_timeout"] = "5000"
+cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "15000"</code></pre>
+
+<h2 id="3-measure-p95-p99">3. Measure p95/p99</h2>
+<p>Độ trễ trung bình dễ che giấu nghẽn hàng đợi. Xuất song song <code>pool.Stat()</code> (<code>AcquiredConns</code>, <code>AcquireDuration</code>, <code>EmptyAcquireCount</code>) phía app và <code>pg_stat_activity</code> (<code>active</code>, <code>idle in transaction</code>, <code>wait_event_type</code>) phía DB để định vị đúng nút thắt.</p>
+
+<h2 id="4-shared-database">4. Shared database</h2>
+<p>Tổng <code>MaxConns</code> của <strong>mọi replica và service</strong> dùng chung cluster mới là con số thực (ví dụ 20 pod × 50 = 1.000 kết nối). Với hệ thống chạy HPA nhiều pod, hãy đặt <strong>PgBouncer</strong> ở chế độ <code>transaction</code> pooling để ghép hàng nghìn kết nối ứng dụng nhàn rỗi vào một server pool nhỏ gọn trên mỗi database, đồng thời cấp thêm <code>reserve_pool_size</code> cho nhịp tải đột biến ngắn hạn.</p>
+<pre><span class="code-label">yaml</span><code class="language-yaml">pgbouncer:
+  pool_mode: transaction
+  max_client_conn: 2000
+  default_pool_size: 40       # ~2x vCPU trên PostgreSQL primary
+  reserve_pool_size: 10
+  reserve_pool_timeout: 3     # giây chờ trước khi mượn slot dự phòng
+  server_idle_timeout: 300</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>Cấu hình Pool</th>
+      <th>Pool wait p99</th>
+      <th>CPU &amp; Context switch DB</th>
+      <th>RAM / <code>ProcArray</code></th>
+      <th>Khi traffic tăng 3×</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Quá nhỏ</td>
+      <td>Tăng sớm dù DB rảnh</td>
+      <td>Thấp</td>
+      <td>Thấp</td>
+      <td>Đầy wait queue, timeout sớm</td>
+    </tr>
+    <tr>
+      <td>Vừa tải + PgBouncer Tx</td>
+      <td>Thấp, kiểm soát được</td>
+      <td>Tối ưu gần điểm uốn</td>
+      <td>Ổn định</td>
+      <td>Điều tiết mượt, giữ đỉnh QPS</td>
+    </tr>
+    <tr>
+      <td>Quá lớn nối thẳng (500+)</td>
+      <td>Thấp lúc đầu</td>
+      <td>Bão hòa, kẹt LWLock</td>
+      <td>Rất cao (nhiều GB)</td>
+      <td>Sụt QPS, p99 vọt hàng giây</td>
+    </tr>
+  </tbody>
+</table>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">Sự cố thường gặp ở Production</h2>
+  <ul>
+    <li><strong>HPA autoscale chạm trần <code>max_connections</code>:</strong> Nhân từ 10 lên 60 pod × 25 kết nối = 1.500 phiên gây lỗi <code>FATAL: too many clients already (53300)</code> trên toàn cụm. <em>Khắc phục:</em> giữ <code>max_pods × MaxConns &lt; 0.8 × max_connections</code> hoặc đặt PgBouncer transaction pool. <em>Giám sát:</em> tỷ lệ <code>pg_stat_activity / max_connections</code> và SQLSTATE <code>53300</code>.</li>
+    <li><strong>Rò rỉ <code>pgx.Rows</code> hoặc quên <code>Rollback</code> treo <code>idle in transaction</code>:</strong> Thiếu <code>defer rows.Close()</code> làm cạn sạch pool, còn phiên <code>idle in transaction</code> chặn autovacuum toàn DB. <em>Khắc phục:</em> luôn <code>defer Close/Rollback</code> và đặt <code>idle_in_transaction_session_timeout</code>. <em>Giám sát:</em> phiên <code>idle in transaction</code> quá 10s và <code>pgxpool_empty_acquire_count</code>.</li>
+    <li><strong>Bão reconnect đồng loạt thiếu jitter:</strong> Hàng trăm kết nối hết hạn <code>MaxConnLifetime</code> cùng lúc sau rolling deploy tạo cơn sóng TLS và fork backend. <em>Khắc phục:</em> bật <code>MaxConnLifetimeJitter</code> (15–20% vòng đời). <em>Giám sát:</em> tốc độ <code>pgxpool_new_conns_count</code> và tỷ lệ fork backend trên primary.</li>
+  </ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Checklist kiểm duyệt trước khi lên Production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Tổng <code>MaxConns</code> tính ở mức HPA tối đa nằm trong giới hạn PgBouncer / <code>max_connections</code>.</li>
+    <li>Đã bật <code>MaxConnLifetimeJitter</code>, <code>statement_timeout</code> và <code>idle_in_transaction_session_timeout</code>.</li>
+    <li>Dashboard theo dõi đồng thời <code>AcquireDuration</code> phía Go và <code>wait_event_type</code> phía PostgreSQL.</li>
+    <li>Đã load test xác định điểm uốn p95/p99 thực tế trước khi chốt kích thước pool.</li>
+  </ul>
+
+<div class="sources">
+  <h3>Đọc thêm</h3>
+  <ul>
+    <li><a href="https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool" target="_blank" rel="noopener">pgxpool Config &amp; Stat</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/runtime-config-connection.html" target="_blank" rel="noopener">PostgreSQL Connection Settings</a></li>
+  </ul>
+</div>

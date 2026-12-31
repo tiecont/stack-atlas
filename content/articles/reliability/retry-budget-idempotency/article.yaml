@@ -6,16 +6,24 @@ domain: reliability
 category: reliability
 tags:
 - reliability
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: reliability-engineering
-prerequisites: []
-related: []
+- path_id: security-observability-engineer
+  module_id: reliability-resilience
+prerequisites:
+- season-11-reliability-engineering-08-backpressure
+related:
+- season-11-reliability-engineering-10-health-degradation
+- season-11-reliability-engineering-11-slo-error-budget
+exercises:
+- go-retry-backoff
+checkpoint_id: articles/reliability/retry-budget-idempotency
 status: published
 url: /articles/reliability/retry-budget-idempotency/
 authors:
 - tiecont
 legacy_urls:
 - /season-11-reliability-engineering/09-retry-budget-idempotency.html
+created_at: '2026-01-03'
+updated_at: '2026-10-17'
 schema_version: 1

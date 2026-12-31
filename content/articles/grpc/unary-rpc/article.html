@@ -1,8 +1,149 @@
-<section id="server"><h2>Server</h2><pre><code>func (s *Server) GetUser(
-    ctx context.Context,
-    req *pb.GetUserRequest,
-) (*pb.User, error) {
-    return s.users.Get(ctx, req.Id)
-}</code></pre></section><section id="client"><h2>Client</h2><pre><code>ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-defer cancel()
-res, err := client.GetUser(ctx, &amp;pb.GetUserRequest{Id: &quot;42&quot;})</code></pre></section><section id="deadline"><h2>Deadline</h2><p>Client nên truyền deadline thực tế thay vì để RPC chờ vô hạn.</p></section>
+<p class="lead">Unary RPC là mô hình phổ biến nhất trong gRPC: client gửi đúng một request message và nhận lại một response kèm trạng thái kết thúc. Nhờ sự đơn giản này, unary RPC dễ gắn timeout, retry có kiểm soát và quan sát phân vị latency nhất.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Chuỗi thời gian thực thi một Unary RPC giữa Client và Server">
+<defs>
+<marker id="arr-unary" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#0284c7"/>
+</marker>
+<marker id="arr-unary-ret" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0,1 L0,7 L7,4 z" fill="#16a34a"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="640" height="200" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Vòng đời một Unary RPC trên HTTP/2 Stream</text>
+<rect x="30" y="42" width="120" height="32" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="90" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Client Stub</text>
+<rect x="260" y="42" width="120" height="32" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="320" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">gRPC Server</text>
+<rect x="490" y="42" width="120" height="32" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="550" y="62" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">Store / DB</text>
+<line x1="90" y1="74" x2="90" y2="184" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,3"/>
+<line x1="320" y1="74" x2="320" y2="184" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,3"/>
+<line x1="550" y1="74" x2="550" y2="184" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,3"/>
+<line x1="94" y1="96" x2="314" y2="96" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-unary)"/>
+<text x="205" y="90" text-anchor="middle" fill="#0369a1" font-size="10" font-weight="700">HEADERS + DATA (GetUserReq, END_STREAM)</text>
+<line x1="324" y1="122" x2="544" y2="122" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-unary)"/>
+<text x="435" y="116" text-anchor="middle" fill="#334155" font-size="10">QueryContext(ctx, id)</text>
+<line x1="546" y1="146" x2="326" y2="146" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-unary-ret)"/>
+<text x="435" y="140" text-anchor="middle" fill="#15803d" font-size="10">Row / ErrNoRows</text>
+<line x1="316" y1="170" x2="96" y2="170" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-unary-ret)"/>
+<text x="205" y="164" text-anchor="middle" fill="#15803d" font-size="10" font-weight="700">HEADERS + DATA (User) + TRAILERS (OK)</text>
+</svg>
+<figcaption>Client đóng chiều gửi bằng cờ END_STREAM ngay sau request duy nhất; server trả payload rồi kết thúc stream bằng Trailers.</figcaption>
+</figure>
+
+<section id="sec-internals">
+<h2 id="internals">Cơ chế đồng thời và vòng đời Handler trên Server</h2>
+<p>Khi gRPC Go server nhận một khung <code>HEADERS</code> mới cho Unary RPC, tầng transport tạo một HTTP/2 stream, giải mã deadline từ header <code>grpc-timeout</code> thành <code>context.Context</code>, rồi điều phối handler trên một goroutine riêng. Nhờ đó, server xử lý hàng nghìn RPC song song một cách tự nhiên mà không cần viết vòng lặp event loop phức tạp.</p>
+<p>Điểm cần lưu ý là server handler phải <strong>an toàn đồng thời (concurrency-safe)</strong>: nhiều goroutine sẽ gọi đồng thời vào cùng một instance struct <code>*Server</code>. Mọi trường chia sẻ như in-memory cache hoặc bộ đếm phải được bảo vệ bằng khóa hoặc atomic, còn dependency như <code>*sql.DB</code> hay <code>*grpc.ClientConn</code> vốn đã thread-safe. Ngoài ra, hãy luôn xác thực đầu vào ở biên handler trước khi gọi xuống tầng repository và kiểm tra <code>ctx.Err()</code> trước các tác vụ nặng.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="tradeoffs">So sánh các tùy chọn vận hành của Unary RPC</h2>
+<table>
+<thead>
+<tr>
+<th>Cấu hình</th>
+<th>Ưu điểm</th>
+<th>Đánh đổi cần cân nhắc</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Nén payload (<code>gzip</code>)</strong></td>
+<td>Giảm 50–80% băng thông với chuỗi text/JSON nhúng lớn</td>
+<td>Tăng CPU và allocation; vô ích với payload nhỏ dưới 1 KB</td>
+</tr>
+<tr>
+<td><strong>Client-side Retry Policy</strong></td>
+<td>Tự vượt qua lỗi mạng thoáng qua (<code>Unavailable</code>)</td>
+<td>Gây bão retry nếu thiếu giới hạn token bucket hoặc gọi non-idempotent</td>
+</tr>
+<tr>
+<td><strong><code>MaxConcurrentStreams</code></strong></td>
+<td>Ngăn một client chiếm cạn goroutine/RAM của server</td>
+<td>Đặt quá thấp gây nghẽn hàng đợi trên client khi tải tăng đột biến</td>
+</tr>
+<tr>
+<td><strong><code>GracefulStop()</code></strong></td>
+<td>Gửi HTTP/2 <code>GOAWAY</code>, đợi RPC đang chạy hoàn tất sạch</td>
+<td>Có thể treo vô hạn nếu một handler kẹt và quên timeout fallback</td>
+</tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-code">
+<h2 id="code-example">Triển khai Unary Handler và Client an toàn trong Go</h2>
+<p>Đoạn mã sau minh họa cách validate đầu vào, ánh xạ lỗi miền sang gRPC status code chuẩn và thực hiện graceful shutdown có ngưỡng thời gian bảo vệ:</p>
+<pre><code class="language-go">package usersvc
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	pb "github.com/acme/atlas/gen/user/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type Server struct {
+	pb.UnimplementedUserServiceServer
+	repo UserRepository
+}
+
+func (s *Server) GetUser(ctx context.Context, req *pb.GetUserRequest) (*pb.User, error) {
+	if req.GetId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "user id is required")
+	}
+	u, err := s.repo.FindByID(ctx, req.GetId())
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "user not found")
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, status.Error(codes.DeadlineExceeded, "storage timeout")
+		}
+		return nil, status.Error(codes.Internal, "failed to load user")
+	}
+	return &amp;pb.User{Id: u.ID, Email: u.Email}, nil
+}
+
+func ShutdownServer(srv *grpc.Server, grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(done)
+	}()
+	select {
+	case &lt;-done:
+	case &lt;-time.After(grace):
+		srv.Stop()
+	}
+}
+</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+<h2 id="pitfalls">Lỗi thường gặp với Unary RPC</h2>
+<ul>
+<li><strong>Trả trực tiếp lỗi thô từ database hoặc thư viện ngoài:</strong> Lỗi không bọc bằng <code>status.Error</code> sẽ bị gRPC chuyển thành <code>codes.Unknown</code> và có nguy cơ làm lộ chuỗi SQL hoặc thông tin nội bộ ra ngoài.</li>
+<li><strong>Truy cập trực tiếp trường con trỏ mà không kiểm tra <code>nil</code>:</strong> Viết <code>req.Filter.TenantId</code> sẽ gây panic nếu client không gửi sub-message <code>Filter</code>. Luôn dùng getter sinh sẵn <code>req.GetFilter().GetTenantId()</code>.</li>
+<li><strong>Truyền <code>context.Background()</code> ở phía client:</strong> Khi server đích mất kết nối nửa chừng (half-open TCP), lời gọi có thể treo hàng phút, khóa chết worker pool của caller.</li>
+<li><strong>Gọi <code>srv.GracefulStop()</code> không kèm đồng hồ dự phòng:</strong> Một client giữ kết nối không chịu đóng sẽ ngăn pod Kubernetes thoát trong thời gian <code>terminationGracePeriodSeconds</code>, dẫn tới <code>SIGKILL</code> đột ngột.</li>
+</ul>
+<div class="callout warn"><strong>Kiểm soát kích thước bản tin</strong>Mặc định gRPC Go giới hạn nhận 4 MB cho mỗi message. Nếu một Unary RPC liên tục cần tăng trần lên 50 MB để trả danh sách lớn, đó là dấu hiệu bạn nên phân trang (cursor pagination) hoặc chuyển sang Server Streaming thay vì nhồi toàn bộ vào một payload đơn.</div>
+</section>
+
+<section id="sec-checklist">
+<h2 id="checklist">Checklist triển khai Unary RPC</h2>
+<ul class="checklist">
+<li>Validate toàn bộ trường bắt buộc ở đầu handler và trả về <code>codes.InvalidArgument</code> kèm mô tả rõ ràng.</li>
+<li>Dùng getter sinh sẵn (<code>Get...()</code>) cho sub-message để tránh nil-pointer dereference khi đọc request.</li>
+<li>Đặt deadline thực tế qua <code>context.WithTimeout</code> cho mọi lời gọi từ phía client và luôn gọi <code>defer cancel()</code>.</li>
+<li>Cấu hình <code>grpc.MaxConcurrentStreams</code> và kết hợp <code>GracefulStop</code> với fallback <code>Stop</code> khi nhận <code>SIGTERM</code>.</li>
+</ul>
+</section>

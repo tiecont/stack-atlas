@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-04-circuit-breaker
+article_slug: articles/reliability/circuit-breaker
+title: "Circuit Breaker Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: breaker-mechanics
+    prompt: "In a three-state Circuit Breaker (Closed -> Open -> Half-Open), what triggers each state transition and why must ReadyToTrip check a minimum request volume alongside the error ratio?"
+    prompt_vi: "Trong Circuit Breaker ba trạng thái (Closed -> Open -> Half-Open), điều kiện nào kích hoạt các chuyển trạng thái và vì sao ReadyToTrip phải kết hợp ngưỡng số lượng request tối thiểu cùng tỷ lệ lỗi?"
+    options:
+      - "Closed trips to Open on the very first HTTP 404 response, and Half-Open immediately lets 100% of production traffic through to test recovery"
+      - "Open queues all incoming requests in RAM until the cooldown expires, then replays them simultaneously in Half-Open"
+      - "Half-Open permanently routes traffic to a backup database until an operator restarts the Go service"
+      - "Closed trips to Open when failure rate exceeds threshold over >= minimum requests (preventing 1 failed request out of 1 at low traffic from tripping the breaker); after cooldown Open moves to Half-Open allowing a small bounded number of probe requests to decide whether to close or re-open"
+    options_vi:
+      - "Closed nhảy sang Open ngay ở lỗi HTTP 404 đầu tiên, còn Half-Open lập tức mở 100% lưu lượng production đi qua để kiểm tra hồi phục"
+      - "Trạng thái Open xếp hàng toàn bộ request vào RAM chờ hết cooldown rồi phát lại đồng thời ở pha Half-Open"
+      - "Trạng thái Half-Open chuyển vĩnh viễn lưu lượng sang database dự phòng cho tới khi kỹ sư restart dịch vụ Go"
+      - "Closed chuyển sang Open khi tỷ lệ lỗi vượt ngưỡng trên số request >= mức tối thiểu (tránh việc 1/1 request lỗi lúc ít traffic làm nhảy cầu dao oan); hết cooldown, Open sang Half-Open chỉ thả vài request thăm dò có giới hạn để quyết định đóng lại hay mở tiếp"
+    correct_index: 3
+    explanation: "Checking minimum request count avoids false trips on statistically tiny samples (e.g., 1/1 = 100% error). During Open, calls fail fast in <1ms; after timeout, Half-Open strictly caps probe traffic (MaxRequests) to verify health without crushing a fragile recovering service."
+    explanation_vi: "Kiểm tra số request tối thiểu tránh nhảy cầu dao giả khi lưu lượng quá nhỏ (vd 1/1 = 100% lỗi). Ở trạng thái Open, breaker fail-fast trong <1ms; hết cooldown, Half-Open giới hạn chặt số request thăm dò (MaxRequests) để tránh đánh sập lại dependency vừa mới hồi phục."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A Go service shares a single Circuit Breaker across its entire HTTP client and counts HTTP 400/404 validation errors as breaker failures. Meanwhile, MaxRequests in Half-Open is left unbounded. What three failures occur?"
+    prompt_vi: "Một dịch vụ Go dùng chung duy nhất 1 Circuit Breaker cho toàn bộ HTTP client, tính luôn lỗi 400/404 vào bộ đếm thất bại, và không giới hạn MaxRequests ở pha Half-Open. Ba sự cố nào sẽ xảy ra?"
+    options:
+      - "One slow endpoint (e.g., /export) trips the breaker and cuts unrelated healthy endpoints (/orders), client 4xx spikes falsely trip the breaker against a healthy backend, and Half-Open floods a recovering dependency causing open/close oscillation"
+      - "Sharing one breaker reduces CPU overhead to zero, and counting 4xx errors accelerates recovery from database deadlocks"
+      - "Unbounded MaxRequests prevents oscillation by warming up the connection pool faster during Half-Open"
+      - "sony/gobreaker ignores all HTTP 500 errors whenever 4xx errors are included in the failure counter"
+    options_vi:
+      - "Một endpoint chậm (như /export) làm nhảy breaker cắt luôn các endpoint khỏe mạnh khác (/orders), bão lỗi 4xx từ client làm ngắt mạch oan một backend đang khỏe, và pha Half-Open xả ồ ạt request làm dependency vừa hồi phục lại sập tiếp (oscillation)"
+      - "Dùng chung một breaker giúp giảm chi phí CPU về 0, còn đếm lỗi 4xx giúp phục hồi deadlock database nhanh hơn"
+      - "Không giới hạn MaxRequests giúp chống dao động vì làm nóng connection pool nhanh hơn trong pha Half-Open"
+      - "Thư viện sony/gobreaker bỏ qua toàn bộ lỗi HTTP 500 nếu lỗi 4xx được đưa vào bộ đếm thất bại"
+    correct_index: 0
+    explanation: "Breakers must be scoped per dependency (or per distinct risk class/operation), exclude client business 4xx errors via IsSuccessful, strictly cap Half-Open MaxRequests, and emit state metrics + alerts so silent OPEN fallbacks never go unnoticed."
+    explanation_vi: "Circuit Breaker phải tách riêng theo từng dependency/nhóm nghiệp vụ, loại trừ lỗi 4xx của client khỏi bộ đếm hỏng (IsSuccessful), giới hạn chặt MaxRequests trong pha Half-Open và xuất metric cảnh báo ngay khi chuyển sang OPEN."
+  - id: q3
+    section_anchor: breaker-tradeoffs
+    prompt: "How should Retry, Circuit Breaker, and Timeout layers be ordered around an outbound dependency call, and how should the Retry loop react to ErrOpenState?"
+    prompt_vi: "Ba lớp Retry, Circuit Breaker và Timeout nên được bọc theo thứ tự nào quanh một lời gọi outbound dependency, và vòng lặp Retry phải phản ứng thế nào khi gặp ErrOpenState?"
+    options:
+      - "Put Retry innermost inside Timeout and continue retrying ErrOpenState with fast 10ms delays until the circuit closes"
+      - "Put Circuit Breaker outermost with no per-attempt Timeout because the breaker cancels hung TCP sockets automatically"
+      - "Place Timeout innermost per attempt, Circuit Breaker around the attempt, and Retry outermost — and immediately abort retrying as soon as the breaker returns ErrOpenState"
+      - "Run Retry and Circuit Breaker in parallel goroutines and accept whichever finishes first"
+    options_vi:
+      - "Đặt Retry ở lớp trong cùng bên trong Timeout và tiếp tục retry khi gặp ErrOpenState sau mỗi 10ms cho tới khi mạch đóng lại"
+      - "Đặt Circuit Breaker ở ngoài cùng và bỏ per-attempt Timeout vì breaker tự động ngắt các socket TCP bị treo"
+      - "Đặt Timeout ở lớp trong cùng bọc trực tiếp mỗi attempt mạng, Circuit Breaker bọc ngoài attempt, và Retry ở lớp ngoài cùng — đồng thời ngừng retry ngay lập tức khi nhận ErrOpenState"
+      - "Chạy Retry và Circuit Breaker trên hai goroutine song song rồi lấy kết quả nào trả về trước"
+    correct_index: 2
+    explanation: "Per-attempt timeout ensures hung calls actually finish and count as failures for the breaker; placing Retry outside Circuit Breaker lets transient failures retry while circuit is Closed, and aborting immediately on ErrOpenState avoids burning retry attempts against an already-open breaker."
+    explanation_vi: "Per-attempt timeout đảm bảo lời gọi bị treo thực sự kết thúc để breaker ghi nhận lỗi; đặt Retry ngoài Circuit Breaker cho phép thử lại lỗi thoáng qua khi mạch còn đóng, và dừng ngay khi thấy ErrOpenState để không lãng phí lượt retry vào mạch đã ngắt."

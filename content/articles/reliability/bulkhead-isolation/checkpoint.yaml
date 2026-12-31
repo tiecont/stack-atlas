@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-05-bulkhead-isolation
+article_slug: articles/reliability/bulkhead-isolation
+title: "Bulkhead và Failure Isolation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: bulkhead-levels
+    prompt: "Using Little's Law, how should you size a concurrency bulkhead for a Payment dependency that normally serves 200 RPS at 50ms (0.05s) p99 latency?"
+    prompt_vi: "Áp dụng định luật Little (Little's Law), bạn nên định cỡ giới hạn concurrency của Bulkhead như thế nào cho Payment dependency có lưu lượng 200 RPS và độ trễ p99 bình thường 50ms (0.05s)?"
+    options:
+      - "Set the bulkhead to 200 * 50 = 10,000 slots so zero requests are ever rejected during a 2-second slowdown"
+      - "Set the bulkhead strictly equal to 5 slots (half of steady state) to keep CPU below 25%"
+      - "Remove concurrency limits completely and rely solely on an unbounded waiting channel"
+      - "Average in-flight concurrency is 200 * 0.05 = 10 slots; sizing the bulkhead at ~3x–4x (30–40 concurrent slots) absorbs normal bursts while capping resource consumption if Payment latency jumps to 2s"
+    options_vi:
+      - "Đặt giới hạn bulkhead bằng 200 * 50 = 10,000 slot để không có request nào bị từ chối khi độ trễ tăng lên 2 giây"
+      - "Đặt bulkhead đúng bằng 5 slot (một nửa trạng thái ổn định) để luôn giữ CPU dưới 25%"
+      - "Bỏ hẳn giới hạn concurrency và chỉ dựa vào một channel chờ không giới hạn kích thước"
+      - "Mức concurrency trung bình là 200 * 0.05 = 10 slot; đặt giới hạn bulkhead khoảng 3x–4x (30–40 slot) vừa đủ chứa burst hợp lệ vừa chặn đứng hiệu ứng tuyết lở nếu độ trễ Payment vọt lên 2 giây"
+    correct_index: 3
+    explanation: "By Little's Law (L = lambda * W), steady-state concurrency is 10. A 3x–4x headroom (30–40 slots) accommodates realistic traffic bursts without allowing a 40x latency spike (2s) to tie up 400+ goroutines and starve unrelated endpoints."
+    explanation_vi: "Theo định luật Little (L = lambda * W), concurrency ổn định là 10. Mức dự phòng 3x–4x (30–40 slot) đủ gánh burst thực tế nhưng chặn việc latency vọt lên 2 giây kéo theo hàng trăm goroutine bị giam làm đói tài nguyên của toàn service."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A team adds a Go channel semaphore bulkhead around an analytics client, but callers wait indefinitely (`b.sem <- struct{}{}`) when full; meanwhile, they split a 100-connection DB pool into 20 tiny pools of 5 connections each. What two problems arise?"
+    prompt_vi: "Một đội dùng Go channel semaphore làm bulkhead cho analytics client nhưng để caller chờ vô hạn (`b.sem <- struct{}{}`) khi đầy; đồng thời chia một DB pool 100 kết nối thành 20 pool nhỏ mỗi pool 5 kết nối. Hai vấn đề nào phát sinh?"
+    options:
+      - "Go buffered channels automatically reject senders after 50ms, and 20 pools of 5 connections always outperform 2 pools by 10x"
+      - "Unbounded semaphore waiting still piles up thousands of blocked goroutines causing OOM (need a short maxWait or fail-fast), while over-fragmenting the DB pool starves a bursting endpoint even while 90 connections sit idle in other pools"
+      - "Blocking on a channel semaphore converts PostgreSQL queries into SERIALIZABLE transactions"
+      - "Over-fragmentation only matters for in-memory caches and has no effect on database connection pools"
+    options_vi:
+      - "Buffered channel của Go tự động từ chối người gửi sau 50ms, và 20 pool 5 kết nối luôn nhanh gấp 10 lần so với tách 2 pool"
+      - "Chờ slot không giới hạn vẫn làm tích tụ hàng nghìn goroutine gây tràn RAM (cần maxWait ngắn hoặc fail-fast), còn chia nhỏ DB pool quá mức (over-fragmentation) làm một endpoint bị từ chối trong khi 90 kết nối ở các pool khác đang nằm rảnh"
+      - "Chờ trên channel semaphore sẽ ép các câu truy vấn PostgreSQL chuyển sang mức cô lập SERIALIZABLE"
+      - "Chia nhỏ quá mức chỉ ảnh hưởng tới in-memory cache chứ không tác động đến database connection pool"
+    correct_index: 1
+    explanation: "Bulkheads must cap waiting time (fail-fast via `select` with a short `maxWait` timer + `ctx.Done()`) so blocked callers don't exhaust memory. And pools should be partitioned only along real risk boundaries (e.g., critical OLTP vs heavy reporting/export), not over-fragmented."
+    explanation_vi: "Bulkhead phải giới hạn thời gian xếp hàng chờ slot (fail-fast bằng `select` kèm `maxWait` ngắn + `ctx.Done()`) để tránh phình bộ nhớ goroutine. Và chỉ nên tách pool theo ranh giới rủi ro thực sự (như OLTP cốt lõi vs báo cáo/export nặng), tránh chia mảnh quá mức."
+  - id: q3
+    section_anchor: bulkhead-tradeoffs
+    prompt: "An API enforces concurrency bulkheads at the HTTP handler layer, yet one enterprise customer queuing 100,000 heavy PDF jobs still starves every other tenant's background tasks. What isolation gap remains?"
+    prompt_vi: "Một API đã đặt bulkhead giới hạn đồng thời ở tầng HTTP handler, nhưng một khách hàng lớn đẩy 100,000 tác vụ tạo PDF nặng vẫn làm tắc nghẽn toàn bộ tác vụ nền của các khách hàng khác. Khoảng trống cô lập nằm ở đâu?"
+    options:
+      - "All tenants still share a single undifferentiated background worker queue; add per-tenant concurrency quotas, fair queuing, or dedicated tenant/tier worker pools to contain the noisy neighbor"
+      - "HTTP handler bulkheads automatically apply to downstream asynchronous Kafka worker pools"
+      - "Raising the shared worker pool queue limit to 1,000,000 eliminates noisy-neighbor starvation"
+      - "Disabling metrics like bulkhead_rejected_total reduces worker contention across tenants"
+    options_vi:
+      - "Mọi tenant vẫn dùng chung một hàng đợi worker nền không phân tách; cần bổ sung per-tenant concurrency quota, fair queuing hoặc tách worker pool theo phân khúc để chặn noisy neighbor"
+      - "Bulkhead ở tầng HTTP handler tự động có hiệu lực cho cả các worker pool bất đồng bộ phía sau Kafka"
+      - "Nâng giới hạn hàng đợi worker dùng chung lên 1,000,000 sẽ giải quyết triệt để vấn đề noisy neighbor"
+      - "Tắt các metric như bulkhead_rejected_total giúp giảm tranh chấp worker giữa các tenant"
+    correct_index: 0
+    explanation: "Bulkhead isolation must span every shared resource bottleneck — not just HTTP handlers, but also worker queues, DB pools, and per-tenant quotas — otherwise a single noisy neighbor monopolizes the shared background queue."
+    explanation_vi: "Cô lập kiểu Bulkhead phải bao phủ mọi điểm nghẽn tài nguyên dùng chung — từ HTTP handler đến hàng đợi worker, DB pool và quota theo từng tenant — nếu không một noisy neighbor vẫn chiếm trọn hàng đợi nền dùng chung."

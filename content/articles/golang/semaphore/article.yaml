@@ -7,16 +7,25 @@ category: concurrency
 tags:
 - golang
 - concurrency
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: go-concurrency
-prerequisites: []
-related: []
+prerequisites:
+- season-03-concurrency-10-worker-pool
+related:
+- season-03-concurrency-12-fan-out-fan-in
+- season-03-concurrency-13-pipeline
+exercises:
+- go-worker-pool
+- go-rate-limiter
+checkpoint_id: articles/golang/semaphore
 status: published
 url: /articles/golang/semaphore/
 authors:
 - tiecont
 legacy_urls:
 - /season-03-concurrency/11-semaphore.html
+created_at: '2025-12-10'
+updated_at: '2026-12-04'
 schema_version: 1

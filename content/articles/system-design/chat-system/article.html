@@ -1,9 +1,142 @@
-<section id="architecture"><h2>Architecture</h2><div class="diagram"><pre>Clients
-  |
-WebSocket Gateways
-  |
-Message Service -&gt; Kafka
-  |
-Conversation store
-  |
-Fanout / push</pre></div></section><section id="questions"><h2>Questions</h2><ul><li>1:1 vs group</li><li>ordering scope</li><li>delivery/read receipts</li><li>offline sync</li><li>multi-device</li></ul></section><section id="scale"><h2>Scale</h2><p>Ordering toàn hệ thống không cần thiết; thường chỉ cần ordering theo conversation/partition.</p></section>
+<p class="lead">Hệ thống chat thời gian thực ở quy mô 10 triệu kết nối WebSocket đồng thời và 200k tin nhắn/giây (p99 &lt; 150ms) đặt ra bài toán hoàn toàn khác với REST API stateless: quản lý trạng thái kết nối dài hạn, định tuyến tin nhắn xuyên nhiều gateway, đảm bảo thứ tự hiển thị nhất quán trên nhiều thiết bị và đồng bộ tin nhắn bỏ lỡ khi người dùng ngoại tuyến.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Real-time chat architecture with WebSocket gateways, Kafka partitioned by conversation, Cassandra store, and push fanout">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-muted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#64748b"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Real-Time Chat Architecture (10M Concurrent Sockets)</text>
+    <rect x="14" y="66" width="84" height="54" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="56" y="88" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Clients</text>
+    <text x="56" y="104" text-anchor="middle" fill="#334155" font-size="9">Multi-device</text>
+    <line x1="98" y1="93" x2="124" y2="93" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="126" y="54" width="114" height="78" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="183" y="75" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">WS Gateways</text>
+    <text x="183" y="92" text-anchor="middle" fill="#334155" font-size="9">100k conn/node</text>
+    <text x="183" y="108" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">Stateful Sockets</text>
+    <line x1="183" y1="132" x2="183" y2="152" stroke="#64748b" stroke-width="1.5" marker-end="url(#svg-arrow-muted)"/>
+    <rect x="116" y="154" width="134" height="32" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="183" y="174" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Redis Session Map</text>
+    <line x1="240" y1="84" x2="268" y2="84" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="270" y="54" width="118" height="60" rx="9" fill="#e6f7f5" stroke="#087f70" stroke-width="1.5"/>
+    <text x="329" y="76" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Message Svc</text>
+    <text x="329" y="92" text-anchor="middle" fill="#334155" font-size="9">Assign seq_id</text>
+    <text x="329" y="105" text-anchor="middle" fill="#334155" font-size="8">Idempotency</text>
+    <line x1="388" y1="84" x2="414" y2="84" stroke="#087f70" stroke-width="1.8" marker-end="url(#svg-arrow)"/>
+    <rect x="416" y="54" width="90" height="60" rx="9" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="461" y="76" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Kafka</text>
+    <text x="461" y="92" text-anchor="middle" fill="#334155" font-size="8">Key: conv_id</text>
+    <text x="461" y="105" text-anchor="middle" fill="#9a5c13" font-size="8" font-weight="700">Per-chat order</text>
+    <line x1="506" y1="68" x2="532" y2="54" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <line x1="506" y1="98" x2="532" y2="112" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <rect x="534" y="36" width="94" height="44" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="581" y="55" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Scylla / Cass.</text>
+    <text x="581" y="69" text-anchor="middle" fill="#334155" font-size="8">History Store</text>
+    <rect x="534" y="92" width="94" height="52" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="581" y="112" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Fanout Router</text>
+    <text x="581" y="126" text-anchor="middle" fill="#334155" font-size="8">Online -&gt; WS</text>
+    <text x="581" y="138" text-anchor="middle" fill="#334155" font-size="8">Offline -&gt; Push</text>
+    <path d="M581 144 L581 170 L252 170" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#svg-arrow-muted)"/>
+    <text x="418" y="185" text-anchor="middle" fill="#475569" font-size="9">Lookup receiver gateway_id in Session Map; push to all active devices or APNs/FCM</text>
+  </svg>
+  <figcaption>Tách lớp WebSocket Gateway giữ socket khỏi Message Service và tầng lưu trữ; Kafka phân vùng theo conversation_id đảm bảo thứ tự cục bộ.</figcaption>
+</figure>
+
+<section id="sec-architecture-scale">
+  <h2 id="kien-truc-ket-noi-thu-tu-va-dong-bo-da-thiet-bi">Kiến trúc kết nối, thứ tự và đồng bộ đa thiết bị</h2>
+  <p>Với <strong>10 triệu kết nối đồng thời</strong>, mỗi socket Go (đã tối ưu <code>epoll</code>/<code>netpoll</code> và bỏ goroutine đọc/ghi thừa khi rảnh) tiêu thụ khoảng 30–40 KB RAM kernel + user-space. Một node 16 GB RAM dễ dàng giữ 100k kết nối (~4 GB cho socket), do đó cần khoảng <strong>100–130 WebSocket Gateway nodes</strong> tính cả dự phòng. Khi client kết nối, gateway đăng ký ánh xạ <code>user_id → [(device_id, gateway_id)]</code> với TTL 60 giây vào Redis Session Registry và gia hạn bằng heartbeat.</p>
+  <p>Khi gửi tin, client đính kèm <code>client_msg_id</code> (UUID) để chống gửi trùng khi mạng di động chập chờn. Message Service gán số thứ tự đơn điệu tăng <code>seq_id</code> trong phạm vi từng <code>conversation_id</code> (hoặc Snowflake ID kết hợp partition key <code>conversation_id</code> trên Kafka), ghi bền vững vào kho cột rộng (Cassandra/ScyllaDB với khóa phân vùng <code>(conversation_id, bucket_month)</code> và khóa sắp xếp <code>seq_id DESC</code>). Tầng Fanout tra cứu danh sách thành viên, định tuyến tới đúng gateway đang giữ các thiết bị online của người nhận, còn thiết bị offline nhận push notification và kéo phần chênh lệch qua <code>GET /conversations/:id/messages?after_seq=N</code> khi mở lại app.</p>
+</section>
+
+<section id="sec-fanout-tradeoffs">
+  <h2 id="so-sanh-mo-hinh-fanout-1-1-nhom-nho-va-kenh-lon">So sánh mô hình fanout 1:1, nhóm nhỏ và kênh lớn</h2>
+  <p>Chiến lược phân phối tin nhắn và trạng thái online (presence) phải thay đổi mạnh theo quy mô thành viên trong cuộc hội thoại.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Kịch bản</th>
+        <th>Cơ chế phân phối</th>
+        <th>Delivery &amp; Read Receipts</th>
+        <th>Rủi ro mở rộng</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Chat 1:1</strong></td>
+        <td>Push trực tiếp qua Gateway Router</td>
+        <td>Theo dõi từng tin (<code>sent/delivered/read</code>)</td>
+        <td>Thấp, cần xử lý đồng bộ đa thiết bị cùng user</td>
+      </tr>
+      <tr>
+        <td><strong>Nhóm nhỏ (&lt; 500)</strong></td>
+        <td>Fanout-on-write qua danh sách member cache</td>
+        <td>Lưu watermark <code>last_read_seq</code> per user</td>
+        <td>Tăng khuếch đại ghi khi nhóm chat sôi nổi liên tục</td>
+      </tr>
+      <tr>
+        <td><strong>Kênh lớn (&gt; 1,000)</strong></td>
+        <td>Pub/Sub theo channel + client pull khi mở</td>
+        <td>Tắt per-message receipt, chỉ đếm tổng lượt xem</td>
+        <td>Broadcast storm nếu đẩy đầy đủ presence/typing</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-go-protocol">
+  <h2 id="hop-dong-tin-nhan-va-idempotency-trong-go">Hợp đồng tin nhắn và idempotency trong Go</h2>
+  <p>Gắn <code>conversation_id</code> làm khóa partition Kafka giúp mọi tin nhắn trong cùng cuộc trò chuyện luôn được xử lý và lưu trữ tuần tự mà không cần khóa toàn cục.</p>
+  <pre><code class="language-go">type ChatEvent struct {
+	ConversationID string `json:"conversation_id"`
+	SeqID          int64  `json:"seq_id"`
+	ClientMsgID    string `json:"client_msg_id"` // dedup key on retries
+	SenderID       int64  `json:"sender_id"`
+	Body           string `json:"body"`
+	SentAtMs       int64  `json:"sent_at_ms"`
+}
+
+func (s *MessageService) Send(ctx context.Context, req SendRequest) (ChatEvent, error) {
+	if cached, ok := s.dedup.Get(ctx, req.ConversationID, req.ClientMsgID); ok {
+		return cached, nil
+	}
+	seq, err := s.seqGen.Next(ctx, req.ConversationID)
+	if err != nil {
+		return ChatEvent{}, err
+	}
+	ev := ChatEvent{ConversationID: req.ConversationID, SeqID: seq,
+		ClientMsgID: req.ClientMsgID, SenderID: req.SenderID, Body: req.Body}
+	return ev, s.kafka.Publish(ctx, ev.ConversationID, ev) // partition by conv_id
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="diem-nghen-ket-noi-va-su-co-thuc-te">Điểm nghẽn kết nối và sự cố thực tế</h2>
+  <ul>
+    <li><strong>Thundering herd reconnect khi một WS Gateway sập:</strong> 100k client đồng loạt mở lại TLS handshake và truy vấn sync lịch sử trong 1 giây sẽ đánh sập auth service và DB; bắt buộc áp exponential backoff có random jitter ở client và graceful connection draining khi deploy.</li>
+    <li><strong>Presence storm (trạng thái online/offline):</strong> User có 500 bạn bè đăng nhập/thoát liên tục tạo hàng nghìn sự kiện broadcast; giải pháp là debouncing trạng thái (chờ 10–15 giây trước khi đổi offline) và chỉ subscribe presence cho các cuộc hội thoại đang hiển thị trên màn hình.</li>
+    <li><strong>Tin nhắn hiển thị sai thứ tự giữa các thiết bị:</strong> Không bao giờ sắp xếp bằng timestamp máy client (dễ bị lệch đồng hồ); luôn dùng <code>seq_id</code> do server cấp để sắp xếp và phát hiện khoảng trống (gap) cần kéo bổ sung.</li>
+    <li><strong>Tắc nghẽn read receipt trong nhóm đông:</strong> Lưu một dòng receipt cho mỗi <code>(message_id, user_id)</code> gây bùng nổ ghi; thay bằng một con trỏ <code>last_read_seq</code> duy nhất cho từng thành viên trong cuộc hội thoại.</li>
+  </ul>
+</section>
+
+<div class="callout">
+  <strong>Phạm vi Ordering vừa đủ để Scale</strong>
+  Thứ tự toàn hệ thống (global total ordering) vừa không cần thiết cho trải nghiệm chat vừa phá vỡ khả năng mở rộng ngang; chỉ cần đảm bảo thứ tự nghiêm ngặt theo từng <code>conversation_id</code>/partition là đủ đạt cả tính nhất quán lẫn throughput hàng trăm nghìn tin/giây.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>WebSocket Gateway hoàn toàn tách rời khỏi tầng lưu trữ để có thể khởi động lại, scale ngang và drain kết nối độc lập.</li>
+    <li>Thứ tự tin nhắn dựa trên server-assigned <code>seq_id</code> theo từng <code>conversation_id</code>, không phụ thuộc đồng hồ client.</li>
+    <li>Mọi lệnh gửi tin có <code>client_msg_id</code> idempotent để client retry an toàn khi mất ACK trên mạng di động.</li>
+    <li>Cơ chế offline sync dùng cursor <code>after_seq</code> theo từng thiết bị để hỗ trợ đồng bộ liền mạch trên nhiều thiết bị.</li>
+    <li>Client áp dụng jittered reconnect backoff và giới hạn tần suất đồng bộ presence/typing cho nhóm đông thành viên.</li>
+  </ul>
+</section>

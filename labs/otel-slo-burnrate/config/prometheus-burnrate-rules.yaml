@@ -1,0 +1,91 @@
+# Prometheus Multi-Window Multi-Burn-Rate SLO Rules (99.9% 30-day availability SLO)
+# Error budget = 1 - 0.999 = 0.001
+groups:
+  - name: atlas_api_slo_recording_rules
+    interval: 30s
+    rules:
+      - record: slo:http_requests:error_ratio_rate5m
+        expr: |
+          sum by (service) (rate(atlas_http_server_requests_total{status_code=~"5.."}[5m]))
+          /
+          clamp_min(sum by (service) (rate(atlas_http_server_requests_total[5m])), 1e-9)
+
+      - record: slo:http_requests:error_ratio_rate30m
+        expr: |
+          sum by (service) (rate(atlas_http_server_requests_total{status_code=~"5.."}[30m]))
+          /
+          clamp_min(sum by (service) (rate(atlas_http_server_requests_total[30m])), 1e-9)
+
+      - record: slo:http_requests:error_ratio_rate1h
+        expr: |
+          sum by (service) (rate(atlas_http_server_requests_total{status_code=~"5.."}[1h]))
+          /
+          clamp_min(sum by (service) (rate(atlas_http_server_requests_total[1h])), 1e-9)
+
+      - record: slo:http_requests:error_ratio_rate6h
+        expr: |
+          sum by (service) (rate(atlas_http_server_requests_total{status_code=~"5.."}[6h]))
+          /
+          clamp_min(sum by (service) (rate(atlas_http_server_requests_total[6h])), 1e-9)
+
+      - record: slo:http_requests:error_ratio_rate3d
+        expr: |
+          sum by (service) (rate(atlas_http_server_requests_total{status_code=~"5.."}[3d]))
+          /
+          clamp_min(sum by (service) (rate(atlas_http_server_requests_total[3d])), 1e-9)
+
+  - name: atlas_api_slo_burnrate_alerts
+    rules:
+      # Fast burn: 14.4x error budget burn rate (2% monthly budget in 1h) -> immediate page
+      - alert: AtlasApiErrorBudgetFastBurn
+        expr: |
+          (
+            slo:http_requests:error_ratio_rate1h > (14.4 * 0.001)
+            and
+            slo:http_requests:error_ratio_rate5m > (14.4 * 0.001)
+          )
+        for: 2m
+        labels:
+          severity: page
+          slo: availability-99.9
+          burn_rate: "14.4x"
+        annotations:
+          summary: "Fast error budget burn (14.4x) on {{ $labels.service }}"
+          description: "Service {{ $labels.service }} is burning 2% of its 30d error budget per hour across both 5m and 1h windows."
+          runbook_url: "https://stack-atlas.dev/labs/otel-slo-burnrate/"
+
+      # Slow burn: 6x error budget burn rate (5% monthly budget in 6h) -> ticket / urgent triage
+      - alert: AtlasApiErrorBudgetSlowBurn
+        expr: |
+          (
+            slo:http_requests:error_ratio_rate6h > (6 * 0.001)
+            and
+            slo:http_requests:error_ratio_rate30m > (6 * 0.001)
+          )
+        for: 15m
+        labels:
+          severity: ticket
+          slo: availability-99.9
+          burn_rate: "6x"
+        annotations:
+          summary: "Sustained error budget burn (6x) on {{ $labels.service }}"
+          description: "Service {{ $labels.service }} is burning 5% of its 30d error budget every 6 hours across both 30m and 6h windows."
+          runbook_url: "https://stack-atlas.dev/labs/otel-slo-burnrate/"
+
+      # Long burn: 3x error budget burn rate (10% monthly budget in 3d) -> warning
+      - alert: AtlasApiErrorBudgetLongBurn
+        expr: |
+          (
+            slo:http_requests:error_ratio_rate3d > (3 * 0.001)
+            and
+            slo:http_requests:error_ratio_rate6h > (3 * 0.001)
+          )
+        for: 1h
+        labels:
+          severity: warning
+          slo: availability-99.9
+          burn_rate: "3x"
+        annotations:
+          summary: "Long-horizon error budget burn (3x) on {{ $labels.service }}"
+          description: "Service {{ $labels.service }} will exhaust 10% of its 30d error budget over 3 days."
+          runbook_url: "https://stack-atlas.dev/labs/otel-slo-burnrate/"

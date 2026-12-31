@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>Generics cho phép viết code hoạt động trên nhiều type trong khi vẫn giữ compile-time type safety. Go dùng type parameters và constraints; mục tiêu là abstraction có kiểm soát, không khuyến khích tạo hierarchy phức tạp.</p><p>Từ Go 1.27, ngôn ngữ hỗ trợ generic methods trong các trường hợp được định nghĩa bởi spec/release hiện hành, nhưng interface methods vẫn có các giới hạn riêng. Với người mới, generic function/type vẫn là nơi tốt nhất để bắt đầu.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p>Generics cho phép tham số hóa kiểu (type parameters) để dùng chung thuật toán hoặc container trên nhiều type với compile-time type safety mà không phải ép kiểu qua <code>any</code>. Go dùng <strong>type constraints</strong> — interface biểu diễn tập type và phép toán hợp lệ.</p><p>Từ Go 1.27, ngôn ngữ hỗ trợ generic methods trong các trường hợp theo spec hiện hành, nhưng interface methods vẫn có giới hạn riêng. Generic functions và container vẫn là điểm áp dụng sạch nhất.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,18 +6,61 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Type set</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Generic function</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Concrete result</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>func Contains[T comparable](items []T, target T) bool {
-    for _, item := range items {
-        if item == target {
-            return true
-        }
-    }
-    return false
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">// Toán tử ~ khớp mọi defined type có underlying type tương ứng (vd: Money int64)
+type Number interface { ~int | ~int64 | ~float64 }
+
+func Sum[T Number](vals []T) T {
+    var total T
+    for _, v := range vals { total += v }
+    return total
+}
+
+func TopK[T cmp.Ordered](items []T, k int) []T {
+    out := slices.Clone(items)
+    slices.SortFunc(out, func(a, b T) int { return cmp.Compare(b, a) })
+    return out[:min(k, len(out))]
 }</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Constraint mô tả tập type/operations hợp lệ. `any` là constraint rộng; `comparable` dùng cho type hỗ trợ `==`/`!=` phù hợp để làm map key.</p><p>Đừng dùng generic khi interface hoặc function concrete rõ hơn. Generics hợp lý cho container/algorithm mà logic thực sự không phụ thuộc concrete domain type.</p><pre><span class="code-label">Example</span><code>type Page[T any] struct {
-    Items []T `json:&quot;items&quot;`
-    Next  string `json:&quot;next&quot;`
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Ba constraint hay gặp nhất là <code>any</code>, <code>comparable</code> (hỗ trợ <code>==</code>/<code>!=</code>, làm map key) và union kèm <code>~</code> như <code>cmp.Ordered</code>. Hãy ưu tiên standard library <code>slices</code> (<code>Contains</code>, <code>Compact</code>, <code>SortFunc</code>) và <code>maps</code> (<code>Clone</code>, <code>Copy</code>, <code>Keys</code>) thay vì tự viết lại helper lặp.</p><p>Chọn giữa <strong>interface</strong> và <strong>type parameters</strong>: cần slice đa kiểu (<code>[]io.Closer</code>) hoặc đa hình theo behavior thì chọn interface; thuật toán giống nhau trên kiểu đồng nhất và muốn tránh boxing sang heap thì chọn generics.</p><pre><span class="code-label">go</span><code class="language-go">type Page[T any] struct {
+    Items      []T    `json:"items"`
+    NextCursor string `json:"next_cursor,omitempty"`
+}
+
+func IndexBy[T any, K comparable](items []T, key func(T) K) map[K]T {
+    out := make(map[K]T, len(items))
+    for _, it := range items { out[key(it)] = it }
+    return out
 }</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong backend, generics thường hữu ích ở infrastructure helpers: typed pagination result, cache wrapper, collection transform. Nhưng một `Repository[T]` quá generic dễ xóa mất semantics khác nhau giữa User, Order, Payment.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Generic hóa domain repository chỉ để giảm vài dòng code.</li><li>Constraint quá rộng khiến implementation phải dùng reflection/type switch.</li><li>Tạo abstraction trước khi có hai use case thực sự.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Generics là công cụ giảm duplication của algorithm/type-safe container.</li><li>Domain semantics quan trọng hơn “DRY tuyệt đối”.</li><li>Bắt đầu concrete, generalize khi pattern đã rõ.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<table>
+  <thead>
+    <tr>
+      <th>Cơ chế</th>
+      <th>Dispatch &amp; Bộ nhớ</th>
+      <th>Slice đa kiểu</th>
+      <th>Phù hợp khi nào</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Concrete type</td>
+      <td>Static call, inline tối đa</td>
+      <td>Không</td>
+      <td>Domain logic đặc thù từng entity</td>
+    </tr>
+    <tr>
+      <td>Interface</td>
+      <td>Dynamic dispatch, dễ box heap</td>
+      <td>Có</td>
+      <td>Đa hình behavior, decouple layer</td>
+    </tr>
+    <tr>
+      <td>Generics (<code>[T C]</code>)</td>
+      <td>GCShape stenciling + dictionary</td>
+      <td>Không</td>
+      <td>Container, cache, <code>Page[T]</code>, <code>slices</code>/<code>maps</code></td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Trong backend, generics hiệu quả nhất ở hạ tầng: <code>Page[T]</code>, <code>Cache[K comparable, V any]</code> hay worker pool có kiểu chặt. Ngược lại, ép mọi bảng vào <code>Repository[T]</code> thường xóa sạch query đặc thù, index hint và isolation level của từng domain.</p><div class="callout"><strong>Production note:</strong> Nếu trong hàm generic bạn vẫn phải viết <code>type switch</code> hoặc <code>reflect</code> để rẽ nhánh theo kiểu, hãy dừng lại — interface hoặc hai hàm concrete riêng biệt sẽ sạch hơn.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Generic hóa domain repository chỉ để cắt vài dòng CRUD lặp.</li><li>Quên <code>~</code> khiến defined type như <code>type UserID int64</code> không khớp constraint.</li><li>Tự viết lại hàm tiện ích đã có trong <code>slices</code> và <code>maps</code>.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>Viết concrete trước; chỉ generalize khi mẫu lặp thuật toán thật rõ.</li><li>Interface trừu tượng <em>hành vi</em>; generics trừu tượng <em>kiểu</em> trên cùng thuật toán.</li><li>Dùng <code>slices</code>, <code>maps</code>, <code>cmp</code> của stdlib thay vì helper riêng.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Panic <code>comparing uncomparable type</code> dù dùng <code>comparable</code>:</strong> Mọi interface thỏa mãn <code>comparable</code> lúc compile, nên truyền <code>any</code> chứa slice/map vào <code>map[K]V</code> hay <code>==</code> sẽ panic runtime. <em>Chẩn đoán:</em> unit/fuzz test với interface value. <em>Khắc phục:</em> tránh dùng <code>any</code> làm key hoặc nhận hàm <code>eq func(a, b T) bool</code>.</li><li><strong>Tăng heap allocation do GCShape dictionary:</strong> Chia sẻ mã máy giữa các pointer type cùng GCShape đôi khi cản trở inline method constraint và gây escape. <em>Chẩn đoán:</em> <code>go test -bench=. -benchmem</code> và <code>-gcflags="-m=2"</code>. <em>Khắc phục:</em> benchmark với bản concrete ở hot loop.</li><li><strong><code>Repository[T]</code> gây N+1 query và mất kiểm soát lock:</strong> Lớp CRUD generic che khuất join và <code>FOR UPDATE</code>. <em>Chẩn đoán:</em> slow query log và <code>pprof</code>. <em>Khắc phục:</em> giữ repository concrete theo domain.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

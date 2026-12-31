@@ -6,16 +6,26 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: architecture-patterns
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-architecture-patterns
+- path_id: nestjs-typescript-architecture
+  module_id: nestjs-architecture-ddd
+prerequisites:
+- season-23-architecture-patterns-01-architecture-mental-model
+related:
+- season-23-architecture-patterns-07-event-sourcing
+- season-23-architecture-patterns-08-event-driven-architecture
+exercises:
+- js-async-pool
+checkpoint_id: articles/architecture/cqrs
 status: published
 url: /articles/architecture/cqrs/
 authors:
 - tiecont
 legacy_urls:
 - /season-23-architecture-patterns/06-cqrs.html
+created_at: '2026-04-12'
+updated_at: '2026-10-26'
 schema_version: 1

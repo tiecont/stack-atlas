@@ -128,7 +128,7 @@ wait_for_platform_rejection "$missing_platform_name" ""
 wait_for_platform_rejection "$invalid_platform_name" "invalid"
 
 docker run --detach --name "$learner_name" \
-  --publish 127.0.0.1:3011:3001 \
+  --publish 127.0.0.1:3011:3000 \
   --env STACK_ATLAS_WEB_PLATFORM=learner "$image" >/dev/null
 learner_health="$(wait_for_http "$learner_name" http://127.0.0.1:3011/api/healthz/)"
 [[ "$learner_health" == *'"status":"ok"'* ]]
@@ -140,7 +140,7 @@ assert_status 404 http://127.0.0.1:3011/admin/
 docker stop "$learner_name" >/dev/null
 
 docker run --detach --name "$admin_name" \
-  --publish 127.0.0.1:3012:3001 \
+  --publish 127.0.0.1:3012:3000 \
   --env STACK_ATLAS_WEB_PLATFORM=admin "$image" >/dev/null
 admin_health="$(wait_for_http "$admin_name" http://127.0.0.1:3012/api/healthz/)"
 [[ "$admin_health" == *'"status":"ok"'* ]]

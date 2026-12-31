@@ -6,16 +6,24 @@ domain: security
 category: security
 tags:
 - security
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
-- path_id: golang-backend
-  module_id: security-for-backends
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-security-hardening
+- path_id: security-observability-engineer
+  module_id: security-hardening-ops
+prerequisites:
+- season-17-security-for-go-backend-11-api-abuse-rate-limit
+related:
+- season-17-security-for-go-backend-13-security-testing
+- season-17-security-for-go-backend-14-security-capstone
+checkpoint_id: articles/security/supply-chain
 status: published
 url: /articles/security/supply-chain/
 authors:
 - tiecont
 legacy_urls:
 - /season-17-security-for-go-backend/12-supply-chain.html
+created_at: '2025-08-24'
+updated_at: '2026-12-16'
 schema_version: 1

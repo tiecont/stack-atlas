@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-04-networking-with-go-07-net-http-server
+article_slug: articles/networking/net-http-server
+title: "Xây HTTP Server Production bằng net/http Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "mux"
+    prompt: "Starting with Go 1.22, how can you define a method-specific REST route with a dynamic path parameter using only the standard library net/http.ServeMux?"
+    prompt_vi: "Từ phiên bản Go 1.22, bạn có thể khai báo một route REST ràng buộc HTTP method kèm tham số đường dẫn động chỉ bằng thư viện chuẩn net/http.ServeMux theo cách nào?"
+    options:
+      - "Register mux.HandleFunc(\"/users/:id\", handler) and read the parameter via r.Header.Get(\"id\")"
+      - "Register mux.HandleFunc(\"GET /users/{id}\", handler) and read the wildcard segment inside the handler via r.PathValue(\"id\")"
+      - "Subclass http.ServeMux and override its MatchMethodRegex() hook before calling http.ListenAndServe"
+      - "Use mux.HandleFunc(\"/users/*\", handler) because ServeMux still cannot match HTTP methods without a third-party router"
+    options_vi:
+      - "Đăng ký mux.HandleFunc(\"/users/:id\", handler) và đọc tham số qua r.Header.Get(\"id\")"
+      - "Đăng ký mux.HandleFunc(\"GET /users/{id}\", handler) và lấy giá trị phân đoạn động trong handler qua r.PathValue(\"id\")"
+      - "Kế thừa http.ServeMux và ghi đè phương thức MatchMethodRegex() trước khi gọi http.ListenAndServe"
+      - "Dùng mux.HandleFunc(\"/users/*\", handler) vì ServeMux vẫn chưa hỗ trợ khớp HTTP method nếu thiếu router bên thứ ba"
+    correct_index: 1
+    explanation: "Go 1.22 enhanced http.ServeMux with method prefixes and named path wildcards (e.g., \"GET /users/{id}\"), paired with r.PathValue(\"id\") to retrieve matched parameters cleanly without external routing frameworks."
+    explanation_vi: "Go 1.22 nâng cấp http.ServeMux hỗ trợ tiền tố HTTP method và wildcard có tên (như \"GET /users/{id}\"), kết hợp với r.PathValue(\"id\") để lấy tham số gọn gàng ngay trong thư viện chuẩn."
+  - id: q2
+    section_anchor: "concurrency"
+    prompt: "A Go net/http service panics under load with \"fatal error: concurrent map writes\" inside a handler that caches user profiles in a package-level map[string]User. Why did this happen even though main() only called srv.ListenAndServe() once?"
+    prompt_vi: "Một dịch vụ net/http Go bị panic dưới tải với lỗi \"fatal error: concurrent map writes\" bên trong handler lưu cache hồ sơ người dùng vào một map[string]User cấp package. Vì sao lỗi này xảy ra dù main() chỉ gọi srv.ListenAndServe() đúng một lần?"
+    options:
+      - "Because http.ServeMux executes the same handler twice per request when ReadHeaderTimeout is configured"
+      - "Because srv.Shutdown(ctx) mutates package-level maps automatically while draining connections"
+      - "Because Go's built-in map type forbids writing string keys longer than 64 bytes inside HTTP handlers"
+      - "Because net/http serves connections and requests concurrently across multiple goroutines, so any shared mutable state accessed by handlers must be synchronized (e.g., with Mutex or atomics)"
+    options_vi:
+      - "Vì http.ServeMux chạy lặp lại cùng một handler hai lần cho mỗi request khi có cấu hình ReadHeaderTimeout"
+      - "Vì srv.Shutdown(ctx) tự động ghi đè lên các map cấp package trong lúc rút cạn kết nối"
+      - "Vì kiểu map tích hợp của Go cấm ghi các khóa kiểu chuỗi dài hơn 64 byte bên trong HTTP handler"
+      - "Vì net/http phục vụ các kết nối và request đồng thời trên nhiều goroutine, nên mọi trạng thái dùng chung có ghi sửa trong handler bắt buộc phải được đồng bộ hóa (ví dụ bằng Mutex hoặc atomic)"
+    correct_index: 3
+    explanation: "net/http dispatches incoming connections concurrently across goroutines. Unsynchronized concurrent writes to shared maps, local caches, or counters cause data races or fatal runtime panics."
+    explanation_vi: "net/http xử lý các kết nối và request đến đồng thời trên nhiều goroutine. Việc nhiều handler cùng ghi vào map, cache cục bộ hoặc bộ đếm dùng chung mà không có đồng bộ hóa sẽ gây race condition hoặc panic runtime."
+  - id: q3
+    section_anchor: "shutdown"
+    prompt: "Why should a production Go HTTP service construct an explicit &http.Server with ReadHeaderTimeout, IdleTimeout, and srv.Shutdown(ctx) instead of calling http.ListenAndServe(\":8080\", mux) and exiting on SIGTERM?"
+    prompt_vi: "Vì sao dịch vụ HTTP Go chạy production nên khởi tạo tường minh &http.Server với ReadHeaderTimeout, IdleTimeout và srv.Shutdown(ctx) thay vì chỉ gọi http.ListenAndServe(\":8080\", mux) rồi thoát thẳng khi nhận SIGTERM?"
+    options:
+      - "An explicit http.Server enforces timeout policies against slow/idle peers and allows srv.Shutdown(ctx) to stop accepting new work while letting in-flight requests finish gracefully within a bounded context timeout (treating http.ErrServerClosed as expected)"
+      - "http.ListenAndServe only listens on IPv4 localhost and rejects traffic arriving through a Kubernetes LoadBalancer"
+      - "srv.Shutdown(ctx) automatically persists all in-flight HTTP requests to disk and replays them after restart"
+      - "Setting ReadHeaderTimeout on http.Server automatically configures matching client-side TLS certificates"
+    options_vi:
+      - "Khởi tạo http.Server tường minh giúp áp đặt chính sách timeout trước các kết nối chậm/nhàn rỗi và cho phép srv.Shutdown(ctx) ngừng nhận việc mới, chờ các kết nối đang chạy hoàn tất trong giới hạn context (coi http.ErrServerClosed là kết thúc bình thường)"
+      - "http.ListenAndServe chỉ lắng nghe trên IPv4 localhost và từ chối mọi lưu lượng đi qua Kubernetes LoadBalancer"
+      - "srv.Shutdown(ctx) tự động lưu toàn bộ HTTP request đang bay xuống ổ đĩa để chạy lại sau khi khởi động lại"
+      - "Đặt ReadHeaderTimeout trên http.Server sẽ tự động cấu hình chứng chỉ TLS tương ứng ở phía client"
+    correct_index: 0
+    explanation: "Default helper calls leave server timeout policies unset and provide no server handle for graceful shutdown. Constructing *http.Server lets you bound header/idle wait times and drain active requests cleanly via Shutdown(ctx) while ignoring expected http.ErrServerClosed."
+    explanation_vi: "Hàm tiện ích mặc định không thiết lập chính sách timeout và không cho ta đối tượng server để tắt êm. Khai báo *http.Server giúp giới hạn thời gian đọc header/idle và rút cạn request đang chạy bằng Shutdown(ctx), đồng thời phân biệt lỗi bình thường http.ErrServerClosed."

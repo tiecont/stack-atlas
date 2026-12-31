@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-04-leader-election
+article_slug: articles/distributed-systems/leader-election
+title: "Leader Election Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "co-che-bau-cu-va-log-up-to-date"
+    prompt: "In Raft's RequestVote handler, Voter V has last log entry (Term=4, Index=10). Candidate A has (LastLogTerm=3, LastLogIndex=25) and Candidate B has (LastLogTerm=4, LastLogIndex=12). Assuming both send Term=5 and V has not voted in Term 5, how does the Log Up-to-Date restriction evaluate them?"
+    prompt_vi: "Trong hàm xử lý RequestVote của Raft, Voter V có entry cuối là (Term=4, Index=10). Candidate A có (LastLogTerm=3, LastLogIndex=25) và Candidate B có (LastLogTerm=4, LastLogIndex=12). Giả sử cả hai gửi Term=5 và V chưa bỏ phiếu ở Term 5, quy tắc Log Up-to-Date đánh giá chúng thế nào?"
+    options:
+      - "Grant vote to A because its log length (25) is strictly greater than both V and B"
+      - "Grant vote to both A and B since both carry a RequestVote Term higher than V's last log term"
+      - "Reject A because its LastLogTerm (3) is lower than V's (4), and grant vote to B because it matches Term 4 with LastLogIndex 12 >= 10"
+      - "Trigger a full log transfer from both candidates to V before deciding which candidate is more up-to-date"
+    options_vi:
+      - "Cấp phiếu cho A vì độ dài log (25) lớn hơn hẳn cả V lẫn B"
+      - "Cấp phiếu cho cả A và B vì cả hai đều mang RequestVote Term lớn hơn term cuối trong log của V"
+      - "Từ chối A vì LastLogTerm (3) thấp hơn của V (4), và cấp phiếu cho B vì cùng Term 4 với LastLogIndex 12 >= 10"
+      - "Kích hoạt truyền toàn bộ log từ cả hai candidate sang V trước khi quyết định ai mới hơn"
+    correct_index: 2
+    explanation: "Raft compares LastLogTerm first and only breaks ties with LastLogIndex (cTerm > myTerm || (cTerm == myTerm && cIndex >= myIndex)). Comparing length alone would let a stale candidate with uncommitted entries from an older term win and overwrite committed data."
+    explanation_vi: "Raft so sánh LastLogTerm trước và chỉ dùng LastLogIndex khi cùng term (cTerm > myTerm || (cTerm == myTerm && cIndex >= myIndex)). Nếu chỉ so sánh độ dài log, một candidate lạc hậu mang nhiều entry chưa commit từ term cũ có thể thắng cử và ghi đè dữ liệu đã commit."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "After a brief power blip on a 3-node Raft cluster, monitoring reveals two different nodes simultaneously acting as Leader in Term 7 and accepting conflicting client writes. Which implementation bug directly causes this violation of Election Safety?"
+    prompt_vi: "Sau sự cố mất điện chớp nhoáng trên cụm Raft 3 node, hệ thống giám sát phát hiện hai node khác nhau cùng đóng vai Leader ở Term 7 và nhận các lệnh ghi mâu thuẫn. Lỗi cài đặt nào trực tiếp gây ra vi phạm Election Safety này?"
+    options:
+      - "Configuring election timeouts in the [1000ms, 2000ms] range for a multi-AZ deployment"
+      - "Failing to call TransferLeadership before draining an old follower node"
+      - "Using crypto/rand instead of a fixed PRNG seed to jitter election timers"
+      - "Sending VoteGranted=true over the network before fsyncing (currentTerm, votedFor) to disk, allowing a rebooted voter to vote for a second candidate in Term 7"
+    options_vi:
+      - "Cấu hình election timeout trong khoảng [1000ms, 2000ms] cho cụm triển khai đa vùng AZ"
+      - "Không gọi TransferLeadership trước khi rút tải khỏi một node follower cũ"
+      - "Dùng crypto/rand thay vì một PRNG seed cố định để tạo jitter cho bộ đếm election timer"
+      - "Gửi phản hồi VoteGranted=true qua mạng trước khi fsync cặp (currentTerm, votedFor) xuống đĩa, khiến voter sau khi khởi động lại bỏ phiếu tiếp cho candidate thứ hai ở cùng Term 7"
+    correct_index: 3
+    explanation: "If a voter grants a vote to Candidate A in Term 7, crashes before persisting HardState (currentTerm, votedFor) with fsync, and restarts with votedFor cleared, it can legally vote for Candidate B in the same Term 7—producing two valid majorities and two leaders in one term."
+    explanation_vi: "Nếu một voter cấp phiếu cho Candidate A ở Term 7, gặp sự cố trước khi fsync HardState (currentTerm, votedFor) xuống đĩa và khởi động lại với votedFor trống, nó sẽ bỏ phiếu tiếp cho Candidate B trong cùng Term 7, tạo ra hai tập đa số hợp lệ và hai leader cùng lúc."
+  - id: q3
+    section_anchor: "so-sanh-chien-luoc-election"
+    prompt: "You need to perform a rolling kernel upgrade on the current leader of a production etcd cluster without forcing clients to stall for an entire election timeout window, while also preventing isolated nodes from disrupting a healthy leader on reconnect. Which combination of election mechanisms addresses both goals?"
+    prompt_vi: "Bạn cần nâng cấp kernel cuốn chiếu trên node leader hiện tại của cụm etcd production mà không bắt client bị nghẽn suốt một chu kỳ election timeout, đồng thời ngăn các node tách mạng làm rớt leader khỏe mạnh khi nối lại. Cặp cơ chế bầu cử nào giải quyết cả hai mục tiêu này?"
+    options:
+      - "Proactive Leadership Transfer (e.g., etcdctl move-leader) before draining the leader, combined with Pre-Vote enabled across the cluster"
+      - "Basic Raft without Pre-Vote combined with shutting down the leader process abruptly via SIGKILL"
+      - "Switching the cluster to Leaderless Basic Paxos during the maintenance window"
+      - "Setting identical deterministic election timeouts across all nodes to synchronize leader handoff"
+    options_vi:
+      - "Chủ động dùng Leadership Transfer (như etcdctl move-leader) trước khi drain leader, kết hợp bật Pre-Vote trên toàn cụm"
+      - "Dùng Raft cơ bản không bật Pre-Vote kết hợp tắt đột ngột tiến trình leader bằng tín hiệu SIGKILL"
+      - "Chuyển cụm sang chế độ Leaderless Basic Paxos trong suốt cửa sổ bảo trì"
+      - "Đặt election timeout cố định giống hệt nhau trên mọi node để đồng bộ thời điểm chuyển giao leader"
+    correct_index: 0
+    explanation: "Leadership Transfer hands off leadership cleanly in ~1 RTT instead of waiting for an election timeout on an abrupt shutdown, while Pre-Vote prevents a partitioned node with an inflated term from deposing a healthy leader upon healing."
+    explanation_vi: "Leadership Transfer bàn giao quyền leader mượt mà chỉ trong khoảng 1 RTT thay vì chờ hết chu kỳ election timeout khi tắt đột ngột, còn Pre-Vote ngăn một node vừa tách mạng có term cao làm rớt leader khỏe mạnh khi mạng hồi phục."

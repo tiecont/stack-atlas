@@ -1,1 +1,148 @@
-<section id="production-concerns"><h2>Production concerns</h2><ul><li>config</li><li>secrets</li><li>signals</li><li>shutdown</li><li>health</li><li>resource limits</li><li>observability</li><li>deployment</li><li>rollback</li></ul></section><section id="lifecycle"><h2>Lifecycle</h2><div class="diagram"><pre>build -&gt; artifact -&gt; deploy -&gt; start -&gt; serve -&gt; drain -&gt; shutdown</pre></div></section><section id="goal"><h2>Goal</h2><div class="callout ">Service tốt phải predictable cả lúc khởi động, chạy bình thường lẫn lúc bị terminate.</div></section>
+<p class="lead">Một binary Go biên dịch thành công và chạy ổn trên laptop mới chỉ giải quyết phần <strong>happy path</strong>. Để vận hành an toàn trong production, service phải hành xử dự đoán được (predictable) ở mọi pha của vòng đời: khởi động fail-fast khi sai cấu hình, nhận traffic đúng lúc, sống trong giới hạn CPU/RAM của container, và rút lui sạch sẽ khi bị terminate hoặc rollback.</p>
+
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="Vòng đời một Go service production-ready từ build artifact đến graceful shutdown và rollback">
+<defs>
+<marker id="pm-arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#475569"/></marker>
+<marker id="pm-arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="pm-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Production Go Service Lifecycle &amp; Operational Boundaries</text>
+<rect x="16" y="46" width="90" height="58" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="61" y="70" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1. Build</text>
+<text x="61" y="86" text-anchor="middle" fill="#475569" font-size="9">Immutable OCI</text>
+<line x1="106" y1="75" x2="122" y2="75" stroke="#475569" stroke-width="1.5" marker-end="url(#pm-arr-slate)"/>
+<rect x="124" y="46" width="94" height="58" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="171" y="70" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">2. Boot</text>
+<text x="171" y="86" text-anchor="middle" fill="#0369a1" font-size="9">Validate Config</text>
+<line x1="218" y1="75" x2="234" y2="75" stroke="#0d9488" stroke-width="1.5" marker-end="url(#pm-arr-teal)"/>
+<rect x="236" y="46" width="114" height="58" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="293" y="70" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">3. Serve Traffic</text>
+<text x="293" y="86" text-anchor="middle" fill="#0f172a" font-size="9">Readyz + Limits</text>
+<line x1="350" y1="75" x2="366" y2="75" stroke="#d97706" stroke-width="1.5" marker-end="url(#pm-arr-amber)"/>
+<rect x="368" y="46" width="116" height="58" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+<text x="426" y="70" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">4. SIGTERM Drain</text>
+<text x="426" y="86" text-anchor="middle" fill="#92400e" font-size="9">Finish In-Flight</text>
+<line x1="484" y1="75" x2="500" y2="75" stroke="#475569" stroke-width="1.5" marker-end="url(#pm-arr-slate)"/>
+<rect x="502" y="46" width="122" height="58" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="563" y="70" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">5. Clean Exit</text>
+<text x="563" y="86" text-anchor="middle" fill="#7e22ce" font-size="9">Close DB / Rollback</text>
+<rect x="16" y="126" width="608" height="56" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text x="320" y="145" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">Cross-Cutting Production Contracts (Always On)</text>
+<rect x="28" y="153" width="108" height="22" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="82" y="168" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Config &amp; Secrets</text>
+<rect x="148" y="153" width="108" height="22" rx="4" fill="#ecfdf5" stroke="#0d9488" stroke-width="1"/>
+<text x="202" y="168" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Health Probes</text>
+<rect x="268" y="153" width="108" height="22" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="322" y="168" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">CPU / GOMEMLIMIT</text>
+<rect x="388" y="153" width="108" height="22" rx="4" fill="#f3e8ff" stroke="#9333ea" stroke-width="1"/>
+<text x="442" y="168" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Logs/Metrics/pprof</text>
+<rect x="508" y="153" width="104" height="22" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1"/>
+<text x="560" y="168" text-anchor="middle" fill="#9f1239" font-size="9" font-weight="700">Safe Rollback</text>
+</svg>
+<figcaption>Mọi Go service chạy trên production phải tuân thủ hợp đồng vòng đời rõ ràng thay vì chỉ dừng lại ở hàm main mở cổng HTTP.</figcaption>
+</figure>
+
+<section id="sec-mechanism">
+<h2 id="tu-duy-van-hanh">Tại sao binary chạy được chưa đủ cho Production?</h2>
+<p>Go nổi tiếng với triết lý biên dịch ra một <strong>single static binary</strong>, khởi động tính bằng mili-giây và tiêu thụ ít bộ nhớ. Tuy nhiên, chính sự đơn giản lúc phát triển dễ tạo ảo giác rằng chỉ cần gọi <code>http.ListenAndServe</code> là xong. Trong môi trường production thật trên Linux container và Kubernetes, tiến trình của bạn liên tục đối mặt với rolling deployment, pod eviction, giới hạn cgroup CPU/RAM, mạng chập chờn và các dependency xuống cấp.</p>
+<p>Tư duy <strong>Production Go Engineering</strong> coi service là một công dân có kỷ luật trong hạ tầng điều phối. Tiến trình phải đọc cấu hình có kiểm định trước khi mở cổng, tách bạch trạng thái <em>alive</em> và <em>ready</em>, gắn version metadata vào telemetry, tôn trọng ngân sách thời gian khi nhận <code>SIGTERM</code>, và cho phép kỹ sư trực sự cố (on-call) chẩn đoán qua metrics, structured logs và <code>pprof</code> mà không cần SSH vào container hay deploy lại bản vá.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-dev-vs-prod">So sánh tư duy Dev Binary và Production Service</h2>
+<table>
+<thead>
+<tr><th>Khía cạnh</th><th>Dev Binary thông thường</th><th>Production-ready Go Service</th><th>Rủi ro nếu bỏ qua</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Cấu hình &amp; Secrets</strong></td><td>Đọc <code>os.Getenv</code> rải rác trong handler</td><td>Typed schema, validate fail-fast tại startup</td><td>Chạy nửa vời rồi trả 500 khi có traffic thật</td></tr>
+<tr><td><strong>Lifecycle &amp; Signals</strong></td><td>Dùng <code>log.Fatal</code>, không xử lý <code>SIGTERM</code></td><td><code>signal.NotifyContext</code>, drain và đóng tài nguyên</td><td>Rớt request in-flight, 502 mỗi lần deploy</td></tr>
+<tr><td><strong>Resource Boundary</strong></td><td>Mặc định host CPU/RAM không giới hạn</td><td>Cân chỉnh <code>GOMAXPROCS</code>, <code>GOMEMLIMIT</code>, pool</td><td>CPU throttling hoặc OOMKill bất ngờ</td></tr>
+<tr><td><strong>Triaging &amp; Rollback</strong></td><td>Print text log, tag image <code>:latest</code></td><td>JSON <code>slog</code>, build SHA, artifact bất biến</td><td>Mù thông tin khi incident, không rollback được</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="composition-root">Composition Root chuẩn Production trong Go</h2>
+<p>Thay vì gọi <code>os.Exit</code> hay <code>log.Fatal</code> rải rác làm bỏ qua <code>defer</code>, hãy gom toàn bộ vòng đời vào hàm <code>run(ctx)</code> để mọi tài nguyên được khởi tạo và giải phóng theo thứ tự xác định:</p>
+<pre><code class="language-go">package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	if err := run(ctx, logger); err != nil {
+		logger.Error("service terminated with error", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, logger *slog.Logger) error {
+	cfg, err := loadAndValidateConfig() // fail fast before opening sockets
+	if err != nil {
+		return err
+	}
+
+	srv := &amp;http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           newRouter(logger),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("http server listening", "addr", cfg.HTTPAddr)
+		if err := srv.ListenAndServe(); err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+			errCh &lt;- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := &lt;-errCh:
+		return err
+	case &lt;-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
+	}
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes điển hình khi thiếu tư duy Production</h2>
+<ul>
+<li><strong>Gọi <code>log.Fatal</code> trong thư viện hoặc goroutine con:</strong> Lệnh này gọi thẳng <code>os.Exit(1)</code>, bỏ qua toàn bộ hàm <code>defer</code> đóng kết nối database, flush trace và drain request.</li>
+<li><strong>Thiếu timeout mặc định trên <code>http.Server</code> và <code>http.Client</code>:</strong> Dùng <code>http.DefaultClient</code> không đặt timeout khiến goroutine bị treo vĩnh viễn khi upstream chậm, dẫn tới cạn kiệt file descriptor.</li>
+<li><strong>Khớp nối cứng giữa schema DB và bản build mới:</strong> Deploy bản mới xóa cột cũ trong khi pod version cũ vẫn đang nhận traffic, gây lỗi truy vấn hàng loạt trong rolling update.</li>
+<li><strong>Chỉ kiểm thử trên tải tĩnh:</strong> Bỏ qua kịch bản kill pod, mất mạng tạm thời hay rollback khiến lỗi vận hành chỉ lộ diện lần đầu tiên ở giờ cao điểm trên production.</li>
+</ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc cốt lõi:</strong> Một Go service tốt không phải service không bao giờ gặp lỗi, mà là service luôn predictable ở cả ba trạng thái: khởi động fail-fast, vận hành ổn định trong giới hạn tài nguyên, và terminate sạch sẽ khi hạ tầng yêu cầu.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-production">Checklist đánh giá mức độ Production-ready</h2>
+<ul class="checklist">
+<li>Mọi khởi tạo và giải phóng tài nguyên đều đi qua một composition root trả về <code>error</code> thay vì <code>log.Fatal</code>.</li>
+<li>Cấu hình được kiểm định đầy đủ trước khi lắng nghe traffic và không ghi secrets ra stdout/stderr.</li>
+<li>Đặt đầy đủ timeout cho <code>http.Server</code>, outbound <code>http.Client</code> và mọi truy vấn database qua <code>context.Context</code>.</li>
+<li>Gắn version, git commit và thời điểm build vào startup log, metrics và health metadata.</li>
+<li>Diễn tập định kỳ luồng deploy, <code>SIGTERM</code> drain và rollback về artifact cũ trên môi trường staging.</li>
+</ul>
+</section>

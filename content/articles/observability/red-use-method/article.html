@@ -1,1 +1,123 @@
-<section id="red"><h2>RED</h2><ul><li>Rate</li><li>Errors</li><li>Duration</li></ul></section><section id="use"><h2>USE</h2><ul><li>Utilization</li><li>Saturation</li><li>Errors</li></ul></section><section id="p-d-ng"><h2>Áp dụng</h2><p>RED phù hợp service request-driven. USE phù hợp resource như CPU, disk, connection pool và queue.</p></section>
+<p class="lead">Một lỗi phổ biến khi mới gắn Prometheus là thu thập hàng trăm metric rời rạc nhưng đến lúc hệ thống chập chờn lại không biết nên nhìn biểu đồ nào trước. <strong>RED</strong> và <strong>USE</strong> là hai khung tư duy bổ trợ hoàn hảo cho nhau: một bên đo <em>trải nghiệm công việc đang phục vụ</em>, bên kia đo <em>sức khỏe tài nguyên vật lý và logic phía dưới</em>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ liên kết giữa RED Method ở tầng Service và USE Method ở tầng Resource trong Go Backend">
+    <defs>
+      <marker id="arr-ru" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <rect x="0" y="0" width="640" height="200" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+    <rect x="16" y="20" width="276" height="160" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="154" y="42" text-anchor="middle" fill="#0c4a6e" font-size="12" font-weight="700">RED — Request-Driven Services</text>
+    <rect x="30" y="54" width="248" height="32" rx="5" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+    <text x="154" y="74" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">R — Rate: req/s theo route &amp; method</text>
+    <rect x="30" y="94" width="248" height="32" rx="5" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>
+    <text x="154" y="114" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">E — Errors: tỷ lệ 5xx / gRPC failure</text>
+    <rect x="30" y="134" width="248" height="32" rx="5" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+    <text x="154" y="154" text-anchor="middle" fill="#4c1d95" font-size="10" font-weight="700">D — Duration: p50 / p95 / p99 latency</text>
+    <rect x="348" y="20" width="276" height="160" rx="8" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+    <text x="486" y="42" text-anchor="middle" fill="#134e4a" font-size="12" font-weight="700">USE — Underlying Resources</text>
+    <rect x="362" y="54" width="248" height="32" rx="5" fill="#ffffff" stroke="#0f766e" stroke-width="1.2"/>
+    <text x="486" y="74" text-anchor="middle" fill="#134e4a" font-size="10" font-weight="700">U — Utilization: % CPU, RAM, DB pool</text>
+    <rect x="362" y="94" width="248" height="32" rx="5" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+    <text x="486" y="114" text-anchor="middle" fill="#92400e" font-size="10" font-weight="700">S — Saturation: wait queue, CPU throttle</text>
+    <rect x="362" y="134" width="248" height="32" rx="5" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>
+    <text x="486" y="154" text-anchor="middle" fill="#991b1b" font-size="10" font-weight="700">E — Errors: OOMKill, disk/net drops</text>
+    <line x1="348" y1="110" x2="294" y2="148" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-ru)"/>
+    <line x1="292" y1="70" x2="346" y2="70" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-ru)"/>
+    <text x="320" y="63" text-anchor="middle" fill="#334155" font-size="9" font-weight="700">load</text>
+    <text x="320" y="142" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">tail</text>
+  </svg>
+  <figcaption>RED giúp phát hiện triệu chứng ảnh hưởng trực tiếp tới người dùng, còn USE chỉ ra tài nguyên nào phía sau đang bão hòa (saturation) và đẩy độ trễ p99 tăng vọt.</figcaption>
+</figure>
+
+<section id="sec-core">
+  <h2 id="core-mechanism">Nguyên lý cốt lõi của RED và USE trong điều tra sự cố</h2>
+  <p><strong>RED Method</strong> (do Tom Wilkie đề xuất) được thiết kế cho mọi dịch vụ hướng yêu cầu (HTTP API, gRPC microservice, GraphQL gateway). Chỉ cần ba bộ chỉ số trên từng service và route quan trọng — <strong>Rate</strong> (số request/giây), <strong>Errors</strong> (số hoặc tỷ lệ request lỗi) và <strong>Duration</strong> (phân bố độ trễ) — bạn đã phản ánh sát trải nghiệm người dùng cuối và xây dựng được bộ SLI/SLO chuẩn mực.</p>
+  <p><strong>USE Method</strong> (do Brendan Gregg đề xuất) áp dụng cho mọi <em>tài nguyên</em> (CPU, RAM, disk I/O, network interface, nhưng trong backend hiện đại còn mở rộng cho <strong>logical resource</strong> như PostgreSQL connection pool, Redis pool, goroutine worker pool hay Kafka partition queue). Bất biến quan trọng nhất của USE là phân biệt <strong>Utilization</strong> (% thời gian hoặc dung lượng đang bận) với <strong>Saturation</strong> (lượng công việc phải <em>xếp hàng chờ</em> vì tài nguyên đã đầy). Trên thực tế, <strong>Saturation mới là tín hiệu báo trước sự cố chính xác hơn Utilization</strong>: một DB pool 100% bận chưa chắc hỏng nếu không có ai chờ, nhưng chỉ cần hàng đợi <code>wait_count</code> tăng liên tục là độ trễ p99 sẽ bùng nổ theo định luật xếp hàng.</p>
+</section>
+
+<section id="sec-matrix">
+  <h2 id="red-use-mapping">Ánh xạ RED &amp; USE vào các thành phần thực tế của Go Backend</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Thành phần</th>
+        <th>Khung áp dụng</th>
+        <th>Chỉ số cốt lõi cần theo dõi</th>
+        <th>Dấu hiệu nghẽn điển hình</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>HTTP / gRPC API</strong></td>
+        <td>RED</td>
+        <td><code>req/s</code>, tỷ lệ <code>5xx</code>, <code>p50/p95/p99</code></td>
+        <td>Rate bình thường nhưng p99 tăng gấp 5 lần</td>
+      </tr>
+      <tr>
+        <td><strong>PostgreSQL Pool</strong></td>
+        <td>USE</td>
+        <td><code>InUse / MaxOpen</code>, <code>WaitCount</code> &amp; <code>WaitDuration</code>, lỗi timeout</td>
+        <td>Utilization 100% kèm <code>WaitDuration</code> tăng dựng đứng</td>
+      </tr>
+      <tr>
+        <td><strong>Pod CPU (K8s)</strong></td>
+        <td>USE</td>
+        <td>CPU usage / limit, <code>cfs_throttled_periods</code>, OOMKill count</td>
+        <td>Usage trung bình 50% nhưng CFS throttling &gt; 25%</td>
+      </tr>
+      <tr>
+        <td><strong>Kafka Consumer</strong></td>
+        <td>USE + RED</td>
+        <td>Consumer lag (Saturation), msg/s (Rate), handler duration &amp; DLQ errors</td>
+        <td>Lag tăng đều dù worker CPU thấp (nghẽn downstream I/O)</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-promql">
+  <h2 id="promql-red-use">Các truy vấn PromQL thực chiến cho RED và USE</h2>
+  <p>Kết hợp bốn biểu thức PromQL nền tảng dưới đây giúp bạn nối thẳng từ triệu chứng dịch vụ (RED) sang điểm nghẽn tài nguyên (USE) trên cùng một màn hình:</p>
+  <pre><code class="language-promql"># RED - Tỷ lệ lỗi 5xx theo route (5 phút)
+sum by (route) (rate(http_requests_total{status_class="5xx"}[5m]))
+  / clamp_min(sum by (route) (rate(http_requests_total[5m])), 1e-9)
+
+# RED - Độ trễ p99 toàn cụm theo route
+histogram_quantile(0.99,
+  sum by (le, route) (rate(http_request_duration_seconds_bucket[5m]))
+)
+
+# USE - Độ bão hòa (Saturation) của PostgreSQL Connection Pool
+rate(db_pool_wait_duration_seconds_total[5m])
+  / clamp_min(rate(db_pool_wait_count_total[5m]), 1e-9)
+
+# USE - Tỷ lệ CPU bị Kubernetes CFS throttle
+sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{container="api"}[5m]))
+  / clamp_min(sum by (pod) (rate(container_cpu_cfs_periods_total{container="api"}[5m])), 1e-9)</code></pre>
+</section>
+
+<section id="sec-pitfalls">
+  <h2 id="failure-modes">Sai lầm phổ biến khi áp dụng RED và USE</h2>
+  <ul>
+    <li><strong>Gộp lỗi <code>4xx</code> của client vào tỷ lệ lỗi RED để đánh thức on-call:</strong> một client bị lỗi gửi hàng loạt <code>400</code> hoặc <code>401</code> sẽ kích hoạt cảnh báo giả; hãy tách rõ <code>5xx</code> (lỗi dịch vụ) khỏi <code>4xx</code> (lỗi client/abuse).</li>
+    <li><strong>Chỉ theo dõi CPU/RAM mà bỏ qua Logical Resources:</strong> container còn thừa 70% CPU và RAM nhưng toàn bộ API bị treo vì <code>MaxOpenConns=25</code> đã kẹt hết bởi một câu truy vấn khóa bảng.</li>
+    <li><strong>Cảnh báo bằng USE thay vì RED:</strong> đánh thức kỹ sư trực chỉ vì CPU vượt 80% trong 2 phút trong khi p99 và error rate hoàn toàn ổn định sẽ nhanh chóng tạo ra alert fatigue.</li>
+    <li><strong>Chỉ đo RED ở lớp biên, quên đo RED cho từng downstream dependency:</strong> khi p99 của Order API tăng từ 80ms lên 1.2s, nếu không có RED cho HTTP/gRPC client gọi sang Payment và Inventory thì bạn không biết ngay bên nào gây chậm.</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc phân vai: Alert bằng RED, Debug bằng USE</strong>Dùng RED (gắn với SLO) để quyết định xem người dùng có đang bị ảnh hưởng hay không. Ngay khi RED bất thường, mở bảng USE (CPU throttle, DB pool wait, Kafka lag, disk I/O) để tìm xem tài nguyên nào đang bị bão hòa.</div>
+
+<section id="sec-checklist">
+  <h2 id="hardening-checklist">Checklist triển khai RED và USE Method</h2>
+  <ul class="checklist">
+    <li>Đo đủ Rate, Error ratio (tách 4xx/5xx) và Duration histogram cho mọi HTTP/gRPC server và mọi outbound client gọi downstream.</li>
+    <li>Xuất đủ bộ metric USE từ <code>sql.DB.Stats()</code>: <code>InUse</code>, <code>Idle</code>, <code>WaitCount</code> và <code>WaitDuration</code>.</li>
+    <li>Theo dõi song song cả CPU Utilization lẫn <code>cfs_throttled_periods</code> cho các pod chạy trong Kubernetes.</li>
+    <li>Với worker bất đồng bộ (Kafka/SQS), đo Consumer Lag (Saturation), thời gian xử lý message và tỷ lệ đẩy vào DLQ.</li>
+    <li>Đặt bộ biểu đồ RED ở hàng đầu tiên của service dashboard và hàng USE ngay bên dưới để đối chiếu tức thì theo trục thời gian.</li>
+  </ul>
+</section>

@@ -1,5 +1,149 @@
-<section id="state"><h2>State</h2><div class="diagram"><pre>available
-  -&gt; reserved
-  -&gt; sold
-or
-  -&gt; reservation expired -&gt; available</pre></div></section><section id="concurrency"><h2>Concurrency</h2><ul><li>atomic update</li><li>optimistic locking</li><li>reservation token</li><li>expiry worker</li></ul></section><section id="distributed-flow"><h2>Distributed flow</h2><p>Inventory + payment thường cần Saga thay vì transaction xuyên service.</p></section>
+<p class="lead">Hệ thống đặt giữ tồn kho (Inventory Reservation) cho thương mại điện tử, bán vé sự kiện hay đặt phòng phải giải quyết bài toán tranh chấp cực gắt: 10,000 người mua đồng thời tranh nhau 100 sản phẩm flash sale. Mục tiêu kép là tuyệt đối không bán quá tồn kho (zero oversell) nhưng cũng không khóa chết hàng tồn của khách bỏ giỏ hàng giữa chừng.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Inventory reservation state machine and Saga flow from available to reserved, sold, or expired">
+    <defs>
+      <marker id="svg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#087f70"/>
+      </marker>
+      <marker id="svg-arrow-warn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,1 L7,4 L0,7 z" fill="#dc2626"/>
+      </marker>
+    </defs>
+    <rect x="4" y="4" width="632" height="192" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Inventory Reservation Lifecycle &amp; Payment Saga</text>
+    <rect x="16" y="64" width="110" height="58" rx="9" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="71" y="87" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">AVAILABLE</text>
+    <text x="71" y="103" text-anchor="middle" fill="#334155" font-size="8">avail_qty &gt;= qty</text>
+    <line x1="126" y1="93" x2="184" y2="93" stroke="#087f70" stroke-width="2" marker-end="url(#svg-arrow)"/>
+    <text x="155" y="85" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">Reserve</text>
+    <rect x="186" y="54" width="150" height="78" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="261" y="76" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">RESERVED</text>
+    <text x="261" y="93" text-anchor="middle" fill="#334155" font-size="8">Atomic conditional SQL</text>
+    <text x="261" y="107" text-anchor="middle" fill="#9a5c13" font-size="8" font-weight="700">Token + TTL (10 min)</text>
+    <text x="261" y="121" text-anchor="middle" fill="#334155" font-size="8">Trigger Payment Saga</text>
+    <line x1="336" y1="76" x2="394" y2="62" stroke="#087f70" stroke-width="2" marker-end="url(#svg-arrow)"/>
+    <text x="366" y="58" text-anchor="middle" fill="#087f70" font-size="8" font-weight="700">Paid OK</text>
+    <rect x="396" y="38" width="108" height="46" rx="9" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="450" y="58" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">SOLD</text>
+    <text x="450" y="73" text-anchor="middle" fill="#334155" font-size="8">Deduct reserved</text>
+    <line x1="504" y1="61" x2="532" y2="61" stroke="#087f70" stroke-width="1.6" marker-end="url(#svg-arrow)"/>
+    <rect x="534" y="38" width="90" height="46" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="579" y="58" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Fulfillment</text>
+    <text x="579" y="72" text-anchor="middle" fill="#334155" font-size="8">Outbox event</text>
+    <line x1="336" y1="112" x2="394" y2="128" stroke="#dc2626" stroke-width="1.8" marker-end="url(#svg-arrow-warn)"/>
+    <text x="364" y="135" text-anchor="middle" fill="#dc2626" font-size="8" font-weight="700">Fail / TTL</text>
+    <rect x="396" y="106" width="144" height="44" rx="9" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="468" y="125" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">EXPIRED / RELEASED</text>
+    <text x="468" y="140" text-anchor="middle" fill="#334155" font-size="8">Expiry Worker CAS release</text>
+    <path d="M468 150 L468 168 L71 168 L71 124" fill="none" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#svg-arrow-warn)"/>
+    <text x="270" y="163" text-anchor="middle" fill="#b91c1c" font-size="8" font-weight="700">Return stock atomically to AVAILABLE</text>
+    <text x="320" y="186" text-anchor="middle" fill="#475569" font-size="9">Invariant: total_qty = available_qty + reserved_qty + sold_qty (always &gt;= 0)</text>
+  </svg>
+  <figcaption>Vòng đời tồn kho với trạng thái RESERVED có hạn TTL 10 phút, xác nhận thành SOLD qua Payment Saga hoặc hoàn trả tự động bởi Expiry Worker.</figcaption>
+</figure>
+
+<section id="sec-architecture-concurrency">
+  <h2 id="mo-hinh-trang-thai-va-kiem-soat-dong-thoi">Mô hình trạng thái và kiểm soát đồng thời</h2>
+  <p>Thay vì trừ kho ở bước thêm vào giỏ (gây nạn gom giữ ảo) hay đợi tới lúc thanh toán xong mới trừ (gây oversell khi hai người cùng bấm trả tiền cho món cuối cùng), hệ thống tách hai pha rõ ràng: tạo <strong>Reservation</strong> có thời hạn (thường 10–15 phút) gắn với một <code>reservation_token</code> và <code>order_id</code> ngay khi người dùng vào trang thanh toán, sau đó xác nhận chuyển sang <code>SOLD</code> khi thanh toán thành công.</p>
+  <p>Ở cấp dữ liệu, bất biến <code>available_qty &gt;= 0</code> và <code>available + reserved + sold == total</code> được bảo vệ ngay tại tầng cơ sở dữ liệu bằng câu lệnh <strong>atomic conditional update</strong> (<code>WHERE sku_id = $1 AND available_qty &gt;= $2</code>) kèm bảng <code>reservations</code> có ràng buộc <code>UNIQUE(order_id)</code> chống đặt giữ trùng khi retry. Một <strong>Expiry Worker</strong> chạy định kỳ quét các reservation đã quá <code>expires_at</code> bằng <code>FOR UPDATE SKIP LOCKED</code>, chuyển trạng thái từ <code>RESERVED → EXPIRED</code> rồi cộng trả đúng số lượng về <code>available_qty</code> trong cùng một transaction ACID.</p>
+</section>
+
+<section id="sec-concurrency-tradeoffs">
+  <h2 id="so-sanh-chien-luoc-concurrency-control">So sánh chiến lược Concurrency Control</h2>
+  <p>Khi hàng nghìn request dồn vào cùng một SKU hot, chiến lược khóa quyết định trực tiếp throughput đỉnh và tỉ lệ lỗi retry.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược khóa</th>
+        <th>Throughput trên 1 Hot SKU</th>
+        <th>Hành vi dưới tranh chấp cao</th>
+        <th>Phù hợp nhất cho</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Optimistic Locking (<code>version</code>)</strong></td>
+        <td>Thấp (~200–500 TPS)</td>
+        <td>Bão retry (95% request đọc rồi thất bại)</td>
+        <td>Tồn kho ít tranh chấp, nhiều cột cập nhật</td>
+      </tr>
+      <tr>
+        <td><strong>Pessimistic (<code>SELECT FOR UPDATE</code>)</strong></td>
+        <td>Trung bình (~800–1,500 TPS)</td>
+        <td>Xếp hàng lock row, dễ nghẽn connection pool</td>
+        <td>Giao dịch phức tạp nhiều SKU cần thứ tự lock cố định</td>
+      </tr>
+      <tr>
+        <td><strong>Atomic Conditional <code>UPDATE</code></strong></td>
+        <td>Tốt (~1,500–2,500 TPS)</td>
+        <td>Giữ row lock cực ngắn, không thừa round-trip</td>
+        <td>Đa số hệ thống thương mại điện tử tiêu chuẩn</td>
+      </tr>
+      <tr>
+        <td><strong>Inventory Bucketing / Redis Lua</strong></td>
+        <td>Rất cao (&gt; 20k TPS)</td>
+        <td>Chia 1 SKU thành N bucket hoặc lọc ở Redis trước</td>
+        <td>Flash sale quy mô lớn, bán vé concert</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sec-sql-reservation">
+  <h2 id="giao-dich-dat-giu-va-thu-hoi-het-han-bang-sql">Giao dịch đặt giữ và thu hồi hết hạn bằng SQL</h2>
+  <p>Thực hiện trừ kho có điều kiện và chèn reservation trong cùng transaction, đồng thời bảo vệ bước release bằng Compare-And-Swap trên trạng thái <code>RESERVED</code>.</p>
+  <pre><code class="language-sql">-- 1. Reserve stock atomically inside one transaction
+UPDATE sku_inventory
+SET available_qty = available_qty - $2,
+    reserved_qty  = reserved_qty + $2
+WHERE sku_id = $1 AND available_qty &gt;= $2
+RETURNING available_qty;
+-- If 0 rows returned =&gt; rollback &amp; return 409 Out of Stock
+
+INSERT INTO reservations (id, order_id, sku_id, qty, status, expires_at)
+VALUES ($3, $4, $1, $2, 'RESERVED', NOW() + INTERVAL '10 minutes')
+ON CONFLICT (order_id) DO NOTHING;
+
+-- 2. Expiry worker batch release (safe against concurrent payment confirm)
+WITH expired AS (
+    SELECT id, sku_id, qty FROM reservations
+    WHERE status = 'RESERVED' AND expires_at &lt; NOW()
+    LIMIT 100 FOR UPDATE SKIP LOCKED
+), marked AS (
+    UPDATE reservations r SET status = 'EXPIRED'
+    FROM expired e WHERE r.id = e.id AND r.status = 'RESERVED'
+    RETURNING r.sku_id, r.qty
+)
+UPDATE sku_inventory i
+SET available_qty = i.available_qty + m.qty,
+    reserved_qty  = i.reserved_qty - m.qty
+FROM (SELECT sku_id, SUM(qty) AS qty FROM marked GROUP BY sku_id) m
+WHERE i.sku_id = m.sku_id;</code></pre>
+</section>
+
+<section id="sec-failures">
+  <h2 id="diem-nong-flash-sale-va-edge-case-saga">Điểm nóng flash sale và edge case Saga</h2>
+  <ul>
+    <li><strong>Tranh chấp khóa hàng trên 1 SKU duy nhất (Hot Row):</strong> Một dòng PostgreSQL chịu tối đa ~2k cập nhật/giây; khi flash sale lên 20k RPS, hãy tách tồn kho của SKU hot thành 16–32 bucket (<code>sku_id, bucket_id</code>) hoặc dùng Redis Lua làm cổng gác trừ trước rồi đẩy sự kiện ghi sổ xuống DB.</li>
+    <li><strong>Deadlock khi giỏ hàng đặt giữ nhiều SKU:</strong> Đơn A khóa SKU-1 rồi SKU-2 trong khi Đơn B khóa SKU-2 rồi SKU-1; triệt tiêu 100% deadlock bằng cách luôn sắp xếp danh sách <code>sku_id</code> theo thứ tự tăng dần trước khi chạy <code>UPDATE</code>.</li>
+    <li><strong>Payment webhook thành công ngay sau khi Expiry Worker vừa thu hồi hàng:</strong> Ở phút 10:01, webhook báo khách đã trả tiền nhưng reservation vừa đổi sang <code>EXPIRED</code>; nhờ kiểm tra <code>WHERE status = 'RESERVED'</code> lúc confirm, hệ thống phát hiện xung đột ngay và chạy nhánh bù trừ (cố giữ lại nếu còn hàng, hoặc tự động hoàn tiền + thông báo cho khách).</li>
+    <li><strong>Giữ hàng ảo (Inventory Hoarding) bởi bot:</strong> Giới hạn số lượng reservation đang mở theo <code>user_id</code>/thiết bị và rút ngắn TTL xuống 3–5 phút trong khung giờ flash sale.</li>
+  </ul>
+</section>
+
+<div class="callout warn">
+  <strong>Vì sao dùng Saga thay vì 2PC xuyên service?</strong>
+  Inventory Service và Payment Service (cùng cổng PSP bên ngoài) nằm trên các miền lỗi tách biệt nên không thể dùng Two-Phase Commit; hãy dùng <strong>Saga pattern</strong> kết hợp reservation token có TTL, transactional outbox và kịch bản hoàn tiền bù trừ cho tình huống xác nhận trễ.
+</div>
+
+<section id="sec-checklist">
+  <h2 id="checklist-design-review">Checklist Design Review</h2>
+  <ul class="checklist">
+    <li>Ràng buộc không bán âm (<code>available_qty &gt;= 0</code>) được thực thi atomic ngay tại database, không bao giờ đọc ra app rồi mới trừ.</li>
+    <li>Mọi reservation gắn chặt <code>order_id</code> (idempotent), có <code>expires_at</code> và Expiry Worker thu hồi bằng <code>SKIP LOCKED</code>.</li>
+    <li>Đơn hàng nhiều SKU luôn sắp xếp <code>sku_id</code> tăng dần trước khi cập nhật để triệt tiêu deadlock cơ sở dữ liệu.</li>
+    <li>Đã thiết kế rõ nhánh xử lý cạnh biên khi payment webhook về muộn sau lúc reservation vừa hết hạn (re-reserve hoặc auto-refund).</li>
+    <li>Có phương án tách bucket hoặc Redis Lua admission gate cho các chiến dịch flash sale vượt ngưỡng 2,000 TPS/SKU.</li>
+  </ul>
+</section>

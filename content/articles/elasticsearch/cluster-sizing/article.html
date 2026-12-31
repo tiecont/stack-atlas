@@ -1,1 +1,116 @@
-<section id="dimensions"><h2>Dimensions</h2><ul><li>indexed GB/day</li><li>retention</li><li>replica factor</li><li>query QPS</li><li>aggregation load</li><li>indexing rate</li></ul></section><section id="headroom"><h2>Headroom</h2><p>Disk watermark, merges, recovery và node loss cần headroom; chạy cluster sát 100% disk là cực kỳ rủi ro.</p></section><section id="memory"><h2>Memory</h2><p>Heap chỉ là một phần; filesystem cache cũng rất quan trọng cho Lucene.</p></section>
+<p class="lead">Sizing Elasticsearch cluster sai thường đến từ hai ngộ nhận: cấp 90% RAM cho JVM Heap (bỏ đói OS Filesystem Cache của Lucene) và chạy đĩa sát 90% dung lượng mà quên headroom cho merge và phục hồi khi mất node.</p>
+<figure class="figure">
+  <svg viewBox="0 0 640 200" role="img" aria-label="Sơ đồ phân bổ bộ nhớ RAM 50/50 giữa JVM Heap và OS Filesystem Cache cùng các ngưỡng Disk Watermark">
+    <defs>
+      <marker id="es-arr-13" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="320" y="24" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="700">Data Node Capacity: 50% JVM Heap (&lt;=31GB) · 50% OS Page Cache · Disk Watermarks</text>
+    <rect x="20" y="46" width="286" height="132" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="163" y="66" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Node RAM (Ví dụ: 64 GB)</text>
+    <rect x="36" y="78" width="122" height="84" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="97" y="102" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">JVM Heap</text>
+    <text x="97" y="120" text-anchor="middle" fill="#92400e" font-size="10">&lt;= 50% &amp; &lt;= 31GB</text>
+    <text x="97" y="138" text-anchor="middle" fill="#334155" font-size="9">Compressed OOPs</text>
+    <text x="97" y="152" text-anchor="middle" fill="#334155" font-size="9">Aggs, Buffer, FST</text>
+    <rect x="168" y="78" width="122" height="84" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="229" y="102" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">OS Page Cache</text>
+    <text x="229" y="120" text-anchor="middle" fill="#166534" font-size="10">&gt;= 50% RAM còn lại</text>
+    <text x="229" y="138" text-anchor="middle" fill="#334155" font-size="9">Lucene Segments</text>
+    <text x="229" y="152" text-anchor="middle" fill="#334155" font-size="9">Doc Values &amp; Postings</text>
+    <rect x="334" y="46" width="286" height="132" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="477" y="66" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">Disk Watermarks &amp; Headroom</text>
+    <rect x="352" y="84" width="160" height="30" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="432" y="103" text-anchor="middle" fill="#166534" font-size="10" font-weight="700">Safe Operating (&lt;70%)</text>
+    <rect x="514" y="84" width="38" height="30" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="533" y="103" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">85%</text>
+    <rect x="554" y="84" width="48" height="30" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="578" y="103" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="700">90/95%</text>
+    <text x="354" y="136" fill="#334155" font-size="10">85% Low: Ngừng cấp shard mới</text>
+    <text x="354" y="152" fill="#334155" font-size="10">90% High: Ép di chuyển shard đi</text>
+    <text x="354" y="168" fill="#991b1b" font-size="10" font-weight="700">95% Flood: Khóa read-only toàn index!</text>
+  </svg>
+  <figcaption>Hiệu năng đọc Lucene phụ thuộc sâu vào OS Filesystem Cache; đồng thời cần giữ dung lượng đĩa dưới 70–75% để chịu lỗi mất node và segment merge.</figcaption>
+</figure>
+
+<section id="sizing-formula">
+  <h2>1. Công thức ước lượng Storage, Memory và Node Roles</h2>
+  <p>Bắt đầu sizing từ bốn thông số đầu vào đo được: tốc độ dữ liệu thô hàng ngày (<code>raw_gb_per_day</code>), thời gian lưu giữ (<code>retention_days</code>), hệ số nhân bản (<code>1 + replicas</code>), và hệ số mở rộng khi lập chỉ mục (thường 1.1x với logs nén hoặc 1.5x–2.0x với search index có nhiều <code>ngram</code>/multi-fields). Tổng dung lượng đĩa khả dụng cần thiết được tính theo công thức:</p>
+  <p><code>Required Disk = Raw_Data x Index_Factor x (1 + Replicas) / 0.70</code> (giữ tối thiểu 30% headroom cho watermark 85%, segment merge, translog và dự phòng N+1 khi mất 1 data node).</p>
+  <p>Về bộ nhớ, <strong>không bao giờ đặt JVM Heap lớn hơn 50% tổng RAM hoặc vượt ngưỡng ~31GB</strong> (ngưỡng Compressed Ordinary Object Pointers — Compressed OOPs trong JVM). Vượt qua 32GB làm con trỏ JVM phình từ 32-bit lên 64-bit, khiến bạn thực sự dùng ít bộ nhớ hữu ích hơn cả khi đặt 31GB! Phần RAM còn lại để hoàn toàn cho nhân Linux làm <strong>Filesystem Cache</strong> giữ các file Lucene nóng trên RAM.</p>
+</section>
+
+<section id="node-roles">
+  <h2>2. Phân tách Node Roles cho Enterprise Cluster</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Node Role</th>
+        <th>Số lượng tối thiểu</th>
+        <th>Profile phần cứng</th>
+        <th>Trách nhiệm chính</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Dedicated Master</strong></td>
+        <td>3 (số lẻ, quorum = 2)</td>
+        <td>CPU/RAM vừa (4 vCPU, 8GB RAM), không cần đĩa lớn</td>
+        <td>Quản lý Cluster State, bầu chọn Raft-like leader, phân bổ shard</td>
+      </tr>
+      <tr>
+        <td><strong>Data (Hot / Search)</strong></td>
+        <td>Tối thiểu 3 (đa AZ)</td>
+        <td>NVMe SSD nhanh, 64GB RAM (31GB Heap), 8–16 vCPU</td>
+        <td>Lưu trữ Primary/Replica shards, chạy indexing, merge và search</td>
+      </tr>
+      <tr>
+        <td><strong>Data (Warm / Cold)</strong></td>
+        <td>Theo retention</td>
+        <td>Đĩa dung lượng lớn hơn, tỷ lệ Disk:RAM cao hơn</td>
+        <td>Chứa time-series index ít truy vấn đã forcemerge / searchable snapshots</td>
+      </tr>
+      <tr>
+        <td><strong>Coordinating Only</strong></td>
+        <td>Tùy chọn (2+ nếu agg nặng)</td>
+        <td>CPU &amp; RAM cao, không cần ổ lưu trữ dữ liệu</td>
+        <td>Nhận HTTP, chạy scatter-gather và reduce kết quả aggregation lớn</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="capacity-benchmark-example">
+  <h2>3. Cấu hình JVM &amp; Kiểm tra Capacity trên Cluster</h2>
+  <p>Kiểm tra phân bố đĩa, heap và tỷ lệ shard trên từng node trước khi tăng traffic hoặc chạy reindex lớn.</p>
+  <pre><code class="language-bash"># Kiểm tra nhanh Disk %, Heap %, RAM %, CPU và vai trò từng node
+curl -s "https://es-cluster:9200/_cat/nodes?v&amp;h=name,node.role,heap.percent,ram.percent,disk.used_percent,cpu,load_1m"
+
+# Kiểm tra cấu hình disk watermarks hiện tại
+curl -s "https://es-cluster:9200/_cluster/settings?include_defaults=true&amp;filter_path=defaults.cluster.routing.allocation.disk"
+
+# Chạy load test thực tế với Rally / k6 trước khi chốt số lượng node
+# Công thức thực nghiệm: tổng Data Nodes = max(Storage_Nodes, QPS_Nodes, Indexing_Nodes) + 1 (N+1)</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các sai lầm Capacity Planning gây sập Cluster</h2>
+  <ul>
+    <li><strong>Gộp Master và Data trên cùng 3 node cho tải nặng:</strong> Khi data node bị full GC hoặc bão I/O merge, master bị rớt nhịp ping, gây bầu chọn lại liên tục (master instability) và treo toàn bộ thao tác cập nhật mapping/routing.</li>
+    <li><strong>Đánh giá sai tỷ lệ Memory-to-Data cho Search latency thấp:</strong> Log archive có thể chịu tỷ lệ 1GB RAM : 100GB đĩa, nhưng E-commerce search cần p99 &lt; 50ms thường đòi hỏi tỷ lệ 1GB RAM : 8–16GB dữ liệu để giữ phần lớn Inverted Index và Doc Values trong OS Page Cache.</li>
+    <li><strong>Chạy 2 Master-eligible nodes:</strong> Số chẵn 2 node có quorum = 2; mất chỉ 1 node là toàn bộ cluster mất quorum và ngừng hoạt động. Luôn chạy số lẻ (3 hoặc 5 dedicated masters).</li>
+  </ul>
+</section>
+
+<div class="callout"><strong>Nguyên tắc Benchmark thay vì đoán công thức</strong>Công thức dung lượng đĩa giúp ước lượng sơ bộ, nhưng số lượng CPU/Node cho QPS và p99 latency phải được chốt bằng load test với chính dữ liệu thật, mapping thật và phân bố query thật của bạn.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Capacity &amp; Sizing Production</h2>
+  <ul class="checklist">
+    <li>Tách riêng 3 Dedicated Master nodes khi cluster vượt 6 data nodes hoặc có workload nặng.</li>
+    <li>Khóa JVM Heap ở mức &lt;= 50% RAM và &lt;= 31GB (kiểm tra cờ Compressed OOPs trong log khởi động).</li>
+    <li>Giữ sử dụng đĩa ở trạng thái bình thường dưới 70%, có cảnh báo sớm tại 75% và 80% trước ngưỡng Low Watermark 85%.</li>
+    <li>Tính sẵn dự phòng N+1 (hoặc N+zone nếu đa AZ) để cluster vẫn phục vụ đủ tải và tự rebalance khi mất một node hoặc một AZ.</li>
+  </ul>
+</section>

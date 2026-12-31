@@ -1,1 +1,82 @@
-<p class="lead">Messaging không bắt đầu từ Kafka hay RabbitMQ. Nó bắt đầu từ câu hỏi: producer có cần consumer hoàn thành ngay không? Nếu không, một queue hoặc log có thể tách hai tốc độ và hai failure domain.</p><h2 id="1-synchronous-coupling">1. Synchronous coupling</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Sync path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Sync path</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Email Service</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Analytics</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Response</text></svg><figcaption>Mỗi downstream synchronous làm tăng latency và failure surface.</figcaption></figure><h2 id="2-async-boundary">2. Async boundary</h2><figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Async path"><defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Async path</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Side Effect</text></svg><figcaption>Producer hoàn tất sau khi message được chấp nhận theo durability contract.</figcaption></figure><h2 id="3-queue-nh-buffer">3. Queue như buffer</h2><p>Producer có thể nhanh hơn consumer trong một khoảng thời gian. Broker hấp thụ burst và backlog biểu diễn work chưa xử lý.</p><h2 id="4-async-kh-ng-l-m-l-i-bi-n-m-t">4. Async không làm lỗi biến mất</h2><div class="callout warn"><strong>Quan trọng</strong>Messaging đổi “request fail ngay” thành các vấn đề khác: duplicate, retry, poison message, ordering, backlog và eventual consistency.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Queue tách tốc độ và lifecycle.</li><li>Async giảm critical path nhưng thêm state machine.</li><li>Broker không tự giải quyết business correctness.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Liệt kê 5 tác vụ trong một marketplace và phân loại sync vs async kèm lý do.</div>
+<p class="lead">Messaging không bắt đầu từ Kafka hay RabbitMQ. Nó bắt đầu từ câu hỏi: producer có bắt buộc chờ consumer hoàn tất ngay trên critical path không? Nếu không, queue hoặc durable log sẽ tách hai tốc độ và cô lập hai failure domain.</p>
+
+<h2 id="1-synchronous-coupling">1. Synchronous coupling</h2>
+<p>Trong chuỗi gọi đồng bộ HTTP/gRPC, độ khả dụng API là tích độ khả dụng mọi downstream. Checkout gọi đồng bộ Payment, Email và Analytics khiến tail latency cộng dồn: chỉ cần một downstream gặp GC pause hoặc lock DB, toàn bộ worker pool của gateway lập tức bị giữ kết nối và cạn tài nguyên.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Sync path"><defs><marker id="arr-sync" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Sync path</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr-sync)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr-sync)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr-sync)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Email Service</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Analytics</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Response</text></svg><figcaption>Mỗi downstream synchronous làm tăng latency và failure surface trên critical path.</figcaption></figure>
+
+<h2 id="2-async-boundary">2. Async boundary</h2>
+<p>Đặt async boundary tách bước xác nhận nghiệp vụ khỏi thực thi side effect. Producer ghi DB và bàn giao sự kiện theo durability contract rồi trả <code>202 Accepted</code>. Vì ghi DB và publish broker là hai tài nguyên độc lập nên không thể atomic; hệ thống production dùng <strong>Transactional Outbox</strong> để chống mất hoặc sinh event ma khi crash.</p>
+<figure class="figure"><svg viewBox="0 0 900 250" role="img" aria-label="Async path"><defs><marker id="arr-async" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#38bdf8"/></marker></defs><text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Async path</text><path d="M190.0 137 L255.33333333333331 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr-async)"/><path d="M413.3333333333333 137 L478.66666666666663 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr-async)"/><path d="M636.6666666666666 137 L702.0 137" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr-async)"/><rect x="40.0" y="105" width="150" height="64" rx="16" fill="#e0f2fe" stroke="#7dd3fc"/><text x="115.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">API</text><rect x="263.3333333333333" y="105" width="150" height="64" rx="16" fill="#f3e8ff" stroke="#d8b4fe"/><text x="338.3333333333333" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Broker</text><rect x="486.66666666666663" y="105" width="150" height="64" rx="16" fill="#dcfce7" stroke="#86efac"/><text x="561.6666666666666" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Consumer</text><rect x="710.0" y="105" width="150" height="64" rx="16" fill="#fef3c7" stroke="#fcd34d"/><text x="785.0" y="143" text-anchor="middle" fill="#0f172a" font-size="14" font-weight="800">Side Effect</text></svg><figcaption>Producer hoàn tất sau khi message được chấp nhận theo durability contract.</figcaption></figure>
+
+<pre><span class="code-label">sql</span><code class="language-sql">-- Ghi đơn hàng và outbox nguyên tử trong cùng PostgreSQL transaction
+BEGIN;
+INSERT INTO orders (id, user_id, total_cents, status) VALUES ($1, $2, $3, 'CONFIRMED');
+INSERT INTO outbox_events (id, aggregate_id, event_type, payload)
+VALUES ($4, $1, 'order.confirmed.v1', $5::jsonb);
+COMMIT;
+
+-- Relay worker kéo batch an toàn với nhiều replica
+SELECT id, event_type, payload FROM outbox_events
+WHERE published_at IS NULL ORDER BY created_at ASC LIMIT 100 FOR UPDATE SKIP LOCKED;</code></pre>
+
+<h2 id="3-queue-nh-buffer">3. Queue như buffer</h2>
+<p>Broker hoạt động như bộ giảm xóc khi flash sale đẩy 15.000 msg/s trong khi consumer xả đều 4.000 msg/s để bảo vệ database. Lưu ý quan trọng: queue chỉ làm phẳng <em>burst tạm thời</em>, không tạo thêm năng lực dài hạn nếu tốc độ trung bình của producer luôn vượt consumer.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Mô hình</th>
+      <th>Latency critical path</th>
+      <th>Chịu lỗi downstream</th>
+      <th>Nhất quán DB + Event</th>
+      <th>Chi phí vận hành</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Sync HTTP/gRPC</td>
+      <td>Cao, cộng dồn p99</td>
+      <td>Thấp, cascading failure</td>
+      <td>Rollback cục bộ nếu fail</td>
+      <td>Thấp, debug trực tiếp</td>
+    </tr>
+    <tr>
+      <td>Direct Publish</td>
+      <td>Thấp, tách consumer</td>
+      <td>Tốt, broker giữ buffer</td>
+      <td>Yếu, rủi ro dual-write</td>
+      <td>Trung bình</td>
+    </tr>
+    <tr>
+      <td>Transactional Outbox</td>
+      <td>Thấp (1 insert local)</td>
+      <td>Chịu cả broker down</td>
+      <td>Mạnh, at-least-once từ DB</td>
+      <td>Cao hơn, cần relay/CDC</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-async-kh-ng-l-m-l-i-bi-n-m-t">4. Async không làm lỗi biến mất</h2>
+<p>Messaging không xóa bỏ lỗi mà chuyển HTTP 500 tức thời thành bài toán state machine: duplicate delivery, poison message, lệch thứ tự, backlog và eventual consistency mà UX phải thể hiện rõ ràng.</p>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố thực tế trên production</h2>
+  <h3>5.1. Dual-write lệch dữ liệu sau crash</h3>
+  <p><strong>Nguyên nhân:</strong> API commit bảng <code>orders</code> xong nhưng OOMKilled trước lúc gọi <code>broker.Publish()</code>, khiến đơn đã thu tiền không bao giờ phát sự kiện giao hàng. <strong>Khắc phục:</strong> Dùng Transactional Outbox kết hợp relay hoặc CDC (Debezium). <strong>Tín hiệu giám sát:</strong> <code>outbox_unpublished_rows</code> và <code>outbox_oldest_age_seconds</code>.</p>
+
+  <h3>5.2. In-memory buffer không giới hạn gây OOM</h3>
+  <p><strong>Nguyên nhân:</strong> Producer đẩy event vào goroutine channel không giới hạn; khi broker chậm mạng, RAM pod phình và crash liên hoàn. <strong>Khắc phục:</strong> Đặt buffer hữu hạn, publish timeout ngắn và fail-fast trả <code>503</code> hoặc ghi outbox đĩa. <strong>Tín hiệu giám sát:</strong> <code>go_memstats_heap_inuse_bytes</code> và <code>broker_publish_timeout_total</code>.</p>
+
+  <h3>5.3. Async giả hiệu bằng polling dày đặc</h3>
+  <p><strong>Nguyên nhân:</strong> Đẩy việc sang queue nhưng client poll DB mỗi 50ms chờ kết quả, tạo tải đọc gấp nhiều lần gọi sync. <strong>Khắc phục:</strong> Dùng SSE/WebSocket, webhook hoặc backoff polling. <strong>Tín hiệu giám sát:</strong> <code>db_select_qps_by_endpoint</code> và <code>api_p99_latency_ms</code>.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<div class="callout warn"><strong>Tiêu chí kiểm duyệt trước khi đưa async boundary lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Tách rõ tác vụ bắt buộc đồng bộ (giữ tồn kho, thu tiền) với tác vụ bất đồng bộ (email, hóa đơn PDF, search index).</li>
+    <li>Thay dual-write trần giữa DB và broker bằng Transactional Outbox hoặc CDC cho mọi sự kiện quan trọng.</li>
+    <li>Cảnh báo theo độ tuổi backlog (<code>oldest_message_age_seconds</code>) thay vì chỉ đếm số lượng message.</li>
+    <li>Thiết kế rõ trạng thái UX cho eventual consistency (<code>PROCESSING</code>, timeout, bồi hoàn) trước khi triển khai consumer.</li>
+  </ul>

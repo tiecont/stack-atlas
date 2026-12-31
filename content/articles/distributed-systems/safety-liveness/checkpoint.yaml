@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-02-safety-liveness
+article_slug: articles/distributed-systems/safety-liveness
+title: "Safety và Liveness Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "ban-chat-safety-va-liveness"
+    prompt: "In Raft and Paxos consensus design (following Alpern and Schneider's distinction), how do Safety and Liveness differ in their dependence on network timing and recoverability?"
+    prompt_vi: "Trong thiết kế đồng thuận Raft và Paxos (theo phân định của Alpern và Schneider), Safety và Liveness khác nhau như thế nào về mức độ phụ thuộc timing mạng và khả năng tự phục hồi?"
+    options:
+      - "Safety requires strict NTP clock synchronization across nodes, whereas Liveness holds even when packets are delayed for hours"
+      - "Safety ('nothing bad ever happens') is irreversible if violated and does NOT depend on clocks or network delays, whereas Liveness ('something good eventually happens') depends directly on the timing condition `broadcastTime << electionTimeout << MTBF` and recovers once the network stabilizes"
+      - "Liveness violations permanently corrupt committed state machines, whereas Safety violations resolve automatically once a partition heals"
+      - "Both Safety and Liveness can be simultaneously guaranteed under fully asynchronous networks with unbounded delays"
+    options_vi:
+      - "Safety đòi hỏi đồng bộ đồng hồ NTP nghiêm ngặt giữa các node, còn Liveness vẫn giữ vững ngay cả khi gói tin bị trễ nhiều giờ"
+      - "Safety ('điều xấu không bao giờ xảy ra') là bất khả hồi phục nếu bị phá vỡ và KHÔNG phụ thuộc đồng hồ hay độ trễ mạng, còn Liveness ('điều tốt cuối cùng sẽ xảy ra') phụ thuộc trực tiếp vào điều kiện timing `broadcastTime << electionTimeout << MTBF` và sẽ khôi phục khi mạng ổn định lại"
+      - "Vi phạm Liveness làm hỏng vĩnh viễn state machine đã commit, còn vi phạm Safety tự khỏi ngay khi phân vùng mạng nối lại"
+      - "Cả Safety lẫn Liveness đều có thể được đảm bảo đồng thời trên mạng bất đồng bộ hoàn toàn có độ trễ không chặn trên"
+    correct_index: 1
+    explanation: "Raft and Paxos preserve Safety even under arbitrary packet delays, reordering, or duplication—because a Safety bug (two conflicting commands applied at the same index) can never be undone by waiting. Liveness, however, needs `broadcastTime << electionTimeout << MTBF` so elections stabilize and commit requests in finite time."
+    explanation_vi: "Raft và Paxos bảo toàn Safety ngay cả khi gói tin trễ, trùng lặp hay đảo thứ tự — vì sai phạm Safety (hai node apply hai lệnh khác nhau cùng index) không bao giờ tự sửa bằng cách chờ đợi. Ngược lại, Liveness phụ thuộc điều kiện `broadcastTime << electionTimeout << MTBF` để cụm bầu xong leader và tiến lên khi mạng ổn định."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A minority Raft node is partitioned for 10 minutes with `--pre-vote` disabled. When the network link heals, the healthy leader suddenly steps down and write throughput drops to zero even though the returning node has a stale log. Simultaneously, another team proposes disabling WAL `fsync` to boost write TPS. Which properties does each issue damage?"
+    prompt_vi: "Một node Raft ở phân vùng thiểu số bị tách mạng 10 phút khi `--pre-vote` đang tắt. Lúc mạng nối lại, leader đang khỏe đột ngột thoái vị làm thông lượng ghi tụt về 0 dù node kia có log lạc hậu hơn. Đồng thời một nhóm khác đề xuất tắt `fsync` WAL để tăng TPS ghi. Mỗi vấn đề làm tổn hại thuộc tính nào?"
+    options:
+      - "The reconnecting node's inflated term triggers a Term Storm that disrupts Liveness (forcing leader step-down without winning election), whereas disabling WAL `fsync` threatens Safety because acknowledged committed entries can vanish on simultaneous power loss"
+      - "The Term Storm permanently breaks Safety by overwriting committed entries, whereas disabling WAL `fsync` only harms Liveness temporarily"
+      - "Both issues only affect AP Dynamo stores and have no impact on CP Raft clusters"
+      - "Disabling `--pre-vote` causes split-brain writes in the minority partition, whereas disabling WAL `fsync` prevents Pre-Vote checks from running"
+    options_vi:
+      - "Term bị đẩy lên quá cao của node tách mạng gây ra Term Storm làm gián đoạn Liveness (ép leader khỏe thoái vị dù bản thân không thắng cử được), còn tắt `fsync` WAL phá hủy Safety vì các entry đã báo commit cho client có thể bốc hơi khi mất điện đồng thời"
+      - "Term Storm phá vỡ Safety vĩnh viễn do ghi đè các entry đã commit, còn tắt `fsync` WAL chỉ làm giảm Liveness tạm thời"
+      - "Cả hai vấn đề chỉ ảnh hưởng tới hệ lưu trữ AP kiểu Dynamo chứ không tác động đến cụm CP Raft"
+      - "Tắt `--pre-vote` gây ra ghi split-brain ở nhánh thiểu số, còn tắt `fsync` WAL làm bộ kiểm tra Pre-Vote không thể chạy"
+    correct_index: 0
+    explanation: "Without Pre-Vote, an isolated node increments its Term on every timeout; upon reconnecting, its higher Term forces the healthy leader to become a follower (hurting Liveness) even though voters reject its stale log. Disabling WAL `fsync` is far worse: losing power can erase committed entries and break Safety permanently."
+    explanation_vi: "Thiếu Pre-Vote khiến node cô lập liên tục tăng Term sau mỗi timeout; khi nối lại mạng, Term cao hơn ép leader khỏe phải thoái vị (hỏng Liveness) dù log của nó bị các voter từ chối. Tắt `fsync` WAL còn nguy hiểm hơn vì mất điện đồng thời có thể làm bốc hơi entry đã commit, phá vỡ Safety vĩnh viễn."
+  - id: q3
+    section_anchor: "pre-vote-bao-ve-liveness"
+    prompt: "How does `HandlePreVote` protect Liveness against a reconnecting partitioned node, and how should election timers be configured to avoid livelock without excessive failover downtime?"
+    prompt_vi: "Hàm `HandlePreVote` bảo vệ Liveness trước node vừa tách mạng nối lại bằng cách nào, và nên cấu hình election timer ra sao để tránh livelock mà không kéo dài downtime failover quá mức?"
+    options:
+      - "Accept every PreVote immediately by incrementing `currentTerm`, and set identical fixed election timeouts equal to `1x heartbeat-interval` across all nodes"
+      - "Allow PreVote to succeed whenever `req.NextTerm > n.currentTerm` regardless of active leader heartbeats, and set `election-timeout` shorter than p99 disk `fsync`"
+      - "Reject PreVote without incrementing `currentTerm` if `now.Sub(n.lastLeaderContact) < n.electionTimeout` (a valid leader is still sending heartbeats), enable `CheckQuorum`, and configure `election-timeout` to 5–10x `heartbeat-interval` (well above p99 RTT + disk `fsync`) with `[T, 2T]` random jitter"
+      - "Disable leader heartbeats during partitions and switch the cluster to AP eventual consistency until the minority node rejoins"
+    options_vi:
+      - "Chấp nhận ngay mọi PreVote bằng cách tăng `currentTerm`, và đặt election timeout cố định giống nhau bằng `1x heartbeat-interval` trên toàn cụm"
+      - "Cho PreVote thành công bất cứ khi nào `req.NextTerm > n.currentTerm` bất chấp leader đang gửi heartbeat, và đặt `election-timeout` nhỏ hơn p99 thời gian `fsync` đĩa"
+      - "Từ chối PreVote mà không tăng `currentTerm` nếu `now.Sub(n.lastLeaderContact) < n.electionTimeout` (vẫn đang nhận heartbeat từ leader hợp lệ), bật `CheckQuorum`, và đặt `election-timeout` gấp 5–10 lần `heartbeat-interval` (lớn hơn hẳn p99 RTT + disk `fsync`) kèm jitter ngẫu nhiên `[T, 2T]`"
+      - "Tắt heartbeat của leader khi xảy ra phân vùng và chuyển cụm sang AP eventual consistency cho tới khi node thiểu số quay lại"
+    correct_index: 2
+    explanation: "In `HandlePreVote`, a follower that recently heard from its leader (`now.Sub(lastLeaderContact) < electionTimeout`) rejects the Pre-Vote before any node increments `currentTerm`. Pairing Pre-Vote + CheckQuorum with `[T, 2T]` jitter and `election-timeout >= 5–10x heartbeat-interval` (and well above p99 RTT + fsync/GC) avoids both split-vote livelock and false leader flapping."
+    explanation_vi: "Trong `HandlePreVote`, follower vẫn đang nhận heartbeat hợp lệ (`now.Sub(lastLeaderContact) < electionTimeout`) sẽ từ chối Pre-Vote trước khi bất kỳ node nào tăng `currentTerm`. Kết hợp Pre-Vote + CheckQuorum với jitter `[T, 2T]` và `election-timeout >= 5–10 lần heartbeat-interval` (vượt xa p99 RTT + fsync/GC) tránh cả livelock split-vote lẫn leader flapping."

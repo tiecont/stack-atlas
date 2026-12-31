@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-11-reliability-engineering-07-load-shedding
+article_slug: articles/reliability/load-shedding
+title: "Load Shedding Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: shedding-mechanics
+    prompt: "How does Load Shedding fundamentally differ from per-tenant Rate Limiting, and why does rejecting excess work early prevent Overload Collapse?"
+    prompt_vi: "Load Shedding khác căn bản với Rate Limiting theo tenant ở điểm nào, và vì sao từ chối sớm phần tải vượt ngưỡng giúp ngăn Overload Collapse?"
+    options:
+      - "Load shedding applies only to outbound Kafka consumers, whereas rate limiting applies only to PostgreSQL queries"
+      - "Load shedding accepts all requests into an unbounded FIFO queue so no client ever receives HTTP 503"
+      - "Load shedding slows down P0 checkout traffic first while prioritizing P2 analytics traffic"
+      - "Rate limiting enforces client fairness/quotas regardless of server load, whereas load shedding protects server capacity globally when real aggregate demand exceeds saturation — shedding excess work keeps goodput high instead of letting every request queue until all time out (goodput -> 0)"
+    options_vi:
+      - "Load shedding chỉ áp dụng cho Kafka consumer outbound, còn rate limiting chỉ áp dụng cho truy vấn PostgreSQL"
+      - "Load shedding nhận mọi request vào hàng đợi FIFO vô hạn để không client nào gặp lỗi HTTP 503"
+      - "Load shedding cắt giảm luồng P0 thanh toán trước để ưu tiên cho các tác vụ P2 thống kê"
+      - "Rate limiting thực thi công bằng/hạn mức theo từng client bất kể tải server, còn load shedding bảo vệ năng lực toàn cục của server khi tổng tải vượt điểm bão hòa — chủ động bỏ tải thừa giúp giữ goodput cao thay vì để mọi request xếp hàng cùng timeout (goodput tụt về 0)"
+    correct_index: 3
+    explanation: "Even if every user stays within their individual rate limit, a flash crowd can push total demand past cluster capacity. Without load shedding, queues grow until every request exceeds its latency budget and goodput collapses toward zero; priority shedding preserves P0/P1 traffic cleanly."
+    explanation_vi: "Ngay cả khi mọi user đều tuân thủ rate limit cá nhân, tổng tải đột biến vẫn có thể vượt trần năng lực cluster. Thiếu load shedding làm hàng đợi phình tới lúc mọi request đều quá hạn và goodput rơi về 0; cắt tải theo độ ưu tiên bảo vệ luồng P0/P1 chạy mượt."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "An engineer attaches a priority load-shedding middleware to the entire HTTP router — including /healthz and /readyz — and places it AFTER JWT verification and JSON body unmarshaling. What two production disasters happen under heavy overload?"
+    prompt_vi: "Một kỹ sư gắn middleware load shedding lên toàn bộ HTTP router — bao gồm cả /healthz và /readyz — và đặt nó SAU bước xác thực JWT và giải mã JSON body. Hai thảm họa nào xảy ra khi hệ thống bị quá tải nặng?"
+    options:
+      - "Kubelet automatically increases pod CPU limits whenever /healthz returns HTTP 503"
+      - "Parsing JSON before load shedding improves cache locality and makes rejecting requests free"
+      - "Shedding /healthz triggers Kubelet to kill and restart healthy pods right when capacity is needed most (death spiral), and shedding after heavy JSON/JWT work burns ~30% CPU just to reject requests"
+      - "Exempting /metrics from load shedding causes Prometheus to bypass per-tenant rate limits"
+    options_vi:
+      - "Kubelet tự động tăng giới hạn CPU của pod mỗi khi /healthz trả về HTTP 503"
+      - "Giải mã JSON trước khi load shedding giúp tăng tính cục bộ cache và khiến việc từ chối không tốn CPU"
+      - "Từ chối /healthz làm Kubelet tưởng Pod chết và liên tục restart hàng loạt Pod đúng lúc cần công suất nhất (vòng xoáy chết), còn shed sau khi đã parse JSON/JWT làm đốt lượng lớn CPU chỉ để từ chối request"
+      - "Miễn trừ /metrics khỏi load shedding khiến Prometheus làm hỏng giới hạn tốc độ của các tenant"
+    correct_index: 2
+    explanation: "Load shedding must sit at the outermost middleware layer (near-zero rejection cost, before auth/DB/JSON parsing) and strictly bypass /healthz, /readyz, and /metrics so Kubernetes never kills overloaded pods into a cascading reboot loop."
+    explanation_vi: "Load shedding phải đặt ở middleware ngoài cùng (chi phí từ chối gần bằng 0, trước bước auth/parse JSON) và tuyệt đối miễn trừ /healthz, /readyz, /metrics để Kubernetes không restart dây chuyền các pod đang chịu tải cao."
+  - id: q3
+    section_anchor: shedding-tradeoffs
+    prompt: "Why does switching an overloaded request queue from FIFO to LIFO (or controlled delay/CoDel dropping) improve real user goodput during a brief burst?"
+    prompt_vi: "Vì sao chuyển một hàng đợi đang quá tải từ FIFO sang LIFO (hoặc bỏ các request chờ quá lâu) lại tăng lượng công việc hữu ích (goodput) thực sự cho người dùng trong một đợt burst ngắn?"
+    options:
+      - "Under FIFO overload, the oldest requests at the head of the queue have likely already exceeded the client's timeout so processing them wastes CPU on discarded responses; LIFO serves fresh requests that can still finish in time"
+      - "LIFO guarantees strict chronological fairness and lowers worst-case tail latency for the oldest queued items"
+      - "LIFO converts synchronous HTTP calls into asynchronous Kafka partitions automatically"
+      - "LIFO reduces memory usage because Go slices cannot append at the tail when overloaded"
+    options_vi:
+      - "Khi quá tải với FIFO, các request nằm đầu hàng đợi nhiều khả năng đã vượt quá timeout của người dùng nên xử lý chúng chỉ tạo ra kết quả bị vứt bỏ; LIFO phục vụ các request mới nhất còn kịp hoàn tất trong hạn mức thời gian"
+      - "LIFO đảm bảo công bằng tuyệt đối theo thứ tự thời gian và giảm độ trễ đuôi cho các mục chờ lâu nhất"
+      - "LIFO tự động chuyển đổi các lời gọi HTTP đồng bộ thành các partition Kafka bất đồng bộ"
+      - "LIFO tiết kiệm bộ nhớ vì slice trong Go không thể append ở cuối khi CPU quá tải"
+    correct_index: 0
+    explanation: "When queueing delay approaches client deadlines, FIFO creates a conveyor belt of expired requests (wasting 100% CPU for 0% goodput). Serving the freshest items (LIFO) or dropping stale queued work maximizes the fraction of users receiving timely answers."
+    explanation_vi: "Khi thời gian xếp hàng tiệm cận timeout của client, FIFO biến server thành dây chuyền xử lý toàn request đã hết hạn (đốt 100% CPU nhưng goodput bằng 0). Chuyển sang LIFO hoặc thải bỏ request chờ quá hạn giúp tối đa hóa tỷ lệ người dùng nhận phản hồi kịp lúc."

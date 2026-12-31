@@ -1,1 +1,59 @@
-<p class="lead">CAP nói về lựa chọn khi network partition xảy ra. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p><h2 id="ba-chu">Ba chữ</h2><p>C = consistency theo mô hình CAP; A = mọi request tới non-failing node nhận response; P = hệ thống tiếp tục trong network partition. Trong hệ thống phân tán thật, partition là điều phải xử lý.</p><h2 id="cp-intuition">CP intuition</h2><p>Khi không thể xác minh quorum/leader, hệ thống từ chối một số operation để tránh divergent truth.</p><h2 id="ap-intuition">AP intuition</h2><p>Các phía vẫn nhận write/read nhưng có thể tạm diverge và cần conflict resolution.</p><h2 id="cap-khong-chon-database-thay-ban">CAP không chọn database thay bạn</h2><p>Database có thể có nhiều operation/config cho guarantee khác nhau. Hỏi cụ thể read/write path và failure mode, đừng dán nhãn “DB này là AP” rồi dừng reasoning.</p><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>CAP tập trung vào network partition.</li><li>C/A trade-off xảy ra khi partition.</li><li>Hệ thống thực tế có nhiều mức consistency/config.</li></ul><div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>
+<p class="lead">CAP nói về lựa chọn khi network partition xảy ra. Bài viết ưu tiên mental model, failure mode và cách áp dụng vào production thay vì chỉ nhớ thuật ngữ.</p>
+
+<h2 id="ba-chu">Ba chữ</h2>
+<p>Theo định nghĩa hình thức của Gilbert và Lynch, ba chữ trong định lý CAP hẹp và chặt hơn cách nhiều bài blog hay diễn giải: <strong>C (Consistency)</strong> có nghĩa cụ thể là <em>linearizability</em> — mọi lệnh đọc đều thấy giá trị ghi mới nhất hoặc lỗi; <strong>A (Availability)</strong> nghĩa là mọi request gửi tới một node <em>không bị chết</em> đều phải nhận về response hợp lệ (không lỗi, không treo vô hạn) — hoàn toàn khác với SLA "99.99% uptime"; và <strong>P (Partition tolerance)</strong> nghĩa là hệ thống vẫn tiếp tục hoạt động khi mạng giữa hai nhóm node bị cắt đứt hoặc rơi gói tùy ý. Vì mạng thật luôn có khả năng partition (switch treo, cáp quang đứt, BGP lỗi, GC pause kéo dài), lựa chọn "CA" trong môi trường phân tán là một ảo tưởng: bạn không thể "chọn tắt P", bạn chỉ được chọn hành xử theo CP hay AP <em>khi P xảy ra</em>.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Lựa chọn CP và AP khi xảy ra Network Partition"><text x="360" y="22" text-anchor="middle" fill="#334155" font-size="16" font-weight="800">Network Partition (P): Nhánh quyết định CP vs AP</text><rect x="20" y="72" width="150" height="78" rx="12" fill="#fee2e2" stroke="#fca5a5" stroke-width="1.5"/><text x="95" y="98" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">Network Partition</text><text x="95" y="118" text-anchor="middle" fill="#334155" font-size="11">Node A  |X|  Node B</text><text x="95" y="136" text-anchor="middle" fill="#475569" font-size="10">Mất liên lạc 2 phía</text><path d="M170,96 L195,96 L195,72 L214,72" fill="none" stroke="#0284c7" stroke-width="2"/><path d="M210,67 L218,72 L210,77 Z" fill="#0284c7"/><path d="M170,126 L195,126 L195,156 L214,156" fill="none" stroke="#16a34a" stroke-width="2"/><path d="M210,151 L218,156 L210,161 Z" fill="#16a34a"/><rect x="220" y="38" width="212" height="68" rx="12" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1.5"/><text x="326" y="61" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">CP (Linearizability)</text><text x="326" y="80" text-anchor="middle" fill="#334155" font-size="11">Phía thiểu số từ chối ghi/đọc</text><text x="326" y="96" text-anchor="middle" fill="#475569" font-size="10">VD: etcd, ZooKeeper, Raft</text><line x1="432" y1="72" x2="462" y2="72" stroke="#0284c7" stroke-width="2"/><path d="M458,67 L466,72 L458,77 Z" fill="#0284c7"/><rect x="468" y="38" width="232" height="68" rx="12" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/><text x="584" y="61" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Hậu quả vận hành CP</text><text x="584" y="80" text-anchor="middle" fill="#334155" font-size="10">Trả 503 / timeout ở nhánh bị cô lập</text><text x="584" y="96" text-anchor="middle" fill="#475569" font-size="10">Bảo toàn tuyệt đối 1 lịch sử dữ liệu</text><rect x="220" y="122" width="212" height="68" rx="12" fill="#dcfce7" stroke="#86efac" stroke-width="1.5"/><text x="326" y="145" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="800">AP (Availability)</text><text x="326" y="164" text-anchor="middle" fill="#334155" font-size="11">Cả hai phía tiếp tục phục vụ</text><text x="326" y="180" text-anchor="middle" fill="#475569" font-size="10">VD: Cassandra, Dynamo multi-master</text><line x1="432" y1="156" x2="462" y2="156" stroke="#16a34a" stroke-width="2"/><path d="M458,151 L466,156 L458,161 Z" fill="#16a34a"/><rect x="468" y="122" width="232" height="68" rx="12" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.5"/><text x="584" y="145" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="800">Hậu quả vận hành AP</text><text x="584" y="164" text-anchor="middle" fill="#334155" font-size="10">Dữ liệu hai bên phân kỳ tạm thời</text><text x="584" y="180" text-anchor="middle" fill="#475569" font-size="10">Cần conflict merge / CRDT khi nối mạng</text></svg><figcaption>Khi mạng bị chia cắt, hệ thống phải chọn từ chối ở phía thiểu số (CP) hoặc chấp nhận dữ liệu phân kỳ (AP).</figcaption></figure>
+
+<h2 id="cp-intuition">CP intuition</h2>
+<p>Khi cụm 5 node bị chia thành hai mảnh (3 và 2), hệ thống CP chỉ cho phép phía đa số (quorum 3 node) tiếp tục xác nhận ghi và phục vụ đọc linearizable. Phía thiểu số 2 node buộc phải từ chối request để ngăn chặn tình huống hai bên tạo ra hai lịch sử xung đột nhau. Đây là lựa chọn bắt buộc cho metadata cấu hình, phân bổ shard, hoặc hệ thống tài chính lõi.</p>
+
+<h2 id="ap-intuition">AP intuition</h2>
+<p>Ngược lại, hệ thống AP cho phép cả hai mảnh tiếp tục nhận đọc và ghi độc lập để tránh gián đoạn dịch vụ (ví dụ giỏ hàng hoặc bộ đếm tương tác). Cái giá phải trả xuất hiện <em>sau khi mạng nối lại</em>: hai phía đã sinh ra hai phiên bản dữ liệu khác nhau và hệ thống phải giải quyết xung đột (CRDT, merge ở tầng ứng dụng, hoặc chịu mất dữ liệu với Last-Write-Wins).</p>
+
+<h2 id="cap-khong-chon-database-thay-ban">CAP không chọn database thay bạn</h2>
+<p>Một sai lầm phổ biến là dán nhãn cứng "MongoDB là CP" hay "Cassandra là AP" rồi ngừng phân tích. Trên thực tế, tính chất CP hay AP thuộc về <strong>từng operation và cấu hình cụ thể</strong>: Cassandra với <code>ALL</code>/<code>QUORUM</code> + LWT có thể từ chối khi mất đa số; ngược lại, etcd vốn là CP nhưng vẫn cung cấp cờ <code>WithSerializable()</code> cho phép đọc cục bộ từ một node bị partition nếu caller chấp nhận dữ liệu có thể cũ:</p>
+
+<pre><span class="code-label">go</span><code class="language-go">// Chon chinh sach doc theo nghiep vu tren cung mot cum etcd:
+func ReadFeatureFlag(ctx context.Context, cli *clientv3.Client, key string, allowStale bool) (string, error) {
+	opts := []clientv3.OpOption{}
+	if allowStale {
+		// AP-style fallback: doc truc tiep tu member cuc bo, khong can quorum round-trip
+		opts = append(opts, clientv3.WithSerializable())
+	}
+	// Mac dinh (khong co WithSerializable): Linearizable read (CP) - fail neu mat quorum
+	resp, err := cli.Get(ctx, key, opts...)
+	if err != nil || len(resp.Kvs) == 0 {
+		return "", err
+	}
+	return string(resp.Kvs[0].Value), nil
+}</code></pre>
+
+<table>
+<thead>
+<tr><th>Chế độ khi Partition</th><th>Hành vi nhánh thiểu số</th><th>Rủi ro dữ liệu</th><th>Chi phí phục hồi</th><th>Ví dụ cấu hình</th></tr>
+</thead>
+<tbody>
+<tr><td>CP chặt (Linearizable)</td><td>Trả lỗi / timeout (mất A)</td><td>Không phân kỳ lịch sử</td><td>Thấp (tự sync log từ leader)</td><td>etcd mặc định, PG sync quorum</td></tr>
+<tr><td>AP hoàn toàn</td><td>Vẫn nhận đọc và ghi</td><td>Phân kỳ giữa các mảnh</td><td>Cao (merge conflict / anti-entropy)</td><td>Cassandra <code>ONE</code>, DynamoDB Global Tables</td></tr>
+<tr><td>Per-operation tunable</td><td>Ghi theo CP, đọc fallback AP</td><td>Đọc có thể stale trong partition</td><td>Trung bình, kiểm soát theo API</td><td>etcd <code>WithSerializable</code>, Mongo <code>readPreference</code></td></tr>
+</tbody>
+</table>
+
+<section id="failure-modes">
+<h2>Failure modes thực tế &amp; cách xử lý</h2>
+<ul>
+<li><strong>Nhầm lẫn "mất 1 node = partition" ở cụm 2 node:</strong> Triển khai cụm consensus hoặc failover chỉ có 2 node khiến khi đứt mạng giữa hai node, không bên nào đạt đa số <code>&gt; 1</code> nên cả hai đều dừng ghi (mất hoàn toàn availability). <em>Chẩn đoán:</em> cụm báo <code>no leader / quorum lost</code> dù cả hai host vẫn sống. <em>Khắc phục:</em> luôn dùng số lẻ node (3 hoặc 5) hoặc thêm một witness/arbiter node ở AZ thứ ba.</li>
+<li><strong>Đọc stale ngoài ý muốn trên hệ CP vì cấu hình sai:</strong> Bật đọc từ follower không kiểm tra lease/quorum khiến nhánh thiểu số vẫn trả dữ liệu cũ trong khi nhánh đa số đã cập nhật giá mới. <em>Khắc phục:</em> audit rõ <code>readConcern</code> / <code>ReadIndex</code> cho mọi truy vấn cần tính đúng đắn cao.</li>
+<li><strong>Conflict backlog bùng nổ sau khi mạng hồi phục ở hệ AP:</strong> Partition kéo dài 30 phút tạo hàng trăm nghìn bản ghi phân kỳ; khi nối mạng lại, quá trình anti-entropy và merge làm nghẽn CPU/disk. <em>Khắc phục:</em> đặt giới hạn băng thông repair và thiết kế cấu trúc dữ liệu hội tụ tự nhiên (CRDT hoặc append-only log).</li>
+</ul>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+<li>CAP chỉ áp dụng cho khoảnh khắc network partition và định nghĩa C là linearizability.</li>
+<li>Không tồn tại hệ phân tán "CA"; mọi thiết kế thật phải mô tả rõ nhánh thiểu số làm gì khi đứt mạng.</li>
+<li>CP hay AP là thuộc tính của từng đường đọc/ghi và cấu hình quorum, không phải nhãn cố định của database.</li>
+</ul>
+
+<div class="sources"><h3>Tài liệu tham khảo</h3><ul><li><a href="https://raft.github.io/" target="_blank" rel="noopener">The Raft Consensus Algorithm</a></li><li><a href="https://dataintensive.net/" target="_blank" rel="noopener">Martin Kleppmann — DDIA resources</a></li><li><a href="https://jepsen.io/" target="_blank" rel="noopener">Jepsen</a></li></ul></div>

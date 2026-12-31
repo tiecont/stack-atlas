@@ -7,16 +7,26 @@ category: http-services
 tags:
 - golang
 - http-services
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
 - path_id: golang-backend
   module_id: production-http
-prerequisites: []
-related: []
+prerequisites:
+- season-05-production-http-server-01-production-http-mental-model
+related:
+- season-11-reliability-engineering-06-rate-limiting
+- season-05-production-http-server-11-graceful-shutdown
+- season-05-production-http-server-12-health-readiness-liveness
+exercises:
+- go-rate-limiter
+- py-rate-window
+checkpoint_id: articles/golang/rate-limiting-quotas
 status: published
 url: /articles/golang/rate-limiting-quotas/
 authors:
 - tiecont
 legacy_urls:
 - /season-05-production-http-server/10-rate-limiting-quotas.html
+created_at: '2026-03-28'
+updated_at: '2026-12-20'
 schema_version: 1

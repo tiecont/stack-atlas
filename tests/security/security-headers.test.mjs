@@ -44,9 +44,16 @@ test('next.config.ts defines production security headers and disables X-Powered-
   assert.match(headers['content-security-policy'], /object-src 'none'/);
   assert.match(headers['content-security-policy'], /frame-ancestors 'none'/);
 
-  const adminRule = rules.find((rule) => rule.source === '/admin/:path*');
-  assert.ok(adminRule, 'Expected /admin/:path* X-Robots-Tag rule');
-  assert.equal(headerMap(adminRule.headers)['x-robots-tag'], 'noindex, nofollow');
+  for (const noIndexSource of [
+    '/admin/:path*',
+    '/dashboard/:path*',
+    '/settings/:path*',
+    '/enterprise/:path*',
+  ]) {
+    const rule = rules.find((entry) => entry.source === noIndexSource);
+    assert.ok(rule, `Expected ${noIndexSource} X-Robots-Tag rule`);
+    assert.equal(headerMap(rule.headers)['x-robots-tag'], 'noindex, nofollow');
+  }
 });
 
 test('CSP policy separates production and development directives and scopes connect-src to configured API origin', () => {
@@ -87,6 +94,8 @@ test('proxy emits Strict-Transport-Security only for HTTPS requests in productio
     assert.equal(httpResponse.headers.get('x-frame-options'), 'DENY');
     assert.equal(httpResponse.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(httpResponse.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.match(httpResponse.headers.get('vary') ?? '', /Cookie/);
+    assert.match(httpResponse.headers.get('vary') ?? '', /Accept-Language/);
 
     const forwardedHttpsRequest = new NextRequest('http://127.0.0.1:3001/', {
       headers: { 'x-forwarded-proto': 'https, http' },
@@ -117,17 +126,43 @@ test('proxy emits Strict-Transport-Security only for HTTPS requests in productio
     assert.equal(learnerAdminResponse.status, 404);
     assert.equal(learnerAdminResponse.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.equal(learnerAdminResponse.headers.get('x-frame-options'), 'DENY');
+    const learnerCsp = learnerAdminResponse.headers.get('content-security-policy') ?? '';
+    assert.match(learnerCsp, /default-src 'self'/);
+    assert.match(learnerCsp, /script-src 'self' 'unsafe-inline'/);
+    assert.doesNotMatch(learnerCsp, /'strict-dynamic'|'nonce-/);
+
+    for (const privateRoute of [
+      '/login/',
+      '/register/',
+      '/account/',
+      '/reset-password/',
+      '/dashboard/',
+      '/settings/',
+      '/settings/security/',
+      '/enterprise/',
+    ]) {
+      const authResponse = proxy(new NextRequest(`http://127.0.0.1:3001${privateRoute}`));
+      assert.equal(authResponse.headers.get('x-robots-tag'), 'noindex, nofollow');
+      assert.equal(authResponse.headers.get('cache-control'), 'private, no-store');
+      assert.doesNotMatch(
+        authResponse.headers.get('content-security-policy') ?? '',
+        /'strict-dynamic'|'nonce-/,
+      );
+    }
 
     process.env.STACK_ATLAS_WEB_PLATFORM = 'admin';
     const adminRedirect = proxy(new NextRequest('http://127.0.0.1:3001/'));
     assert.equal(adminRedirect.status, 307);
     assert.equal(adminRedirect.headers.get('x-frame-options'), 'DENY');
+    assert.equal(adminRedirect.headers.get('x-robots-tag'), 'noindex, nofollow');
 
     const adminPageResponse = proxy(
       new NextRequest('https://admin.stackatlas.example/admin/content/'),
     );
     assert.equal(adminPageResponse.status, 200);
     assert.equal(adminPageResponse.headers.get('x-robots-tag'), 'noindex, nofollow');
+    // NextResponse.next() defers Content-Security-Policy to next.config.ts build-time headers
+    assert.equal(adminPageResponse.headers.get('content-security-policy'), null);
     assert.equal(
       adminPageResponse.headers.get('strict-transport-security'),
       STRICT_TRANSPORT_SECURITY,

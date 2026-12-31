@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-23-architecture-patterns-10-strangler-pattern
+article_slug: articles/architecture/strangler-pattern
+title: "Strangler Pattern Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trien-khai-strangler-router-go"
+    prompt: "In the Go strangler.Router implementation, why does traffic splitting hash X-User-ID (bucket(key) < pct) alongside an atomic.Uint32 canaryPct instead of randomly routing every individual HTTP request?"
+    prompt_vi: "Trong bản triển khai strangler.Router bằng Go, vì sao bộ định tuyến băm nhất quán theo X-User-ID (bucket(key) < pct) kết hợp biến atomic.Uint32 canaryPct thay vì chia ngẫu nhiên từng HTTP request đơn lẻ?"
+    options:
+      - "Because Go's httputil.ReverseProxy cannot proxy traffic to two backends without an FNV hash header"
+      - "Consistent hashing keeps a given user sticky to either the legacy or modern path during canary rollout (avoiding inconsistent state flips across requests), while atomic canaryPct acts as an instant zero-redeploy kill-switch when set back to 0"
+      - "Because hashing X-User-ID automatically synchronizes Legacy DB and New DB without needing CDC or dual-write"
+      - "To ensure 50% of write requests execute simultaneously on both legacy and modern services for every single user"
+    options_vi:
+      - "Vì httputil.ReverseProxy của Go không thể chuyển tiếp lưu lượng tới hai backend nếu thiếu header băm FNV"
+      - "Phân băm nhất quán giữ mỗi người dùng cố định ở nhánh legacy hoặc nhánh mới trong giai đoạn canary (tránh nhảy qua lại giữa hai hệ thống gây lệch trạng thái), còn biến nguyên tử canaryPct đóng vai trò kill-switch tức thì không cần redeploy khi đưa về 0"
+      - "Vì băm theo X-User-ID sẽ tự động đồng bộ hai chiều giữa Legacy DB và New DB mà không cần CDC hay dual-write"
+      - "Để đảm bảo 50% yêu cầu ghi của cùng một người dùng chạy song song trên cả hệ thống cũ và hệ thống mới"
+    correct_index: 1
+    explanation: "Sticky user bucketing prevents a single user from bouncing unpredictably between legacy and modern code paths during incremental rollout, and an atomic percentage toggle lets operators roll back to 0% in seconds if parity diverges."
+    explanation_vi: "Phân nhóm nhất quán theo người dùng tránh tình trạng một user bị nhảy qua lại giữa hệ cũ và hệ mới trong lúc canary, còn biến tỷ lệ nguyên tử cho phép rút về 0% trong vài giây ngay khi phát hiện sai lệch parity."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a Strangler migration, mirroring POST checkout traffic to the new service charges customers twice and sends duplicate emails; meanwhile, an earlier service extraction stopped at 80%, leaving two codebases, a shared legacy DB, and permanent CDC bridges running forever. Which failure modes occurred?"
+    prompt_vi: "Trong cuộc di cư Strangler, nhân bản lưu lượng POST checkout sang hệ thống mới gây trừ thẻ khách hàng hai lần và gửi email kép; cùng lúc đó, một đợt tách trước bị bỏ dở ở 80% khiến tổ chức gánh vĩnh viễn hai codebase, bảng legacy dùng chung và cầu nối CDC chằng chịt. Những failure mode nào đã xảy ra?"
+    options:
+      - "Choosing a peripheral low-risk capability first instead of rewriting the core payment ledger on day one"
+      - "Using automated response parity verification on dark-launched read APIs before cutting over real traffic"
+      - "Shadowing mutating requests without suppressing external side effects, and failing to complete Step 5 (finishing data-ownership cutover, shutting down reverse CDC, and deleting the legacy code path)"
+      - "Placing a thin reverse-proxy facade in front of clients instead of updating every mobile app to call the new URL directly"
+    options_vi:
+      - "Chọn tách một capability vùng rìa ít rủi ro trước thay vì viết lại lõi thanh toán ngay từ ngày đầu"
+      - "Chạy đối soát tự động response parity cho các API đọc ở chế độ dark launch trước khi chuyển lưu lượng thật"
+      - "Nhân bản shadow traffic ghi có side-effect mà quên chặn gửi email/trừ thẻ thật, và không bao giờ hoàn tất Bước 5 (cắt hẳn data ownership, tắt CDC đồng bộ ngược và xóa đường code legacy)"
+      - "Đặt lớp reverse proxy facade mỏng phía trước client thay vì bắt mọi ứng dụng mobile đổi sang gọi thẳng URL mới"
+    correct_index: 2
+    explanation: "Traffic mirroring is safe for reads or side-effect-isolated dry runs—never live external charges/emails—and abandoning migrations before Step 5 permanently saddles the org with dual maintenance and shared-DB coupling."
+    explanation_vi: "Traffic shadowing chỉ an toàn cho API đọc hoặc luồng đã chặn side-effect ngoài chứ không được trừ tiền/gửi email thật; còn bỏ dở trước Bước 5 khiến đội ngũ gánh mãi hai hệ thống song song và coupling trên bảng legacy."
+  - id: q3
+    section_anchor: "so-sanh-big-bang-va-strangler"
+    prompt: "Why does the Strangler Pattern beat a 12-month Big-Bang Rewrite in production migrations, and what metric actually defines Strangler success?"
+    prompt_vi: "Vì sao Strangler Pattern vượt trội hơn một cuộc Big-Bang Rewrite kéo dài 12 tháng trên production, và thước đo thực sự nào xác định thành công của Strangler?"
+    options:
+      - "Strangler eliminates all temporary operational overhead (needing no router or CDC), and success is measured by the total number of new microservices created"
+      - "Strangler forbids adding any new product features to the legacy monolith for 12 months so the rewrite catches up faster"
+      - "Big-Bang Rewrites provide faster rollback on cutover day, whereas Strangler only works when legacy and modern services never share a database temporarily"
+      - "Big-Bang Rewrites chase a moving legacy target with all risk concentrated on cutover day and painful rollback, whereas Strangler delivers incremental value in weeks with instant kill-switch rollback after parity checks—measured ultimately by legacy routes and tables safely deleted from production"
+    options_vi:
+      - "Strangler không phát sinh bất kỳ chi phí vận hành tạm thời nào (không cần router hay CDC), và thành công đo bằng tổng số microservice mới dựng lên"
+      - "Strangler đóng băng hoàn toàn việc thêm tính năng mới vào monolith cũ suốt 12 tháng để bản viết lại kịp đuổi theo"
+      - "Big-Bang Rewrite cho phép rollback nhanh hơn vào ngày cutover, còn Strangler chỉ chạy được nếu hai hệ thống không bao giờ dùng chung DB dù tạm thời"
+      - "Big-Bang Rewrite phải đuổi theo mục tiêu đang di chuyển với toàn bộ rủi ro dồn vào ngày cutover và cực khó rollback, còn Strangler mang lại giá trị từng phần trong vài tuần kèm kill-switch đảo ngược sau khi đối soát parity—và thành công đo bằng số đường dẫn cùng bảng legacy đã xóa bỏ an toàn khỏi production"
+    correct_index: 3
+    explanation: "Strangler trades manageable temporary router/CDC complexity for fast incremental delivery, parity verification, and second-level rollback; the migration is only truly complete once legacy paths and tables are retired."
+    explanation_vi: "Strangler chấp nhận độ phức tạp tạm thời của router và CDC để đổi lấy giá trị sớm, đối soát parity và rollback trong vài giây; cuộc di cư chỉ thực sự thành công khi xóa bỏ an toàn được các đường dẫn và bảng dữ liệu legacy."

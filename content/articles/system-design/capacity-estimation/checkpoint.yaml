@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-02-capacity-estimation
+article_slug: articles/system-design/capacity-estimation
+title: "Capacity Estimation Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "cong-thuc-uoc-luong-va-vi-du-thuc-chien"
+    prompt: "Using Little's Law (L = λ × W) and EstimatePods, an API peaks at 23,000 RPS with 50ms (0.05s) average latency. With 250 inflight/pod, 60% target utilization, and N+2 resilience, what are concurrency and minimum pods?"
+    prompt_vi: "Theo Little's Law (L = λ × W) và hàm EstimatePods, một API đạt đỉnh 23,000 RPS với độ trễ trung bình 50ms (0.05s). Với 250 inflight/pod, target utilization 60% và dự phòng N+2, cần bao nhiêu concurrency và pod tối thiểu?"
+    options:
+      - "460 concurrent requests and 4 pods, computed by dividing peak RPS by average latency before applying the 60% target utilization factor"
+      - "23,000 concurrent requests and 94 pods, because every request per second holds one pod slot continuously for a full 1-second interval"
+      - "1,150 concurrent requests and 5 pods, computed by dividing 1,150 directly by raw PodConcurrency (250) without headroom or N+2 resilience"
+      - "1,150 concurrent requests (23,000 × 0.05s) and 10 pods (ceil(1,150 / 150) + 2 = 8 + 2), preserving headroom to survive an AZ outage"
+    options_vi:
+      - "460 request đồng thời và 4 pod, tính bằng cách chia peak RPS cho độ trễ trung bình trước khi áp hệ số 60% target utilization"
+      - "23,000 request đồng thời và 94 pod, vì mỗi request trên giây giữ cố định một slot xử lý trên pod suốt trọn 1 giây"
+      - "1,150 request đồng thời và 5 pod, tính bằng cách chia thẳng 1,150 cho PodConcurrency thô (250) mà không cần trừ biên headroom hay N+2"
+      - "1,150 request đồng thời (23,000 × 0.05s) và 10 pod (ceil(1,150 / 150) + 2 = 8 + 2), đảm bảo đủ biên dự phòng khi mất một AZ"
+    correct_index: 3
+    explanation: "Little's Law gives L = 23,000 × 0.05 = 1,150 concurrent inflight requests. At 60% target utilization, each pod's effective capacity is 250 × 0.60 = 150, so minPods = ceil(1,150 / 150) + 2 = 8 + 2 = 10 pods."
+    explanation_vi: "Theo Little's Law, L = 23,000 × 0.05 = 1,150 inflight request. Năng lực hiệu dụng mỗi pod ở 60% utilization là 250 × 0.60 = 150, suy ra minPods = ceil(1,150 / 150) + 2 = 8 + 2 = 10 pod."
+  - id: q2
+    section_anchor: "sai-lam-uoc-luong-hay-gap-tren-production"
+    prompt: "A team sized compute for daily average RPS, budgeted disk using raw 1 KB payloads, and ran 200 Go pods × 50 direct DB connections. Disk fills 3x faster and PostgreSQL stalls at 35% CPU. Why?"
+    prompt_vi: "Một đội kỹ thuật định cỡ compute theo RPS trung bình ngày, tính đĩa đúng bằng 1 KB payload thô và mở 200 pod Go × 50 kết nối trực tiếp vào PostgreSQL. Đĩa đầy nhanh gấp 3x và DB nghẽn dù CPU mới 35%. Vì sao?"
+    options:
+      - "Rounding 2,314.81 RPS to ~2.5k created cumulative drift across 200 pods and caused PostgreSQL to duplicate every WAL segment on disk"
+      - "Compute needs peak sizing (3x–15x), 1 KB expands to 2.5–3.5 KB on disk (indexes/WAL/MVCC/RF), and 10,000 direct connections choke Postgres via context switching"
+      - "Go pods cannot sustain 50 goroutines without saturating a 10 Gbps NIC, and MVCC dead tuples only occur when replication factor equals 1"
+      - "Cloud egress hit 10 Gbps at 35% DB CPU, forcing PostgreSQL to buffer outbound HTTP response packets inside local data directories"
+    options_vi:
+      - "Làm tròn 2,314.81 RPS thành ~2.5k tạo sai số cộng dồn qua 200 pod và khiến PostgreSQL nhân đôi mọi tệp WAL trên đĩa"
+      - "Compute phải định cỡ theo peak (3x–15x), 1 KB thực tế chiếm 2.5–3.5 KB trên đĩa (index/WAL/MVCC/replication) và 10,000 kết nối trực tiếp làm Postgres nghẽn nặng do context switching"
+      - "Pod Go không chạy nổi 50 goroutine mà không bão hòa NIC 10 Gbps, và MVCC dead tuples chỉ phát sinh khi replication factor bằng 1"
+      - "Băng thông egress chạm 10 Gbps khi DB CPU mới 35% buộc PostgreSQL phải đệm gói tin phản hồi HTTP ra thư mục dữ liệu trên đĩa"
+    correct_index: 1
+    explanation: "Size compute for peak multipliers (60% of traffic often lands in 4 peak hours or spikes 15x on flash sales) and storage for daily totals including 2.5–3.5x index/WAL/MVCC/RF overhead. Always place PgBouncer in front of PostgreSQL to avoid 10,000 direct connections."
+    explanation_vi: "Định cỡ compute theo peak (traffic dồn giờ vàng hoặc vọt 15x flash sale) còn storage theo tổng ngày cộng hệ số 2.5–3.5x của index, WAL, MVCC dead tuples và replication. Luôn dùng PgBouncer thay vì mở 10,000 kết nối trực tiếp vào PostgreSQL."
+  - id: q3
+    section_anchor: "nguong-chuyen-cap-kien-truc-theo-tai"
+    prompt: "How should you estimate Redis cache RAM and decide when to transition from a single PostgreSQL primary to caching or horizontal sharding?"
+    prompt_vi: "Cách ước lượng RAM cho Redis cache và ngưỡng chuyển cấp từ một PostgreSQL primary sang caching hoặc horizontal sharding chuẩn là gì?"
+    options:
+      - "Size Redis RAM to 100% of 3-year total storage (131 TB) so misses never occur, and introduce horizontal DB sharding as soon as load exceeds 1k RPS"
+      - "Spend review time computing exact decimals like 2,314.81 RPS instead of checking 5x assumption risks, and defer egress cost checks until after launch"
+      - "Size cache via the 80/20 rule (hot 20% in 24h), stay on Postgres + PgBouncer under 3k peak RPS, add Redis/replicas/CDN at 3k–30k, and shard + Kafka at 30k–300k"
+      - "Serve 92 MB/s peak egress straight from Redis without a CDN to eliminate cloud egress charges, and remove 30–40% AZ headroom to cut compute cost"
+    options_vi:
+      - "Cấp RAM Redis bằng 100% tổng dung lượng lưu trữ 3 năm (131 TB) để không có cache miss, và chia shard DB ngay khi tải vượt 1k RPS"
+      - "Tập trung tính chi li tới từng chữ số thập phân như 2,314.81 RPS thay vì kiểm tra giả định dễ lệch 5x, và hoãn kiểm tra chi phí egress sang sau khi chạy thật"
+      - "Ước lượng RAM cache theo quy tắc 80/20 (20% dữ liệu nóng 24h), giữ Postgres + PgBouncer dưới 3k peak RPS, thêm Redis/replicas/CDN ở 3k–30k và chỉ shard + Kafka ở 30k–300k"
+      - "Phát trực tiếp 92 MB/s peak egress từ Redis không qua CDN để triệt tiêu phí cloud egress, và bỏ 30–40% headroom chịu mất AZ để giảm tiền máy chủ"
+    correct_index: 2
+    explanation: "Use order-of-magnitude math and the 80/20 working-set rule to match bottlenecks to architecture tiers: < 3k RPS fits single Postgres + PgBouncer (< 64 GB), 3k–30k adds Redis + replicas + CDN, and 30k–300k introduces horizontal sharding + Kafka."
+    explanation_vi: "Áp dụng bậc độ lớn và quy tắc 80/20 để chọn đúng tầng kiến trúc theo tải đỉnh: < 3k RPS dùng Postgres + PgBouncer, 3k–30k thêm Redis (20% working set nóng) + replicas + CDN, còn 30k–300k mới cần horizontal sharding và Kafka."

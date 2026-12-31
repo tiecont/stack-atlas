@@ -1,17 +1,259 @@
-/* Shared spacing, type and focus tokens. Core color and layout tokens live in site.css. */
-:root {
+/* Stack Atlas v3.0 — "Atlas Precision Glass" Design System Tokens
+ * All Light & Dark foreground/background pairings verified >= 5.29:1 (WCAG 2.2 AA).
+ * Frosted glass is strictly reserved for floating overlays (>= 88% scrim + reduced-transparency fallback).
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces (solid high-contrast defaults) */
+  --bg: #f4f7f8;
+  --surface: #ffffff;
+  --surface-soft: #ebf0f2;
+  --surface-raised: #ffffff;
+
+  /* Floating Glass Overlay Scrims (>= 88% opacity) */
+  --glass-bg: rgba(255, 255, 255, 0.9);
+  --glass-border: rgba(15, 30, 36, 0.1);
+  --glass-blur: blur(14px) saturate(140%);
+
+  /* Structural Hairlines */
+  --line: #d5dfe3;
+  --line-strong: #b5c5cc;
+
+  /* Typography & Ink */
+  --ink: #0f1e24;
+  --ink-on-ink: #ffffff;
+  --text: #16262e;
+  --muted: #4f6069;
+
+  /* Brand & Accent */
+  --brand: #066f62;
+  --brand-strong: #04574d;
+  --ink-on-brand: #ffffff;
+  --accent: #c8f36a;
+  --ink-on-accent: #0e2212;
+
+  /* Semantic Status Tokens (>= 6.77:1 Light) */
+  --success-fg: #115e38;
+  --success-bg: #e8f7ef;
+  --success-border: #86cfa8;
+  --warning-fg: #7c4a03;
+  --warning-bg: #fef4de;
+  --warning-border: #e5be70;
+  --danger-fg: #9b1c1c;
+  --danger-bg: #fdecec;
+  --danger-border: #e5a3a3;
+  --info-fg: #184c85;
+  --info-bg: #eaf2fc;
+  --info-border: #9ec0ea;
+  --note-fg: #58358a;
+  --note-bg: #f3ecfc;
+  --note-border: #c5b0e8;
+
+  /* LEARN-001 5-Tier Mastery Evidence Badges (Light) */
+  --tier-read-fg: #174350;
+  --tier-read-bg: #e4eff2;
+  --tier-checkpoint-fg: #0a5741;
+  --tier-checkpoint-bg: #dff4ec;
+  --tier-practiced-fg: #1e3582;
+  --tier-practiced-bg: #e6ebff;
+  --tier-applied-fg: #744406;
+  --tier-applied-bg: #fef1d8;
+  --tier-verified-fg: #4e1e87;
+  --tier-verified-bg: #efe3ff;
+
+  /* Typography Stacks (zero external font CDN requests — CSP font-src 'self' data:) */
+  --font-sans:
+    'Inter', 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    monospace;
+
+  /* Spacing Scale (4px grid) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
+  --space-5: 1.25rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Type Scale (12px minimum readable floor) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
   --font-size-xs: 0.75rem;
   --font-size-sm: 0.875rem;
   --font-size-base: 1rem;
   --font-size-lg: 1.125rem;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 9999px;
+  --radius: 20px;
+
+  /* Layout & Elevation */
+  --max: 1160px;
   --content-readable: 74ch;
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--brand) 32%, transparent);
   --border-hairline: 1px solid var(--line);
-  --card-elevation: 0 1px 2px rgba(20, 37, 44, 0.04);
+  --card-elevation: 0 1px 2px rgba(15, 30, 36, 0.05);
+  --shadow: 0 18px 55px rgba(15, 30, 36, 0.09);
+  --shadow-overlay: 0 24px 70px rgba(9, 16, 20, 0.2);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--brand) 36%, transparent);
+
+  /* Z-Index Layers */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-dropdown: 40;
+  --z-drawer: 60;
+  --z-modal: 80;
+  --z-toast: 90;
+
+  /* Motion Durations */
+  --duration-fast: 140ms;
+  --duration-base: 220ms;
+  --duration-slow: 360ms;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces (solid Obsidian slate) */
+  --bg: #091014;
+  --surface: #101a1f;
+  --surface-soft: #16232a;
+  --surface-raised: #1b2b33;
+
+  /* Floating Glass Overlay Scrims (>= 88% opacity) */
+  --glass-bg: rgba(16, 26, 31, 0.9);
+  --glass-border: rgba(237, 245, 244, 0.12);
+
+  /* Structural Hairlines */
+  --line: #24363e;
+  --line-strong: #354d58;
+
+  /* Typography & Ink */
+  --ink: #edf5f4;
+  --ink-on-ink: #091014;
+  --text: #dce8e7;
+  --muted: #94abb0;
+
+  /* Brand & Accent (--ink-on-brand achieves 9.90:1 on #4bd4be) */
+  --brand: #4bd4be;
+  --brand-strong: #6ce3cf;
+  --ink-on-brand: #051917;
+  --accent: #c8f36a;
+  --ink-on-accent: #0c1f0e;
+
+  /* Semantic Status Tokens (>= 8.80:1 Dark) */
+  --success-fg: #7ee8b2;
+  --success-bg: #0f2c1f;
+  --success-border: #256847;
+  --warning-fg: #f6cb73;
+  --warning-bg: #2c220f;
+  --warning-border: #6e521e;
+  --danger-fg: #fca5a5;
+  --danger-bg: #321518;
+  --danger-border: #7a2d33;
+  --info-fg: #93c5fd;
+  --info-bg: #122338;
+  --info-border: #2c5282;
+  --note-fg: #d6bcfa;
+  --note-bg: #231936;
+  --note-border: #553c8b;
+
+  /* LEARN-001 5-Tier Mastery Evidence Badges (Dark) */
+  --tier-read-fg: #9cd4e4;
+  --tier-read-bg: #122b33;
+  --tier-checkpoint-fg: #7ee8b2;
+  --tier-checkpoint-bg: #0f2c1f;
+  --tier-practiced-fg: #a5b8ff;
+  --tier-practiced-bg: #162244;
+  --tier-applied-fg: #f6cb73;
+  --tier-applied-bg: #2c220f;
+  --tier-verified-fg: #d6bcfa;
+  --tier-verified-bg: #25173d;
+
+  --card-elevation: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow: 0 18px 55px rgba(0, 0, 0, 0.34);
+  --shadow-overlay: 0 28px 80px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #091014;
+    --surface: #101a1f;
+    --surface-soft: #16232a;
+    --surface-raised: #1b2b33;
+    --glass-bg: rgba(16, 26, 31, 0.9);
+    --glass-border: rgba(237, 245, 244, 0.12);
+    --line: #24363e;
+    --line-strong: #354d58;
+    --ink: #edf5f4;
+    --ink-on-ink: #091014;
+    --text: #dce8e7;
+    --muted: #94abb0;
+    --brand: #4bd4be;
+    --brand-strong: #6ce3cf;
+    --ink-on-brand: #051917;
+    --accent: #c8f36a;
+    --ink-on-accent: #0c1f0e;
+    --success-fg: #7ee8b2;
+    --success-bg: #0f2c1f;
+    --success-border: #256847;
+    --warning-fg: #f6cb73;
+    --warning-bg: #2c220f;
+    --warning-border: #6e521e;
+    --danger-fg: #fca5a5;
+    --danger-bg: #321518;
+    --danger-border: #7a2d33;
+    --info-fg: #93c5fd;
+    --info-bg: #122338;
+    --info-border: #2c5282;
+    --note-fg: #d6bcfa;
+    --note-bg: #231936;
+    --note-border: #553c8b;
+    --tier-read-fg: #9cd4e4;
+    --tier-read-bg: #122b33;
+    --tier-checkpoint-fg: #7ee8b2;
+    --tier-checkpoint-bg: #0f2c1f;
+    --tier-practiced-fg: #a5b8ff;
+    --tier-practiced-bg: #162244;
+    --tier-applied-fg: #f6cb73;
+    --tier-applied-bg: #2c220f;
+    --tier-verified-fg: #d6bcfa;
+    --tier-verified-bg: #25173d;
+    --card-elevation: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow: 0 18px 55px rgba(0, 0, 0, 0.34);
+    --shadow-overlay: 0 28px 80px rgba(0, 0, 0, 0.55);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  [data-theme='light'],
+  [data-theme='dark'] {
+    --glass-bg: var(--surface-raised);
+    --glass-blur: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme='light'],
+  [data-theme='dark'] {
+    --duration-fast: 0.01ms;
+    --duration-base: 0.01ms;
+    --duration-slow: 0.01ms;
+  }
 }

@@ -6,16 +6,25 @@ domain: performance
 category: performance
 tags:
 - performance
-difficulty: unspecified
+difficulty: advanced
 learning_paths:
 - path_id: golang-backend
   module_id: performance-engineering
-prerequisites: []
-related: []
+- path_id: kubernetes-engineer
+  module_id: k8s-performance-capacity
+prerequisites:
+- season-16-performance-engineering-08-allocations-escape
+related:
+- season-19-kubernetes-for-go-backend-06-requests-limits
+- season-16-performance-engineering-10-io-network-performance
+- season-16-performance-engineering-11-database-performance
+checkpoint_id: articles/performance/gc-tuning
 status: published
 url: /articles/performance/gc-tuning/
 authors:
 - tiecont
 legacy_urls:
 - /season-16-performance-engineering/09-gc-tuning.html
+created_at: '2025-07-04'
+updated_at: '2026-12-15'
 schema_version: 1

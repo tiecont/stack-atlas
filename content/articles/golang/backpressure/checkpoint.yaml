@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-03-concurrency-19-backpressure
+article_slug: articles/golang/backpressure
+title: "Backpressure Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s2
+    prompt: "When a producer submits 10,000 items/sec into a bounded channel whose consumers sustain 2,000 items/sec, why is blocking the producer once the buffer fills treated as a healthy backpressure signal?"
+    prompt_vi: "Khi producer đẩy 10.000 mục/giây vào bounded channel mà consumer chỉ xử lý 2.000 mục/giây, vì sao việc chặn producer lúc buffer đầy lại là tín hiệu backpressure hữu ích?"
+    options:
+      - "Blocking triggers the Go scheduler to double the number of consumer worker goroutines automatically"
+      - "Blocking converts the in-memory buffered channel into a durable Kafka log persisted on local disk"
+      - "Blocking slows upstream admission at saturation instead of letting unbounded RAM queues hit OOM"
+      - "Blocking silently evicts the oldest queued items so consumers always receive the freshest events"
+    options_vi:
+      - "Việc block tự kích hoạt Go scheduler nhân đôi số lượng worker consumer để gánh tải"
+      - "Việc block chuyển buffered channel trong RAM thành một nhật ký bền vững lưu trên đĩa cục bộ"
+      - "Việc block ép đầu vào chậm lại tại ngưỡng bão hòa thay vì để hàng đợi RAM phình vô hạn gây OOM"
+      - "Việc block tự đẩy bỏ các mục cũ nhất ở đầu hàng đợi để consumer chỉ xử lý sự kiện mới nhất"
+    correct_index: 2
+    explanation: "A full bounded buffer signals that downstream capacity is maxed out; applying backpressure upstream bounds memory and forces an explicit strategy (slow down, reject, drop, batch, spill, or scale)."
+    explanation_vi: "Buffer đầy là tín hiệu rõ ràng cho thấy downstream đã tới ngưỡng; ép upstream chậm lại giúp khống chế bộ nhớ và áp dụng chiến lược phù hợp (block, drop, reject, spill sang Kafka, batch hay scale)."
+  - id: q2
+    section_anchor: s4
+    prompt: "An event ingestor buffers into a large internal queue while ingress exceeds consumers; latency silently stretches from 50ms to 45s before pods crash. Which metrics expose this saturation earliest?"
+    prompt_vi: "Một dịch vụ nhận sự kiện dùng hàng đợi nội bộ lớn khi tốc độ vào vượt consumer; độ trễ âm thầm giãn từ 50ms lên 45 giây trước khi pod sập. Nhóm chỉ số nào phơi bày sự bão hòa sớm nhất?"
+    options:
+      - "Binary compile duration, Go module count, and static cyclomatic complexity per package"
+      - "Buffer utilization, queue depth/lag, queue wait time, and ingress vs processing rate"
+      - "Cumulative lifetime HTTP 200 responses and free root filesystem disk capacity"
+      - "Total exported struct types and average source file line count across services"
+    options_vi:
+      - "Thời gian biên dịch binary, số lượng Go module và độ phức tạp tĩnh theo từng package"
+      - "Tỷ lệ đầy buffer, queue depth/lag, thời gian chờ trong queue và chênh lệch tốc độ vào/xử lý"
+      - "Tổng số phản hồi HTTP 200 tích lũy từ lúc khởi động và dung lượng ổ đĩa trống của host"
+      - "Tổng số kiểu struct exported và số dòng trung bình của mã nguồn giữa các dịch vụ"
+    correct_index: 1
+    explanation: "Observing buffer fill ratio, queue depth, consumer lag, queueing wait time, and processing rate vs ingress rate alerts operators to sustained imbalance long before queues overflow or SLOs fail."
+    explanation_vi: "Đo tỷ lệ đầy buffer, queue depth, lag, thời gian chờ và tốc độ xử lý so với đầu vào giúp cảnh báo sớm trước khi hàng đợi tràn hay hệ thống vỡ SLO."
+  - id: q3
+    section_anchor: s5
+    prompt: "Why is enforcing backpressure only at an internal Go channel insufficient to keep a production backend stable under sustained traffic spikes?"
+    prompt_vi: "Vì sao chỉ đặt backpressure tại một Go channel nội bộ là chưa đủ để giữ backend production ổn định trong các đợt tăng tải kéo dài?"
+    options:
+      - "Internal Go channels cannot block HTTP handler goroutines once TLS 1.3 encryption is enabled"
+      - "Channel backpressure works only for unbuffered channels and disappears once capacity reaches 1"
+      - "Blocking a Go channel disables PostgreSQL connection pooling across every replica in the cluster"
+      - "Backpressure must span end-to-end (HTTP admission, workers, DB pool, broker lag) or load piles up before the channel"
+    options_vi:
+      - "Go channel nội bộ không thể block các HTTP handler goroutine khi server bật mã hóa TLS 1.3"
+      - "Backpressure của channel chỉ có tác dụng với unbuffered và biến mất ngay khi capacity từ 1 trở lên"
+      - "Chặn một Go channel sẽ tắt cơ chế connection pooling của PostgreSQL trên toàn bộ replica"
+      - "Backpressure phải xuyên suốt end-to-end (HTTP admission, worker, DB pool, broker lag), nếu không tải sẽ dồn trước channel"
+    correct_index: 3
+    explanation: "If the HTTP layer keeps accepting unbounded requests that all block waiting on a full channel, goroutines and sockets still exhaust at the edge; end-to-end admission control (e.g., 429 shedding) must connect every tier."
+    explanation_vi: "Nếu tầng HTTP vẫn nhận request vô hạn rồi dồn hàng loạt goroutine chờ đẩy vào channel đầy, RAM và socket vẫn cạn ở biên ngoài; backpressure phải kết nối xuyên suốt từ HTTP admission tới worker, DB pool và broker."

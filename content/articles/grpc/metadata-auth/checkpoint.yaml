@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-14-grpc-with-go-06-metadata-auth
+article_slug: articles/grpc/metadata-auth
+title: "Metadata và Authentication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "sec-internals"
+    prompt: "How does gRPC Go transmit binary metadata values over HTTP/2 and prevent Per-RPC credentials (like JWTs) from accidentally leaking over plaintext sockets?"
+    prompt_vi: "gRPC Go truyền dữ liệu metadata nhị phân qua HTTP/2 bằng cách nào và ngăn Per-RPC credentials (như JWT) vô tình bị gửi bản rõ ra sao?"
+    options:
+      - "Keys suffixed with -bin are Base64-encoded automatically on the wire, and PerRPCCredentials with RequireTransportSecurity() == true refuses to send tokens without TLS/mTLS Channel Credentials"
+      - "Metadata keys containing uppercase letters are automatically AES-256 encrypted even over insecure.NewCredentials()"
+      - "Per-RPC JWTs travel inside the Protobuf message body while TLS certificates are sent in grpc-trailer headers"
+      - "Calling grpc.SetHeader automatically upgrades a plaintext TCP socket to mTLS before transmitting authorization headers"
+    options_vi:
+      - "Các khóa có hậu tố -bin tự động được mã hóa Base64 trên wire, còn PerRPCCredentials với RequireTransportSecurity() == true sẽ từ chối gửi token nếu kết nối thiếu Channel Credentials TLS/mTLS"
+      - "Các khóa metadata chứa chữ viết hoa tự động được mã hóa AES-256 ngay cả khi dùng insecure.NewCredentials()"
+      - "JWT theo từng RPC nằm trong thân Protobuf message còn chứng chỉ TLS được gửi qua header grpc-trailer"
+      - "Gọi grpc.SetHeader tự động nâng cấp socket TCP bản rõ lên mTLS trước khi gửi header authorization"
+    correct_index: 0
+    explanation: "gRPC normalizes metadata keys to lowercase for HTTP/2, Base64-encodes -bin keys automatically, and enforces RequireTransportSecurity() == true on PerRPCCredentials to prevent plaintext bearer token leaks."
+    explanation_vi: "gRPC chuẩn hóa khóa metadata về chữ thường theo HTTP/2, tự mã hóa Base64 cho khóa đuôi -bin và cưỡng chế RequireTransportSecurity() == true trên PerRPCCredentials để chặn rò rỉ bearer token dạng bản rõ."
+  - id: q2
+    section_anchor: "sec-pitfalls"
+    prompt: "After Service A attaches a tenant header before calling Service B, OpenTelemetry traces break across the hop; meanwhile Service B returns PermissionDenied for expired JWTs and ResourceExhausted when user profiles are placed in metadata. What caused these bugs?"
+    prompt_vi: "Sau khi Service A gắn thêm header tenant khi gọi Service B, dấu vết OpenTelemetry bị đứt giữa hai dịch vụ; đồng thời Service B trả PermissionDenied cho JWT hết hạn và lỗi ResourceExhausted khi nhồi hồ sơ người dùng vào metadata. Nguyên nhân là gì?"
+    options:
+      - "metadata.AppendToOutgoingContext deleted traceparent, and expired JWTs should return codes.InvalidArgument"
+      - "metadata.NewOutgoingContext overwrote existing metadata (wiping traceparent) instead of AppendToOutgoingContext, expired tokens must return Unauthenticated, and large payloads breach HTTP/2 header limits (~8 KB)"
+      - "Using an allowlist when forwarding metadata stripped :authority pseudo-headers and triggered ResourceExhausted"
+      - "Encoding traceparent under a -bin key prevented OpenTelemetry extraction and forced PermissionDenied"
+    options_vi:
+      - "metadata.AppendToOutgoingContext đã xóa mất traceparent, còn JWT hết hạn đáng lẽ phải trả codes.InvalidArgument"
+      - "metadata.NewOutgoingContext ghi đè toàn bộ outgoing metadata (xóa traceparent) thay vì AppendToOutgoingContext, token hết hạn phải trả Unauthenticated và nhồi payload lớn vượt giới hạn header HTTP/2 (~8 KB)"
+      - "Lọc metadata theo danh sách allowlist đã xóa pseudo-header :authority và kích hoạt lỗi ResourceExhausted"
+      - "Mã hóa traceparent dưới khóa đuôi -bin khiến OpenTelemetry không trích xuất được và trả PermissionDenied"
+    correct_index: 1
+    explanation: "Use metadata.AppendToOutgoingContext to preserve traceparent, distinguish Unauthenticated (401: missing/expired/bad token) from PermissionDenied (403: insufficient privilege), and keep business data in Protobuf messages instead of HTTP/2 headers."
+    explanation_vi: "Luôn dùng metadata.AppendToOutgoingContext để không mất traceparent, phân biệt rõ Unauthenticated (401: thiếu/hết hạn/sai token) với PermissionDenied (403: thiếu quyền) và đặt dữ liệu nghiệp vụ lớn trong Protobuf thay vì Metadata."
+  - id: q3
+    section_anchor: "sec-tradeoffs"
+    prompt: "When Service A forwards request metadata to a downstream or external gRPC service and logs incoming calls, what security policy prevents token leakage and header spoofing?"
+    prompt_vi: "Khi Service A chuyển tiếp request metadata sang dịch vụ gRPC downstream hoặc bên ngoài và ghi log các cuộc gọi đến, chính sách bảo mật nào ngăn rò rỉ token và giả mạo header?"
+    options:
+      - "Copy the full metadata.FromIncomingContext map into outgoing context and log every key-value pair verbatim for auditability"
+      - "Move the bearer authorization token into every Protobuf request message so proxies never inspect HTTP/2 headers"
+      - "Forward only explicitly allowlisted keys via AppendToOutgoingContext (preventing token leaks or :authority overwrite) and redact authorization/secret keys in all logs and traces"
+      - "Replace mTLS + JWT defense-in-depth with a single shared static API key in metadata across internal and end-user traffic"
+    options_vi:
+      - "Sao chép nguyên map metadata.FromIncomingContext sang outgoing context và in toàn bộ cặp khóa-giá trị ra log để kiểm toán"
+      - "Chuyển bearer token authorization vào thân mọi Protobuf request message để proxy không đọc được header HTTP/2"
+      - "Chỉ chuyển tiếp các khóa nằm trong allowlist qua AppendToOutgoingContext (tránh lộ token hoặc ghi đè :authority) và redact khóa authorization/bí mật ở mọi tầng log và trace"
+      - "Thay thế phòng thủ đa lớp mTLS + JWT bằng một khóa API tĩnh dùng chung trong metadata cho cả nội bộ lẫn người dùng cuối"
+    correct_index: 2
+    explanation: "Blindly copying incoming metadata risks leaking authorization headers to third parties or overwriting HTTP/2 pseudo-headers; combine mTLS + JWT with strict allowlist forwarding and mandatory log/trace redaction."
+    explanation_vi: "Chuyển tiếp toàn bộ incoming metadata rất dễ làm lộ authorization ra ngoài hoặc ghi đè pseudo-header HTTP/2; hãy kết hợp mTLS + JWT với allowlist chuyển tiếp chặt chẽ và redact mọi khóa nhạy cảm trước khi xuất log."

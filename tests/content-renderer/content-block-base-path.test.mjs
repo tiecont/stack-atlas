@@ -5,14 +5,15 @@ import { test } from 'node:test';
 
 process.env.NEXT_PUBLIC_BASE_PATH = '/preview';
 const { BlockRenderer } = await import('../../features/content-renderer/index.ts');
+const { sitePath } = await import('../../lib/site-path.ts');
 
-test('prefixes structured local links and images with the configured base path', () => {
+test('prefixes raw image URLs with basePath without double-prefixing Next Link hrefs', () => {
   const html = renderToStaticMarkup(
     React.createElement(BlockRenderer, {
       document: {
         schema_version: 1,
         title: 'Base path',
-        description: 'Local V1 URLs follow the Web deployment base path.',
+        description: 'Local V1 URLs follow Next.js basePath without doubling.',
         blocks: [
           {
             id: 'links',
@@ -50,7 +51,12 @@ test('prefixes structured local links and images with the configured base path',
     }),
   );
 
-  assert.match(html, /href="\/preview\/articles\/golang\/guide\/?"/);
+  // Next <Link> receives clean app-relative paths so Next router applies basePath once (never /preview/preview/).
+  assert.match(html, /href="\/articles\/golang\/guide\/?"/);
+  assert.doesNotMatch(html, /\/preview\/preview\//);
   assert.match(html, /href="https:\/\/example\.com\/guide"/);
+  // Raw <img> tags do not go through Next <Link>, so they use sitePath().
   assert.match(html, /src="\/preview\/images\/diagram\.svg"/);
+  assert.equal(sitePath('/api/search?q=go'), '/preview/api/search?q=go');
+  assert.equal(sitePath('/preview/api/search?q=go'), '/preview/api/search?q=go');
 });

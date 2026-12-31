@@ -1,10 +1,129 @@
-<section id="ba-m-h-nh"><h2>Ba mô hình</h2><div class="diagram"><pre>Monolith
-  [ one deployable ]
+<p class="lead"><strong>Microservices</strong> không phải điểm xuất phát mặc định của mọi hệ thống backend. Chuyển từ monolith sang microservices đồng nghĩa đổi lời gọi hàm nội bộ an toàn thành lời gọi qua mạng không tin cậy, và đổi một đơn vị triển khai thành hàng loạt failure domain độc lập.</p>
 
-Modular Monolith
-  [ user | order | payment ]
+<figure class="figure">
+<svg viewBox="0 0 640 200" role="img" aria-label="So sánh ba mô hình tiến hóa: Monolith, Modular Monolith và Microservices">
+<defs>
+<marker id="arr-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/></marker>
+<marker id="arr-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 Z" fill="#9333ea"/></marker>
+</defs>
+<rect x="2" y="2" width="636" height="196" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Ba mô hình kiến trúc: Chi phí phân tán tăng dần từ trái sang phải</text>
+<rect x="16" y="38" width="160" height="146" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+<text x="96" y="56" text-anchor="middle" fill="#334155" font-size="10" font-weight="700">1. Monolith</text>
+<rect x="34" y="68" width="124" height="50" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+<text x="96" y="90" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">1 Deployable</text>
+<text x="96" y="106" text-anchor="middle" fill="#64748b" font-size="8">Coupled packages</text>
+<line x1="96" y1="118" x2="96" y2="136" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="44" y="142" width="104" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="96" y="161" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">Shared DB</text>
+<rect x="192" y="38" width="200" height="146" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="2"/>
+<text x="292" y="56" text-anchor="middle" fill="#0f766e" font-size="10" font-weight="700">2. Modular Monolith</text>
+<rect x="204" y="68" width="54" height="50" rx="5" fill="#d1fae5" stroke="#0d9488" stroke-width="1"/>
+<text x="231" y="97" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">User</text>
+<rect x="265" y="68" width="54" height="50" rx="5" fill="#d1fae5" stroke="#0d9488" stroke-width="1"/>
+<text x="292" y="97" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Order</text>
+<rect x="326" y="68" width="54" height="50" rx="5" fill="#d1fae5" stroke="#0d9488" stroke-width="1"/>
+<text x="353" y="97" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Pay</text>
+<line x1="292" y1="118" x2="292" y2="136" stroke="#0d9488" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+<rect x="212" y="142" width="160" height="30" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="292" y="161" text-anchor="middle" fill="#92400e" font-size="9" font-weight="700">1 DB | Isolated Schemas</text>
+<rect x="408" y="38" width="216" height="146" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="516" y="56" text-anchor="middle" fill="#7e22ce" font-size="10" font-weight="700">3. Microservices</text>
+<rect x="418" y="68" width="58" height="36" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="447" y="90" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">User</text>
+<rect x="487" y="68" width="58" height="36" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="516" y="90" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Order</text>
+<rect x="556" y="68" width="58" height="36" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1"/>
+<text x="585" y="90" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">Pay</text>
+<text x="516" y="118" text-anchor="middle" fill="#7e22ce" font-size="8" font-weight="700">Network RPC / Kafka Events</text>
+<rect x="418" y="142" width="58" height="30" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="447" y="161" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">DB 1</text>
+<rect x="487" y="142" width="58" height="30" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="516" y="161" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">DB 2</text>
+<rect x="556" y="142" width="58" height="30" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1"/>
+<text x="585" y="161" text-anchor="middle" fill="#92400e" font-size="8" font-weight="700">DB 3</text>
+</svg>
+<figcaption>Modular Monolith giữ chi phí vận hành thấp nhưng tạo sẵn ranh giới rõ để chỉ tách thành Microservices khi tổ chức và tải đòi hỏi.</figcaption>
+</figure>
 
-Microservices
-  user svc   order svc   payment svc
-     |          |            |
-   own DB     own DB       own DB</pre></div></section><section id="i-m-c-t-l-i"><h2>Điểm cốt lõi</h2><p>Microservices đổi local function call thành network call và đổi một deployment thành nhiều failure domain.</p></section><section id="khi-ch-a-n-n-t-ch"><h2>Khi chưa nên tách</h2><div class="callout warn">Nếu team nhỏ, domain chưa ổn định và deployment monolith chưa phải bottleneck, modular monolith thường rẻ hơn về độ phức tạp.</div></section>
+<section id="sec-mechanism">
+<h2 id="gia-that-cua-phan-tan">Điểm cốt lõi: Local Call khác Network Call hoàn toàn</h2>
+<p>Trong một process monolith, lời gọi hàm <code>billing.Charge()</code> tốn vài chục nanosecond, không mất gói tin và có thể nằm gọn trong một SQL transaction. Khi tách thành hai microservice, cùng lời gọi đó phải trải qua tuần tự hóa, DNS, TLS, hàng đợi kết nối và có thể rơi vào trạng thái bất định: <em>request đã thành công phía server nhưng response bị timeout trên đường về</em>.</p>
+<p>Vì vậy, microservices chỉ mang lại lợi ích ròng khi bạn thực sự cần giải quyết ít nhất một trong bốn nút thắt đã hiện hữu: nhiều team đụng độ release trên cùng codebase, một thành phần cần hồ sơ tài nguyên riêng biệt (CPU/GPU/memory), yêu cầu cô lập lỗi hoặc tuân thủ bảo mật khắt khe, hay cần ngăn một vùng thay đổi liên tục làm mất ổn định phần cốt lõi.</p>
+</section>
+
+<section id="sec-tradeoffs">
+<h2 id="so-sanh-ba-mo-hinh">So sánh trực diện ba giai đoạn kiến trúc</h2>
+<table>
+<thead>
+<tr><th>Tiêu chí</th><th>Monolith</th><th>Modular Monolith</th><th>Microservices</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Giao tiếp nội bộ</strong></td><td>In-process call</td><td>In-process qua Public API</td><td>HTTP / gRPC / Broker qua mạng</td></tr>
+<tr><td><strong>Transaction</strong></td><td>ACID cục bộ đơn giản</td><td>ACID cục bộ theo module</td><td>Saga / Outbox / Eventual consistency</td></tr>
+<tr><td><strong>Chi phí vận hành</strong></td><td>Rất thấp</td><td>Thấp</td><td>Cao (tracing, discovery, CI/CD, on-call)</td></tr>
+<tr><td><strong>Độc lập triển khai</strong></td><td>Deploy toàn bộ</td><td>Deploy toàn bộ (nhanh)</td><td>Deploy riêng từng service theo team</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="sec-implementation">
+<h2 id="khac-biet-code-local-vs-rpc">Sự khác biệt thực tế giữa Local Call và Network Call trong Go</h2>
+<p>Ngay khi ranh giới biến thành lời gọi mạng, mã nguồn bắt buộc phải bổ sung timeout, idempotency key và phân loại lỗi có thể retry:</p>
+<pre><code class="language-go">package checkout
+
+import (
+	"context"
+	"errors"
+	"net"
+	"time"
+)
+
+type ChargeInput struct {
+	OrderID        string
+	AmountCents    int64
+	IdempotencyKey string // Bắt buộc khi qua mạng vì timeout không rõ đã trừ tiền chưa.
+}
+
+type PaymentRPC interface {
+	Charge(ctx context.Context, in ChargeInput) error
+}
+
+func ChargeOverNetwork(ctx context.Context, rpc PaymentRPC, in ChargeInput) error {
+	callCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+
+	err := rpc.Charge(callCtx, in)
+	if err == nil {
+		return nil
+	}
+	// Phân biệt lỗi mạng tạm thời (cần đối soát/retry với cùng IdempotencyKey) và lỗi nghiệp vụ.
+	var netErr net.Error
+	if errors.As(err, &amp;netErr) &amp;&amp; netErr.Timeout() {
+		return errors.New("payment status unknown: schedule reconciliation")
+	}
+	return err
+}</code></pre>
+</section>
+
+<section id="sec-failures">
+<h2 id="failure-modes">Failure Modes khi tách Microservices quá sớm</h2>
+<ul>
+<li><strong>Tách khi domain chưa ổn định:</strong> Ranh giới nghiệp vụ thay đổi liên tục trong 6 tháng đầu khiến bạn phải refactor contract API và di chuyển bảng giữa các DB thay vì chỉ đổi tên package trong 5 phút.</li>
+<li><strong>Microservices Tax đè nát team nhỏ:</strong> Nhóm 5 kỹ sư mất phân nửa thời gian cấu hình Kubernetes, Helm, service discovery và distributed tracing thay vì giao tính năng cho người dùng.</li>
+<li><strong>Bỏ quên partial failure:</strong> Viết RPC client như gọi hàm cục bộ (không timeout, không idempotency, không circuit breaker) gây treo goroutine và tràn bộ nhớ dây chuyền.</li>
+<li><strong>Tách vì lý do sai:</strong> Muốn giải quyết code bẩn trong monolith bằng cách cắt ra 10 repo mới chỉ làm tốc độ phát triển chậm đi gấp ba lần.</li>
+</ul>
+</section>
+
+<div class="callout warn"><strong>Khi chưa nên tách:</strong> Nếu đội ngũ còn nhỏ, mô hình nghiệp vụ đang biến đổi nhanh và việc deploy monolith chưa gây nghẽn, hãy đầu tư vào <strong>Modular Monolith</strong>. Bạn luôn có thể tách đúng phần cần tách khi số liệu thực tế chứng minh điều đó.</div>
+
+<section id="sec-checklist">
+<h2 id="checklist-van-hanh">Checklist trước khi quyết định tách Microservice</h2>
+<ul class="checklist">
+<li>Xác nhận đã giải quyết hết tối ưu đơn giản trong monolith (caching, query tuning, tách worker bất đồng bộ).</li>
+<li>Chứng minh ít nhất một động lực cụ thể: độc lập tổ chức/release, cô lập lỗi/PCI hoặc hồ sơ scale khác hẳn.</li>
+<li>Chuẩn bị sẵn hạ tầng tối thiểu: CI/CD tự động, centralized logging, distributed tracing và alert on-call.</li>
+<li>Định rõ ranh giới dữ liệu riêng và hợp đồng API có versioning trước khi cắt bỏ đường gọi nội bộ.</li>
+</ul>
+</section>

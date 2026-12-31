@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-24-system-design-04-rate-limiter-design
+article_slug: articles/system-design/rate-limiter-design
+title: "Design Distributed Rate Limiter Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "trien-khai-atomic-token-bucket-trong-go-va-redis"
+    prompt: "Why does implementing a distributed Token Bucket with separate Redis GET and SET commands fail across gateways, and how does the Go/Redis Lua script fix both races and clock skew?"
+    prompt_vi: "Vì sao cài đặt distributed Token Bucket bằng hai lệnh Redis GET và SET rời nhau bị lỗi giữa nhiều gateway, và Lua script trong Go/Redis xử lý cả race condition lẫn lệch đồng hồ thế nào?"
+    options:
+      - "GET/SET fails only because HMGET cannot store decimal tokens, while passing each gateway node's local time.Now() keeps clocks aligned"
+      - "Concurrent gateways can both read 1 token and allow both requests; running refill, deduction, and PEXPIRE in one single-threaded Redis Lua script ensures 1-RTT atomicity while redis.call(\"TIME\") avoids gateway clock skew"
+      - "Redis executes Lua scripts across parallel worker threads for higher throughput, and omitting PEXPIRE eliminates memory-reclaim overhead on 10M keys"
+      - "Wrapping separate Redis GET and SET calls inside a local Go sync.Mutex on each API Gateway eliminates distributed races across all gateway replicas"
+    options_vi:
+      - "GET/SET chỉ lỗi vì HMGET không lưu được số thập phân, còn truyền time.Now() của từng node gateway vào Lua giúp đồng bộ đồng hồ"
+      - "Hai gateway gọi GET cùng lúc đều thấy còn 1 token rồi cùng cho đi qua; gom nạp token, trừ token và PEXPIRE trong một Redis Lua script đơn luồng đạt nguyên tử trong 1 RTT còn redis.call(\"TIME\") tránh lệch đồng hồ giữa các node"
+      - "Redis chạy Lua script song song trên nhiều luồng để tăng throughput, và bỏ PEXPIRE giúp tránh chi phí dọn bộ nhớ cho 10 triệu khóa"
+      - "Bọc hai lệnh Redis GET và SET rời rạc trong một sync.Mutex cục bộ trên từng node Go Gateway là đủ triệt tiêu race condition toàn cụm"
+    correct_index: 1
+    explanation: "Redis runs each Lua script atomically on a single thread, closing the GET→SET check-then-act race in 1 RTT. Using redis.call(\"TIME\") eliminates clock skew across API Gateways, and PEXPIRE automatically cleans up idle buckets."
+    explanation_vi: "Redis thực thi Lua script đơn luồng nguyên tử nên triệt tiêu race condition GET→SET trong đúng 1 round-trip mạng. Dùng redis.call(\"TIME\") tránh lệch đồng hồ giữa các Gateway, và PEXPIRE dọn khóa nhàn rỗi chống rò rỉ RAM."
+  - id: q2
+    section_anchor: "diem-nong-va-su-co-khi-van-hanh-phan-tan"
+    prompt: "One enterprise tenant sends 50k RPS saturating one Redis shard, a Redis blip stalls the Gateway, and Fixed Window lets clients send 2x bursts across 00:59/01:01. What fixes all three?"
+    prompt_vi: "Một khách hàng enterprise gửi 50k RPS làm bão hòa một shard Redis, sự cố Redis làm treo Gateway và Fixed Window để lọt đột biến 2x ở biên phút (00:59/01:01). Cách xử lý cả ba là gì?"
+    options:
+      - "Set Redis timeout to 30 seconds so commands eventually succeed, shrink Fixed Window to 1 second, and replicate the hot key synchronously to every shard"
+      - "Switch the 50k RPS tenant to Sliding Window Log inside one Redis ZSET, and return HTTP 500 on rate-limit denials to force client retries to stop"
+      - "Move rate limiting exclusively into client SDKs so Redis never handles 50k RPS, and fail open on login/OTP whenever Redis slows down"
+      - "Use local batch token leasing (~50 tokens/lease) for > 10k RPS hot keys, 3–5ms Redis timeouts with fail-open/local fallback (public) vs fail-closed (login/OTP), and Token Bucket/Sliding Window Counter/GCRA returning 429 + Retry-After"
+    options_vi:
+      - "Đặt timeout Redis 30 giây để lệnh chậm vẫn hoàn tất, rút Fixed Window xuống 1 giây và nhân bản đồng bộ khóa nóng sang mọi shard"
+      - "Chuyển tenant 50k RPS sang Sliding Window Log trong một ZSET Redis, và trả mã HTTP 500 khi chặn để buộc client dừng gửi lại"
+      - "Đẩy hoàn toàn rate limiting xuống SDK phía client để Redis không phải gánh 50k RPS, và cho login/OTP fail-open mỗi khi Redis chậm"
+      - "Dùng local batch token lease (~50 token/lần) cho hot key > 10k RPS, timeout Redis 3–5ms kèm fail-open có fallback cục bộ (public) vs fail-closed (login/OTP), và đổi Fixed Window sang Token Bucket/Sliding Window Counter/GCRA trả 429 + Retry-After"
+    correct_index: 3
+    explanation: "Local batch token leasing reduces Redis shard ops 50x for whale tenants. Tight 3–5ms timeouts + endpoint-tiered fail-open/fail-closed protect gateways when Redis degrades, and Token Bucket/Sliding Window Counter/GCRA remove Fixed Window's 2x boundary spike."
+    explanation_vi: "Local batch token lease cắt giảm 50x lượt gọi lên shard nóng. Timeout ngắn 3–5ms kèm phân tách fail-open (có local fallback) và fail-closed tránh treo Gateway, còn Token Bucket/Sliding Window Counter/GCRA bỏ đột biến 2x ở biên phút."
+  - id: q3
+    section_anchor: "so-sanh-thuat-toan-rate-limiting"
+    prompt: "How do rate-limiting algorithms trade off memory and burst control, and how should multi-region gateways synchronize global quotas?"
+    prompt_vi: "Các thuật toán rate limiting đánh đổi bộ nhớ và xử lý burst ra sao, và gateway multi-region nên đồng bộ hạn mức toàn cầu theo chiến lược nào?"
+    options:
+      - "Sliding Window Log costs O(limit) timestamps, Token Bucket stores 2 numbers (tokens, ts) with capacity bursts, and GCRA smooths via 1 TAT timestamp; across regions, split regional budgets + 1–5s gossip (~2–5% error) beats 80–150ms cross-continent sync"
+      - "Sliding Window Log uses the least RAM (1 counter) and scales easily to 50k RPS limits, while synchronous cross-continent locking adds under 2ms latency"
+      - "Fixed Window Counter eliminates minute-boundary bursts completely, whereas Token Bucket cannot permit controlled bursts and costs O(limit) RAM"
+      - "GCRA stores every request's full payload in Redis, and multi-region limiters should omit Retry-After and X-RateLimit-Remaining headers"
+    options_vi:
+      - "Sliding Window Log tốn O(limit) timestamp, Token Bucket gọn nhẹ (2 số: tokens, ts) kiểm soát burst qua capacity, còn GCRA làm phẳng bằng 1 mốc TAT; xuyên region nên chia ngân sách theo vùng + gossip 1–5s (sai số ~2–5%) thay vì chịu 80–150ms đồng bộ mạnh"
+      - "Sliding Window Log tốn ít RAM nhất (1 bộ đếm) nên gánh dễ dàng hạn mức 50k RPS, còn khóa đồng bộ mạnh xuyên lục địa chỉ cộng dưới 2ms độ trễ"
+      - "Fixed Window Counter triệt tiêu hoàn toàn đột biến ở biên chuyển phút, trong khi Token Bucket không cho phép burst có kiểm soát và tốn O(limit) RAM"
+      - "GCRA lưu toàn bộ payload từng request trên Redis, và rate limiter đa vùng không nên trả các header Retry-After hay X-RateLimit-Remaining"
+    correct_index: 0
+    explanation: "Token Bucket (~64 B/key) and GCRA (1 TAT timestamp) avoid Sliding Window Log's O(limit) memory cost and Fixed Window's 2x spike. Unless enforcing strict billing or anti-fraud hard caps, regional budget splits + 1–5s gossip (~2–5% error) outperform 80–150ms global sync."
+    explanation_vi: "Token Bucket (~64 B/khóa) và GCRA (1 mốc TAT) vừa tiết kiệm RAM hơn Sliding Window Log vừa khắc phục đột biến 2x của Fixed Window. Trừ chống gian lận tài chính hay billing quota cứng, chia ngân sách theo vùng + gossip 1–5s (~2–5% sai số) tối ưu hơn nhiều so với đồng bộ 80–150ms."

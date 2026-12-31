@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-02-runtime-09-garbage-collector
+article_slug: articles/golang/garbage-collector
+title: "Garbage Collector trong Go Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: s3
+    prompt: "How do 'GOGC' and 'GOMEMLIMIT' (or 'debug.SetMemoryLimit') work together in Go's tracing garbage collector?"
+    prompt_vi: "'GOGC' và 'GOMEMLIMIT' (hoặc 'debug.SetMemoryLimit') phối hợp với nhau như thế nào trong bộ garbage collector dạng tracing của Go?"
+    options:
+      - "GOGC caps the maximum stop-the-world pause duration in milliseconds, while GOMEMLIMIT hard-crashes allocations exceeding the limit"
+      - "GOMEMLIMIT replaces GOGC completely by disabling tracing mark cycles until container OS RSS reaches 100% of the limit"
+      - "GOGC sets allowed heap growth percentage relative to live heap, while GOMEMLIMIT sets a soft memory budget triggering earlier GC"
+      - "GOGC=100 fixes the total Go heap ceiling at 100 MiB regardless of live heap, while GOMEMLIMIT sizes goroutine stacks"
+    options_vi:
+      - "GOGC giới hạn thời lượng dừng stop-the-world tối đa theo mili-giây, còn GOMEMLIMIT đánh crash ngay mọi cấp phát vượt ngưỡng"
+      - "GOMEMLIMIT thay thế hoàn toàn GOGC bằng cách tắt pha đánh dấu tracing cho tới khi OS RSS container chạm đúng 100% giới hạn"
+      - "GOGC đặt tỷ lệ tăng trưởng heap so với live heap, còn GOMEMLIMIT đặt ngân sách RAM mềm kích hoạt GC sớm khi cận ngưỡng"
+      - "GOGC=100 khóa cứng trần Go heap ở 100 MiB bất kể live heap, còn GOMEMLIMIT dùng để định cỡ stack của goroutine"
+    correct_index: 2
+    explanation: "Go's tracing GC balances CPU against memory: GOGC scales GC frequency relative to live heap growth (default 100% = run GC when heap roughly doubles), while GOMEMLIMIT provides a soft memory ceiling so transient spikes don't push containers into OOMKill."
+    explanation_vi: "Tracing GC của Go cân bằng giữa CPU và RAM: GOGC điều chỉnh tần suất GC theo mức tăng của live heap (mặc định 100% ≈ chạy GC khi heap tăng gấp đôi), còn GOMEMLIMIT tạo trần bộ nhớ mềm giúp ngăn các đợt tăng tải đột biến đẩy container tới OOMKill."
+  - id: q2
+    section_anchor: s4
+    prompt: "A team deploys a Go service in a 2 GiB Kubernetes pod and sets 'GOMEMLIMIT=2GiB' expecting OOMKills to become impossible. Under load, the pod is still OOMKilled—and another service where they lowered GOGC=10 suffers severe CPU saturation. Why?"
+    prompt_vi: "Một nhóm triển khai Go service trong pod Kubernetes giới hạn 2 GiB và đặt 'GOMEMLIMIT=2GiB' với kỳ vọng không bao giờ bị OOMKill nữa. Dưới tải thật pod vẫn bị OOMKill—còn một service khác họ hạ GOGC=10 lại bị nghẽn CPU nghiêm trọng. Vì sao?"
+    options:
+      - "Kubernetes cgroups ignore GOMEMLIMIT completely unless GODEBUG=gctrace=1 is also exported in the pod manifest"
+      - "Setting GOMEMLIMIT=2GiB suspends garbage collection automatically whenever live heap drops below half the limit"
+      - "Lowering GOGC to 10 multiplies memory consumption by 10x because the runtime delays sweeping until 10 cycles accumulate"
+      - "Soft GOMEMLIMIT leaves no headroom for non-heap overhead (binary/OS/cgo) when set equal to pod RAM, and low GOGC burns CPU via frequent GC"
+    options_vi:
+      - "Cgroup của Kubernetes bỏ qua hoàn toàn GOMEMLIMIT trừ khi cấu hình thêm biến môi trường GODEBUG=gctrace=1 trong pod"
+      - "Đặt GOMEMLIMIT=2GiB sẽ tự động tạm dừng garbage collector mỗi khi live heap giảm xuống dưới một nửa ngưỡng giới hạn"
+      - "Hạ GOGC xuống 10 làm tăng RAM gấp 10 lần vì runtime trì hoãn pha sweep cho tới khi gom đủ 10 chu kỳ mới dọn"
+      - "GOMEMLIMIT mềm đặt bằng đúng RAM pod sẽ thiếu headroom cho phần non-heap (binary/OS/cgo), còn GOGC quá thấp ép GC chạy dày đốt CPU"
+    correct_index: 3
+    explanation: "Container hard limits include everything mapped by the process, not just the Go heap (OS stacks, binary mappings, cgo, transient spikes). Set GOMEMLIMIT with explicit headroom below pod hard limits, and avoid slashing GOGC without measuring GC CPU surges."
+    explanation_vi: "Giới hạn cứng của container tính mọi vùng nhớ của tiến trình, không chỉ riêng Go heap (binary mapping, cgo, đột biến tức thời). Phải đặt GOMEMLIMIT chừa khoảng đệm (headroom) dưới giới hạn pod cho phần non-heap, và tránh hạ GOGC cực thấp mà không đo mức tăng CPU của GC."
+  - id: q3
+    section_anchor: s5
+    prompt: "What is the disciplined production workflow when investigating suspected GC latency or tuning GOGC/GOMEMLIMIT?"
+    prompt_vi: "Quy trình chuẩn production khi điều tra nghi ngờ độ trễ do GC hoặc tinh chỉnh GOGC/GOMEMLIMIT là gì?"
+    options:
+      - "Set GOGC=1000 across all backend services immediately because raising GOGC removes GC CPU with zero memory headroom risk"
+      - "Profile under production-like load first, trim avoidable allocations/live heap, then tune GOGC/GOMEMLIMIT as a CPU-memory trade-off"
+      - "Derive production GOGC settings from a single GODEBUG=gctrace=1 line printed during local startup before load testing"
+      - "Invoke runtime.GC() explicitly at the end of every HTTP handler so background tracing never overlaps live traffic"
+    options_vi:
+      - "Đặt ngay GOGC=1000 cho mọi backend service vì nâng GOGC loại bỏ CPU của GC mà không có rủi ro tràn headroom RAM"
+      - "Đo profile dưới tải sát production trước, giảm allocation/live heap thừa, rồi mới chỉnh GOGC/GOMEMLIMIT như đánh đổi CPU–RAM"
+      - "Chốt tham số GOGC cho production dựa trên đúng một dòng GODEBUG=gctrace=1 in ra lúc khởi động local trước khi load test"
+      - "Gọi tường minh runtime.GC() ở cuối mỗi HTTP handler để pha tracing chạy nền không bao giờ chồng chéo với request thật"
+    correct_index: 1
+    explanation: "One isolated GC pause rarely explains total p99 latency, and GC tuning cannot fix reachability leaks or wasteful hot-path allocations. Collect multi-sample metrics/gctrace/pprof under realistic traffic, eliminate avoidable allocations, then tune GOGC/GOMEMLIMIT with headroom monitoring."
+    explanation_vi: "Một lần GC pause đơn lẻ hiếm khi giải thích toàn bộ p99 latency, và tinh chỉnh GC không thể chữa lỗi giữ tham chiếu hay cấp phát lãng phí trên hot path. Hãy đo nhiều mẫu metrics/gctrace/pprof dưới tải thật, giảm allocation thừa trước rồi mới chỉnh GOGC/GOMEMLIMIT kèm giám sát headroom."

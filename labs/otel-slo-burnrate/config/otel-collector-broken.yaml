@@ -1,0 +1,27 @@
+# Broken OpenTelemetry Collector config reproducing OOM crashes and telemetry loss
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors: {}
+
+exporters:
+  otlp/traces:
+    endpoint: tempo.observability.svc.cluster.local:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: []
+      exporters: [otlp/traces]
+    metrics:
+      receivers: [otlp]
+      processors: []
+      exporters: [prometheus]

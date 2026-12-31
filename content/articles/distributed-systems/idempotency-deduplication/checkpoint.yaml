@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-10-distributed-systems-12-idempotency-deduplication
+article_slug: articles/distributed-systems/idempotency-deduplication
+title: "Idempotency và Deduplication Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "idempotency-key"
+    prompt: "Why is an explicit client-supplied Idempotency Key paired with `INSERT INTO idempotency_keys(key, status) VALUES ($1, 'processing') ON CONFLICT (key) DO NOTHING` essential for non-idempotent operations like charging a card or incrementing a balance?"
+    prompt_vi: "Vì sao bắt buộc dùng Idempotency Key ổn định từ phía client kết hợp `INSERT INTO idempotency_keys(key, status) VALUES ($1, 'processing') ON CONFLICT (key) DO NOTHING` cho các thao tác vốn không tự idempotent như trừ tiền thẻ hay cộng dồn số dư?"
+    options:
+      - "`ON CONFLICT DO NOTHING` guarantees the network layer will never retry a timed-out HTTP request"
+      - "`PUT` state overwrites cannot be stored in PostgreSQL without a separate `idempotency_keys` table"
+      - "Sending a fresh key on each retry lets the server track how many times the client timed out"
+      - "Unlike `PUT` state overwrites, charges/increments duplicate on retry unless a unique key atomically claims the logical request"
+    options_vi:
+      - "`ON CONFLICT DO NOTHING` đảm bảo tầng mạng sẽ không bao giờ gửi lại một HTTP request bị timeout"
+      - "Các lệnh ghi đè trạng thái dạng `PUT` không thể lưu trong PostgreSQL nếu thiếu bảng `idempotency_keys` riêng"
+      - "Gửi một key mới ở mỗi lần retry giúp server đếm được chính xác số lần client bị timeout"
+      - "Khác với ghi đè trạng thái `PUT`, thao tác trừ tiền/cộng dồn sẽ lặp lại khi retry trừ khi unique key khóa nguyên tử request gốc"
+    correct_index: 3
+    explanation: "Retries are inevitable over unreliable networks. While setting state (`PUT`) is naturally easier to make idempotent, additive or creation operations repeat their side effect unless the server atomically claims a stable client request ID via a unique constraint (`ON CONFLICT DO NOTHING`) and returns the original result."
+    explanation_vi: "Retry là điều chắc chắn xảy ra trên mạng không đáng tin cậy. Trong khi ghi đè trạng thái (`PUT`) dễ tự idempotent, thao tác tạo thanh toán hay cộng dồn sẽ lặp side effect trừ khi server khóa nguyên tử request ID ổn định bằng unique constraint (`ON CONFLICT DO NOTHING`) và trả lại kết quả cũ."
+  - id: q2
+    section_anchor: "dedup-window"
+    prompt: "To keep table size small, a payment API sets a 15-minute TTL on its `idempotency_keys` table, while its mobile clients and webhook queues retry failed submissions for up to 24 hours. What failure occurs in production?"
+    prompt_vi: "Để giữ kích thước bảng gọn nhẹ, một API thanh toán đặt TTL 15 phút cho bảng `idempotency_keys`, trong khi ứng dụng di động và hàng đợi webhook retry các giao dịch lỗi kéo dài tới 24 giờ. Lỗi nào sẽ xảy ra trên production?"
+    options:
+      - "PostgreSQL blocks all new payments after 15 minutes until expired keys are vacuumed manually"
+      - "The mobile client refuses to retry after 15 minutes even while holding the exact same idempotency key"
+      - "Once keys expire after 15 minutes (< 24h retry horizon), a late retry bypasses `ON CONFLICT` and executes a duplicate payment"
+      - "Shortening the dedup window automatically upgrades delivery semantics from at-least-once to exactly-once"
+    options_vi:
+      - "PostgreSQL khóa mọi thanh toán mới sau 15 phút cho tới khi các key hết hạn được vacuum thủ công"
+      - "Ứng dụng di động sẽ tự ngừng retry sau 15 phút ngay cả khi vẫn giữ nguyên idempotency key đó"
+      - "Khi key hết hạn sau 15 phút (< cửa sổ retry 24 giờ), lần retry muộn sẽ lọt qua `ON CONFLICT` và tạo thanh toán trùng lần hai"
+      - "Rút ngắn dedup window sẽ tự động nâng cấp ngữ nghĩa truyền tin từ at-least-once lên exactly-once"
+    correct_index: 2
+    explanation: "Retention is part of the correctness contract: if keys are evicted before retries or replays stop arriving, deduplication breaks silently. The TTL/dedup window must strictly exceed the maximum retry and replay horizon."
+    explanation_vi: "Thời gian lưu trữ là một phần của cam kết correctness: nếu xóa key trước khi cửa sổ retry/replay kết thúc, chống trùng sẽ mất tác dụng âm thầm. TTL/dedup window bắt buộc phải lớn hơn ngưỡng retry và replay tối đa."
+  - id: q3
+    section_anchor: "exactly-once-illusion"
+    prompt: "Why does the article call \"exactly-once delivery\" an illusion and recommend focusing on \"retry-safe effects\" instead of delivery slogans?"
+    prompt_vi: "Vì sao bài viết gọi \"exactly-once delivery\" là một ảo giác và khuyến nghị tập trung vào \"retry-safe effect\" thay vì khẩu hiệu delivery?"
+    options:
+      - "Dropped ACKs make retries inevitable, so accepting at-least-once delivery with idempotent effects (unique keys + retention) is safer"
+      - "Message brokers like Kafka and HTTP proxies only support at-most-once delivery and never resend packets"
+      - "Designing retry-safe effects removes the need for database unique constraints or stable client request IDs"
+      - "Exactly-once delivery works reliably whenever clients disable HTTP timeouts completely"
+    options_vi:
+      - "Mất ACK khiến retry là tất yếu, nên chấp nhận at-least-once delivery kết hợp side effect idempotent (unique key + retention) an toàn hơn"
+      - "Các message broker như Kafka và HTTP proxy chỉ hỗ trợ at-most-once delivery chứ không bao giờ gửi lại gói tin"
+      - "Thiết kế hiệu ứng chịu retry sẽ loại bỏ hoàn toàn nhu cầu dùng unique constraint hay request ID ổn định"
+      - "Exactly-once delivery hoạt động tin cậy bất cứ khi nào client tắt hoàn toàn cơ chế HTTP timeout"
+    correct_index: 0
+    explanation: "Over a lossy network, a sender cannot tell whether the request failed or the response was lost, making retries inevitable. Accepting at-least-once delivery and making the server/consumer effect idempotent with scoped keys, sufficient retention, and DB unique constraints is the practical foundation of correctness."
+    explanation_vi: "Trên mạng có thể mất gói, bên gửi không phân biệt được lỗi trước hay sau khi xử lý nên retry là tất yếu. Chấp nhận at-least-once delivery và thiết kế tác dụng phụ idempotent với key có phạm vi, retention đủ dài và unique constraint mới là nền tảng đúng đắn thực tế."

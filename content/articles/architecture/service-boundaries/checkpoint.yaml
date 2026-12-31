@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-13-microservices-architecture-02-service-boundaries
+article_slug: articles/architecture/service-boundaries
+title: "Service Boundary và Bounded Context Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "coarse-grained-capability-go"
+    prompt: "Why does OrderFulfillment expose a single coarse-grained PlaceOrder(CheckoutCommand) capability storing snapshotted UnitPriceCents instead of fine-grained CreateOrder and AddOrderItem calls split across table services?"
+    prompt_vi: "Vì sao dịch vụ OrderFulfillment phơi bày một capability thô (coarse-grained) duy nhất PlaceOrder(CheckoutCommand) kèm snapshot giá UnitPriceCents thay vì các hàm CreateOrder và AddOrderItem tách nhỏ qua nhiều service bọc từng bảng?"
+    options:
+      - "Because Go structs cannot be transmitted over gRPC if a service exposes more than one RPC method"
+      - "Because storing UnitPriceCents allows OrderFulfillment to automatically mutate historical prices whenever Catalog updates its table"
+      - "Because fine-grained CRUD services cannot use PostgreSQL transactions inside a single table"
+      - "Because it enforces all order invariants (non-empty lines, valid quantities, atomic total) inside one cohesive boundary in a single transaction while avoiding chatty callbacks to Catalog when reading past orders"
+    options_vi:
+      - "Vì struct Go không thể truyền qua gRPC nếu một service phơi bày nhiều hơn một phương thức RPC"
+      - "Vì lưu UnitPriceCents giúp OrderFulfillment tự động cập nhật lại giá các đơn hàng cũ mỗi khi Catalog đổi bảng giá"
+      - "Vì các service CRUD quá mịn không thể mở transaction PostgreSQL trên một bảng đơn lẻ"
+      - "Vì nó thực thi trọn vẹn mọi invariant đơn hàng (có ít nhất một dòng, số lượng hợp lệ, tổng tiền nguyên tử) trong một boundary gắn kết với duy nhất một transaction, đồng thời tránh gọi vòng sang Catalog mỗi khi đọc đơn cũ"
+    correct_index: 3
+    explanation: "Coarse-grained business capability APIs keep domain logic together with data for atomic invariant checks, and snapshotting reference data like checkout unit price avoids runtime coupling back to Catalog."
+    explanation_vi: "API theo business capability thô giữ luật nghiệp vụ nằm cùng nơi với dữ liệu để kiểm tra invariant nguyên tử, còn chụp snapshot dữ liệu tham khảo như đơn giá lúc checkout giúp cắt đứt lệ thuộc gọi vòng sang Catalog."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "Two microservices (order-table-svc and item-table-svc) are modified together in 80% of feature Pull Requests and exchange back-and-forth RPCs just to validate an order's total. What boundary mistake occurred and what is the right remediation?"
+    prompt_vi: "Hai microservice (order-table-svc và item-table-svc) bị sửa chung trong 80% số Pull Request tính năng và liên tục gọi RPC qua lại chỉ để kiểm tra tổng tiền đơn hàng. Sai lầm phân ranh giới nào đã xảy ra và cách sửa đúng là gì?"
+    options:
+      - "They should be split further into technical-layer services (UI-svc, Logic-svc, DB-svc) to reduce PR overlap"
+      - "Add a distributed lock manager across both services and keep them separate so the original extraction effort is not wasted"
+      - "The boundary sliced straight through an Aggregate and ignored Git co-change history; merging both chatty entity services back into one cohesive Business Capability is the right architectural move"
+      - "Expose even finer-grained getter/setter endpoints so the frontend client can compute order totals directly"
+    options_vi:
+      - "Nên tách nhỏ thêm theo tầng kỹ thuật (UI-svc, Logic-svc, DB-svc) để giảm tỷ lệ trùng lặp PR"
+      - "Lắp thêm bộ khóa phân tán (distributed lock) xuyên hai service và giữ nguyên việc tách để khỏi lãng phí công sức trước đó"
+      - "Ranh giới đã cắt ngang một Aggregate và bỏ qua lịch sử co-change trên Git; gộp hai entity-service chatty đó lại thành một Business Capability gắn kết mới là quyết định kiến trúc đúng đắn"
+      - "Phơi bày thêm nhiều endpoint getter/setter mịn hơn nữa để tầng frontend client tự tính tổng tiền đơn hàng"
+    correct_index: 2
+    explanation: "Slicing per SQL table splits cohesive aggregates and forces lockstep deployments; Git co-change metrics expose misplaced seams, and merging tightly coupled services back together fixes the root problem."
+    explanation_vi: "Tách service theo từng bảng SQL cắt ngang aggregate và ép deploy đồng loạt; phân tích lịch sử co-change trên Git phơi bày ranh giới sai, và gộp hai service gọi nhau liên tục về một capability là cách sửa tận gốc."
+  - id: q3
+    section_anchor: "heuristic-chia-service-boundary"
+    prompt: "Which set of heuristics confirms a proposed Service Boundary is healthy ('as small as possible, yet large enough to hold its invariants')?"
+    prompt_vi: "Bộ tiêu chí (heuristic) nào xác nhận một Service Boundary đề xuất là khỏe mạnh ('nhỏ nhất có thể nhưng đủ lớn để giữ trọn invariants')?"
+    options:
+      - "High cohesion and low coupling: it owns its data independently, enforces core business invariants using only its local DB without multi-hop loops, aligns with Git co-change history and Bounded Context language, and deploys independently"
+      - "One microservice per SQL table so every database schema change maps 1-to-1 to a dedicated team"
+      - "Maximizing the total number of microservices so every HTTP route runs in its own Kubernetes Deployment"
+      - "Splitting Presentation, Business Logic, and Database Access into three separate networked services"
+    options_vi:
+      - "High cohesion và low coupling: sở hữu dữ liệu độc lập, thực thi được các invariant cốt lõi chỉ bằng DB riêng mà không cần gọi vòng nhiều hop, khớp với lịch sử co-change trên Git cùng ngôn ngữ Bounded Context và triển khai độc lập được"
+      - "Mỗi bảng SQL tương ứng một microservice để mọi thay đổi schema database ánh xạ 1-1 tới một team riêng"
+      - "Tối đa hóa tổng số lượng microservice để mỗi đường dẫn HTTP chạy trong một Kubernetes Deployment riêng biệt"
+      - "Tách tầng giao diện, tầng xử lý nghiệp vụ và tầng truy cập database thành ba service giao tiếp qua mạng riêng rẽ"
+    correct_index: 0
+    explanation: "Healthy service boundaries minimize cross-service chatter by keeping data, business rules, and co-changing capabilities together—yielding fewer, stronger services that stay truly independent."
+    explanation_vi: "Ranh giới service khỏe mạnh giảm tối đa giao tiếp chatty bằng cách gom dữ liệu, quy tắc nghiệp vụ và các thành phần co-change vào cùng một capability—càng ít microservice mà vẫn đảm bảo tự chủ và scale thì hệ thống càng bền."

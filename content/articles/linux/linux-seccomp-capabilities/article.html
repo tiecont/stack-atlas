@@ -1,0 +1,204 @@
+<p class="lead">Namespaces và cgroups chỉ dựng hàng rào tầm nhìn và hạn mức tài nguyên; chúng <strong>không thu hẹp bề mặt syscall của Linux kernel</strong>. Để chạy mã không tin cậy của người dùng (như code execution sandbox trong các nền tảng học tập hoặc multi-tenant worker) một cách an toàn, tiến trình bắt buộc phải đi qua một chuỗi khóa chặt không thể đảo ngược: cắt sạch <strong>Linux Capabilities</strong>, bật <strong><code>PR_SET_NO_NEW_PRIVS</code></strong> và <strong><code>PR_SET_DUMPABLE=0</code></strong>, rồi nạp bộ lọc <strong>Seccomp-BPF</strong> ngay trước thời điểm <code>execve()</code> — chính xác theo mô hình <code>isolation_linux.go</code>.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Chuỗi khởi tạo và khóa chặt đặc quyền của sandbox thực thi mã theo mô hình isolation_linux.go trước khi gọi execve">
+    <defs>
+      <marker id="arr-linux-seccomp-capabilities" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#475569"/>
+      </marker>
+    </defs>
+    <text x="360" y="22" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Sandbox Hardening Pipeline (isolation_linux.go Mental Model)</text>
+
+    <rect x="16" y="48" width="124" height="82" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="78" y="68" text-anchor="middle" fill="#0c4a6e" font-size="10" font-weight="700">1. Self-Reexec</text>
+    <text x="78" y="84" text-anchor="middle" fill="#0369a1" font-size="9">CLONE_NEWUSER+</text>
+    <text x="78" y="98" text-anchor="middle" fill="#0369a1" font-size="9">PID/NET/IPC/NS</text>
+    <text x="78" y="112" text-anchor="middle" fill="#0369a1" font-size="9">UID 65534 + cgroupFD</text>
+
+    <rect x="158" y="48" width="132" height="82" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="224" y="68" text-anchor="middle" fill="#78350f" font-size="10" font-weight="700">2. Mount Isolation</text>
+    <text x="224" y="84" text-anchor="middle" fill="#92400e" font-size="9">MS_PRIVATE + /proc</text>
+    <text x="224" y="98" text-anchor="middle" fill="#92400e" font-size="9">open_tree/move_mount</text>
+    <text x="224" y="112" text-anchor="middle" fill="#92400e" font-size="9">RO binds &amp; tmpfs mask</text>
+
+    <rect x="308" y="48" width="126" height="82" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+    <text x="371" y="68" text-anchor="middle" fill="#7f1d1d" font-size="10" font-weight="700">3. Drop Privs</text>
+    <text x="371" y="84" text-anchor="middle" fill="#991b1b" font-size="9">Clear Ambient/Bset</text>
+    <text x="371" y="98" text-anchor="middle" fill="#991b1b" font-size="9">capset(0) + NNP=1</text>
+    <text x="371" y="112" text-anchor="middle" fill="#991b1b" font-size="9">DUMPABLE=0 + RLIMIT</text>
+
+    <rect x="452" y="48" width="126" height="82" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="515" y="68" text-anchor="middle" fill="#4c1d95" font-size="10" font-weight="700">4. Seccomp-BPF</text>
+    <text x="515" y="84" text-anchor="middle" fill="#5b21b6" font-size="9">Verify AUDIT_ARCH</text>
+    <text x="515" y="98" text-anchor="middle" fill="#5b21b6" font-size="9">clone3 -&gt; ENOSYS</text>
+    <text x="515" y="112" text-anchor="middle" fill="#5b21b6" font-size="9">Block unshare/mount</text>
+
+    <rect x="596" y="48" width="108" height="82" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="650" y="68" text-anchor="middle" fill="#14532d" font-size="10" font-weight="700">5. execve()</text>
+    <text x="650" y="84" text-anchor="middle" fill="#166534" font-size="9">Strip control env</text>
+    <text x="650" y="98" text-anchor="middle" fill="#166534" font-size="9">Untrusted Go/Py/</text>
+    <text x="650" y="112" text-anchor="middle" fill="#166534" font-size="9">Node/SQL code</text>
+
+    <line x1="140" y1="89" x2="156" y2="89" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-seccomp-capabilities)"/>
+    <line x1="290" y1="89" x2="306" y2="89" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-seccomp-capabilities)"/>
+    <line x1="434" y1="89" x2="450" y2="89" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-seccomp-capabilities)"/>
+    <line x1="578" y1="89" x2="594" y2="89" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-linux-seccomp-capabilities)"/>
+
+    <rect x="44" y="150" width="632" height="50" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="360" y="170" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="700">Fail-Closed Startup Probe (ProbeNamespaceSupport -&gt; /readyz)</text>
+    <text x="360" y="188" text-anchor="middle" fill="#475569" font-size="9">Xác minh trước khi nhận traffic: /proc chỉ có PID 1 · sibling dir bị ẩn · RO bind cấm ghi · unshare &amp; open_tree trả EPERM</text>
+  </svg>
+  <figcaption>Mỗi job sandbox tự re-exec với đặc quyền tạm trong User Namespace để dựng mount riêng, sau đó xóa toàn bộ 5 tập capability, khóa NNP và nạp bộ lọc Seccomp-BPF trước khi trao quyền cho mã người dùng.</figcaption>
+</figure>
+
+<section id="linux-capabilities-model">
+  <h2>1. Linux Capabilities: Phân mảnh quyền Root và 5 tập bit trên mỗi tiến trình</h2>
+  <p>Trong mô hình UNIX cổ điển, đặc quyền chỉ có hai cực: UID 0 (toàn quyền) hoặc người dùng thường. Linux chia nhỏ đặc quyền của root thành hơn 40 <strong>Capabilities</strong> độc lập như <code>CAP_NET_BIND_SERVICE</code> (bind cổng dưới 1024), <code>CAP_SYS_ADMIN</code> (gần tương đương root toàn phần: mount, namespace, BPF), <code>CAP_SETPCAP</code> (thao tác bounding set), hay <code>CAP_SYS_PTRACE</code> (gỡ lỗi tiến trình khác). Mỗi thread duy trì <strong>5 tập bit capability</strong> quyết định quyền hiện tại và quyền được kế thừa qua <code>execve()</code>:</p>
+  <ul>
+    <li><strong>Effective (<code>CapEff</code>):</strong> Tập quyền kernel thực sự kiểm tra ngay khi tiến trình gọi syscall nhạy cảm.</li>
+    <li><strong>Permitted (<code>CapPrm</code>):</strong> Trần trên mà tiến trình có thể tự bật vào <code>Effective</code>.</li>
+    <li><strong>Inheritable (<code>CapInh</code>) &amp; Ambient (<code>CapAmb</code>):</strong> Quy định capability nào sống sót qua <code>execve()</code> đối với binary không mang file capability; đặc biệt <code>Ambient</code> rất hay dùng trong <code>SysProcAttr.AmbientCaps</code> để cấp tạm <code>CAP_SYS_ADMIN</code> và <code>CAP_SETPCAP</code> bên trong một <strong>User Namespace</strong> mới cho bước tự thiết lập mount.</li>
+    <li><strong>Bounding Set (<code>CapBnd</code>):</strong> Trần cứng không thể khôi phục; một khi đã gọi <code>prctl(PR_CAPBSET_DROP, cap)</code>, tiến trình và mọi con cháu về sau vĩnh viễn không bao giờ lấy lại được capability đó, ngay cả khi chạy file setuid root.</li>
+  </ul>
+  <p>Chiến lược chuẩn trong mô hình <code>isolation_linux.go</code> là <strong>xóa sạch cả 5 tập trước khi <code>execve()</code></strong>: gọi <code>PR_CAP_AMBIENT_CLEAR_ALL</code> để dọn tập Ambient, lặp qua <code>0..63</code> gọi <code>PR_CAPBSET_DROP</code> để cắt sạch Bounding Set, rồi gọi <code>SYS_CAPSET</code> phiên bản v3 (<code>0x20080522</code>) ghi toàn bộ <code>effective = permitted = inheritable = 0</code>. Khi bước này kết thúc, file <code>/proc/self/status</code> sẽ hiển thị toàn bộ <code>CapInh/CapPrm/CapEff/CapBnd/CapAmb = 0000000000000000</code>.</p>
+</section>
+
+<section id="isolation-linux-mental-model">
+  <h2>2. Chuỗi tự khóa đặc quyền theo mô hình isolation_linux.go</h2>
+  <p>Vì sao một engine thực thi mã an toàn (như runner Go/Python/Node/SQLite) lại sử dụng kỹ thuật <strong>self-reexec helper</strong> thay vì thiết lập sandbox trực tiếp trong goroutine của worker chính? Lý do bắt nguồn từ ngữ nghĩa luồng của Linux: một tiến trình Go luôn có nhiều OS thread (scheduler M, GC, sysmon), trong khi lời gọi <code>unshare(CLONE_NEWUSER)</code> thất bại với <code>EINVAL</code> trên tiến trình đa luồng và việc gắn mount/seccomp sẽ ảnh hưởng tới các job đồng thời khác.</p>
+  <p>Bằng cách khởi chạy lại chính binary của engine với một biến môi trường kích hoạt nội bộ (được chặn ngay trong <code>init()</code> trước khi runtime spawn thêm worker) cùng <code>Cloneflags: CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWNS</code> và ánh xạ UID/GID về <code>65534</code> (<code>nobody</code>, tắt <code>setgroups</code>), tiến trình helper mới thực hiện chính xác 6 bước theo thứ tự nghiêm ngặt:</p>
+  <ol>
+    <li><strong>Thiết lập Mount Namespace:</strong> Đặt <code>/</code> là <code>MS_REC | MS_PRIVATE</code>, mount lại <code>/proc</code> riêng (<code>MS_NOSUID|MS_NOEXEC|MS_NODEV</code>), dùng cặp syscall Linux 5.2+ <strong><code>open_tree(OPEN_TREE_CLONE)</code> + <code>move_mount</code></strong> để phủ <code>tmpfs</code> giới hạn kích thước lên <code>/tmp</code> và giữ lại <em>duy nhất</em> thư mục phiên làm việc hiện tại (ẩn hoàn toàn workspace của các job đồng thời), remount các đường dẫn read-only và phủ tmpfs rỗng chỉ đọc lên các đường dẫn nhạy cảm (<code>/run</code>, <code>/root</code>, <code>/dev/shm</code>).</li>
+    <li><strong>Tái neo thư mục làm việc (<code>chdir</code>):</strong> Sau khi thay cây mount, gọi lại <code>os.Chdir(workDir)</code> để con trỏ thư mục hiện tại trỏ qua lớp <code>vfsmount</code> mới thay vì giữ tham chiếu ẩn tới hệ tệp cũ trước khi mask.</li>
+    <li><strong>Xóa toàn bộ Capabilities:</strong> Gọi <code>dropAllCapabilities()</code> ngay khi công đoạn mount hoàn tất — vì từ giây này trở đi tiến trình không bao giờ cần <code>CAP_SYS_ADMIN</code> hay <code>CAP_SETPCAP</code> nữa.</li>
+    <li><strong>Bật <code>PR_SET_NO_NEW_PRIVS</code> và <code>PR_SET_DUMPABLE=0</code>:</strong> <code>NO_NEW_PRIVS</code> khóa vĩnh viễn mọi đường nâng quyền qua setuid/file capabilities và là điều kiện bắt buộc để một tiến trình không đặc quyền được phép cài bộ lọc Seccomp-BPF. Còn <code>PR_SET_DUMPABLE=0</code> chặn <code>ptrace</code>, core dump và ngăn tiến trình đọc ngược các tệp nhạy cảm trong <code>/proc/self/</code>.</li>
+    <li><strong>Áp đặt RLIMIT và nạp Seccomp-BPF:</strong> Khóa <code>RLIMIT_FSIZE</code>, <code>RLIMIT_CPU</code>, <code>RLIMIT_AS</code>, <code>RLIMIT_NPROC</code> (kết hợp cgroup v2 từ bên ngoài), sau đó gọi <code>prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &amp;prog)</code> để gắn chương trình classic BPF kiểm soát syscall.</li>
+    <li><strong>Tẩy sạch biến môi trường nội bộ rồi <code>syscall.Exec</code>:</strong> Loại bỏ mọi biến kiểm soát nội bộ trước khi <code>execve()</code> sang trình biên dịch/thực thi mã người dùng, tránh rò rỉ cấu hình qua <code>/proc/self/environ</code>.</li>
+  </ol>
+</section>
+
+<section id="seccomp-bpf-internals">
+  <h2>3. Giải phẫu bộ lọc Seccomp-BPF và bẫy Bypass cần chặn</h2>
+  <p><strong>Seccomp-BPF (Secure Computing Mode 2)</strong> cho phép tiến trình gắn một chương trình bytecode classic BPF (<code>struct sock_fprog</code>) chạy trực tiếp trong nhân Linux mỗi khi tiến trình hoặc con cháu gọi bất kỳ syscall nào. Kernel nạp cấu trúc <code>struct seccomp_data</code> (chứa <code>nr</code> ở offset 0, <code>arch</code> ở offset 4, và 6 thanh ghi tham số 64-bit <code>args[0..5]</code> từ offset 16) làm đầu vào cho bộ lọc để trả về một hành động: <code>SECCOMP_RET_ALLOW</code>, <code>SECCOMP_RET_ERRNO | errno</code>, <code>SECCOMP_RET_LOG</code> hoặc <code>SECCOMP_RET_KILL_PROCESS</code>.</p>
+  <p>Thiết kế bộ lọc Seccomp cho sandbox đa ngôn ngữ (Go, Python, Node.js, SQLite) phải đối phó với ba kỹ thuật vượt rào kinh điển:</p>
+  <ul>
+    <li><strong>Kiểm tra bắt buộc <code>AUDIT_ARCH</code> (offset 4):</strong> Trên CPU x86-64, bảng số syscall của ABI 32-bit (<code>int 0x80</code>) và x32 khác hoàn toàn 64-bit (ví dụ số syscall của <code>write</code> ở 32-bit lại là <code>stat</code> ở 64-bit). Nếu bộ lọc quên xác minh <code>arch == AUDIT_ARCH_X86_64</code> (hoặc <code>AUDIT_ARCH_AARCH64</code> trên ARM64), kẻ tấn công có thể gọi syscall bị cấm qua ABI 32-bit!</li>
+    <li><strong>Xử lý <code>clone3()</code> và lọc bitmask của <code>clone()</code>:</strong> Syscall hiện đại <code>clone3()</code> truyền cờ namespace bên trong một struct nằm trên bộ nhớ user-space mà Seccomp-BPF <strong>không thể dereference</strong> (nhằm tránh lỗ hổng TOCTOU). Cách xử lý chuẩn công nghiệp (được Docker, containerd và <code>isolation_linux.go</code> áp dụng) là <strong>trả về <code>ENOSYS</code> cho <code>clone3</code></strong> để glibc/Go runtime tự động lùi về dùng <code>clone()</code>, nơi cờ <code>args[0]</code> nằm trực tiếp trong thanh ghi và bộ lọc BPF dùng lệnh <code>BPF_JSET</code> kiểm tra mặt nạ <code>CLONE_NEW*</code> (<code>0x7e020080</code>) trả <code>EPERM</code> nếu mã người dùng cố mở thêm namespace lồng nhau (kể cả khi tạo thread thường vẫn được phép).</li>
+    <li><strong>Đóng lại đúng các syscall thiết lập sau khi dùng xong:</strong> Những syscall helper cần ở bước 2 như <code>mount</code>, <code>open_tree</code> (428), <code>move_mount</code> (429), <code>unshare</code> (272), <code>setns</code> (308), <code>capset</code> (126), cùng các syscall dễ khai thác kernel hoặc leo thang như <code>ptrace</code>, <code>bpf</code>, <code>perf_event_open</code>, <code>userfaultfd</code>, <code>memfd_create</code>, <code>execveat</code>, <code>keyctl</code> phải bị chặn ngay bằng <code>EPERM</code> trước khi chạy mã người dùng.</li>
+  </ul>
+  <pre><code class="language-go">// Trích mô hình classic BPF trong sandbox (linux/amd64):
+// 1) Khóa kiến trúc AUDIT_ARCH_X86_64  2) clone3 -&gt; ENOSYS  3) clone(CLONE_NEW*) -&gt; EPERM
+const (
+	auditArchX8664         = 0xc000003e
+	cloneNewNamespacesMask = 0x7e020080
+	seccompRetErrno        = 0x00050000
+	seccompRetAllow        = 0x7fff0000
+	nrClone                = 56
+	nrClone3               = 435
+	nrUnshare              = 272
+	nrOpenTree             = 428
+)
+
+// Bước 1: Kiểm tra arch tại offset 4 của struct seccomp_data
+ins := []sockFilter{
+	{code: bpfLD | bpfW | bpfABS, k: 4},
+	{code: bpfJMP | bpfJEQ | bpfK, jt: 1, jf: 0, k: auditArchX8664},
+	{code: bpfRET | bpfK, k: seccompRetErrno | uint32(syscall.EPERM)},
+
+	// Bước 2: Nạp số hiệu syscall tại offset 0
+	{code: bpfLD | bpfW | bpfABS, k: 0},
+
+	// Bước 3: Trả ENOSYS cho clone3 để runtime fallback an toàn về clone()
+	{code: bpfJMP | bpfJEQ | bpfK, jt: 0, jf: 1, k: nrClone3},
+	{code: bpfRET | bpfK, k: seccompRetErrno | uint32(syscall.ENOSYS)},
+
+	// Bước 4: Nếu là clone(), kiểm tra bitmask CLONE_NEW* tại args[0] (offset 16)
+	{code: bpfJMP | bpfJEQ | bpfK, jt: 0, jf: 4, k: nrClone},
+	{code: bpfLD | bpfW | bpfABS, k: 16},
+	{code: bpfJMP | bpfJSET | bpfK, jt: 0, jf: 1, k: cloneNewNamespacesMask},
+	{code: bpfRET | bpfK, k: seccompRetErrno | uint32(syscall.EPERM)},
+	{code: bpfRET | bpfK, k: seccompRetAllow},
+
+	// Bước 5: Chặn unshare / open_tree và danh sách syscall nguy hiểm
+	{code: bpfJMP | bpfJEQ | bpfK, jt: 0, jf: 1, k: nrUnshare},
+	{code: bpfRET | bpfK, k: seccompRetErrno | uint32(syscall.EPERM)},
+	{code: bpfJMP | bpfJEQ | bpfK, jt: 0, jf: 1, k: nrOpenTree},
+	{code: bpfRET | bpfK, k: seccompRetErrno | uint32(syscall.EPERM)},
+
+	// Bước 6: Cho phép các syscall runtime thông thường
+	{code: bpfRET | bpfK, k: seccompRetAllow},
+}</code></pre>
+</section>
+
+<section id="security-layers-tradeoffs">
+  <h2>4. So sánh các tầng khóa bảo mật Linux Kernel cho Workload</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Cơ chế</th>
+        <th>Phạm vi bảo vệ</th>
+        <th>Độ phức tạp vận hành</th>
+        <th>Điểm mù cần tầng khác bù đắp</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Linux Capabilities</strong></td>
+        <td>Cắt đặc quyền hệ thống tinh vi hơn mô hình UID 0</td>
+        <td>Thấp (<code>drop: ["ALL"]</code>)</td>
+        <td>Không chặn được syscall không cần quyền root nhưng có bug kernel (như <code>io_uring</code>, <code>userfaultfd</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>Seccomp-BPF</strong></td>
+        <td>Chặn/lọc từng syscall và thanh ghi tham số ngay tại ranh giới kernel</td>
+        <td>Trung bình (phụ thuộc kiến trúc amd64/arm64)</td>
+        <td>Không đọc được con trỏ bộ nhớ user-space (path tệp, struct <code>clone3</code>)</td>
+      </tr>
+      <tr>
+        <td><strong>LSM (AppArmor / SELinux / Landlock)</strong></td>
+        <td>Kiểm soát truy cập theo đường dẫn tệp, nhãn đối tượng và socket trong kernel</td>
+        <td>Cao (AppArmor/SELinux phụ thuộc host); Landlock tự đăng ký từ user-space</td>
+        <td>Không thay thế được việc cô lập PID/Network/Resource quota</td>
+      </tr>
+      <tr>
+        <td><strong>MicroVM (Firecracker / gVisor)</strong></td>
+        <td>Tách hẳn nhân Linux (guest kernel hoặc user-space kernel)</td>
+        <td>Cao nhất (cần KVM hoặc chi phí dịch syscall)</td>
+        <td>Phù hợp khi chạy mã hoàn toàn thù địch đòi hỏi ranh giới phần cứng</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="failure-modes">
+  <h2>5. Các lỗi nghiêm trọng khi triển khai Capabilities và Seccomp</h2>
+  <ul>
+    <li><strong>Trả <code>EPERM</code> thay vì <code>ENOSYS</code> cho <code>clone3</code> làm sập runtime mới:</strong> Khi glibc 2.34+ gọi <code>clone3()</code> để tạo thread mới, nó chỉ kích hoạt nhánh fallback sang <code>clone()</code> nếu kernel trả về <code>ENOSYS</code>. Nếu bộ lọc Seccomp trả <code>EPERM</code> cho <code>clone3</code>, mọi lời gọi tạo thread trong Python/Node.js lập tức thất bại và làm sập chương trình người dùng.</li>
+    <li><strong>Không chạy Startup Fail-Closed Probe khi triển khai trên cụm Kubernetes có Seccomp/AppArmor riêng:</strong> Một số node Linux (như Ubuntu 24.04 bật <code>kernel.apparmor_restrict_unprivileged_userns=1</code> hoặc Pod dùng <code>seccompProfile: RuntimeDefault</code>) sẽ chặn chính lời gọi <code>unshare</code>/<code>open_tree</code> mà sandbox helper cần lúc thiết lập. Nếu service vẫn báo <code>/readyz 200 OK</code> và âm thầm tắt namespace fallback, mã không tin cậy sẽ chạy trần không cô lập! <em>Khắc phục:</em> chạy <code>ProbeNamespaceSupport()</code> lúc khởi động để tự kiểm thử toàn bộ chuỗi (PID 1 duy nhất trong <code>/proc</code>, ẩn sibling dir, ghi vào RO bind bị từ chối, <code>unshare</code> và <code>open_tree</code> sau seccomp trả <code>EPERM</code>) và fail-closed nếu bất kỳ chốt kiểm nào hỏng.</li>
+    <li><strong>Quên giữ lại cờ mount hiện có khi remount Read-Only:</strong> Trong User Namespace không đặc quyền, lệnh <code>mount("", target, "", MS_BIND|MS_REMOUNT|MS_RDONLY, "")</code> sẽ thất bại với <code>EPERM</code> nếu đường dẫn gốc vốn đang có các cờ khóa như <code>MS_NOSUID</code>, <code>MS_NODEV</code>, <code>MS_NOEXEC</code> mà bạn vô tình cố gỡ đi. <em>Khắc phục:</em> đọc trước <code>statfs(target)</code> và bảo toàn nguyên vẹn mặt nạ cờ <code>MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME</code> khi remount chỉ đọc.</li>
+    <li><strong>Cài Seccomp mà quên <code>PR_SET_NO_NEW_PRIVS</code> hoặc để sót biên dịch khác kiến trúc:</strong> Không bật <code>NO_NEW_PRIVS</code> khiến tiến trình non-root bị kernel từ chối cài Seccomp với <code>EACCES</code>; còn viết cứng số hiệu syscall amd64 chạy trên máy ARM64 (nơi bảng syscall hoàn toàn khác) sẽ chặn nhầm <code>read</code>/<code>write</code> hoặc bỏ lọt <code>mount</code>. <em>Khắc phục:</em> luôn tách tệp build theo kiến trúc (<code>seccomp_amd64.go</code>, <code>seccomp_arm64.go</code>) và kiểm tra đúng hằng số <code>AUDIT_ARCH</code> tương ứng.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Nguyên tắc Fail-Closed cho Sandbox Production:</strong> Bảo mật ở mức kernel không cho phép "chế độ giảm cấp im lặng". Nếu host không hỗ trợ unprivileged user namespace, cgroups v2 hoặc bộ lọc seccomp gặp lỗi nạp, dịch vụ thực thi mã phải từ chối nhận job (<code>/readyz</code> trả 503) thay vì âm thầm chạy mã người dùng bên ngoài lớp cô lập.</div>
+
+<section id="checklist">
+  <h2>6. Checklist triển khai Capabilities &amp; Seccomp-BPF cho Sandbox</h2>
+  <ul class="checklist">
+    <li>Xóa sạch toàn bộ 5 tập capability (<code>Ambient</code>, <code>Bounding</code>, <code>Effective</code>, <code>Permitted</code>, <code>Inheritable</code>) trước khi <code>execve()</code> mã đích.</li>
+    <li>Bật <code>PR_SET_NO_NEW_PRIVS=1</code> và <code>PR_SET_DUMPABLE=0</code> đồng thời tẩy sạch biến môi trường kiểm soát nội bộ trước khi bàn giao tiến trình.</li>
+    <li>Luôn kiểm tra <code>AUDIT_ARCH</code> ở lệnh đầu tiên của bộ lọc Seccomp-BPF và tách bảng số syscall riêng cho <code>amd64</code> và <code>arm64</code>.</li>
+    <li>Trả <code>ENOSYS</code> cho <code>clone3()</code> và lọc bitmask <code>CLONE_NEW*</code> trên <code>clone()</code> để chặn tạo nested namespace mà không làm hỏng tạo thread thông thường.</li>
+    <li>Tích hợp bài kiểm thử khởi động fail-closed (kiểu <code>ProbeNamespaceSupport</code>) xác minh trực tiếp bằng hành vi thật (<code>/proc</code>, RO bind, sibling masking, <code>unshare/open_tree -&gt; EPERM</code>).</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://docs.kernel.org/userspace-api/seccomp_filter.html">The Linux Kernel Documentation: Seccomp BPF (SECure COMPuting with filters)</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man7/capabilities.7.html">Linux man-pages: capabilities(7) — Overview of Linux capabilities</a></li>
+    <li><a href="https://man7.org/linux/man-pages/man2/prctl.2.html">Linux man-pages: prctl(2) — PR_SET_NO_NEW_PRIVS, PR_SET_DUMPABLE &amp; PR_CAPBSET_DROP</a></li>
+    <li><a href="https://kubernetes.io/docs/tutorials/security/seccomp/">Kubernetes Documentation: Restrict a Container's Syscalls with seccomp</a></li>
+  </ul>
+</section>

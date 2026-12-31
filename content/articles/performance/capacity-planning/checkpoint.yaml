@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-16-performance-engineering-13-capacity-planning
+article_slug: articles/performance/capacity-planning
+title: "Capacity Planning Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "internals"
+    prompt: "A single Go pod sustains 4,000 RPS while staying under your p99 < 80ms SLO. Using Base Replicas = ceil(Peak RPS / (Sustainable RPS × Target Utilization)), why do capacity plans target 55–65% utilization instead of running pods at 90–95% of knee-point RPS?"
+    prompt_vi: "Một pod Go đơn lẻ đạt năng lực bền vững 4.000 RPS mà vẫn giữ p99 dưới SLO 80ms. Với công thức Base Replicas = ceil(Peak RPS / (Sustainable RPS × Target Utilization)), vì sao kế hoạch capacity thường đặt target utilization ở 55–65% thay vì vận hành pod sát ngưỡng 90–95% của knee point?"
+    options:
+      - "Because Go's scheduler halts all goroutines once container CPU utilization crosses 65%"
+      - "To absorb four physical production realities: multi-second micro-bursts, rolling-deploy capacity dips, losing 1 Availability Zone (33% capacity loss in 3-AZ clusters), and 60–180s HPA/Cluster Autoscaler scale lag"
+      - "Because Kubernetes HPA forbids setting averageUtilization higher than 65% on autoscaling/v2 manifests"
+      - "Because Sustainable RPS is measured at daily average load, which already includes a 10x flash-sale multiplier"
+    options_vi:
+      - "Vì bộ lập lịch của Go sẽ dừng toàn bộ goroutine khi mức dùng CPU container vượt qua 65%"
+      - "Để hấp thụ bốn biến động vật lý luôn xảy ra trên production: micro-burst vài giây, hụt công suất lúc rolling deploy, sự cố mất 1 Availability Zone (hụt 33% trên cụm 3 AZ) và độ trễ 60–180 giây của HPA/Cluster Autoscaler"
+      - "Vì Kubernetes HPA cấm khai báo averageUtilization cao hơn 65% trong cấu hình autoscaling/v2"
+      - "Vì Sustainable RPS được đo theo trung bình ngày nên đã tự nhân sẵn hệ số 10 cho các đợt flash sale"
+    correct_index: 1
+    explanation: "Sustainable throughput is the max RPS that still satisfies SLO (not collapse RPS), and 55–65% target utilization leaves mandatory headroom for short micro-bursts, rolling deploys, N-1 AZ failures, and node/pod autoscaling lag."
+    explanation_vi: "Sustainable throughput là mức RPS tối đa vẫn giữ p99 dưới SLO (không phải cực đại lúc sụp đổ), còn mức utilization mục tiêu 55–65% chừa khoảng đệm bắt buộc cho micro-burst, rolling deploy, chịu lỗi mất 1 AZ và độ trễ mở rộng của HPA/node."
+  - id: q2
+    section_anchor: "pitfalls"
+    prompt: "A 3-AZ cluster runs Go API pods at 75% utilization per AZ with HPA configured up to maxReplicas: 50, backed by a PostgreSQL primary with max_connections = 300. What two catastrophic failure scenarios does this capacity plan miss?"
+    prompt_vi: "Một cụm 3 AZ đang chạy các pod Go API ở mức 75% tải trên mỗi AZ, cấu hình HPA tăng tối đa maxReplicas: 50, phía sau là PostgreSQL primary có max_connections = 300. Kế hoạch capacity này đang bỏ sót hai kịch bản sụp đổ nghiêm trọng nào?"
+    options:
+      - "Stateful databases automatically shard writes horizontally when HPA adds pods, and 3-AZ clusters distribute load at 50% per surviving AZ"
+      - "HPA scaleDown stabilizationWindowSeconds: 300 causes immediate OOMKills during idle nights, and Go pods cannot run across 3 AZs"
+      - "Losing 1 AZ only raises surviving AZ load to 85%, while PostgreSQL silently queues extra connections without impact"
+      - "Losing 1 AZ immediately pushes the two surviving AZs to 75% × 1.5 = 112.5% load (cascading collapse), and scaling stateless pods linearly to 50 can exhaust PostgreSQL max_connections or write capacity—accelerating a database outage"
+    options_vi:
+      - "Cơ sở dữ liệu stateful tự động shard lệnh ghi theo chiều ngang khi HPA thêm pod, và cụm 3 AZ chỉ phân bổ tải về mức 50% trên mỗi AZ còn lại"
+      - "Cấu hình scaleDown stabilizationWindowSeconds: 300 gây OOMKill ngay trong đêm ít tải, và pod Go không thể chạy trên 3 AZ"
+      - "Mất 1 AZ chỉ đẩy tải 2 AZ còn lại lên 85%, còn PostgreSQL âm thầm xếp hàng các kết nối vượt trần mà không ảnh hưởng gì"
+      - "Mất 1 AZ lập tức đẩy tải trên 2 AZ còn lại lên 75% × 1,5 = 112,5% gây sụp đổ dây chuyền, đồng thời scale ngang pod stateless lên 50 có thể làm cạn max_connections hoặc năng lực ghi của PostgreSQL khiến DB sập nhanh hơn"
+    correct_index: 3
+    explanation: "On 3 AZs, losing 1 AZ multiplies remaining load by 1.5x (75% -> 112.5%, past saturation). Meanwhile stateful layers (PostgreSQL primary, Redis hot keys, NAT/conntrack, third-party quotas) do not scale linearly with pod count—you must validate maxReplicas against every downstream quota."
+    explanation_vi: "Trên cụm 3 AZ, mất 1 AZ nhân tải 2 AZ còn lại lên 1,5 lần (75% thành 112,5%, vượt ngưỡng sập). Đồng thời các tầng stateful (PostgreSQL primary, Redis, NAT/conntrack, hạn mức đối tác) không scale tuyến tính theo số pod nên phải đối chiếu maxReplicas với mọi trần phía dưới."
+  - id: q3
+    section_anchor: "checklist"
+    prompt: "Why should you combine explicit minReplicas headroom, edge load shedding / rate limiting, and periodic p95-utilization right-sizing rather than relying solely on a low minReplicas + HPA or over-provisioning at 10% utilization forever?"
+    prompt_vi: "Vì sao bạn nên kết hợp mức minReplicas đủ headroom, cơ chế load shedding/rate limit ở biên và rà soát right-sizing định kỳ theo p95 utilization thay vì đặt minReplicas thật thấp để trông chờ HPA hoặc chạy mãi ở mức 10% tải?"
+    options:
+      - "HPA cannot react in seconds to sudden spikes (making minReplicas headroom and edge load shedding essential to avoid total collapse), while periodic p95 right-sizing trims excessive idle cost without violating N-1 AZ resilience"
+      - "Because load shedding allows HPA to bypass Cluster Autoscaler and create new cloud VMs in under 200 milliseconds"
+      - "Because running at 10% utilization causes Go's garbage collector to enter a 50% CPU thrashing death spiral"
+      - "Because right-sizing removes the need to measure 1-instance sustainable throughput under load tests"
+    options_vi:
+      - "HPA không thể phản ứng trong vài giây trước đợt spike đột ngột (nên cần sẵn headroom qua minReplicas và load shedding ở biên để tránh sập toàn cục), còn right-sizing định kỳ theo p95 giúp cắt chi phí dư thừa mà vẫn giữ yêu cầu chịu lỗi N-1 AZ"
+      - "Vì load shedding giúp HPA bỏ qua Cluster Autoscaler và khởi tạo máy ảo cloud mới trong dưới 200 mili giây"
+      - "Vì chạy ở mức 10% utilization khiến garbage collector của Go rơi vào vòng xoáy thrashing 50% CPU"
+      - "Vì right-sizing loại bỏ hoàn toàn nhu cầu đo năng lực bền vững của 1 instance bằng load test"
+    correct_index: 0
+    explanation: "HPA lags behind second-scale traffic spikes, so baseline minReplicas headroom plus controlled load shedding protects system availability; quarterly right-sizing against 30-day p95 utilization and N-1 AZ requirements keeps cloud spend disciplined."
+    explanation_vi: "HPA luôn có độ trễ trước các đột biến tính bằng giây nên cần minReplicas đủ đệm kết hợp từ chối tải vượt trần có kiểm soát; rà soát right-sizing định kỳ theo p95 30 ngày và tiêu chuẩn N-1 AZ giữ cân bằng giữa độ tin cậy và chi phí."

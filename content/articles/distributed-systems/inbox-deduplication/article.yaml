@@ -7,16 +7,22 @@ category: transactions
 tags:
 - distributed-systems
 - transactions
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: distributed-transactions
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-transactions
+prerequisites:
+- season-12-distributed-transactions-03-transactional-outbox
+related:
+- season-12-distributed-transactions-05-saga-basics
+- season-12-distributed-transactions-06-orchestration
+checkpoint_id: articles/distributed-systems/inbox-deduplication
 status: published
 url: /articles/distributed-systems/inbox-deduplication/
 authors:
 - tiecont
 legacy_urls:
 - /season-12-distributed-transactions/04-inbox-deduplication.html
+created_at: '2026-01-24'
+updated_at: '2026-12-05'
 schema_version: 1

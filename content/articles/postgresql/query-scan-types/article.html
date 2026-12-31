@@ -1,5 +1,99 @@
-<p class="lead">Phần lớn database code là boundary mapping: row PostgreSQL thành Go type. Boundary rõ giúp SQL vẫn mạnh mà domain không phụ thuộc database representation.</p><h2 id="1-queryrow-vs-query">1. QueryRow vs Query</h2><p>Dùng QueryRow khi kỳ vọng tối đa một row; Query cho stream nhiều rows và luôn đóng rows.</p><h2 id="2-scan-explicit">2. Scan explicit</h2><pre><span class="code-label">go</span><code>var u User
-err := db.QueryRowContext(ctx, `
-    SELECT id, email, created_at
-    FROM users WHERE id = $1
-`, id).Scan(&amp;u.ID, &amp;u.Email, &amp;u.CreatedAt)</code></pre><h2 id="3-null">3. NULL</h2><p>Có thể dùng <code>sql.NullString</code>, pointers hoặc pgtype tùy boundary. Domain type không nhất thiết phải mang database nullable wrappers.</p><h2 id="4-parameterization">4. Parameterization</h2><p>Dùng placeholders cho values. Không concatenate user input vào SQL string.</p><div class="callout warn"><strong>SQL injection</strong>Parameterized values bảo vệ dữ liệu. Dynamic identifiers như sort column cần allowlist riêng.</div><h2 id="takeaways">Điểm cần nhớ</h2><ul class="checklist"><li>Scan là schema boundary.</li><li>NULL cần mapping rõ.</li><li>Parameterize values; allowlist identifiers.</li></ul><div class="callout good"><strong>Bài tập thực hành</strong>Viết repository FindUserByID và ListUsers có sort field allowlist.</div>
+<p class="lead">Phần lớn mã truy cập database là lớp biên chuyển đổi (boundary mapping) giữa bản ghi PostgreSQL và Go struct. Giữ ranh giới này tường minh giúp SQL phát huy tối đa sức mạnh mà tầng domain không bị phụ thuộc chi tiết driver.</p>
+
+<h2 id="1-queryrow-vs-query">1. QueryRow vs Query</h2>
+<p>Dùng <code>QueryRow</code> khi kỳ vọng tối đa một dòng và dịch <code>pgx.ErrNoRows</code> / <code>sql.ErrNoRows</code> thành lỗi domain (như <code>ErrNotFound</code>) ngay tại repository. Dùng <code>Query</code> khi đọc nhiều dòng: luôn gọi <code>defer rows.Close()</code> và <strong>bắt buộc kiểm tra <code>rows.Err()</code> sau vòng <code>rows.Next()</code></strong> để không nuốt lỗi mạng hoặc timeout giữa chừng.</p>
+
+<figure class="figure"><svg viewBox="0 0 720 220" role="img" aria-label="Biên ánh xạ dữ liệu giữa PostgreSQL wire types và Go domain struct"><defs><marker id="map-arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#0284c7"/></marker></defs><rect x="4" y="4" width="712" height="212" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/><text x="360" y="28" text-anchor="middle" fill="#0f172a" font-size="15" font-weight="800">Ranh giới ánh xạ: PostgreSQL Row → Repository Scan → Go Domain</text><rect x="24" y="52" width="184" height="134" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/><text x="116" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">PostgreSQL Tuple</text><text x="116" y="100" text-anchor="middle" fill="#92400e" font-size="11">id: bigint / uuid</text><text x="116" y="120" text-anchor="middle" fill="#92400e" font-size="11">email: text (NOT NULL)</text><text x="116" y="140" text-anchor="middle" fill="#92400e" font-size="11">deleted_at: timestamptz NULL</text><text x="116" y="160" text-anchor="middle" fill="#92400e" font-size="11">amount_cents: bigint</text><path d="M208 119 L250 119" stroke="#0284c7" stroke-width="2" marker-end="url(#map-arr)"/><rect x="258" y="52" width="204" height="134" rx="10" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/><text x="360" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Repository Boundary</text><text x="360" y="100" text-anchor="middle" fill="#0369a1" font-size="11">1. Explicit SELECT cols</text><text x="360" y="120" text-anchor="middle" fill="#0369a1" font-size="11">2. $1 params + sort allowlist</text><text x="360" y="140" text-anchor="middle" fill="#0369a1" font-size="11">3. pgtype / sql.Null* → *T</text><text x="360" y="160" text-anchor="middle" fill="#0369a1" font-size="11">4. defer rows.Close + rows.Err()</text><path d="M462 119 L504 119" stroke="#0284c7" stroke-width="2" marker-end="url(#map-arr)"/><rect x="512" y="52" width="184" height="134" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/><text x="604" y="76" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">Go Domain Struct</text><text x="604" y="100" text-anchor="middle" fill="#166534" font-size="11">ID int64</text><text x="604" y="120" text-anchor="middle" fill="#166534" font-size="11">Email string</text><text x="604" y="140" text-anchor="middle" fill="#166534" font-size="11">DeletedAt *time.Time (UTC)</text><text x="604" y="160" text-anchor="middle" fill="#166534" font-size="11">AmountCents int64</text></svg><figcaption>Tầng repository chuẩn hóa kiểu dữ liệu và NULL để domain struct giữ nguyên tính thuần Go.</figcaption></figure>
+
+<h2 id="2-scan-explicit">2. Scan explicit và allowlist sắp xếp</h2>
+<p>Cấm dùng <code>SELECT *</code> vì migration thêm cột trong lúc rolling deploy sẽ làm lệch số cột trong <code>Scan</code>:</p>
+<pre><span class="code-label">go</span><code class="language-go">var allowedSort = map[string]string{
+    "created_desc": "created_at DESC, id DESC",
+    "email_asc":    "email ASC, id ASC",
+}
+
+func (r *UserRepo) ListByOrg(ctx context.Context, orgID int64, sortKey string, limit int) ([]User, error) {
+    orderBy, ok := allowedSort[sortKey]
+    if !ok { orderBy = allowedSort["created_desc"] }
+    q := "SELECT id, email, bio, deleted_at FROM users WHERE org_id = $1 ORDER BY " + orderBy + " LIMIT $2"
+    rows, err := r.pool.Query(ctx, q, orgID, limit)
+    if err != nil { return nil, err }
+    defer rows.Close()
+
+    out := make([]User, 0, limit)
+    for rows.Next() {
+        var u User
+        var bio pgtype.Text
+        if err := rows.Scan(&amp;u.ID, &amp;u.Email, &amp;bio, &amp;u.DeletedAt); err != nil { return nil, err }
+        if bio.Valid { u.Bio = &amp;bio.String }
+        out = append(out, u)
+    }
+    return out, rows.Err()
+}</code></pre>
+
+<h2 id="3-null">3. Xử lý NULL, tiền tệ và thời gian</h2>
+<p>Cột nullable cần map qua <code>pgtype.*</code>, <code>sql.Null*</code> hoặc pointer ở biên repository. Đặc biệt, tuyệt đối không map <code>NUMERIC</code> tiền tệ sang <code>float64</code> (sai số nhị phân — hãy dùng <code>BIGINT</code> minor units hoặc decimal), và luôn dùng <code>TIMESTAMPTZ</code> ở UTC thay vì <code>TIMESTAMP</code> không múi giờ.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Cách xử lý NULL</th>
+      <th>Phân biệt NULL và rỗng</th>
+      <th>Allocation</th>
+      <th>Vị trí phù hợp</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>pgtype.*</code> / <code>sql.Null*</code></td>
+      <td>Có (<code>Valid</code>)</td>
+      <td>Thấp (stack)</td>
+      <td>Biến tạm khi scan ở repository</td>
+    </tr>
+    <tr>
+      <td>Pointer (<code>*string</code>, <code>*time.Time</code>)</td>
+      <td>Có (<code>nil</code> vs zero)</td>
+      <td>Heap khi non-NULL</td>
+      <td>Trường optional trên domain / JSON</td>
+    </tr>
+    <tr>
+      <td><code>COALESCE(col, '')</code></td>
+      <td>Không</td>
+      <td>Thấp nhất</td>
+      <td>Khi nghiệp vụ coi NULL giống hệt rỗng</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="4-parameterization">4. Parameterization</h2>
+<p>Placeholder <code>$1, $2</code> truyền dữ liệu tách khỏi cú pháp SQL qua gói <code>Bind</code>. Tên cột, tên bảng hay chiều <code>ORDER BY</code> không bind được bằng placeholder nên phải ánh xạ qua <code>map</code> allowlist cứng.</p>
+<div class="callout warn"><strong>SQL injection</strong>Parameterized values bảo vệ phần dữ liệu. Dynamic identifiers như cột sắp xếp luôn cần allowlist riêng.</div>
+
+<section id="failure-modes">
+  <h2 id="su-co-production">5. Sự cố production thường gặp</h2>
+  <h3>5.1. Cắt cụt dữ liệu âm thầm vì bỏ qua <code>rows.Err()</code></h3>
+  <p><strong>Nguyên nhân:</strong> Đứt mạng hoặc chạm <code>statement_timeout</code> ở dòng 400 khiến <code>rows.Next()</code> trả <code>false</code> sớm. <strong>Tín hiệu:</strong> Log PG có <code>canceling statement due to statement timeout</code> nhưng API trả 200 OK thiếu dòng. <strong>Khắc phục:</strong> Luôn kiểm tra <code>rows.Err()</code> sau vòng lặp và bật <code>rowserrcheck</code>.</p>
+
+  <h3>5.2. Rolling deploy vỡ <code>Scan</code> do dùng <code>SELECT *</code></h3>
+  <p><strong>Nguyên nhân:</strong> Migration thêm cột chạy trước khi pod cũ tắt khiến số cột trả về thừa so với đích <code>Scan</code>. <strong>Tín hiệu:</strong> Lỗi <code>expected N destination arguments</code> bùng phát ngay lúc deploy. <strong>Khắc phục:</strong> Cấm <code>SELECT *</code>, liệt kê cột tường minh hoặc sinh code bằng <code>sqlc</code>.</p>
+
+  <h3>5.3. Lệch đối soát tiền tệ và múi giờ</h3>
+  <p><strong>Nguyên nhân:</strong> Map <code>NUMERIC</code> vào <code>float64</code> hoặc lưu <code>TIMESTAMP</code> không timezone. <strong>Tín hiệu:</strong> Lệch vài xu khi cộng dồn, lệch giờ khi đổi <code>SHOW timezone</code>. <strong>Khắc phục:</strong> Dùng <code>BIGINT</code> minor units / decimal và chuẩn hóa <code>TIMESTAMPTZ</code> ở UTC.</p>
+</section>
+
+<h2 id="takeaways">Điểm cần nhớ</h2>
+<ul class="checklist">
+  <li><code>Scan</code> là schema boundary — luôn liệt kê tường minh cột cần đọc.</li>
+  <li>Gói <code>pgtype</code>/<code>sql.Null*</code> ở tầng repository; không kéo vào domain model.</li>
+  <li>Parameterize mọi giá trị bằng <code>$1</code> và dùng allowlist tĩnh cho mọi dynamic identifier.</li>
+</ul>
+
+<div class="callout warn">
+  <strong>Checklist trước khi lên production</strong> Kiểm chứng đầy đủ các tiêu chí vận hành dưới đây trong môi trường staging và pipeline CI trước khi bật lưu lượng thật trên production.</div>
+<ul class="checklist">
+    <li>Không còn <code>SELECT *</code> hay nối chuỗi từ input người dùng trong truy vấn SQL.</li>
+    <li>Mọi <code>Query</code> đều có <code>defer rows.Close()</code> và trả về <code>rows.Err()</code>; bật <code>rowserrcheck</code> trong CI.</li>
+    <li>Tất cả cột tiền dùng <code>BIGINT</code>/<code>NUMERIC</code> (cấm <code>float64</code>) và mọi mốc thời gian dùng <code>TIMESTAMPTZ</code>.</li>
+  </ul>
+
+<div class="sources"><h3>Đọc thêm</h3><ul><li><a href="https://www.postgresql.org/docs/current/datatype.html" target="_blank" rel="noopener">PostgreSQL Data Types</a></li><li><a href="https://pkg.go.dev/database/sql#Rows.Err" target="_blank" rel="noopener">Go database/sql Rows.Err</a></li></ul></div>

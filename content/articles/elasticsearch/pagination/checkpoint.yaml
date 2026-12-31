@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-22-elasticsearch-deep-dive-10-pagination
+article_slug: articles/elasticsearch/pagination
+title: "Pagination: from/size vs search_after Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: why-offset-fails
+    prompt: "Why does deep offset pagination with from=50000 and size=20 across a 10-shard index exhaust Coordinating Node memory and trigger Elasticsearch's default 10,000 result window cap?"
+    prompt_vi: "Vì sao phân trang sâu bằng from=50000 và size=20 trên một index có 10 shard lại làm cạn bộ nhớ Coordinating Node và bị chặn bởi giới hạn mặc định 10,000 của Elasticsearch?"
+    options:
+      - "from/size forces every shard to decompress all _source documents into the JVM young generation sequentially"
+      - "Each of the 10 shards must build and return a priority queue of from+size (50,020) sorted entries, forcing the Coordinating Node to merge 500,200 items in heap only to discard the first 50,000"
+      - "Elasticsearch opens a separate Point in Time snapshot per page offset and never releases it"
+      - "from/size disables the Inverted Index and falls back to full table scans once from exceeds 1,000"
+    options_vi:
+      - "from/size ép từng shard giải nén tuần tự toàn bộ _source document vào JVM young generation"
+      - "Mỗi shard trong 10 shard phải dựng và gửi về hàng đợi ưu tiên gồm from+size (50,020) phần tử, buộc Coordinating Node trộn 500,200 mục trên heap rồi vứt bỏ 50,000 mục đầu"
+      - "Elasticsearch mở một Point in Time snapshot mới cho mỗi mốc offset và không bao giờ giải phóng"
+      - "from/size tắt Inverted Index và quay về quét toàn bộ bảng ngay khi from vượt quá 1,000"
+    correct_index: 1
+    explanation: "Distributed sorting without a cursor requires every shard to return its top (from + size) hits so the coordinator can globally merge them, scaling memory and network linearly as O(shards * (from + size)). That is why index.max_result_window defaults to 10,000."
+    explanation_vi: "Sắp xếp phân tán không có cursor buộc mỗi shard trả về top (from + size) kết quả để Coordinating Node trộn toàn cục, làm chi phí RAM và mạng tăng theo O(shards * (from + size)). Đó là lý do index.max_result_window mặc định khóa ở 10,000."
+  - id: q2
+    section_anchor: failure-modes
+    prompt: "A developer replaces from/size with search_after sorted only by created_at desc. Users report missing records between pages, and another batch job leaks Point in Time (PIT) handles with keep_alive=30m on every page-1 request. What are the two bugs?"
+    prompt_vi: "Một lập trình viên thay from/size bằng search_after nhưng chỉ sort theo created_at desc. Người dùng báo bị mất bản ghi giữa các trang, đồng thời đĩa cluster cạn nhanh do tạo PIT mới với keep_alive=30m ở mỗi request trang 1. Hai lỗi này là gì?"
+    options:
+      - "search_after requires index.max_result_window to be raised above 100,000, and PITs block all incoming writes"
+      - "created_at cannot be sorted via Doc Values, and PIT keeps documents permanently inside the translog"
+      - "Sorting without a unique tie-breaker drops records sharing identical created_at timestamps, and leaking long-lived PITs pins old merged Lucene segments on disk preventing space reclamation"
+      - "search_after skips shard 0 unless scroll API is enabled simultaneously alongside PIT"
+    options_vi:
+      - "search_after yêu cầu nâng index.max_result_window trên 100,000, còn PIT sẽ khóa toàn bộ thao tác ghi mới"
+      - "created_at không thể sort bằng Doc Values, còn PIT giữ vĩnh viễn các document trong translog"
+      - "Sort thiếu trường tie-breaker duy nhất làm âm thầm bỏ sót các bản ghi trùng created_at, còn rò rỉ PIT sống lâu giữ chặt các Lucene segment cũ sau khi merge khiến đĩa không thể giải phóng"
+      - "search_after bỏ qua shard 0 trừ khi bật đồng thời cả scroll API đi kèm PIT"
+    correct_index: 2
+    explanation: "search_after needs a unique monotonic tie-breaker (such as _shard_doc with PIT or a unique id field) so equal timestamps are never skipped. PITs hold segment file references for snapshot consistency, so they must use short keep_alive (30s–2m), be reused across pages, and be closed via DELETE /_pit when done."
+    explanation_vi: "search_after bắt buộc có tie-breaker duy nhất (như _shard_doc khi dùng PIT hoặc trường id) để không bỏ sót bản ghi trùng timestamp. PIT giữ tham chiếu tới các file segment cũ để duy trì snapshot nhất quán, nên phải đặt keep_alive ngắn (30s–2m), tái sử dụng qua các trang và đóng bằng DELETE /_pit khi xong."
+  - id: q3
+    section_anchor: pagination-comparison
+    prompt: "Which pagination strategy should a public marketplace API expose for infinite scroll and bot protection without risking heap exhaustion?"
+    prompt_vi: "Chiến lược phân trang nào nên dùng cho một Marketplace API công khai có infinite scroll và cần chống bot cào trang sâu mà không gây tràn heap?"
+    options:
+      - "Use the legacy Scroll API for all user-facing HTTP requests because scroll contexts are stateless"
+      - "Raise index.max_result_window to 1,000,000 and add more heap to the Coordinating Nodes"
+      - "Fetch all matching document IDs in a single size: 500000 query and slice pages in Go memory"
+      - "Keep index.max_result_window at 10,000, cap shallow from/size pages at the API gateway (e.g., max 50 pages), and use search_after (+ short-lived PIT when snapshot consistency is required) encoded as an opaque base64 cursor"
+    options_vi:
+      - "Dùng Scroll API cũ cho toàn bộ HTTP request hướng người dùng vì scroll context không lưu trạng thái"
+      - "Nâng index.max_result_window lên 1,000,000 và tăng thêm RAM Heap cho các Coordinating Node"
+      - "Lấy toàn bộ ID khớp trong một truy vấn size: 500000 duy nhất rồi cắt trang trên RAM của dịch vụ Go"
+      - "Giữ nguyên index.max_result_window ở 10,000, chặn giới hạn trang nông cho from/size tại API gateway (vd tối đa 50 trang), và dùng search_after (+ PIT ngắn hạn khi cần snapshot nhất quán) mã hóa thành opaque base64 cursor"
+    correct_index: 3
+    explanation: "Scroll API is deprecated for user-facing search and retains heavy search contexts. Capping shallow offset jumps at the gateway while using search_after (with an opaque cursor and unique tie-breaker) keeps memory O(size) per page regardless of depth."
+    explanation_vi: "Scroll API không được dùng cho traffic người dùng vì giữ search context nặng nề. Giới hạn trang nông ở gateway kết hợp search_after (dùng opaque cursor và tie-breaker duy nhất) giữ chi phí bộ nhớ O(size) ở mọi độ sâu trang."

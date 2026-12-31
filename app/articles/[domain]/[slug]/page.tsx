@@ -4,13 +4,18 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import {
   ArticleHeader,
   ArticleNavigation,
-  ArticleTableOfContents,
   Breadcrumbs,
   PrerequisiteList,
   RelatedContent,
 } from '@/features/content/components/content';
+import {
+  ArticleReadingBar,
+  ArticleReadingTools,
+  ArticleTocScrollspy,
+} from '@/features/content/components/article-reading-controls';
 import { BlockRenderer, isContentBlock } from '@/features/content-renderer';
 import { ArticlePathTracker } from '@/features/progress/components/learning-progress';
+import { ArticleCheckpointWidget } from '@/features/progress/components/article-checkpoint';
 import { SiteShell } from '@/components/site-shell';
 import {
   getPublishedArticleRedirect,
@@ -21,7 +26,7 @@ import { loadCatalog, pathSequence } from '@/lib/content/loader';
 import { canonicalUrl } from '@/lib/content/urls';
 import { getLab } from '@/lib/labs/registry';
 import { sitePath } from '@/lib/site-path';
-import { recommendPracticeExercise } from '@/features/submissions/exercises';
+import { recommendPracticeExercises } from '@/features/submissions/exercises';
 
 type Props = {
   params: Promise<{ domain: string; slug: string }>;
@@ -115,6 +120,7 @@ export default async function ArticlePage({ params, searchParams }: Props) {
 
   return (
     <SiteShell>
+      <ArticleReadingBar />
       <main
         id="main"
         className="page-shell article-page"
@@ -144,6 +150,7 @@ export default async function ArticlePage({ params, searchParams }: Props) {
         />
         <ArticleHeader
           articleId={articleId}
+          articleSlug={articleSlug}
           eyebrow={eyebrow || 'Article'}
           title={content.document.title}
           description={content.document.description}
@@ -151,13 +158,14 @@ export default async function ArticlePage({ params, searchParams }: Props) {
           statusDate={content.publishedAt.slice(0, 10)}
           statusLabel="Published"
         />
+        <ArticleReadingTools articleSlug={articleSlug} articleTitle={content.document.title} />
         <div className="article-layout">
           <aside className="article-sidebar">
-            <ArticleTableOfContents headings={documentHeadings(content)} />
+            <ArticleTocScrollspy headings={documentHeadings(content)} />
             {selectedPath && selectedModule ? (
               <>
                 <ArticlePathTracker pathId={selectedPath.id} articleId={articleId} />
-                <Link className="path-context" href={sitePath(`/paths/${selectedPath.id}/`)}>
+                <Link className="path-context" href={`/paths/${selectedPath.id}/`}>
                   <span>Part of {selectedPath.title}</span>
                   <strong>
                     {selectedModule.title} · Lesson{' '}
@@ -175,9 +183,7 @@ export default async function ArticlePage({ params, searchParams }: Props) {
                     {membershipPaths.map(({ membership, path }) => (
                       <Link
                         className="related-link"
-                        href={sitePath(
-                          `${article?.url ?? `/${content.slug}/`}?path=${encodeURIComponent(membership.path_id)}`,
-                        )}
+                        href={`${article?.url ?? `/${content.slug}/`}?path=${encodeURIComponent(membership.path_id)}`}
                         key={`${membership.path_id}:${membership.module_id}`}
                       >
                         {path.title}
@@ -193,6 +199,12 @@ export default async function ArticlePage({ params, searchParams }: Props) {
           </aside>
           <article className="article-body">
             <BlockRenderer document={content.document} mode="public" />
+            <ArticleCheckpointWidget
+              articleSlug={articleSlug}
+              articleId={articleId}
+              title={content.document.title}
+              headings={documentHeadings(content).map((h) => h.title)}
+            />
             {(article?.labs.length ?? 0) > 0 && (
               <section className="article-related">
                 <h2>Hands-on Labs</h2>
@@ -205,28 +217,37 @@ export default async function ArticlePage({ params, searchParams }: Props) {
                 </div>
               </section>
             )}
-            {(article?.domain ?? domain) === 'golang' &&
-              (() => {
-                const recommended = recommendPracticeExercise(slug);
-                return (
-                  <section className="article-related">
-                    <h2>Interactive Go Practice</h2>
-                    <div>
-                      <Link className="related-link" href={sitePath('/practice/')}>
-                        Open Go Practice Workspace
-                      </Link>
+            {(() => {
+              const effectiveDomain = article?.domain ?? domain;
+              const linkedExercises = recommendPracticeExercises(
+                slug,
+                effectiveDomain,
+                article?.exercises,
+              );
+              if (linkedExercises.length === 0) return null;
+              const heading =
+                effectiveDomain === 'golang' ? 'Interactive Go Practice' : 'Interactive Practice';
+              return (
+                <section className="article-related">
+                  <h2>{heading}</h2>
+                  <div>
+                    <Link className="related-link" href="/practice/">
+                      Open Practice Workspace
+                    </Link>
+                    {linkedExercises.map((recommended, index) => (
                       <Link
+                        key={recommended.exerciseId}
                         className="related-link"
-                        href={sitePath(
-                          `/practice/?exercise=${encodeURIComponent(recommended.exerciseId)}`,
-                        )}
+                        href={`/practice/?exercise=${encodeURIComponent(recommended.exerciseId)}`}
                       >
-                        Challenge: {recommended.title} ({recommended.difficulty})
+                        {index === 0 ? 'Challenge' : 'Practice'}: {recommended.title} (
+                        {recommended.difficulty})
                       </Link>
-                    </div>
-                  </section>
-                );
-              })()}
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
             <PrerequisiteList articles={prerequisites} />
             {!hasDocumentRelatedBlock && <RelatedContent articles={related} />}
             {selectedPath && article && (

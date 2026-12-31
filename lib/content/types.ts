@@ -11,6 +11,7 @@ export type Topic = {
   title: string;
   description: string;
   status?: string;
+  icon?: string;
 };
 
 export type Category = {
@@ -42,6 +43,8 @@ export type Article = {
   prerequisites: string[];
   related: string[];
   labs: string[];
+  exercises?: string[];
+  checkpoint_id?: string;
   authors?: string[];
   status: string;
   url: string;
@@ -55,6 +58,10 @@ export type Article = {
   bodyText: string;
   headings: ArticleHeading[];
   bodyIds: Set<string>;
+  bodyLinks?: Array<{ href: string; tag: string }>;
+  bodyHtmlDigest?: string;
+  normalizedTitle?: string;
+  normalizedSearchText?: string;
 };
 
 export type ArticleHeading = {
@@ -80,6 +87,12 @@ export type LearningPath = {
   title: string;
   description: string;
   status?: string;
+  domain?: string;
+  difficulty?: {
+    start: string;
+    end: string;
+  };
+  legacy_index_urls?: string[];
   modules: PathModule[];
 };
 

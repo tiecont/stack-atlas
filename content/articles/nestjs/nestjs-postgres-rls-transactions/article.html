@@ -1,0 +1,217 @@
+<p class="lead">Trong ứng dụng SaaS chạy NestJS + PostgreSQL, chỉ dựa vào mệnh đề <code>WHERE org_id = $1</code> viết tay ở tầng ứng dụng là một phòng tuyến mong manh: chỉ cần một truy vấn mới quên lọc <code>org_id</code>, dữ liệu giữa hai khách hàng sẽ rò rỉ tức thì. Kết hợp <strong>Unit of Work</strong> tường minh với <strong>PostgreSQL FORCE Row-Level Security (RLS)</strong> và biến phiên cục bộ theo transaction (<code>set_config(..., true)</code>) đẩy hàng rào cô lập xuống thẳng nhân cơ sở dữ liệu.</p>
+
+<figure class="figure">
+  <svg viewBox="0 0 720 220" role="img" aria-label="Luồng UnitOfWorkService trong NestJS thiết lập transaction-local set_config trên PoolClient và thực thi PostgreSQL FORCE RLS">
+    <defs>
+      <marker id="arr-nestjs-postgres-rls-transactions-blue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0284c7"/>
+      </marker>
+      <marker id="arr-nestjs-postgres-rls-transactions-teal" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#0d9488"/>
+      </marker>
+      <marker id="arr-nestjs-postgres-rls-transactions-amber" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L7,3 Z" fill="#d97706"/>
+      </marker>
+    </defs>
+    <rect x="2" y="2" width="716" height="216" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="360" y="23" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">NestJS Unit of Work + Transaction-Local PostgreSQL FORCE RLS</text>
+
+    <rect x="18" y="44" width="154" height="86" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+    <text x="95" y="65" text-anchor="middle" fill="#0369a1" font-size="10.5" font-weight="700">TenantContextService</text>
+    <text x="95" y="83" text-anchor="middle" fill="#334155" font-size="8.5">1. Validate UUIDs</text>
+    <text x="95" y="99" text-anchor="middle" fill="#334155" font-size="8.5">2. pool.connect()</text>
+    <text x="95" y="115" text-anchor="middle" fill="#0369a1" font-size="8.5">3. BEGIN Transaction</text>
+
+    <rect x="198" y="44" width="218" height="86" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+    <text x="307" y="65" text-anchor="middle" fill="#92400e" font-size="10.5" font-weight="700">Transaction-Local GUCs</text>
+    <text x="307" y="83" text-anchor="middle" fill="#78350f" font-size="8.5">set_config('app.rls_bypass','off',true)</text>
+    <text x="307" y="99" text-anchor="middle" fill="#78350f" font-size="8.5">set_config('app.current_org_id',$1,true)</text>
+    <text x="307" y="115" text-anchor="middle" fill="#78350f" font-size="8.5">set_config('app.current_account_id',$2,true)</text>
+
+    <rect x="442" y="44" width="260" height="86" rx="8" fill="#ecfdf5" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="572" y="65" text-anchor="middle" fill="#0f766e" font-size="10.5" font-weight="700">PostgreSQL FORCE RLS Policy</text>
+    <text x="572" y="83" text-anchor="middle" fill="#334155" font-size="8.5">Non-superuser app_role (NOBYPASSRLS)</text>
+    <text x="572" y="99" text-anchor="middle" fill="#0f766e" font-size="8.5">USING (org_id = current_setting(...)::uuid)</text>
+    <text x="572" y="115" text-anchor="middle" fill="#334155" font-size="8.5">WITH CHECK blocks cross-tenant INSERT</text>
+
+    <line x1="172" y1="87" x2="196" y2="87" stroke="#0284c7" stroke-width="1.7" marker-end="url(#arr-nestjs-postgres-rls-transactions-blue)"/>
+    <line x1="416" y1="87" x2="440" y2="87" stroke="#d97706" stroke-width="1.7" marker-end="url(#arr-nestjs-postgres-rls-transactions-amber)"/>
+
+    <rect x="18" y="154" width="684" height="46" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+    <text x="360" y="173" text-anchor="middle" fill="#0f172a" font-size="10.5" font-weight="700">COMMIT / ROLLBACK -&gt; PostgreSQL tự động reset GUC -&gt; client.release() về PgBouncer / pg.Pool</text>
+    <text x="360" y="190" text-anchor="middle" fill="#475569" font-size="8.5">An toàn với PgBouncer transaction pooling · Fail-closed: nếu không thiết lập context, query trả về 0 dòng</text>
+
+    <line x1="572" y1="130" x2="572" y2="152" stroke="#0d9488" stroke-width="1.6" marker-end="url(#arr-nestjs-postgres-rls-transactions-teal)"/>
+  </svg>
+  <figcaption>Mọi truy vấn đa khách hàng chạy trong cùng một PoolClient transaction đã gán GUC cục bộ (is_local = true); khi COMMIT hoặc ROLLBACK, ngữ cảnh tự xóa sạch trước khi kết nối quay lại pool.</figcaption>
+</figure>
+
+<section id="unit-of-work-mechanics">
+  <h2>1. Vì sao Transaction Management trong NestJS đòi hỏi Explicit Unit of Work</h2>
+  <p>Một lỗi kinh điển khi dùng <code>node-postgres</code> (<code>pg.Pool</code>) hoặc ORM trong NestJS là gọi <code>pool.query('BEGIN')</code> rồi tiếp tục gọi <code>pool.query('INSERT ...')</code>. Trên một connection pool có nhiều kết nối song song, hai lời gọi <code>pool.query()</code> liên tiếp có thể rơi vào <strong>hai kết nối TCP khác nhau</strong>! Kết quả là câu <code>BEGIN</code> treo mở trên kết nối số 1, còn câu <code>INSERT</code> chạy ở chế độ autocommit trên kết nối số 2. Mọi transaction đúng chuẩn bắt buộc phải mượn duy nhất một <code>PoolClient</code> bằng <code>const client = await pool.connect()</code>, chạy toàn bộ câu lệnh trên chính <code>client</code> đó, và luôn gọi <code>client.release()</code> trong khối <code>finally</code>.</p>
+  <p>Khi một use case cần ghi đồng thời nhiều bảng thuộc cùng Bounded Context (ví dụ ghi bảng <code>enrollments</code> và ghi sự kiện vào bảng <code>domain_events_outbox</code>), bạn có hai lựa chọn truyền transaction xuống repository: truyền tường minh <code>tx: PoolClient</code> vào tham số method, hoặc truyền ngầm qua <code>AsyncLocalStorage</code>. Mẫu <strong>UnitOfWorkService</strong> truyền tường minh <code>tx</code> (như <code>unitOfWork.runInTransaction(scope, async (tx) =&gt; { ... })</code>) thường được ưa chuộng trên hệ thống lớn vì trình biên dịch TypeScript ép buộc mọi hàm repository cần tính nguyên tử phải nhận đúng <code>PoolClient</code> — không bao giờ xảy ra chuyện một truy vấn vô tình chạy lạc ra ngoài transaction do lỗi mất ngữ cảnh async.</p>
+  <p>Đặt mức độ cô lập (Isolation Level) cũng cần chủ đích: mặc định PostgreSQL dùng <code>READ COMMITTED</code>, phù hợp đa số thao tác CRUD kết hợp <code>SELECT ... FOR UPDATE</code> hoặc khóa duy nhất (<code>UNIQUE</code> constraint). Với các thao tác tài chính hoặc kiểm đếm quota không cho phép <em>write skew</em>, nâng cục bộ lên <code>BEGIN ISOLATION LEVEL SERIALIZABLE</code> (hoặc <code>REPEATABLE READ</code>) kèm vòng lặp retry có backoff ngắn khi PostgreSQL trả về SQLSTATE <code>40001</code> (serialization failure) hoặc <code>40P01</code> (deadlock detected).</p>
+</section>
+
+<section id="isolation-strategy-tradeoffs">
+  <h2>2. So sánh các chiến lược Multi-Tenant Isolation trên PostgreSQL</h2>
+  <p>Không phải mọi sản phẩm SaaS đều cần tách riêng cụm database cho từng khách hàng. Bảng dưới đây đánh giá ba mô hình cô lập phổ biến khi triển khai trên NestJS + PostgreSQL:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Chiến lược</th>
+        <th>Độ cô lập dữ liệu</th>
+        <th>Chi phí Migration &amp; Pool</th>
+        <th>Phù hợp nhất khi</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>App-level WHERE only</strong></td>
+        <td>Thấp (1 câu SQL thiếu <code>WHERE</code> là lộ toàn bộ tenant)</td>
+        <td>Rất thấp (1 schema, 1 pool)</td>
+        <td>Prototype sớm; không đạt chuẩn cho B2B SaaS có compliance</td>
+      </tr>
+      <tr>
+        <td><strong>Shared Schema + FORCE RLS</strong></td>
+        <td>Cao (PostgreSQL cưỡng chế cả <code>SELECT</code> lẫn <code>INSERT/UPDATE</code>)</td>
+        <td>Thấp (1 schema, 1 bộ migration, tương thích PgBouncer Tx Pool)</td>
+        <td>Hầu hết B2B SaaS từ vài chục đến hàng trăm nghìn tenant</td>
+      </tr>
+      <tr>
+        <td><strong>Schema-per-Tenant</strong></td>
+        <td>Cao (tách bảng vật lý theo schema)</td>
+        <td>Cao (migration chậm theo N tenant, phình <code>pg_catalog</code> &amp; plan cache)</td>
+        <td>Số lượng tenant nhỏ (&lt; 200) nhưng đòi hỏi tùy biến schema cục bộ</td>
+      </tr>
+      <tr>
+        <td><strong>Database-per-Tenant</strong></td>
+        <td>Tuyệt đối (tách cả backup, encryption key và noisy-neighbor)</td>
+        <td>Rất cao (nhiều pool, orchestration phức tạp)</td>
+        <td>Khách hàng Enterprise trả phí cao có yêu cầu data residency nghiêm ngặt</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Điểm sáng giá của <strong>Shared Schema + FORCE RLS</strong> là phòng thủ theo chiều sâu (defense-in-depth): bạn vẫn giữ mệnh đề <code>WHERE org_id = $1</code> ở tầng ứng dụng để tối ưu đọc hiểu và lập chỉ mục, đồng thời PostgreSQL tự động gắn thêm điều kiện chính sách RLS vào mọi kế hoạch thực thi. Nếu muốn index được PostgreSQL sử dụng tối ưu dưới RLS, hãy đặt <code>org_id</code> làm cột dẫn đầu (leading column) trong các composite B-tree index (ví dụ <code>CREATE INDEX idx_invoices_org_created ON invoices (org_id, created_at DESC)</code>).</p>
+</section>
+
+<section id="rls-sql-and-nestjs-code">
+  <h2>3. Cài đặt PostgreSQL FORCE RLS và UnitOfWorkService trong NestJS</h2>
+  <p>Chính sách RLS phải tuân theo nguyên tắc <strong>fail-closed</strong>: nếu không có <code>app.current_org_id</code> hợp lệ, biểu thức đánh giá về <code>false</code> (trả 0 dòng khi đọc, từ chối bằng lỗi khi ghi). Đặc biệt chú ý dùng tham số thứ ba <code>true</code> trong <code>set_config(name, value, true)</code> — tương đương <code>SET LOCAL</code> — để giá trị chỉ tồn tại trong phạm vi transaction hiện tại và tự xóa khi <code>COMMIT</code>/<code>ROLLBACK</code>:</p>
+  <pre><code class="language-sql">-- 1. Role ứng dụng tuyệt đối không có SUPERUSER và không có BYPASSRLS
+CREATE ROLE app_runtime NOINHERIT LOGIN PASSWORD 'replace-via-secret-manager';
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.invoices TO app_runtime;
+
+-- 2. Bật cả ENABLE và FORCE để ngay cả table owner cũng chịu kiểm soát RLS
+ALTER TABLE app.invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.invoices FORCE ROW LEVEL SECURITY;
+
+-- 3. Chính sách fail-closed kết hợp bypass tường minh chỉ dành cho bootstrap/relay
+CREATE POLICY invoices_tenant_isolation ON app.invoices
+  USING (
+    current_setting('app.rls_bypass', true) = 'on'
+    OR (
+      NULLIF(current_setting('app.current_org_id', true), '') IS NOT NULL
+      AND org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+    )
+  )
+  WITH CHECK (
+    current_setting('app.rls_bypass', true) = 'on'
+    OR (
+      NULLIF(current_setting('app.current_org_id', true), '') IS NOT NULL
+      AND org_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
+    )
+  );
+
+-- 4. Index composite đặt org_id lên đầu để tránh sequential scan
+CREATE INDEX idx_invoices_org_status ON app.invoices (org_id, status, created_at DESC);</code></pre>
+  <p>Ở phía NestJS, <code>TenantContextService</code> kiểm tra chặt định dạng UUID trước khi mở transaction, luôn ép <code>app.rls_bypass = 'off'</code> ở đầu mọi request người dùng để triệt tiêu nguy cơ sót trạng thái, và cấp quyền truyền <code>PoolClient</code> đã định phạm vi vào tầng nghiệp vụ:</p>
+  <pre><code class="language-typescript">import { Inject, Injectable } from '@nestjs/common';
+import type { Pool, PoolClient } from 'pg';
+import { DATABASE_POOL } from './database.constants';
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface PrincipalRlsScope {
+  readonly orgId: string;
+  readonly accountId?: string | null;
+}
+
+@Injectable()
+export class TenantContextService {
+  constructor(@Inject(DATABASE_POOL) private readonly pool: Pool) {}
+
+  async runInOrgTransaction&lt;T&gt;(
+    scope: PrincipalRlsScope,
+    operation: (client: PoolClient) =&gt; Promise&lt;T&gt;,
+  ): Promise&lt;T&gt; {
+    if (!UUID_RE.test(scope.orgId)) {
+      throw new Error('Invalid organization UUID for RLS scope.');
+    }
+    if (scope.accountId &amp;&amp; !UUID_RE.test(scope.accountId)) {
+      throw new Error('Invalid account UUID for RLS scope.');
+    }
+
+    const client = await this.pool.connect();
+    let started = false;
+    try {
+      await client.query('BEGIN');
+      started = true;
+      await client.query(`SELECT set_config('app.rls_bypass', 'off', true)`);
+      await client.query(`SELECT set_config('app.current_org_id', $1, true)`, [
+        scope.orgId,
+      ]);
+      await client.query(
+        `SELECT set_config('app.current_account_id', $1, true)`,
+        [scope.accountId ?? ''],
+      );
+      const result = await operation(client);
+      await client.query('COMMIT');
+      started = false;
+      return result;
+    } catch (error) {
+      if (started) {
+        await client.query('ROLLBACK').catch(() =&gt; undefined);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}</code></pre>
+</section>
+
+<section id="failure-modes">
+  <h2>4. Các Failure Modes chí mạng với PostgreSQL Transactions và RLS</h2>
+  <ul>
+    <li><strong>Kết nối ứng dụng chạy bằng role <code>SUPERUSER</code> hoặc <code>BYPASSRLS</code>:</strong> Mặc định trong Docker Compose hay RDS demo, ứng dụng thường dùng luôn tài khoản quản trị <code>postgres</code>. Tài khoản mang thuộc tính <code>SUPERUSER</code> hoặc <code>BYPASSRLS</code> <strong>bỏ qua hoàn toàn mọi chính sách RLS</strong> (kể cả khi đã bật <code>FORCE ROW LEVEL SECURITY</code>). Trên production phải tách riêng role migration (owner) và role runtime (<code>NOBYPASSRLS</code>).</li>
+    <li><strong>Dùng <code>set_config(..., false)</code> (session-level) thay vì <code>true</code> (transaction-local) trên connection pool:</strong> Nếu thiết lập biến ở mức session mà một nhánh xử lý không reset lại, kết nối đó quay về <code>pg.Pool</code> hoặc PgBouncer vẫn mang <code>app.current_org_id</code> của Tenant A. Request kế tiếp của Tenant B (hoặc một job nền quên gán context) sẽ đọc nhầm dữ liệu của Tenant A! Luôn dùng <code>is_local = true</code> bên trong một block <code>BEGIN ... COMMIT</code>.</li>
+    <li><strong>Giữ transaction mở trong khi gọi HTTP ngoài (Stripe, OpenAI, SMTP):</strong> Mượn một <code>PoolClient</code>, chạy <code>BEGIN</code>, rồi gọi API bên ngoài mất 5 giây sẽ giam kết nối database và khóa row suốt 5 giây đó. Chỉ cần vài chục request đồng thời là toàn bộ pool 20 kết nối cạn kiệt, kéo sập cả dịch vụ. Hãy tách thao tác I/O ngoài ra khỏi transaction và phối hợp trạng thái qua Outbox/Saga.</li>
+    <li><strong>Quên viết mệnh đề <code>WITH CHECK</code> hoặc bỏ sót kiểm thử tích hợp RLS:</strong> Chỉ viết <code>USING</code> mà thiếu kiểm thử thực thi trên PostgreSQL thật (không mock <code>pg.Pool</code>) dễ để lọt bug khi tạo bảng mới mà quên chạy <code>ENABLE/FORCE ROW LEVEL SECURITY</code>. Hãy thêm một migration test tự động truy vấn <code>pg_class.relrowsecurity</code> và <code>relforcerowsecurity</code> trên mọi bảng đa tenant trong CI.</li>
+  </ul>
+</section>
+
+<div class="callout warn"><strong>Kiểm tra PgBouncer Transaction Pooling</strong>Khi triển khai PgBouncer ở chế độ <code>pool_mode = transaction</code>, mọi thiết lập ở mức session đều vô nghĩa hoặc gây nhiễm chéo giữa các request. Chỉ duy nhất <code>BEGIN</code> + <code>set_config(..., true)</code> chạy trọn gói bên trong một giao dịch tường minh mới tương thích an toàn với transaction pooling.</div>
+
+<section id="checklist">
+  <h2>5. Checklist Transaction Management và PostgreSQL RLS</h2>
+  <ul class="checklist">
+    <li>Tách riêng database role cho migration và runtime; xác nhận runtime role có <code>rolsuper = false</code> và <code>rolbypassrls = false</code>.</li>
+    <li>Bật cả <code>ENABLE ROW LEVEL SECURITY</code> lẫn <code>FORCE ROW LEVEL SECURITY</code> với chính sách fail-closed có đầy đủ <code>USING</code> và <code>WITH CHECK</code>.</li>
+    <li>Luôn gán ngữ cảnh tenant bằng <code>set_config(..., true)</code> bên trong giao dịch <code>BEGIN ... COMMIT</code> trên duy nhất một <code>PoolClient</code> và giải phóng trong <code>finally</code>.</li>
+    <li>Không bao giờ thực hiện outbound HTTP call hay tác vụ chờ lâu bên trong PostgreSQL transaction; thiết lập <code>statement_timeout</code> và <code>idle_in_transaction_session_timeout</code>.</li>
+    <li>Viết integration test chạy trên PostgreSQL thật (Testcontainers / CI service) xác minh Tenant A không thể đọc, sửa hay chèn bản ghi mang <code>org_id</code> của Tenant B.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>Nguồn chính thức</h2>
+  <ul class="refs">
+    <li><a href="https://www.postgresql.org/docs/current/ddl-rowsecurity.html">PostgreSQL Documentation — Row Security Policies</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL Documentation — Transaction Isolation</a></li>
+    <li><a href="https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-SET">PostgreSQL Documentation — Configuration Settings Functions (set_config)</a></li>
+    <li><a href="https://node-postgres.com/features/transactions">node-postgres Documentation — Transactions</a></li>
+    <li><a href="https://www.pgbouncer.org/features.html">PgBouncer Documentation — Transaction Pooling Constraints</a></li>
+  </ul>
+</section>

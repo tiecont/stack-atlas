@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-15-observability-04-metrics-basics
+article_slug: articles/observability/metrics-basics
+title: "Metrics: Counter, Gauge, Histogram Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "core-mechanism"
+    prompt: "Why does Prometheus handle pod restarts gracefully when you track HTTP requests with a Counter and query it via rate(http_requests_total[5m]), whereas using a Gauge for cumulative request counts breaks alerting?"
+    prompt_vi: "Vì sao Prometheus xử lý mượt mà các lần pod restart khi bạn đo HTTP request bằng Counter kết hợp hàm rate(http_requests_total[5m]), trong khi dùng Gauge để đếm request tích lũy lại làm sai lệch cảnh báo?"
+    options:
+      - "Counter values are strictly monotonic, so rate() detects counter resets back to 0 on restart and compensates without emitting negative spikes; Gauges can legitimately decrease, so resets look like valid drops and rate() should never be used on them"
+      - "Prometheus persists Counter values inside etcd across pod restarts, whereas Gauge values live only in container memory"
+      - "Gauges cannot carry labels like method or status, whereas Counters support arbitrary high-cardinality labels"
+      - "Counters automatically compute p99 latency buckets on the client before each scrape"
+    options_vi:
+      - "Counter tăng đơn điệu nên rate() nhận diện được giá trị reset về 0 khi pod restart và tự bù mà không tạo số âm giả; còn Gauge được phép tăng giảm tự do nên reset bị hiểu nhầm là sụt giảm thật và không bao giờ dùng rate() cho Gauge"
+      - "Prometheus lưu bền vững giá trị Counter vào etcd xuyên qua lần restart pod, còn Gauge chỉ nằm trong RAM container"
+      - "Gauge không gắn được label như method hay status, còn Counter hỗ trợ nhãn high-cardinality tùy ý"
+      - "Counter tự động tính sẵn các bucket độ trễ p99 trên client trước mỗi lần scrape"
+    correct_index: 0
+    explanation: "Prometheus assumes a Counter only decreases on process restart, allowing rate() and increase() to adjust cleanly for resets; a Gauge represents instantaneous state (up or down) and must be queried with instantaneous values, max_over_time(), or avg_over_time()."
+    explanation_vi: "Prometheus mặc định Counter chỉ giảm khi tiến trình khởi động lại nên rate() và increase() tự bù reset chính xác; còn Gauge là ảnh chụp trạng thái tức thời (lên xuống tự do) và phải đọc bằng giá trị tức thời, max_over_time() hoặc avg_over_time()."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "A Go service has an SLO of p99 < 250ms, but its HTTP duration Histogram only defines coarse buckets jumping directly from le=0.1 to le=0.5, and meanwhile a queue-depth Gauge misses 2-second burst spikes between 15-second scrapes. How should both blind spots be fixed?"
+    prompt_vi: "Một Go service có SLO p99 < 250ms nhưng Histogram độ trễ HTTP chỉ đặt bucket thưa nhảy thẳng từ le=0.1 lên le=0.5, đồng thời Gauge đo độ sâu hàng đợi liên tục bỏ sót các đợt dồn tải kéo dài 2 giây giữa chu kỳ scrape 15 giây. Cần khắc phục cả hai điểm mù này thế nào?"
+    options:
+      - "Drop the Histogram in favor of a Summary metric and lower the Prometheus scrape interval to 100ms globally"
+      - "Add 500 static buckets across every label combination and manually call Inc()/Dec() on the Gauge inside every goroutine"
+      - "Place Histogram bucket boundaries densely around the 250ms SLO (e.g., 0.2, 0.25, 0.3) to avoid coarse linear interpolation error, and pair the Gauge with a Counter (queue_rejected_total) or wait-duration Histogram to capture transient sub-scrape bursts"
+      - "Remove the _seconds suffix and measure durations in integer milliseconds inside a Gauge"
+    options_vi:
+      - "Bỏ Histogram để chuyển sang Summary và hạ chu kỳ scrape của Prometheus toàn cụm xuống 100ms"
+      - "Thêm 500 bucket tĩnh trên mọi tổ hợp label và tự gọi Inc()/Dec() trên Gauge trong từng goroutine"
+      - "Đặt ranh giới bucket Histogram dày quanh ngưỡng SLO 250ms (ví dụ 0.2, 0.25, 0.3) để tránh sai số nội suy tuyến tính thô, đồng thời bổ sung Counter (queue_rejected_total) hoặc Histogram thời gian chờ để bắt các đỉnh ngắn giữa hai lần scrape"
+      - "Bỏ hậu tố _seconds và đo độ trễ bằng số nguyên mili-giây trong một Gauge"
+    correct_index: 2
+    explanation: "Linear interpolation inside a wide [0.1, 0.5] bucket heavily skews p99 around 0.25s—align buckets with SLO boundaries—and because Gauges only sample snapshots at scrape time, sub-scrape spikes need Counters or wait-time Histograms."
+    explanation_vi: "Nội suy tuyến tính trong khoảng bucket rộng [0.1, 0.5] làm sai lệch mạnh p99 quanh 0.25s nên cần bố trí bucket sát ngưỡng SLO; còn Gauge chỉ chụp trạng thái tại thời điểm scrape nên các gai ngắn giữa hai kỳ scrape cần Counter hoặc Histogram thời gian chờ."
+  - id: q3
+    section_anchor: "metric-types-table"
+    prompt: "Why does a Histogram with 15 buckets multiplied across 1,000 label combinations create a serious Prometheus memory risk, and why is GaugeFunc preferred over manual Inc()/Dec() for exposing sql.DB.Stats()?"
+    prompt_vi: "Vì sao một Histogram có 15 bucket nhân với 1.000 tổ hợp label lại tạo rủi ro bộ nhớ lớn cho Prometheus, và vì sao nên dùng GaugeFunc thay vì tự gọi Inc()/Dec() để xuất sql.DB.Stats()?"
+    options:
+      - "Because Prometheus multiplies buckets by the number of CPU cores, and GaugeFunc writes directly to disk bypassing RAM"
+      - "Because each bucket is stored only in Grafana browser cache, and GaugeFunc automatically computes p99 quantiles"
+      - "Because Histograms require double-precision strings for every label, and GaugeFunc prevents Prometheus from scraping during GC"
+      - "Because each Histogram combination spawns buckets + 2 series (17 × 1,000 = 17,000 active TSDB series in RAM), while GaugeFunc reads authoritative live stats directly at scrape time without drifting on panics or missed Dec() calls"
+    options_vi:
+      - "Vì Prometheus nhân số bucket với số nhân CPU, còn GaugeFunc ghi thẳng ra đĩa bỏ qua RAM"
+      - "Vì mỗi bucket chỉ lưu trong cache trình duyệt Grafana, còn GaugeFunc tự tính phân vị p99"
+      - "Vì Histogram cần chuỗi độ chính xác kép cho mọi label, còn GaugeFunc chặn Prometheus scrape khi đang GC"
+      - "Vì mỗi tổ hợp label của Histogram sinh ra số bucket + 2 series (17 × 1.000 = 17.000 active series trong RAM TSDB), còn GaugeFunc đọc trực tiếp trạng thái chuẩn tại thời điểm scrape nên không bị lệch khi xảy ra panic hoặc sót Dec()"
+    correct_index: 3
+    explanation: "A 15-bucket Histogram creates 17 series per label set (15 le buckets + _sum + _count), so multiplying buckets by high label counts bloats TSDB RAM; GaugeFunc pulls ground-truth pool state on scrape, eliminating counter drift from panics or early returns."
+    explanation_vi: "Một Histogram 15 bucket tạo 17 time-series cho mỗi tổ hợp label (15 bucket le + _sum + _count) khiến TSDB nhanh cạn RAM; còn GaugeFunc đọc số liệu thật từ sql.DB.Stats() ngay lúc scrape nên không bị trôi số khi gặp panic hay quên Dec()."

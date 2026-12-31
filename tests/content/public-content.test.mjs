@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import ExamplePage from '../../app/examples/[example]/page.tsx';
+import '../support/css-module-hook.mjs';
 import { GET as getExampleFile } from '../../app/examples/[example]/files/[...path]/route.ts';
-import LabPage from '../../app/labs/[lab]/page.tsx';
 import { GET as getLabFile } from '../../app/labs/[lab]/files/[...path]/route.ts';
 import nextConfig from '../../next.config.ts';
 import { loadCatalog } from '../../lib/content/loader.ts';
@@ -13,6 +12,11 @@ import { examples, exampleRuntimeFiles } from '../../lib/examples/registry.ts';
 import { labs, labRuntimeFiles } from '../../lib/labs/registry.ts';
 import { unregisteredRuntimeFiles } from '../../lib/public-content-files.ts';
 import { buildPublicContentRedirects } from '../../lib/public-content-redirects.ts';
+
+const [{ default: ExamplePage }, { default: LabPage }] = await Promise.all([
+  import('../../app/examples/[example]/page.tsx'),
+  import('../../app/labs/[lab]/page.tsx'),
+]);
 
 const unwrap = (value) => {
   while (value && typeof value === 'object' && 'default' in value) value = value.default;
@@ -53,26 +57,24 @@ test('lab and example downloads return only registered public files', async () =
 
   const privateExampleFile = await getExampleFile(new Request('http://local.test'), {
     params: Promise.resolve({
-      example: 'atlas-demo-api',
-      path: ['cmd', 'server', 'main_test.go'],
+      example: 'go-outbox-kafka-relay',
+      path: ['Makefile'],
     }),
   });
   assert.equal(privateExampleFile.status, 404);
-  assert.ok(
-    existsSync(new URL('../../examples/atlas-demo-api/cmd/server/main_test.go', import.meta.url)),
-  );
+  assert.ok(existsSync(new URL('../../examples/go-outbox-kafka-relay/Makefile', import.meta.url)));
 });
 
 test('article links resolve only to canonical routes, redirects, and registered assets', () => {
   const catalog = loadCatalog();
-  assert.equal(catalog.articles.length, 346);
+  assert.ok(catalog.articles.length >= 346);
   assert.deepEqual(validateCatalog(catalog), []);
 
   const target = catalog.articleById.get('k8s-local-kind-cluster');
   assert.ok(target);
   for (const href of [
     '/labs/kubernetes-foundations/files/Makefile',
-    '/examples/atlas-demo-api/files/cmd/server/main_test.go',
+    '/examples/go-outbox-kafka-relay/files/Makefile',
   ]) {
     const changedArticle = {
       ...target,
@@ -136,7 +138,7 @@ test('public content redirects and production tracing follow the allowlists', as
   assert.deepEqual(exclusions['/labs/*'], unregisteredRuntimeFiles('labs', labs));
   assert.deepEqual(exclusions['/examples/*'], unregisteredRuntimeFiles('examples', examples));
   assert.ok(exclusions['/labs/*'].some((file) => file.endsWith('/Makefile')));
-  assert.ok(exclusions['/examples/*'].some((file) => file.endsWith('/main_test.go')));
+  assert.ok(exclusions['/examples/*'].some((file) => file.endsWith('/Makefile')));
   assert.equal(existsSync(new URL('../../app/tests/[...path]/route.ts', import.meta.url)), false);
   assert.equal(
     readFileSync(

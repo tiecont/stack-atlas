@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { generateMetadata as topicMetadata } from '../../app/topics/[topic]/page.tsx';
-import { generateMetadata as pathMetadata } from '../../app/paths/[path]/page.tsx';
+import '../support/css-module-hook.mjs';
 import robots from '../../app/robots.ts';
 import sitemap from '../../app/sitemap.ts';
 import { register } from '../../instrumentation.ts';
@@ -12,6 +11,10 @@ import { canonicalUrl } from '../../lib/content/urls.ts';
 import { examples } from '../../lib/examples/registry.ts';
 import { labs } from '../../lib/labs/registry.ts';
 import { platformRouteDecision } from '../../lib/platform/routes.ts';
+
+const [{ generateMetadata: topicMetadata }, { generateMetadata: pathMetadata }] = await Promise.all(
+  [import('../../app/topics/[topic]/page.tsx'), import('../../app/paths/[path]/page.tsx')],
+);
 
 const unwrap = (value) => {
   while (value && typeof value === 'object' && 'default' in value) value = value.default;
@@ -27,14 +30,14 @@ function findPageFiles(dir) {
   });
 }
 
-test('sitemap covers all 346 catalog articles, topics, paths, labs, and examples without admin routes', () => {
+test('sitemap covers all catalog articles, topics, paths, labs, and examples without admin routes', () => {
   const catalog = loadCatalog();
-  assert.equal(catalog.articles.length, 346);
+  assert.ok(catalog.articles.length >= 346);
 
   const entries = unwrap(sitemap)();
   const urls = entries.map((entry) => entry.url);
   const expectedCount =
-    5 +
+    9 +
     catalog.topics.length +
     catalog.paths.length +
     catalog.articles.length +
@@ -45,6 +48,11 @@ test('sitemap covers all 346 catalog articles, topics, paths, labs, and examples
   assert.equal(new Set(urls).size, expectedCount);
   assert.ok(urls.every((url) => /^https?:\/\//.test(url)));
   assert.ok(urls.every((url) => !url.includes('/admin')));
+  assert.ok(urls.some((url) => url.endsWith('/labs/')));
+  assert.ok(urls.some((url) => url.endsWith('/examples/')));
+  assert.ok(urls.some((url) => url.endsWith('/practice/')));
+  assert.ok(urls.some((url) => url.endsWith('/enterprise/')));
+  assert.ok(urls.every((url) => !url.includes('tiecont.github.io')));
 
   for (const article of catalog.articles) {
     assert.ok(
@@ -104,10 +112,19 @@ test('all admin routes enforce noindex/nofollow metadata and admin platform hide
     );
   }
 
-  assert.deepEqual(platformRouteDecision('admin', '/robots.txt'), { kind: 'not-found' });
+  assert.deepEqual(platformRouteDecision('admin', '/robots.txt'), { kind: 'next' });
   assert.deepEqual(platformRouteDecision('admin', '/sitemap.xml'), { kind: 'not-found' });
   assert.deepEqual(platformRouteDecision('learner', '/robots.txt'), { kind: 'next' });
   assert.deepEqual(platformRouteDecision('learner', '/sitemap.xml'), { kind: 'next' });
+
+  const prevPlatform = process.env.STACK_ATLAS_WEB_PLATFORM;
+  try {
+    process.env.STACK_ATLAS_WEB_PLATFORM = 'admin';
+    assert.deepEqual(unwrap(robots)(), { rules: { userAgent: '*', disallow: '/' } });
+  } finally {
+    if (prevPlatform === undefined) delete process.env.STACK_ATLAS_WEB_PLATFORM;
+    else process.env.STACK_ATLAS_WEB_PLATFORM = prevPlatform;
+  }
 });
 
 test('public metadata includes metadataBase and canonical URLs with trailing slashes', async () => {

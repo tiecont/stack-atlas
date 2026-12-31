@@ -6,16 +6,25 @@ domain: architecture
 category: architecture
 tags:
 - architecture
-difficulty: unspecified
+difficulty: intermediate
 learning_paths:
-- path_id: golang-backend
-  module_id: architecture-patterns
-prerequisites: []
-related: []
+- path_id: distributed-systems-architect
+  module_id: ds-architecture-patterns
+prerequisites:
+- season-23-architecture-patterns-06-cqrs
+related:
+- season-23-architecture-patterns-08-event-driven-architecture
+- season-23-architecture-patterns-09-modular-monolith
+exercises:
+- js-circuit-breaker
+- js-async-pool
+checkpoint_id: articles/architecture/event-sourcing
 status: published
 url: /articles/architecture/event-sourcing/
 authors:
 - tiecont
 legacy_urls:
 - /season-23-architecture-patterns/07-event-sourcing.html
+created_at: '2026-04-15'
+updated_at: '2026-11-02'
 schema_version: 1

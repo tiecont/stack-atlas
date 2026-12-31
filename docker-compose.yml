@@ -12,7 +12,7 @@ services:
         NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
         SITE_URL: ${SITE_URL:-http://localhost:3001}
     ports:
-      - '${WEB_PORT:-3001}:3001'
+      - '${WEB_PORT:-3001}:3000'
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: '1'
@@ -26,7 +26,7 @@ services:
         - node
         - -e
         - >-
-          require('http').get('http://127.0.0.1:3001/api/healthz/', (response) =>
+          require('http').get('http://127.0.0.1:3000/api/healthz/', (response) =>
           process.exit(response.statusCode < 500 ? 0 : 1)).on('error', () =>
           process.exit(1))
       interval: 30s

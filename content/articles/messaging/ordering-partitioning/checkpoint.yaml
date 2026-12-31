@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-08-messaging-07-ordering-partitioning
+article_slug: articles/messaging/ordering-partitioning
+title: "Ordering, Keys và Partitioning Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-ordering-scope
+    prompt: "Why do distributed messaging architectures rarely enforce strict global ordering across an entire system, preferring entity-scoped ordering via a partition key instead?"
+    prompt_vi: "Vì sao các hệ thống messaging phân tán hiếm khi ép thứ tự toàn cục (global ordering) cho cả hệ thống mà ưu tiên giữ thứ tự theo thực thể qua partition key?"
+    options:
+      - "Message brokers are unable to maintain monotonic sequence numbers inside a single partition"
+      - "Setting a partition key automatically enforces global total ordering across every partition simultaneously"
+      - "Global ordering forces single-partition sequential bottlenecks, while entity-key partitioning preserves local order with parallelism"
+      - "Consumers cannot subscribe to more than one partition unless global ordering is enabled on the broker"
+    options_vi:
+      - "Message broker không có khả năng duy trì số thứ tự tăng đơn điệu bên trong một partition đơn lẻ"
+      - "Đặt partition key tự động đảm bảo thứ tự toàn cục xuyên suốt toàn bộ các partition cùng một lúc"
+      - "Thứ tự toàn cục ép xử lý tuần tự trên một partition gây nghẽn, còn chia theo entity key giữ đúng thứ tự cục bộ và vẫn chạy song song"
+      - "Consumer không thể đăng ký đọc từ nhiều hơn một partition trừ khi bật global ordering trên broker"
+    correct_index: 2
+    explanation: "Ordering and parallelism pull in opposite directions. Defining the narrowest true ordering scope first (e.g., per order_id instead of global) lets the system scale horizontally across partitions without sacrificing business correctness."
+    explanation_vi: "Ordering và parallelism luôn kéo ngược nhau. Xác định chính xác phạm vi thứ tự thực sự cần thiết trước (theo order_id thay vì toàn hệ thống) giúp vừa bảo vệ tính đúng đắn nghiệp vụ vừa mở rộng thông lượng theo chiều ngang."
+  - id: q2
+    section_anchor: 3-hot-partition
+    prompt: "Consumer group CPU averages just 25% across 8 instances, yet events for one enterprise customer lag by 20 minutes. Per-partition metrics reveal partition 5 carries 82% of all traffic. What is happening?"
+    prompt_vi: "CPU trung bình của cả consumer group trên 8 instance chỉ 25%, nhưng sự kiện của một khách hàng lớn bị trễ 20 phút. Metric từng partition cho thấy partition 5 gánh 82% tổng lưu lượng. Chuyện gì đang xảy ra?"
+    options:
+      - "A hot partition from a skewed key concentrates traffic onto one consumer bottleneck while aggregate averages mask it"
+      - "All seven sibling consumer instances dropped network connectivity to the broker without raising error metrics"
+      - "Out-of-order version checks inside consumers rejected 82% of incoming events across the other seven partitions"
+      - "The broker's partition router disabled parallel delivery because cluster-wide CPU utilization stayed below 50%"
+    options_vi:
+      - "Hiện tượng hot partition do key lệch tải dồn hết lưu lượng vào một consumer thành nút cổ chai mà trung bình cụm đã che khuất"
+      - "Toàn bộ bảy consumer instance còn lại đều đã đứt kết nối mạng tới broker mà không bắn metric lỗi"
+      - "Cơ chế kiểm tra version lệch thứ tự tại consumer đã từ chối 82% bản ghi trên bảy partition kia"
+      - "Bộ định tuyến partition của broker tắt chế độ giao song song vì mức dùng CPU toàn cụm dưới 50%"
+    correct_index: 0
+    explanation: "Partition key selection is both a scaling and correctness decision. Without per-partition lag/throughput observability, aggregate CPU averages look healthy while a single hot key starves one partition."
+    explanation_vi: "Chọn partition key vừa là quyết định correctness vừa là quyết định scaling. Nếu chỉ nhìn trung bình toàn nhóm mà thiếu observability theo từng partition, một hot key/hot partition có thể gây nghẽn nặng trong khi phần còn lại của cụm đang rảnh."
+  - id: q3
+    section_anchor: 4-out-of-order-tolerance
+    prompt: "How should you pick partition keys across order events, user notifications, and analytics clickstream—and how can consumers stay safe if transport ordering isn't strictly guaranteed?"
+    prompt_vi: "Nên chọn partition key thế nào cho order events, user notifications và analytics clickstream — và làm sao consumer vẫn an toàn nếu lớp transport không đảm bảo thứ tự chặt?"
+    options:
+      - "Assign one constant key 'all' across all three workloads so every downstream consumer sees global order"
+      - "Use order_id for orders, user_id for notifications, keyless/random for clickstream, and entity version/sequence checks to drop stale events"
+      - "Leave order events keyless for peak throughput while keying analytics clickstream by browser_type"
+      - "Compare message arrival wall-clock timestamps on the consumer host to reject older events without version fields"
+    options_vi:
+      - "Gán chung một key hằng số 'all' cho cả ba workload để mọi consumer phía sau nhận đúng thứ tự toàn cục"
+      - "Dùng order_id cho orders, user_id cho notifications, không key/ngẫu nhiên cho clickstream, và kiểm tra version/sequence để bỏ stale event"
+      - "Bỏ trống key cho order events để tối đa tốc độ còn clickstream thì đặt key theo browser_type"
+      - "So sánh đồng hồ wall-clock tại máy consumer lúc nhận tin để bỏ sự kiện cũ mà không cần trường version"
+    correct_index: 1
+    explanation: "Match each partition key to its actual business ordering boundary (order_id, user_id, or none for independent clickstream). When transport ordering can be disrupted by retries or multi-source fan-in, monotonic entity version/sequence numbers provide out-of-order tolerance."
+    explanation_vi: "Gắn partition key khớp đúng biên giới ordering nghiệp vụ (order_id, user_id, hoặc không key với clickstream độc lập). Khi transport không đảm bảo thứ tự tuyệt đối, consumer dùng version/sequence number của thực thể để nhận diện và bỏ qua stale event."

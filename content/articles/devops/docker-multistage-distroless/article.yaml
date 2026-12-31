@@ -1,0 +1,36 @@
+id: docker-multistage-distroless
+title: Docker Multi-stage Build, Distroless và Tối ưu Layer Cache
+description: Thiết kế Dockerfile multi-stage chuẩn production với BuildKit cache mount, distroless/scratch
+  non-root, giảm kích thước image và thu hẹp bề mặt tấn công.
+type: article
+domain: devops
+category: platform-delivery
+tags:
+- docker
+- buildkit
+- distroless
+- container-security
+- layer-caching
+difficulty: intermediate
+learning_paths:
+- path_id: kubernetes-engineer
+  module_id: k8s-devops-delivery
+- path_id: linux-devops-platform
+  module_id: devops-containers-cicd
+prerequisites:
+- devops-delivery-mental-model
+- linux-namespaces-cgroups
+related: []
+labs: []
+exercises:
+- go-http-health-router
+- py-log-aggregator
+checkpoint_id: articles/devops/docker-multistage-distroless
+status: published
+url: /articles/devops/docker-multistage-distroless/
+authors:
+- tiecont
+legacy_urls: []
+created_at: '2026-11-19'
+updated_at: '2026-12-25'
+schema_version: 1

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-06-postgresql-with-go-02-database-sql-pool
+article_slug: articles/postgresql/database-sql-pool
+title: "database/sql và Connection Pool Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 1-open-kh-ng-ng-ngh-a-connect-ngay
+    prompt: "Why does a Go service calling sql.Open(\"pgx\", dsn) at startup succeed even when the PostgreSQL password is wrong or port 5432 is firewalled?"
+    prompt_vi: "Vì sao một Go service gọi sql.Open(\"pgx\", dsn) lúc khởi động vẫn thành công dù mật khẩu PostgreSQL bị sai hoặc firewall đang chặn cổng 5432?"
+    options:
+      - "sql.Open only validates arguments and initializes the pool handle; TCP/TLS handshake and auth happen lazily on first query or PingContext."
+      - "sql.Open dials PostgreSQL asynchronously in a background goroutine and silently suppresses authentication errors until MaxIdleConns fills."
+      - "PostgreSQL accepts unauthenticated TCP sessions during startup and defers password verification until the first write COMMIT."
+      - "database/sql caches startup credentials on disk across restarts and skips re-authenticating unless ConnMaxLifetime is set to zero."
+    options_vi:
+      - "sql.Open chỉ kiểm tra tham số và khởi tạo handle pool; bắt tay TCP/TLS và xác thực chỉ chạy lười ở truy vấn đầu hoặc khi gọi PingContext."
+      - "sql.Open quay số PostgreSQL bất đồng bộ ở goroutine nền và âm thầm nuốt lỗi xác thực cho tới khi đầy MaxIdleConns."
+      - "PostgreSQL chấp nhận phiên TCP chưa xác thực lúc khởi động và chỉ kiểm tra mật khẩu khi transaction ghi đầu tiên gọi COMMIT."
+      - "database/sql lưu đệm thông tin đăng nhập trên đĩa qua các lần restart và bỏ qua xác thực lại trừ khi đặt ConnMaxLifetime bằng 0."
+    correct_index: 0
+    explanation: "*sql.DB is a concurrency-safe lazy pool manager rather than an open socket; call db.PingContext with a short timeout during startup to verify reachability and credentials before serving traffic."
+    explanation_vi: "*sql.DB là handle quản lý pool khởi tạo lười chứ không phải socket TCP đang mở; cần gọi db.PingContext kèm timeout ngắn lúc khởi động để xác minh mạng và thông tin đăng nhập trước khi nhận traffic."
+  - id: q2
+    section_anchor: 4-stats-l-observability
+    prompt: "In production, db.Stats().InUse climbs steadily until it equals MaxOpenConns and freezes there while WaitCount spikes, yet pg_stat_activity on PostgreSQL shows all those backend sessions are idle. What is the most likely bug?"
+    prompt_vi: "Trên production, db.Stats().InUse tăng dần tới đúng bằng MaxOpenConns rồi đứng yên trong khi WaitCount tăng vọt, nhưng pg_stat_activity trên PostgreSQL báo toàn bộ phiên đó đang idle. Lỗi khả dĩ nhất là gì?"
+    options:
+      - "PostgreSQL max_connections is configured smaller than MaxIdleConns, forcing excess Go connections to wait permanently in idle state."
+      - "ConnMaxIdleTime is configured too aggressively, closing pooled TCP sockets in the middle of active row streaming."
+      - "Row-level lock contention on a hot table is holding server locks inside PostgreSQL while freeing the Go goroutines."
+      - "A Go connection leak from missing defer rows.Close() (or early return on scan error) after QueryContext, pinning checked-out pool slots."
+    options_vi:
+      - "max_connections của PostgreSQL nhỏ hơn MaxIdleConns khiến các kết nối dư phía Go bị ép đứng chờ vĩnh viễn ở trạng thái idle."
+      - "ConnMaxIdleTime đặt quá ngắn khiến các socket TCP trong pool bị đóng đột ngột ngay giữa lúc đang stream các dòng dữ liệu."
+      - "Tranh chấp row lock trên bảng nóng đang giữ khóa phía server PostgreSQL trong khi đã giải phóng hết goroutine phía Go."
+      - "Rò rỉ kết nối Go do quên defer rows.Close() (hoặc return sớm khi lỗi scan) sau QueryContext, khiến slot pool không bao giờ được trả lại."
+    correct_index: 3
+    explanation: "Unclosed *sql.Rows objects keep their underlying connection marked InUse inside Go's pool even after PostgreSQL finishes sending rows and goes idle. Always add defer rows.Close() immediately after checking err == nil and enforce sqlclosecheck in CI."
+    explanation_vi: "Đối tượng *sql.Rows chưa đóng giữ chặt kết nối ở trạng thái InUse trong pool Go ngay cả khi PostgreSQL đã xong truy vấn và chuyển sang idle. Luôn gọi defer rows.Close() ngay sau err == nil và bật sqlclosecheck trong CI."
+  - id: q3
+    section_anchor: 2-pool-knobs
+    prompt: "A Go service sets db.SetMaxOpenConns(40) but leaves MaxIdleConns at Go's default (2) and ConnMaxLifetime at 0. What operational behavior should you expect?"
+    prompt_vi: "Một Go service cấu hình db.SetMaxOpenConns(40) nhưng giữ mặc định MaxIdleConns = 2 và ConnMaxLifetime = 0. Hành vi vận hành nào sẽ xảy ra?"
+    options:
+      - "database/sql automatically raises MaxIdleConns to match MaxOpenConns and rotates connections every 15 minutes to balance load."
+      - "Active queries are capped at 2 concurrent executions regardless of MaxOpenConns because idle slots limit maximum concurrency."
+      - "High connection churn (spiking MaxIdleClosed, TLS handshakes, and Postgres fork()) plus stale TCP sockets surviving RDS/Cloud SQL failover."
+      - "All 40 connections stay permanently open and idle forever with zero TLS overhead, eliminating connection setup latency completely."
+    options_vi:
+      - "database/sql tự động nâng MaxIdleConns bằng đúng MaxOpenConns và xoay vòng kết nối mỗi 15 phút để cân bằng tải."
+      - "Mọi truy vấn bị chặn tối đa 2 câu chạy song song bất chấp MaxOpenConns vì số slot rảnh giới hạn độ đồng thời tối đa."
+      - "Bão đóng/mở kết nối (MaxIdleClosed tăng vọt, tốn TLS handshake và fork() Postgres) kèm socket TCP cũ bị kẹt sau khi RDS/Cloud SQL failover."
+      - "Cả 40 kết nối nằm mở rảnh vĩnh viễn không tốn chi phí TLS handshake, triệt tiêu hoàn toàn độ trễ thiết lập kết nối."
+    correct_index: 2
+    explanation: "With MaxIdleConns = 2, 38 of 40 active connections are immediately torn down after each burst and reopened on the next burst, burning CPU. Meanwhile ConnMaxLifetime = 0 prevents retiring stale sockets pointing to an old primary after failover or LB idle drops."
+    explanation_vi: "Với MaxIdleConns = 2, 38/40 kết nối bị đóng ngay sau đợt tải rồi mở lại ở nhịp tiếp theo, đốt CPU cả Go lẫn Postgres. Đồng thời ConnMaxLifetime = 0 khiến socket cũ trỏ sang node đã chuyển thành read-only replica không được xoay vòng."

@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-21-consensus-coordination-13-consensus-capstone
+article_slug: articles/distributed-systems/consensus-capstone
+title: "Capstone: Thiết kế Metadata Cluster Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: "kien-truc-luong-ghi-doc-va-phuc-hoi"
+    prompt: "In the 4-layer Metadata Cluster capstone (mini-etcd), how does the read path achieve linearizable `GET` latency without writing every read request to the Raft WAL on disk?"
+    prompt_vi: "Trong bài Capstone thiết kế Metadata Cluster 4 lớp (tương đương mini-etcd), luồng đọc đạt tính linearizable cho lệnh `GET` mà không phải ghi mọi truy vấn đọc xuống Raft WAL trên đĩa bằng cách nào?"
+    options:
+      - "Followers serve `GET` directly from local MVCC snapshots after verifying their own physical system clock"
+      - "Clients send `(ClientID, SeqNum)` to any Learner node, which streams a chunked `InstallSnapshot` before returning"
+      - "The leader runs `ReadIndex`: verifying quorum via 1 heartbeat round without disk writes, waiting for `lastApplied >= readIndex`"
+      - "The API layer bypasses Raft completely and queries a cached `ErrNotLeader` leader hint map stored in RAM"
+    options_vi:
+      - "Follower tự trả lời lệnh `GET` từ MVCC snapshot cục bộ sau khi đối chiếu đồng hồ hệ thống nội bộ"
+      - "Client gửi `(ClientID, SeqNum)` tới bất kỳ Learner nào để nhận luồng `InstallSnapshot` theo chunk trước khi đọc"
+      - "Leader chạy `ReadIndex`: xác nhận đa số qua 1 vòng heartbeat không ghi đĩa, đợi `lastApplied >= readIndex` rồi đọc MVCC cục bộ"
+      - "Lớp API bỏ qua hoàn toàn Raft và tra cứu trực tiếp từ bảng leader hint `ErrNotLeader` lưu trên RAM"
+    correct_index: 2
+    explanation: "`ReadIndex` avoids WAL fsync overhead on reads while preventing stale reads from a partitioned old leader: the leader confirms quorum authority with a heartbeat round, waits for `lastApplied >= readIndex`, and serves from its local MVCC store."
+    explanation_vi: "`ReadIndex` tránh tốn chi phí fsync WAL trên luồng đọc mà vẫn chặn được stale read từ leader cũ bị tách mạng: leader xác nhận còn đa số bằng 1 vòng heartbeat, đợi `lastApplied >= readIndex` rồi đọc từ kho MVCC cục bộ."
+  - id: q2
+    section_anchor: "failure-modes"
+    prompt: "During a network partition drill on your 5-node Metadata Cluster, the old leader in the 2-node minority stops accepting writes, yet still returns outdated routing configs to `GET` clients—and a stale control worker waking from GC overwrites an external load balancer config. Which two capstone pillars were missed?"
+    prompt_vi: "Trong bài diễn tập chia cắt mạng trên Metadata Cluster 5 node, leader cũ nằm ở nhánh thiểu số 2 node đã ngừng nhận ghi nhưng vẫn trả về cấu hình định tuyến cũ cho các client `GET`—đồng thời một worker cũ tỉnh dậy sau GC đã ghi đè hỏng cấu hình load balancer bên ngoài. Bản thiết kế đã bỏ sót hai trụ cột nào?"
+    options:
+      - "Pre-Vote election filtering and chunked `InstallSnapshot` streaming for lagging followers"
+      - "Quorum `ReadIndex` checks on strong `GET` reads and downstream `Revision` fencing enforcement"
+      - "`(ClientID, SeqNum)` write deduplication and Copy-on-Write MVCC snapshot compaction"
+      - "Dedicated NVMe WAL storage for `wal_fsync` p99 and `db_quota_usage` threshold alerts"
+    options_vi:
+      - "Cơ chế lọc bầu cử Pre-Vote và truyền chunked `InstallSnapshot` cho follower bị tụt xa"
+      - "Kiểm tra quorum bằng `ReadIndex` trên luồng `GET` và cưỡng chế `Revision` fencing tại hạ nguồn"
+      - "Chống ghi trùng bằng `(ClientID, SeqNum)` và cơ chế compaction snapshot MVCC kiểu Copy-on-Write"
+      - "Ổ đĩa NVMe tách riêng cho chỉ số `wal_fsync` p99 và cảnh báo ngưỡng dung lượng `db_quota_usage`"
+    correct_index: 1
+    explanation: "Stopping minority writes is insufficient for end-to-end safety: local-RAM `GET`s without `ReadIndex` let a partitioned leader serve stale config, and consensus leader election alone cannot block a paused worker from writing externally unless the downstream load balancer enforces the monotonic `Revision` fencing token."
+    explanation_vi: "Chỉ chặn ghi ở nhánh thiểu số chưa đủ cho safety đầu-cuối: đọc `GET` từ RAM mà thiếu `ReadIndex` khiến leader bị tách mạng vẫn trả dữ liệu cũ, và bầu leader mới trong cụm không ngăn được worker cũ tỉnh dậy ghi đè ra ngoài nếu load balancer hạ nguồn không kiểm tra monotonic `Revision` fencing token."
+  - id: q3
+    section_anchor: "ma-tran-failure-drills"
+    prompt: "How must the 5-node Metadata Cluster distribute nodes across Availability Zones and execute a rolling node replacement so it survives both a full AZ outage and membership changes with zero write downtime and one leader?"
+    prompt_vi: "Metadata Cluster 5 node phải phân bổ qua các Availability Zone và thực hiện thay thế node luân phiên như thế nào để chịu được mất trọn 1 AZ và thay đổi thành viên mà không rớt ghi hay sinh hai leader?"
+    options:
+      - "Place 3 nodes in AZ-1 and 2 in AZ-2, and replace a node by removing the old voter before the new node catches up"
+      - "Place all 5 nodes in one AZ on shared EBS storage to cut RTT, and swap all 5 nodes simultaneously in one batch"
+      - "Deploy 4 voters plus 1 read-only witness across 2 AZs, pausing client writes during every snapshot compaction"
+      - "Place nodes `2 + 2 + 1` across 3 AZs (`Q = 3`) and roll members via `Add Learner -> catch-up -> Promote -> Remove`"
+    options_vi:
+      - "Đặt 3 node ở AZ-1 và 2 node ở AZ-2, thay node bằng cách xóa voter cũ trước khi node mới kịp đuổi log"
+      - "Đặt cả 5 node trong một AZ trên ổ EBS chia sẻ để giảm RTT, rồi thay đồng loạt cả 5 node trong một đợt"
+      - "Triển khai 4 voter cùng 1 witness chỉ đọc qua 2 AZ, và tạm dừng lệnh ghi client mỗi khi nén snapshot"
+      - "Phân bổ `2 + 2 + 1` qua 3 AZ (`Q = 3`) và thay thành viên theo bước `Add Learner -> catch-up -> Promote -> Remove`"
+    correct_index: 3
+    explanation: "A `2 + 2 + 1` layout across 3 AZs guarantees any surviving 2 AZs retain at least 3 nodes (`Q = 3`), surviving a full AZ outage plus 1 planned maintenance. Adding a replacement as a non-voting `Learner` until caught up before promoting and removing preserves Quorum Intersection with zero write downtime."
+    explanation_vi: "Bố trí `2 + 2 + 1` qua 3 AZ đảm bảo mất trọn 1 AZ bất kỳ vẫn còn tối thiểu 3 node (`Q = 3`), chịu được cả 1 AZ sập lẫn 1 bảo trì có kế hoạch. Thêm node mới dạng `Learner` không bỏ phiếu cho tới khi đuổi kịp log rồi mới Promote và Remove bảo toàn Quorum Intersection với zero downtime."

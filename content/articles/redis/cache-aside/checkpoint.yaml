@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-07-redis-caching-05-cache-aside
+article_slug: articles/redis/cache-aside
+title: "Cache-Aside Pattern Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: 3-write-path
+    prompt: "In a Cache-Aside write path, why is 'Commit PostgreSQL -> DEL cache key' generally safer than 'Update DB -> SET cache' or 'DEL cache -> Update DB'?"
+    prompt_vi: "Trên đường ghi Cache-Aside, vì sao trình tự 'Commit PostgreSQL -> DEL cache' thường an toàn hơn 'Update DB -> SET cache' hoặc 'DEL cache -> Update DB'?"
+    options:
+      - "Avoids recomputing read payloads on write, avoids concurrent SET reordering into stale cache, and avoids pre-commit DEL repopulation races."
+      - "Redis DEL joins PostgreSQL's ACID transaction directly so DEL rolls back automatically if Commit fails."
+      - "DEL after Commit eliminates every possible read/write concurrency race permanently so TTLs are no longer needed."
+      - "Redis rejects SET commands against any existing key unless the application runs an explicit DEL first."
+    options_vi:
+      - "Tránh dựng lại payload đọc lúc ghi, tránh hai writer đảo thứ tự SET làm kẹt dữ liệu cũ, và tránh reader nạp lại dữ liệu cũ trước khi commit."
+      - "Lệnh DEL của Redis tham gia trực tiếp vào transaction ACID của PostgreSQL nên tự quay lui nếu Commit lỗi."
+      - "DEL sau Commit triệt tiêu tuyệt đối mọi race đọc/ghi vĩnh viễn nên không cần đặt TTL làm lưới an toàn nữa."
+      - "Redis từ chối mọi lệnh SET lên khóa đang tồn tại trừ khi ứng dụng gọi tường minh lệnh DEL trước đó."
+    correct_index: 0
+    explanation: "Commit DB -> DEL avoids expensive write-time serialization, avoids out-of-order concurrent writer SET overwrites, and ensures readers only see committed state if they miss right after DEL (with TTL or Outbox/CDC covering rare DEL errors)."
+    explanation_vi: "Commit DB -> DEL tránh dựng lại payload phức tạp lúc ghi, tránh hai writer ghi đè SET ngược thứ tự và đảm bảo dữ liệu đã commit hiển thị với reader (còn TTL hoặc Outbox/CDC bảo vệ khi DEL lỗi mạng)."
+  - id: q2
+    section_anchor: 4-cache-failure
+    prompt: "Redis normally serves 95% of reads. During a 15-second Redis failover, 12 Go pods wait 1 s on rdb.Get timeouts then fail-open unrestricted to PostgreSQL, exhausting max_connections and crashing payment writes too. How should Cache-Aside handle outages?"
+    prompt_vi: "Redis thường gánh 95% lưu lượng đọc. Trong 15 giây Redis failover, 12 pod Go chờ timeout 1 giây ở rdb.Get rồi fail-open tự do xuống PostgreSQL, làm cạn max_connections và đánh sập cả luồng thanh toán. Cache-Aside nên xử lý thế nào?"
+    options:
+      - "Extend rdb.Get ReadTimeout to 15 seconds so callers wait patiently until the Redis failover completes."
+      - "Remove MaxOpenConns limits on PostgreSQL so the database can absorb the full 20× fallback surge immediately."
+      - "Keep fail-open completely unbounded because Cache-Aside requires 100% of cache errors to hit PostgreSQL."
+      - "Use bounded fallback: tight 20–50 ms Redis timeouts, a circuit breaker to fail fast, and a DB fallback semaphore/bulkhead protecting connection pools."
+    options_vi:
+      - "Tăng ReadTimeout của rdb.Get lên 15 giây để các request chờ êm cho tới khi quá trình Redis failover kết thúc."
+      - "Gỡ bỏ giới hạn MaxOpenConns trên PostgreSQL để database tự mở rộng gánh trọn đợt tải fallback gấp 20 lần."
+      - "Giữ fail-open hoàn toàn không giới hạn vì mẫu Cache-Aside đòi hỏi 100% lỗi cache phải truy vấn thẳng xuống PostgreSQL."
+      - "Áp dụng bounded fallback: timeout Redis ngắn 20–50 ms, circuit breaker ngắt chờ nhanh và semaphore/bulkhead giới hạn truy vấn fallback để bảo vệ DB pool."
+    correct_index: 3
+    explanation: "Unrestricted fail-open turns a 95%-hit Redis outage into a 20× Fallback Flood against PostgreSQL. Short cache timeouts, a circuit breaker, and a concurrency bulkhead isolate blast radius so critical writes survive."
+    explanation_vi: "Fail-open không giới hạn biến sự cố Redis (đang đỡ 95% đọc) thành cú sốc tải gấp 20 lần đánh sập PostgreSQL. Timeout ngắn, circuit breaker và bulkhead giới hạn fallback cô lập bán kính ảnh hưởng và bảo vệ luồng ghi trọng yếu."
+  - id: q3
+    section_anchor: 2-code-skeleton
+    prompt: "In a production Go Cache-Aside GetUser implementation, why should the miss loader inside singleflight use context.WithoutCancel(ctx) with a 400 ms DB cap and a separate 20 ms timeout for Redis SET?"
+    prompt_vi: "Trong hàm GetUser Cache-Aside chuẩn production ở Go, vì sao nhánh nạp DB trong singleflight nên dùng context.WithoutCancel(ctx) kèm trần 400 ms và tách timeout riêng 20 ms cho bước SET Redis?"
+    options:
+      - "context.WithoutCancel strips all deadlines permanently so PostgreSQL queries run indefinitely without cancellation."
+      - "Decoupling DB context stops one canceled caller from failing shared waiters, while a short SET timeout keeps slow cache writes from delaying reads."
+      - "go-redis refuses to run Set() inside a singleflight closure unless an uncanceled context.Background() without timeout is passed."
+      - "A 20 ms timeout on Redis Set enables two-phase commit atomicity between PostgreSQL and Redis."
+    options_vi:
+      - "context.WithoutCancel gỡ bỏ vĩnh viễn mọi deadline để câu query PostgreSQL chạy bao lâu cũng không bị hủy."
+      - "Tách context DB ngăn một caller hủy kết nối làm lỗi nhóm chờ chung, còn timeout ngắn riêng cho SET giữ đường đọc ổn định khi cache chậm."
+      - "go-redis từ chối chạy lệnh Set() trong closure singleflight trừ khi truyền context.Background() không có timeout."
+      - "Đặt timeout 20 ms cho lệnh Set Redis giúp kích hoạt tính nguyên tử two-phase commit giữa PostgreSQL và Redis."
+    correct_index: 1
+    explanation: "Detaching the leader DB load from one caller's cancellation (while enforcing a strict internal deadline) protects coalesced callers, and bounding the best-effort Redis SET separately preserves read availability if Redis slows down."
+    explanation_vi: "Tách context tải DB khỏi cancel của một client (nhưng luôn đặt trần timeout cứng) bảo vệ nhóm caller dùng chung, còn đặt timeout ngắn riêng cho lệnh SET best-effort giữ đường đọc ổn định dù Redis chậm."

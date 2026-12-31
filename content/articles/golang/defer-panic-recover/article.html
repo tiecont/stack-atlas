@@ -1,4 +1,4 @@
-<h2 id="s1">1. Mental model</h2><div class="lead"><p>`defer` đăng ký một function call chạy khi function hiện tại kết thúc. Đây là cách Go làm cleanup gần nơi acquire resource: mở file rồi defer Close, lock rồi defer Unlock khi scope phù hợp.</p><p>`panic` phá control flow bình thường và unwind stack; `recover` chỉ có ý nghĩa trong deferred function của cùng goroutine. Đây là cơ chế cho tình huống bất thường, không phải replacement cho error.</p></div>
+<h2 id="s1">1. Mental model</h2><div class="lead"><p><code>defer</code> đăng ký một lời gọi hàm chạy khi hàm hiện tại thoát — dù qua <code>return</code> hay <code>panic</code>. Nhờ đó cleanup luôn nằm cạnh nơi acquire resource: mở file rồi <code>defer f.Close()</code>, khóa mutex rồi <code>defer mu.Unlock()</code>.</p><p><code>panic</code> phá control flow và unwind stack của goroutine hiện tại; <code>recover</code> chỉ bắt được panic khi gọi trực tiếp trong deferred function của cùng goroutine. Go xử lý lỗi qua <code>error</code>, còn <code>panic</code>/<code>recover</code> chỉ dành cho invariant bị vỡ hoặc boundary chống crash.</p></div>
 <figure class="figure"><svg viewBox="0 0 900 300" role="img" aria-label="Mental model">
     <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs>
     <text x="450" y="38" text-anchor="middle" fill="#334155" font-size="20" font-weight="800">Mental model</text>
@@ -6,21 +6,65 @@
     <text x="175" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Function enters</text><text x="450" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">defer registered</text><text x="725" y="154" text-anchor="middle" fill="#0f172a" font-size="16" font-weight="800">Function exits</text>
     <path d="M280 148 L345 148" stroke="url(#g)" stroke-width="5"/><path d="M555 148 L620 148" stroke="url(#g)" stroke-width="5"/>
     <text x="450" y="238" text-anchor="middle" fill="#64748b" font-size="15">Học flow và ownership trước khi nhớ API chi tiết.</text></svg><figcaption>Học flow và ownership trước khi nhớ API chi tiết.</figcaption></figure>
-<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">Go</span><code>f, err := os.Open(name)
-if err != nil {
+<h2 id="s2">2. Code đầu tiên</h2><pre><span class="code-label">go</span><code class="language-go">func writeAudit(path string, data []byte) (err error) {
+    f, err := os.Create(path)
+    if err != nil {
+        return fmt.Errorf("create audit: %w", err)
+    }
+    defer func() {
+        // Named return giúp gộp lỗi flush của Close()
+        if cerr := f.Close(); cerr != nil {
+            err = errors.Join(err, fmt.Errorf("close audit: %w", cerr))
+        }
+    }()
+    _, err = f.Write(data)
     return err
-}
-defer f.Close()
-
-// use f
-return nil</code></pre>
-<h2 id="s3">3. Hiểu sâu hơn</h2><p>Arguments của deferred call được evaluate tại lúc `defer` được thực thi. Deferred calls chạy theo thứ tự LIFO khi function return/panic.</p><p>Trong server, framework hoặc boundary có thể recover panic để process không chết vì một request. Nhưng recover không làm bug biến mất; bạn vẫn cần log/trace và trả lỗi phù hợp.</p><pre><span class="code-label">Example</span><code>func withTx(ctx context.Context, db *sql.DB) (err error) {
-    tx, err := db.BeginTx(ctx, nil)
-    if err != nil { return err }
-    defer tx.Rollback() // no-op after Commit
-    // ...
-    return tx.Commit()
 }</code></pre>
-<h2 id="s4">4. Khi đặt vào backend thật</h2><p>`defer` cực hữu ích với transaction rollback, mutex unlock, trace span end, file/socket cleanup. Tuy vậy trong loop rất lớn, defer đến cuối function có thể giữ resource lâu hơn bạn tưởng; hãy tạo inner function nếu cần lifecycle theo từng iteration.</p><div class="callout"><strong>Câu hỏi nên tự hỏi</strong>Khi concept này đi qua HTTP, database, cache hoặc worker, ownership nằm ở đâu, lifecycle kết thúc khi nào, và failure được biểu diễn ra sao?</div>
-<h2 id="s5">5. Sai lầm thường gặp & điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng panic cho validation/user input.</li><li>Recover rồi bỏ qua panic, che bug production.</li><li>Defer `Close` trong loop dài và giữ hàng nghìn resource đến cuối function.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li>`defer` làm lifecycle resource gần nhau và dễ audit.</li><li>Panic dành cho trạng thái bất thường/bug, không phải business error.</li><li>Recover nên sống ở boundary có chủ đích.</li></ul>
-<h2 id="refs">6. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>
+<h2 id="s3">3. Hiểu sâu hơn</h2><p>Tham số của <code>defer</code> được evaluate ngay tại câu lệnh <code>defer</code>, còn thân hàm chạy lúc thoát theo thứ tự <strong>LIFO</strong>. Closure <code>defer func()</code> đọc biến theo tham chiếu nên kết hợp tốt với named return <code>(err error)</code> để wrap hoặc gộp lỗi cleanup.</p><p>Ngoài vòng lặp, compiler dùng <em>open-coded defer</em> ngay trên stack với chi phí gần bằng 0; đặt <code>defer</code> trong loop sẽ chuyển sang cấp phát heap và giữ resource tới cuối hàm. Ở HTTP middleware boundary, <code>recover</code> cần log <code>debug.Stack()</code> và re-panic <code>http.ErrAbortHandler</code>.</p><pre><span class="code-label">go</span><code class="language-go">func RecoverMW(log *slog.Logger, next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        defer func() {
+            if rec := recover(); rec != nil {
+                if rec == http.ErrAbortHandler {
+                    panic(rec)
+                }
+                log.ErrorContext(r.Context(), "panic", "val", rec, "stack", string(debug.Stack()))
+                http.Error(w, "internal error", http.StatusInternalServerError)
+            }
+        }()
+        next.ServeHTTP(w, r)
+    })
+}</code></pre>
+<table>
+  <thead>
+    <tr>
+      <th>Cơ chế</th>
+      <th>Phạm vi</th>
+      <th>Chi phí &amp; Hành vi</th>
+      <th>Dùng khi nào</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Trả <code>error</code></td>
+      <td>Caller trực tiếp</td>
+      <td>Rõ ràng trên call graph, gần như 0 overhead</td>
+      <td>Mọi lỗi dự kiến: input sai, timeout, DB conflict</td>
+    </tr>
+    <tr>
+      <td><code>defer</code></td>
+      <td>Function scope (LIFO)</td>
+      <td>Open-coded nhẹ ngoài loop; chạy lúc return</td>
+      <td><code>Close()</code>, <code>Unlock()</code>, <code>tx.Rollback()</code>, trace span</td>
+    </tr>
+    <tr>
+      <td><code>panic</code>/<code>recover</code></td>
+      <td>Chỉ cùng goroutine</td>
+      <td>Unwind stack tốn kém, phá luồng chuẩn</td>
+      <td>HTTP/gRPC recovery boundary, broken invariant</td>
+    </tr>
+  </tbody>
+</table>
+<h2 id="s4">4. Khi đặt vào backend thật</h2><p>Idiom <code>defer tx.Rollback()</code> ngay sau <code>db.BeginTx</code> bảo vệ database lock trên mọi nhánh thoát: sau khi <code>tx.Commit()</code> thành công, rollback là no-op. Khi duyệt batch hàng nghìn phần tử trong vòng lặp, tách thân lặp thành hàm con để <code>defer</code> giải phóng socket/file ngay sau từng item.</p><div class="callout"><strong>Production note:</strong> <code>recover()</code> không bắt được panic từ goroutine con. Mọi background goroutine spawn bằng <code>go</code> bên trong handler đều phải có <code>defer recover()</code> riêng để không làm sập cả process.</div>
+<h2 id="s5">5. Sai lầm thường gặp &amp; điều cần nhớ</h2><h3>Sai lầm thường gặp</h3><ul class="checklist"><li>Dùng <code>panic</code> cho validation/business error thay vì trả <code>error</code>.</li><li>Gọi <code>recover()</code> trong hàm helper lồng nhau nên luôn nhận <code>nil</code>.</li><li><code>defer resp.Body.Close()</code> trong loop lớn giữ hàng nghìn connection mở tới cuối hàm.</li></ul><h3>Điều cần mang sang bài tiếp theo</h3><ul class="checklist"><li><code>defer</code> giữ acquire/release cạnh nhau và hỗ trợ gộp lỗi qua named return.</li><li><code>panic</code> dành cho bug nghiêm trọng, không thay thế error handling.</li><li><code>recover</code> chỉ sống ở boundary có chủ đích kèm stack trace và metrics.</li></ul>
+<section id="failure-modes"><h2>6. Failure modes trong production</h2><ul class="checklist"><li><strong>Panic trong background goroutine làm crash cả pod:</strong> Middleware <code>net/http</code> chỉ recover trên request goroutine; một <code>go handleEvent()</code> bị nil pointer sẽ kill process (exit code 2). <em>Chẩn đoán:</em> stderr stack trace và pod restart spike. <em>Khắc phục:</em> bọc bằng helper <code>safeGo</code> có <code>defer recover()</code>, ghi <code>debug.Stack()</code> và tăng metric.</li><li><strong>Cạn file descriptor (<code>too many open files</code>) do <code>defer</code> trong loop:</strong> Mở hàng nghìn file/HTTP request trong một vòng lặp rồi <code>defer Close()</code> giữ FD tới cuối hàm. <em>Chẩn đoán:</em> <code>lsof -p &lt;pid&gt;</code> và <code>process_open_fds</code> tăng vọt. <em>Khắc phục:</em> tách mỗi iteration ra hàm con riêng.</li><li><strong>Mất lỗi ghi đĩa vì bỏ qua <code>defer f.Close()</code>:</strong> Lỗi flush/disk full trên NFS chỉ xuất hiện lúc <code>Close()</code>. <em>Chẩn đoán:</em> linter <code>errcheck</code>/<code>go vet</code>. <em>Khắc phục:</em> dùng named return <code>(err error)</code> với <code>errors.Join</code>.</li></ul></section>
+<h2 id="refs">7. Tài liệu chính thức nên đọc</h2><p class="refs">A Tour of Go và Documentation: <a href="https://go.dev/doc/" target="_blank" rel="noreferrer">go.dev/doc</a> · Effective Go: <a href="https://go.dev/doc/effective_go" target="_blank" rel="noreferrer">go.dev/doc/effective_go</a></p>

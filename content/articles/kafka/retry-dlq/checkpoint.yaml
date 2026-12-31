@@ -1,0 +1,57 @@
+schema_version: 1
+article_id: season-09-kafka-deep-dive-12-retry-dlq
+article_slug: articles/kafka/retry-dlq
+title: "Retry, poison event và Dead Letter Queue Checkpoint"
+passing_score: 70
+questions:
+  - id: q1
+    section_anchor: retry-topic
+    prompt: "Why do production Kafka pipelines implement delayed retries using tiered retry topics (30s, 5m, 30m) with x-retry-after headers and PauseFetchPartitions rather than calling time.Sleep(45s) inside the consumer loop?"
+    prompt_vi: "Vì sao các pipeline Kafka production dùng tiered retry topics (30s, 5m, 30m) kèm header x-retry-after và PauseFetchPartitions thay vì gọi time.Sleep(45s) trong vòng lặp consumer?"
+    options:
+      - "Go's runtime forbids calling time.Sleep inside any goroutine holding an active franz-go consumer client"
+      - "Tiered retry topics automatically reclassify permanent JSON schema errors into transient retriable errors"
+      - "Kafka brokers impose storage throttling penalties whenever a consumer sleeps between consecutive polls"
+      - "Sleeping blocks the whole partition and risks exceeding max.poll.interval.ms, whereas PauseFetchPartitions keeps heartbeating"
+    options_vi:
+      - "Go runtime cấm gọi time.Sleep bên trong bất kỳ goroutine nào đang giữ tham chiếu client consumer franz-go"
+      - "Tiered retry topics tự động chuyển đổi lỗi schema JSON vĩnh viễn thành lỗi tạm thời có thể retry"
+      - "Kafka broker áp dụng phạt throttling lưu trữ mỗi khi một consumer ngủ giữa hai chu kỳ poll liên tiếp"
+      - "Sleep chặn cả partition và dễ vượt max.poll.interval.ms gây rebalance, còn PauseFetchPartitions vẫn giữ heartbeat"
+    correct_index: 3
+    explanation: "Blocking the main consumer loop stalls every subsequent key on that partition and risks exceeding max.poll.interval.ms. Non-blocking tiered retry topics move failing records off the hot path with diagnostic headers, while retry consumers pause individual partitions locally without missing heartbeats."
+    explanation_vi: "Sleep ngay trong vòng lặp chính vừa làm đứng toàn bộ partition vừa dễ vượt max.poll.interval.ms gây rebalance lặp vô tận. Tiered retry topics tách bản ghi lỗi khỏi luồng chính kèm đầy đủ header ngữ cảnh, còn retry consumer chỉ cần PauseFetchPartitions mà không đứt heartbeat."
+  - id: q2
+    section_anchor: poison-event
+    prompt: "A buggy deploy breaks timestamp parsing on 100% of messages. Because parse errors route straight to DLT without a circuit breaker, millions of valid events flood the DLT within minutes. What defends against this?"
+    prompt_vi: "Một bản deploy lỗi làm hỏng hàm parse timestamp trên 100% message. Vì lỗi parse đi thẳng vào DLT mà không có circuit breaker, hàng triệu sự kiện hợp lệ tràn ngập DLT chỉ trong vài phút. Cách nào phòng vệ?"
+    options:
+      - "Route all JSON parsing failures into an infinite 100ms in-loop retry so records never enter the DLT"
+      - "Lower DLT retention.ms to 5 minutes so flooded messages expire automatically before storage fills"
+      - "Add a sliding-window circuit breaker that halts DLT routing and calls PauseFetchPartitions once error ratio spikes"
+      - "Disable offset commits permanently across the entire consumer group whenever one single record fails parsing"
+    options_vi:
+      - "Đẩy mọi lỗi parse JSON vào vòng lặp retry 100ms vô hạn để bản ghi không bao giờ lọt vào DLT"
+      - "Hạ retention.ms của DLT xuống 5 phút để các bản ghi bị xả tràn tự hết hạn trước khi đầy đĩa"
+      - "Gắn circuit breaker cửa sổ trượt để dừng đẩy DLT và gọi PauseFetchPartitions khi tỷ lệ lỗi tăng vọt"
+      - "Tắt hoàn toàn việc commit offset trên toàn consumer group ngay khi có một bản ghi đơn lẻ lỗi parse"
+    correct_index: 2
+    explanation: "A single poison pill should be isolated to DLT so the partition keeps moving, but a systemic outage (DB down or bad deploy) must NEVER dump millions of healthy events into DLT. A sliding-window circuit breaker pausing fetch protects DLT integrity and avoids massive manual replay."
+    explanation_vi: "Một poison pill đơn lẻ cần tách sang DLT để không chặn luồng chính, nhưng khi gặp sự cố diện rộng (DB sập hoặc bug deploy), không được xả hàng triệu bản ghi hợp lệ vào DLT. Circuit breaker theo cửa sổ trượt kết hợp PauseFetchPartitions sẽ dừng đúng lúc."
+  - id: q3
+    section_anchor: dlq-khong-phai-thung-rac
+    prompt: "Which operational practice keeps a Dead Letter Topic (DLT) from turning into a silent data graveyard or triggering a replay amplification storm?"
+    prompt_vi: "Thực hành vận hành nào giúp Dead Letter Topic (DLT) không biến thành 'bãi rác dữ liệu' im lặng hay gây bão khuếch đại khi replay?"
+    options:
+      - "Keep DLT retention shorter than the main topic and strip original headers to save broker disk capacity"
+      - "Set 14-30d retention, preserve original key/payload + diagnostic headers, alert on ingress, and cap dry-run replays"
+      - "Schedule a 5-minute cron job that blindly replays every DLT record to the main topic without filtering"
+      - "Persist only formatted stack traces in the DLT while dropping the original message key and value payload"
+    options_vi:
+      - "Đặt retention của DLT ngắn hơn topic chính và xóa các header gốc để tiết kiệm dung lượng đĩa broker"
+      - "Đặt retention 14-30 ngày, giữ nguyên key/payload + header chẩn đoán, bật alert và giới hạn x-replay-count kèm dry-run"
+      - "Cài cron job mỗi 5 phút tự động đẩy ngược mù quáng toàn bộ DLT về main topic mà không lọc lỗi"
+      - "Chỉ lưu stack trace định dạng sẵn vào DLT và lược bỏ hoàn toàn key cùng value payload gốc"
+    correct_index: 1
+    explanation: "DLT requires ownership, visibility, and safe redrive tooling. Retaining diagnostic headers enables selective filtering by x-error-class, longer retention buys time for fixes, and dry-runs + x-replay-count caps prevent infinite replay amplification loops if a bug persists."
+    explanation_vi: "DLT cần chủ sở hữu, cảnh báo và công cụ replay an toàn. Lưu đủ header cho phép lọc chính xác theo x-error-class, retention dài giúp đủ thời gian sửa bug, còn dry-run và giới hạn x-replay-count ngăn vòng lặp khuếch đại log nếu lỗi chưa vá triệt để."
